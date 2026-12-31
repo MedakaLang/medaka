@@ -1,8 +1,7 @@
--- compiler/types/effect_policy.mdk — does an entry's invocation summary fit a
--- policy?  A policy is a list of (label, written parameter) entries, the shape
--- a target profile's rows carry.  The verdict (`policyRefusals`) is decided
--- from the atoms and the grants alone; the call-chain explanation
--- (`viaChain`) is a separate entry point, called only on a refusal.
+-- compiler/types/effect_policy.mdk — why an entry's invocation summary does not fit
+-- a policy: the call chain to the effect refused (`viaChain`), called only on a
+-- refusal.  The verdict is `capability_policy.manifestAllowed`, decided from the
+-- atoms and the grants alone.
 import frontend.ast.{
   EffParamTy(..),
   TyConOrigin(..),

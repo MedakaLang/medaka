@@ -56,10 +56,12 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.loader.{
-  LoadedDecls(..), JudgedLoad(..), LoadError, heldSourceOverride,
-  loadProgramFilesLocatedCachedSourcesJudgedE
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
+import driver.load_error.{LoadError}
+import driver.entry_file.{heldSourceOverride}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{currentModuleInterfaces}
@@ -1252,7 +1254,10 @@ impl Halve Float where
     ),
     (
       "a binder over a variable in a method",
-      expectDiagStarts [(2, 2)] "interface Q a where\n  q : a -> List (b : c)\n",
+      expectDiagStarts [(2, 2)] """
+        interface Q a where
+          q : a -> List (b : c)
+        """,
     ),
     (
       "two constraints that want one variable at two kinds",
@@ -1282,7 +1287,12 @@ test "a function `main` whose body is a block is reported at its name" =
     (map
       diagStart
       (mainArityWarning
-        (parseLocated "x = 1\nmain _ =\n  println x\n  println 2\n")))
+        (parseLocated """
+          x = 1
+          main _ =
+            println x
+            println 2
+          """)))
 
 test "an impl whose head has the wrong number of arguments is one error" = expectEach
   [
@@ -2679,14 +2689,22 @@ test "a missing instance whose deferred twin the type has names the twin" = expe
       "do",
       explains
         (laterProgram
-          "two : Later <> Int\ntwo = do\n  x <- one\n  Later (_ => x + 1)\n")
+          """
+          two : Later <> Int
+          two = do
+            x <- one
+            Later (_ => x + 1)
+          """)
         "no impl of Thenable for Later"
         "`Later` implements `DeferredThenable`, not `Thenable`: write a `defer` block for `do`",
     ),
     (
       "map",
       explains
-        (laterProgram "two : Later <> Int\ntwo = map (+ 1) one\n")
+        (laterProgram """
+          two : Later <> Int
+          two = map (+ 1) one
+          """)
         "no impl of Mappable for Later"
         "write `deferMap` for `map`",
     ),
@@ -2699,7 +2717,10 @@ test "a missing instance whose deferred twin the type has names the twin" = expe
             "Deferred"
             rsrc
             csrc
-            "data Box a = Box a\ntwo = map (+ 1) (Box 1)\n")),
+            """
+            data Box a = Box a
+            two = map (+ 1) (Box 1)
+            """)),
     ),
   ]
 
@@ -2744,14 +2765,22 @@ test "a type read as a module, and a positional constructor read as a record" = 
     (
       "a constructor",
       explains
-        "data Color = Red | Blue\nx = Color.Red\n"
+        """
+        data Color = Red | Blue
+        x = Color.Red
+        """
         "Color.Red"
         "`Color` is a type, not a module; write `Red` alone",
     ),
     (
       "a constructor in a pattern",
       explains
-        "data Color = Red | Blue\nf c = match c\n  Color.Red => 1\n  _ => 0\n"
+        """
+        data Color = Red | Blue
+        f c = match c
+          Color.Red => 1
+          _ => 0
+        """
         "unknown constructor"
         "`Color` is a type, not a module; write `Red` alone",
     ),
@@ -2771,7 +2800,11 @@ test "a type read as a module, and a positional constructor read as a record" = 
             "is a type"
             rsrc
             csrc
-            "data Pt = Pt { x : Int }\nf p = p.x\ny = f (Pt { x = 1 })\n")),
+            """
+            data Pt = Pt { x : Int }
+            f p = p.x
+            y = f (Pt { x = 1 })
+            """)),
     ),
   ]
 
@@ -2803,7 +2836,11 @@ startOf _ = None
 
 test "a record pattern of a positional constructor is told how its argument is read" =
   explains
-    "f o = match o\n  Some { x, y } => x\n  None => 0\n"
+    """
+    f o = match o
+      Some { x, y } => x
+      None => 0
+    """
     "no named fields"
     "write that record's own pattern in parentheses, as in `Some (Point { x, y })`"
 

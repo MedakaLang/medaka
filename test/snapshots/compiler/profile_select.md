@@ -1,5 +1,5 @@
 # META
-source_lines=132
+source_lines=127
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -11,20 +11,17 @@ import support.path.{hostTextAt, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{
-  DerivedProject(..),
-  LoadError(..),
-  PackageNotes(..),
-  findProjectRoot,
-  projectRootFrom,
+import driver.search_roots.{
+  DerivedProject(..), findProjectRoot, projectRootFrom
 }
+import driver.load_error.{LoadError(..)}
+import driver.package_fault_text.{PackageNotes(..)}
 import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
 -- that directory's absolute path: a relative entry's directory is `.`, whose
 -- parent is itself.
-export
 manifestPathOf : String -> String -> <IO> Option String
 manifestPathOf stdlibDir entry =
   entryDirOf stdlibDir entry
@@ -39,7 +36,6 @@ manifestPathOf stdlibDir entry =
 -- verb that loads.  The graph also judges `[target]`, beside every other
 -- fault of the manifest, so a verb does not report this `Err`: it selects no
 -- profile and its load reports the manifest.
-export
 manifestProfileOf : String ->
   String ->
   <IO> Result LoadError (Option TargetProfile)
@@ -88,7 +84,6 @@ selectProjectProfile None stdlibDir entry =
 -- `entry`, or no profile when it cannot be read.  A long-lived process calls
 -- this once per analysis, so a failed selection must not leave the previous
 -- project's profile behind.
-export
 carryProjectProfile : Option String ->
   String ->
   String ->
@@ -140,11 +135,13 @@ carried (Err e) =
 (DUse false (UseGroup ("support" "manifest") ((mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "targetOf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "DerivedProject" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "package_fault_text") ((mem "PackageNotes" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false) (mem "manifestPath" false))))
-(DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EVar "map") (EVar "manifestPath"))))
-(DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
+(DTypeSig false "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "profileOfManifest") (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig false "profileOfManifest" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))
 (DFunDef false "profileOfManifest" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
@@ -154,7 +151,7 @@ carried (Err e) =
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))))
 (DFunDef false "selectProjectProfile" ((PCon "Some" (PVar "flag")) PWild PWild) (EApp (EApp (EVar "mapErr") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "error: ")) (EVar "$sec$s")))) (EApp (EApp (EVar "selectProfile") (EApp (EVar "Some") (EVar "flag"))) (EVar "None"))))
 (DFunDef false "selectProjectProfile" ((PCon "None") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "Ok") (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry")))))
-(DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig true "carryVerbProfile" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "carryVerbProfile" ((PVar "die") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "line")) () (EApp (EVar "die") (EVar "line")))))
@@ -171,11 +168,13 @@ carried (Err e) =
 (DUse false (UseGroup ("support" "manifest") ((mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "targetOf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "DerivedProject" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "package_fault_text") ((mem "PackageNotes" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false) (mem "manifestPath" false))))
-(DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EMethodRef "map") (EVar "manifestPath"))))
-(DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
+(DTypeSig false "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "profileOfManifest") (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig false "profileOfManifest" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))
 (DFunDef false "profileOfManifest" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
@@ -185,7 +184,7 @@ carried (Err e) =
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))))
 (DFunDef false "selectProjectProfile" ((PCon "Some" (PVar "flag")) PWild PWild) (EApp (EApp (EVar "mapErr") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "error: ")) (EVar "$sec$s")))) (EApp (EApp (EVar "selectProfile") (EApp (EVar "Some") (EVar "flag"))) (EVar "None"))))
 (DFunDef false "selectProjectProfile" ((PCon "None") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "Ok") (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry")))))
-(DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig true "carryVerbProfile" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "carryVerbProfile" ((PVar "die") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "line")) () (EApp (EVar "die") (EVar "line")))))

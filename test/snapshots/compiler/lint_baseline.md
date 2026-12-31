@@ -1,5 +1,5 @@
 # META
-source_lines=437
+source_lines=432
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
@@ -150,7 +150,6 @@ baselineAllowedGo rows0 file rule = go rows0
 -- One entry per DISTINCT rule name in `names`, with how many times it occurs,
 -- rule-sorted.  `names` is one entry per finding, so the count is the finding
 -- count for that rule in that file.
-export
 ruleCounts : List String -> List (String, Int)
 ruleCounts names = map (r => (r, occurrencesOf r names)) (sortUniqS names)
 
@@ -190,7 +189,6 @@ baselineViolationLine file (Overrun { rule, found, allowed }) =
 
 -- The rules a file busted, as a plain name list — the input both promotion
 -- surfaces below reduce to.
-export
 baselineBustedRules : LintBaseline -> String -> List String -> List String
 baselineBustedRules base file names =
   map (v => bustedRuleOf v) (baselineViolations base file names)
@@ -266,7 +264,6 @@ renderLintBaseline perFile = stringConcat [
   "\n",
 ]
 
-export
 baselineRowsOf : List (String, List String) -> List BaselineRow
 baselineRowsOf perFile =
   flatMap ((file, names) => map (baselineRowOf file) (ruleCounts names)) perFile
@@ -370,12 +367,10 @@ readLintExempt known cwd path = match readFile path
       [] => Ok (LintExempt cwd rows)
       r :: _ => Err (exemptMissingFileErr path r.exemptFile)
 
-export
 exemptMissingFileErr : String -> String -> String
 exemptMissingFileErr origin file =
   "\{origin}: row for '\{file}' names a file that does not exist"
 
-export
 parseLintExempt : List String ->
   String ->
   String ->
@@ -468,7 +463,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineAllowed" ((PCon "LintBaseline" (PVar "rows")) (PVar "file") (PVar "rule")) (EApp (EApp (EApp (EVar "baselineAllowedGo") (EVar "rows")) (EVar "file")) (EVar "rule")))
 (DTypeSig false "baselineAllowedGo" (TyFun (TyApp (TyCon "List") (TyCon "BaselineRow")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "baselineAllowedGo" ((PVar "rows0") (PVar "file") (PVar "rule")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "file") (EVar "file")) (EBinOp "==" (EFieldAccess (EVar "r") "rule") (EVar "rule"))) (EApp (EVar "Some") (EFieldAccess (EVar "r") "count")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rows0"))))
-(DTypeSig true "ruleCounts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
+(DTypeSig false "ruleCounts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "ruleCounts" ((PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EApp (EVar "occurrencesOf") (EVar "r")) (EVar "names"))))) (EApp (EVar "sortUniqS") (EVar "names"))))
 (DTypeSig false "occurrencesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "occurrencesOf" ((PVar "r") (PVar "names")) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "names"))))
@@ -483,7 +478,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineViolated" ((PVar "over")) (EApp (EApp (EApp (EVar "option") (EVar "True")) (ELam ((PVar "$sec$s")) (EBinOp ">" (EFieldAccess (EVar "over") "found") (EVar "$sec$s")))) (EFieldAccess (EVar "over") "allowed")))
 (DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyCon "Overrun") (TyCon "String"))))
 (DFunDef false "baselineViolationLine" ((PVar "file") (PRec "Overrun" ((rf "rule" None) (rf "found" None) (rf "allowed" None)) false)) (EBlock (DoLet false false (PVar "missed") (EMatch (EVar "allowed") (arm (PCon "None") () (ELit (LString "but no baseline row"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "exceed the baseline of ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "found")))) (ELit (LString " finding(s) "))) (EApp (EVar "$core.display") (EVar "missed"))) (ELit (LString ""))))))
-(DTypeSig true "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "baselineBustedRules" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EVar "bustedRuleOf") (EVar "v")))) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EVar "names"))))
 (DTypeSig false "bustedRuleOf" (TyFun (TyCon "Overrun") (TyCon "String")))
 (DFunDef false "bustedRuleOf" ((PVar "over")) (EFieldAccess (EVar "over") "rule"))
@@ -504,7 +499,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "others"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
-(DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
+(DTypeSig false "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowsOf" ((PVar "perFile")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "file") (PVar "names"))) (EApp (EApp (EVar "map") (EApp (EVar "baselineRowOf") (EVar "file"))) (EApp (EVar "ruleCounts") (EVar "names"))))) (EVar "perFile")))
 (DTypeSig false "baselineRowOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowOf" ((PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "BaselineRow" ((fa "file" (EVar "file")) (fa "rule" (EVar "rule")) (fa "count" (EVar "n")))))
@@ -528,9 +523,9 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "noExempt" () (EApp (EApp (EVar "LintExempt") (ELit (LString ""))) (EListLit)))
 (DTypeSig true "readLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintExempt")))))))
 (DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
-(DTypeSig true "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exemptMissingFileErr" ((PVar "origin") (PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": row for '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' names a file that does not exist"))))
-(DTypeSig true "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))
+(DTypeSig false "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))
 (DFunDef false "parseLintExempt" ((PVar "known") (PVar "origin") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "entry"))) (EVar "doc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EVar "map") (EVar "reverseL")) (EApp (EApp (EApp (EApp (EApp (EVar "exemptRowsGo") (EVar "known")) (EVar "origin")) (ELit (LInt 0))) (EVar "entries")) (EListLit))))))))
 (DTypeSig false "exemptRowsGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyFun (TyApp (TyCon "List") (TyCon "ExemptRow")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))))
 (DFunDef false "exemptRowsGo" ((PVar "known") (PVar "origin") (PVar "i0") (PVar "entries0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EVar "acc"))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "exemptRowAt") (EVar "known")) (EVar "origin")) (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PVar "r")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "seen")) (EBinOp "==" (EFieldAccess (EVar "seen") "exemptFile") (EFieldAccess (EVar "r") "exemptFile")))) (EVar "acc")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": duplicate row for '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString "'")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "r") (EVar "acc"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "entries0")) (EVar "acc0"))))
@@ -569,7 +564,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineAllowed" ((PCon "LintBaseline" (PVar "rows")) (PVar "file") (PVar "rule")) (EApp (EApp (EApp (EVar "baselineAllowedGo") (EVar "rows")) (EVar "file")) (EVar "rule")))
 (DTypeSig false "baselineAllowedGo" (TyFun (TyApp (TyCon "List") (TyCon "BaselineRow")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "baselineAllowedGo" ((PVar "rows0") (PVar "file") (PVar "rule")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "file") (EVar "file")) (EBinOp "==" (EFieldAccess (EVar "r") "rule") (EVar "rule"))) (EApp (EVar "Some") (EFieldAccess (EVar "r") "count")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rows0"))))
-(DTypeSig true "ruleCounts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
+(DTypeSig false "ruleCounts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "ruleCounts" ((PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EApp (EVar "occurrencesOf") (EVar "r")) (EVar "names"))))) (EApp (EVar "sortUniqS") (EVar "names"))))
 (DTypeSig false "occurrencesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "occurrencesOf" ((PVar "r") (PVar "names")) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "names"))))
@@ -584,7 +579,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineViolated" ((PVar "over")) (EApp (EApp (EApp (EVar "option") (EVar "True")) (ELam ((PVar "$sec$s")) (EBinOp ">" (EFieldAccess (EVar "over") "found") (EVar "$sec$s")))) (EFieldAccess (EVar "over") "allowed")))
 (DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyCon "Overrun") (TyCon "String"))))
 (DFunDef false "baselineViolationLine" ((PVar "file") (PRec "Overrun" ((rf "rule" None) (rf "found" None) (rf "allowed" None)) false)) (EBlock (DoLet false false (PVar "missed") (EMatch (EVar "allowed") (arm (PCon "None") () (ELit (LString "but no baseline row"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "exceed the baseline of ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "found")))) (ELit (LString " finding(s) "))) (EApp (EVar "$core.display") (EVar "missed"))) (ELit (LString ""))))))
-(DTypeSig true "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "baselineBustedRules" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EVar "bustedRuleOf") (EVar "v")))) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EVar "names"))))
 (DTypeSig false "bustedRuleOf" (TyFun (TyCon "Overrun") (TyCon "String")))
 (DFunDef false "bustedRuleOf" ((PVar "over")) (EFieldAccess (EVar "over") "rule"))
@@ -605,7 +600,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "promoteDiag" ((PVar "names") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "others"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "diagIdText") (EVar "code"))) (EVar "names")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
-(DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
+(DTypeSig false "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowsOf" ((PVar "perFile")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "file") (PVar "names"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "baselineRowOf") (EVar "file"))) (EApp (EVar "ruleCounts") (EVar "names"))))) (EVar "perFile")))
 (DTypeSig false "baselineRowOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowOf" ((PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "BaselineRow" ((fa "file" (EVar "file")) (fa "rule" (EVar "rule")) (fa "count" (EVar "n")))))
@@ -629,9 +624,9 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "noExempt" () (EApp (EApp (EVar "LintExempt") (ELit (LString ""))) (EListLit)))
 (DTypeSig true "readLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintExempt")))))))
 (DFunDef false "readLintExempt" ((PVar "known") (PVar "cwd") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read lint exemption table '")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "msg")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "parseLintExempt") (EVar "known")) (EVar "path")) (EVar "src"))) (ELam ((PVar "rows")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString ""))))))) (EVar "rows")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "LintExempt") (EVar "cwd")) (EVar "rows")))) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "exemptMissingFileErr") (EVar "path")) (EFieldAccess (EVar "r") "exemptFile"))))))))))
-(DTypeSig true "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "exemptMissingFileErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exemptMissingFileErr" ((PVar "origin") (PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": row for '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' names a file that does not exist"))))
-(DTypeSig true "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))
+(DTypeSig false "parseLintExempt" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))
 (DFunDef false "parseLintExempt" ((PVar "known") (PVar "origin") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "entry"))) (EVar "doc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EApp (EMethodRef "map") (EVar "reverseL")) (EApp (EApp (EApp (EApp (EApp (EVar "exemptRowsGo") (EVar "known")) (EVar "origin")) (ELit (LInt 0))) (EVar "entries")) (EListLit))))))))
 (DTypeSig false "exemptRowsGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyFun (TyApp (TyCon "List") (TyCon "ExemptRow")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ExemptRow")))))))))
 (DFunDef false "exemptRowsGo" ((PVar "known") (PVar "origin") (PVar "i0") (PVar "entries0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EVar "acc"))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "exemptRowAt") (EVar "known")) (EVar "origin")) (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PVar "r")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "seen")) (EBinOp "==" (EFieldAccess (EVar "seen") "exemptFile") (EFieldAccess (EVar "r") "exemptFile")))) (EVar "acc")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString ": duplicate row for '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "exemptFile"))) (ELit (LString "'")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "r") (EVar "acc"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "entries0")) (EVar "acc0"))))

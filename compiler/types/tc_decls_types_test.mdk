@@ -127,15 +127,24 @@ test "a variable written both as an effect row and as a type is T-EFFECT-KIND-MI
       [
         (
           "a row alone",
-          "f : (Unit -> <e> Int) -> e -> <e> Int\nf g _ = g ()\n",
+          """
+          f : (Unit -> <e> Int) -> e -> <e> Int
+          f g _ = g ()
+          """,
         ),
         (
           "a row's tail",
-          "f : (Unit -> <Stdout | e> Int) -> List e -> <Stdout | e> Int\nf g _ = g ()\n",
+          """
+          f : (Unit -> <Stdout | e> Int) -> List e -> <Stdout | e> Int
+          f g _ = g ()
+          """,
         ),
         (
           "an interface method",
-          "interface I a where\n  m : a -> (Unit -> <e> Int) -> e -> <e> Int\n",
+          """
+          interface I a where
+            m : a -> (Unit -> <e> Int) -> e -> <e> Int
+          """,
         ),
         ("an annotation", "f = ((g x => 1) : (Unit -> <e> Int) -> e -> Int)\n"),
       ])
@@ -145,7 +154,10 @@ test "a variable of one kind, and one name of two kinds in two signatures, are a
     (map
       (kv => (fst kv, expectEqual [] (checkedErrors (snd kv))))
       [
-        ("a row", "f : (a -> <e> b) -> a -> <e> b\nf g x = g x\n"),
+        ("a row", """
+          f : (a -> <e> b) -> a -> <e> b
+          f g x = g x
+          """),
         (
           "a row that is an index",
           """
@@ -422,7 +434,10 @@ test "a constrained type converts as its body" =
 
 test "an alias's joined qualifier is judged where the alias is declared" =
   let labels =
-    "effect Web1 Product (Host : Prefix, Method : Set)\neffect Dir Prefix\n"
+    """
+    effect Web1 Product (Host : Prefix, Method : Set)
+    effect Dir Prefix
+    """
   expectAll
     [
       expectEqual

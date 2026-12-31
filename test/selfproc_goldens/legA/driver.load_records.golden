@@ -1,0 +1,15 @@
+clearLoadedSourceRecords : Unit -> Unit
+idAndDecls : LoadedDecls -> (String, List Decl)
+idAndPath : LoadedDecls -> (String, String)
+loadedHomeOf : String -> Option (String, String)
+loadedHomes : List LoadedDecls -> List (String, (String, String))
+loadedPairs : List LoadedDecls -> List (String, LoadedText)
+loadedSourceDigest : String -> String -> String
+loadedSourceOf : String -> Option String
+loadedSourcesRef : Ref LoadRecords
+moduleNameOf : String -> String
+noLoadRecords : LoadRecords
+noteLoadedHome : String -> String -> String -> Unit
+noteLoadedName : String -> String -> Unit
+noteLoadedSource : String -> String -> Unit
+settleLoad : List LoadedDecls -> List String

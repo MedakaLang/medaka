@@ -245,7 +245,10 @@ physicalJsonRow dir backend missing =
 physicalJsonBuild : String -> <Exec, IO, FileRead, FileWrite> Expectation
 physicalJsonBuild dir =
   let input = "\{dir}/input.mdk"
-  match writeFile input "-- input\nmain = 1\n"
+  match writeFile input """
+    -- input
+    main = 1
+    """
     Err e => fail "physical input fixture write \{input}: \{e}"
     Ok () => physicalJsonBuildTool dir
 

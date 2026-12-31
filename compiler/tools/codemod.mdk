@@ -67,7 +67,6 @@ public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
-export
 allCodemods : List Codemod
 allCodemods = [effectLabelsCodemod]
 
@@ -81,15 +80,12 @@ effectLabelsCodemod = Codemod {
 }
 
 -- ── accessors (the CLI uses these; never the record fields) ──────────────────
-export
 codemodName : Codemod -> String
 codemodName (Codemod { name, ... }) = name
 
-export
 codemodDescr : Codemod -> String
 codemodDescr (Codemod { descr, ... }) = descr
 
-export
 codemodArgHelp : Codemod -> String
 codemodArgHelp (Codemod { argHelp, ... }) = argHelp
 

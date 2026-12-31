@@ -270,7 +270,7 @@ a subject can break its sibling; import the name from its defining module instea
 stdlib sibling (`stdlib/regex_test.mdk`, `stdlib/toml_test.mdk`) loses its whole sibling
 view, names and record fields alike (`unbound variable parseGetInt` for
 `stdlib/toml_test.mdk`), while `medaka check` accepts the same file. The cause is not
-established; `siblingSubjectId` (`compiler/driver/loader.mdk`) not matching the stdlib
+established; `siblingSubjectId` (`compiler/driver/test_siblings.mdk`) not matching the stdlib
 module id is the suspect.
 
 One migration item is not done: 43 of the 45 non-D8 M3 rows (32 values, 11 constructor rows) are deferred. The typecheck trace and

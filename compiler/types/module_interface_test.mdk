@@ -65,7 +65,7 @@ import support.util.{joinNl, contains, dedup, filterList}
 -- another that loads after it, or none, takes no digest for it, as the prelude
 -- takes none.  The digest must be a cryptographic hash of its text, because a
 -- weak one would let an edited import hide; callers pass
--- `types.interface_frame.sha256Hex`.
+-- `support.content_digest.sha256Hex`.
 fileKeysOf : (String -> String) ->
   Int ->
   List String ->

@@ -731,7 +731,13 @@ fsProgram = [
   ("other.mdk", storeModule "others"),
   (
     "main.mdk",
-    "import fs.{own}\nimport other.{others}\nmain =\n  own \"q\"\n  others \"r\"\n",
+    """
+    import fs.{own}
+    import other.{others}
+    main =
+      own "q"
+      others "r"
+    """,
   ),
 ]
 
@@ -759,7 +765,15 @@ test "manifest_emit: a file no import can name is keyed by its path in the proje
       ("prog/x.mdk", storeModule "inner"),
       (
         "prog.x.mdk",
-        "import prog.x.{inner}\neffect Store Prefix\nown : (s : String) -> <Store s> Unit\nown _ = ()\nmain =\n  inner \"in\"\n  own \"out\"\n",
+        """
+        import prog.x.{inner}
+        effect Store Prefix
+        own : (s : String) -> <Store s> Unit
+        own _ = ()
+        main =
+          inner "in"
+          own "out"
+        """,
       ),
     ]
     "prog.x.mdk"
@@ -790,7 +804,13 @@ test "manifest_emit: a dependency's label is keyed by the dependency's name" =
       ("app/x.mdk", storeModule "ours"),
       (
         "app/main.mdk",
-        "import dep.x.{theirs}\nimport x.{ours}\nmain =\n  theirs \"t\"\n  ours \"o\"\n",
+        """
+        import dep.x.{theirs}
+        import x.{ours}
+        main =
+          theirs "t"
+          ours "o"
+        """,
       ),
     ]
     "app/main.mdk"
@@ -809,7 +829,11 @@ linkedTree target = [
     "dep/medaka.toml",
     "[package]\nname = \"dep\"\n\n[foreign-libraries]\nm = \"\"\nz = \"\"\n",
   ),
-  ("dep/d.mdk", "export\ntwice : Int -> Int\ntwice n = n * 2\n"),
+  ("dep/d.mdk", """
+    export
+    twice : Int -> Int
+    twice n = n * 2
+    """),
   (
     "app/medaka.toml",
     "[package]\nname = \"app\"\n\{target}\n[dependencies]\ndep = \"../dep\"\n",
@@ -956,7 +980,7 @@ test "manifest_emit: a module's key for a built-in label is refused, not ignored
       ])
 
 -- A project's module may take a stdlib module's name in front of a label
--- (`driver.loader.projectName`), so no stdlib module may declare one.
+-- (`driver.module_mint.projectName`), so no stdlib module may declare one.
 test "manifest_emit: the stdlib declares no effect label" =
   match (boundedInTree 90 "grep" [
     "-rnE", "^(export )?effect ", "--include=*.mdk", "stdlib"
@@ -980,7 +1004,13 @@ targetProject =
       ),
       (
         "main.mdk",
-        "main : <IO> Unit\nmain = println \"x\"\n\ntransform : String -> <Env> String\ntransform r = \"ok\" ++ r\n",
+        """
+        main : <IO> Unit
+        main = println "x"
+
+        transform : String -> <Env> String
+        transform r = "ok" ++ r
+        """,
       ),
     ]
     "main.mdk"
@@ -1107,7 +1137,13 @@ withheldProject =
       ),
       (
         "main.mdk",
-        "helper : Unit -> <Env> Option String\nhelper _ = getEnv \"HOME\"\n\nmain : <Env, Stdout> Unit\nmain = println (helper ())\n",
+        """
+        helper : Unit -> <Env> Option String
+        helper _ = getEnv "HOME"
+
+        main : <Env, Stdout> Unit
+        main = println (helper ())
+        """,
       ),
     ]
     "main.mdk"
@@ -1216,11 +1252,23 @@ siblingProgram : List (String, String)
 siblingProgram = [
   (
     "subject.mdk",
-    "hidden : Unit -> <Env \"HOME\"> Option String\nhidden () = getEnv \"HOME\"\n\nexport\nshown : Int\nshown = 1\n",
+    """
+    hidden : Unit -> <Env "HOME"> Option String
+    hidden () = getEnv "HOME"
+
+    export
+    shown : Int
+    shown = 1
+    """,
   ),
   (
     "subject_test.mdk",
-    "import test.{Expectation, expectEqual}\nimport subject.{hidden}\n\ntest \"reads home\" = expectEqual None (hidden ())\n",
+    """
+    import test.{Expectation, expectEqual}
+    import subject.{hidden}
+
+    test "reads home" = expectEqual None (hidden ())
+    """,
   ),
 ]
 
@@ -1261,7 +1309,14 @@ test "manifest --tests: a refusal names the test a written function stands for" 
     [
       (
         "bad.mdk",
-        "-- | Twice.\n--\n-- > twice \"x\"\n-- 1\ntwice : Int -> Int\ntwice n = n * 2\n",
+        """
+        -- | Twice.
+        --
+        -- > twice "x"
+        -- 1
+        twice : Int -> Int
+        twice n = n * 2
+        """,
       ),
     ]
     "bad.mdk"
@@ -1281,7 +1336,14 @@ test "manifest --tests: a refusal names the test a written function stands for" 
 
 test "manifest --tests: a type error in the file is reported once, on the file's own line" =
   let source =
-    "import test.{Expectation, expectEqual}\n\nf : Int -> Int\nf n = n + 1\n\ntest \"one\" = expectEqual 1 (f \"s\")\n"
+    """
+    import test.{Expectation, expectEqual}
+
+    f : Int -> Int
+    f n = n + 1
+
+    test "one" = expectEqual 1 (f "s")
+    """
   withEntryFile
     [("bad.mdk", source)]
     "bad.mdk"

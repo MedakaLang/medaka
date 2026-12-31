@@ -77,7 +77,7 @@ runOneTestEnv evalEnv body =
 
 -- ── the externs a test may reach under the interpreter ──────────────────────
 -- The interpreter runs `test "…"` bodies with the externs of
--- `eval.testCapableExterns`: the clock, the GC counter, the random generator and
+-- `eval.externs.testCapableExterns`: the clock, the GC counter, the random generator and
 -- stderr.  Any other that touches the host is unbound there, and reaching one
 -- would panic in the middle of the run with a message about the interpreter.
 --
@@ -91,14 +91,7 @@ runOneTestEnv evalEnv body =
 -- misses the interpreter's own panic still reports.  Naming an extern the tests do
 -- not reach would refuse a file that runs, which is why local names are taken
 -- away: `runCommandOk cmd args` has a parameter `args`, which is also an extern.
-export
-uncapableExterns : List Decl ->
-  List (String, Value e) ->
-  List NamedTest ->
-  List String
-uncapableExterns corpus env tests =
-  uncapableExternNames corpus (boundNameSet env) tests
-
+--
 -- Capability prechecking needs only names.  Reading the environment frame
 -- shape avoids flattening or forcing the values in the root evaluator cells.
 export
@@ -126,12 +119,6 @@ uncapableExternNames corpus bound tests =
           (t => freeRefsOf (DFunDef False "" [] t.body noDeclLoc noBinderId))
           tests)
       filterList (n => has n seen) unbound
-
-boundNameSet : List (String, Value e) -> HashMap String Unit
-boundNameSet env =
-  let s = new ()
-  insertNames (map fst env) s
-  s
 
 boundFrameNameSet : List (List (String, Ref (Value e))) -> HashMap String Unit
 boundFrameNameSet frames =

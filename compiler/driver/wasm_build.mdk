@@ -22,7 +22,7 @@ import list.{findMap, zip}
 import string.{endsWith, startsWith}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import driver.package_graph.{entryDirOf}
 import types.target_profile.{TargetProfile, selectedProfile, profileName}
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader, isEdgeLoader}

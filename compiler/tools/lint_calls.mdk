@@ -16,33 +16,17 @@ import frontend.parser.{Positions(..)}
 import string.{endsWith, stripPrefix}
 import support.util.{joinWith}
 export import support.util.{lastSegment}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_core.{
-  Ctx(..),
-  FileFacts(..),
-  Finding,
-  StdlibIndex,
-  Visitor(..),
-  factScopes,
-  projectIndexOf,
+  Ctx(..), FileFacts(..), Finding, StdlibIndex, Visitor(..), factScopes,
+  projectIndexOf
 }
 import tools.lint_index.{
-  IndexRow(..),
-  Ns(..),
-  ProjectIndex,
-  RowKind(..),
-  rowHasSig,
-  rowSig,
-  indexKnowsModule,
-  projectRowsNamed,
-  rowsIn,
+  IndexRow(..), Ns(..), ProjectIndex, RowKind(..), rowHasSig, rowSig,
+  indexKnowsModule, projectRowsNamed, rowsIn
 }
 import tools.lint_scope.{
-  Binder(..),
-  BinderKind(..),
-  FileScopes,
-  binderOf,
-  wildImports,
+  Binder(..), BinderKind(..), FileScopes, binderOf, wildImports
 }
 import tools.lint_shared.{factFilePath, unwrapLoc, varSite}
 
@@ -113,7 +97,6 @@ headName (TyTuple []) = "Unit"
 headName _ = ""
 
 -- The kind of block a node is, with its statements; `None` for any other node.
-export
 blockOf : Expr -> Option (BlockKind, List DoStmt)
 blockOf e = match unwrapLoc e
   EBlock stmts => Some (PlainBlock, stmts)
@@ -155,7 +138,6 @@ plainBlockAt stmtFindings ix scopes path _ e = match blockOf e
 -- The verdict for one statement of a block.  `file` is the path of the file the
 -- block is in, so a top-level head reads that file's own rows and not those of
 -- another file that declares the same name.
-export
 discardVerdict : ProjectIndex -> FileScopes -> String -> DoStmt -> Verdict
 discardVerdict ix scopes file (DoLet _ _ PWild rhs _) =
   callVerdict ix scopes file rhs

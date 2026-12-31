@@ -22,7 +22,7 @@ import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{
   reportStaleLine, seedCheckedNotice, seedNamedLibraries, stdlibModuleParser,
   stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, loadAfter,
-  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads
+  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads, PreludeInputs(..)
 }
 import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{checkStoreOfEnv, storedHeads}
@@ -44,11 +44,12 @@ import args.{
 }
 import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
 import frontend.resolve_trust.{moduleTrusted}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesUsing, heldSourceOverride, readTargetE,
-  readKeptTarget, typedFile, targetSearchRoots, idAndDecls, foreignFiles,
-  projectTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.loader.{loadProgramFilesUsing}
+import driver.entry_file.{heldSourceOverride, typedFile}
+import driver.source_read.{readTargetE, readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{foreignFiles, projectTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText, loadFailureTextBy}
 import driver.diagnostics.{
   CheckDrive(..), CheckDump(..), FrontProgram(..), FrontOutput(..), Diag(..),
@@ -57,7 +58,6 @@ import driver.diagnostics.{
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
 import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainShapeWarnings}
-import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
   ppCheckJson
@@ -65,7 +65,7 @@ import driver.check_json.{
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
-import tools.mcp.{checkChangedText}
+import tools.mcp_check.{checkChangedText}
 
 -- ── check ─────────────────────────────────────────────────────────────────
 

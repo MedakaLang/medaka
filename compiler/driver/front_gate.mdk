@@ -37,20 +37,16 @@ import driver.check_json.{
   CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
   cjWithOverrideNotes, ppCheckJson
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.load_error.{LoadError(..)}
 import driver.loader.{
-  LoadedDecls(..),
-  LoadError(..),
-  ModuleParser,
-  loadProgramFilesUsing,
-  OverrideNote,
-  idAndDecls,
-  targetSearchRoots,
-  loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
-  idAndPath,
-  projectTrust,
-  readSource,
+  ModuleParser, loadProgramFilesUsing, loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE
 }
+import driver.override_notes.{OverrideNote}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{projectTrust}
+import driver.source_read.{readSource}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}
@@ -129,12 +125,10 @@ entryParseErrorText stdlibDir tsrc target roots e =
 -- and keep the ungated driver.  Not an argv flag, because the emitter reads
 -- every argument after the entry as a search root.  The value carries
 -- `--allow-internal`.
-export
 frontGateEnv : String
 frontGateEnv = "MEDAKA_FRONT_GATE"
 
 -- The `env` assignment that asks the child for the gate.
-export
 frontGateAssignment : Bool -> String
 frontGateAssignment True = "\{frontGateEnv}=allow-internal"
 frontGateAssignment False = "\{frontGateEnv}=1"
@@ -298,14 +292,12 @@ public export data GateAsk = GateAsk {
   askDiagJson : Bool,
 }
 
-export
 diagJsonEnv : String
 diagJsonEnv = "MEDAKA_DIAG_JSON"
 
 -- The acknowledgement file: the child writes it once the gate has run and
 -- delivered its verdict, so a parent that asked for the gate can tell a child
 -- that ran it from an older emitter that ignores `frontGateEnv`.
-export
 gateAckEnv : String
 gateAckEnv = "MEDAKA_FRONT_GATE_ACK"
 

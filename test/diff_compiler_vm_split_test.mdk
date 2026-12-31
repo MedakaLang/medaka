@@ -342,7 +342,11 @@ printsMain dir (body, printed) =
   let run = do
     _ <- writeFile
       "\{dir}/lib.mdk"
-      "export\ngreet : Int -> String\ngreet n = \"n=\\{n}\"\n"
+      """
+      export
+      greet : Int -> String
+      greet n = "n=\\{n}"
+      """
     _ <- writeFile entry "import i64\nimport lib.{greet}\n\nmain = \{body}\n"
     splitOutput "with-prelude" entry ["lib"] []
   expectOkThen

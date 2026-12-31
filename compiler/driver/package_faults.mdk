@@ -1,0 +1,214 @@
+-- Finds what the words of a load's package faults need from the disk
+-- (`driver.package_fault_text.PackageNotes`): the names behind the manifests a
+-- fault cites, which lines lie in a fetched copy, and why a package's name is no
+-- key for its line.
+
+import support.path.{dirOf, canonicalOrSelf}
+import driver.package_graph.{
+  DepLine(..), PackageError(..), ShadowOwner(..), Unnamed(..), faultManifests,
+  packageCacheRoot, readDepLines, readPackageName
+}
+import support.util.{
+  sortUniqS,
+}
+
+import driver.package_fault_text.{
+  PackageNotes(..), NotKey(..), KeyHolder(..), OwnKey(..), OwnName(..),
+  LineNote(..), shadowedManifest, lineRef
+}
+import driver.package_names.{
+  inFetchedCache, packageDirOf, packageNameIn, whyNotKey
+}
+
+-- What the wording of the faults [errs] of the load of [entry] reads from the
+-- disk.
+export
+packageNotes : String -> List PackageError -> <IO> PackageNotes
+packageNotes entry errs = PackageNotes {
+  pnRootManifest = "\{packageDirOf entry}/medaka.toml",
+  pnNames =
+    map
+      (m => (m, packageNameIn (dirOf m)))
+      (sortUniqS (flatMap citedManifests errs)),
+  pnNotKeys = [],
+  pnLineNotes =
+    flatMap (lineNotesIn (map canonicalOrSelf (packageCacheRoot ()))) errs,
+}
+
+-- What the fault [err] reads of its lines: whether the manifest of a line is a
+-- fetched copy in the package cache [cache], and whether a line's path is no
+-- directory.
+lineNotesIn : Option String -> PackageError -> <IO> List (String, LineNote)
+lineNotesIn cache (TwoRoots a b) = copyNote cache a ++ copyNote cache b
+lineNotesIn cache (KeyNotName l _) = copyNote cache l
+lineNotesIn cache (NamesNoPackage l _) = copyNote cache l
+lineNotesIn cache (ShadowingName l _) = copyNote cache l
+lineNotesIn _ (MissingDirectory l) = [(lineRef l, DirectoryAbsent)]
+lineNotesIn _ (NotADirectory l) = [(lineRef l, DirectoryAbsent)]
+lineNotesIn _ (LinkedEntry l) = [(lineRef l, DirectoryAbsent)]
+lineNotesIn _ _ = []
+
+-- `InFetchedCopy` for the line [l], when its manifest lies in the cache.
+copyNote : Option String -> DepLine -> <IO> List (String, LineNote)
+copyNote cache l =
+  if inFetchedCache cache (canonicalOrSelf (dirOf l.dlManifest)) then
+    [(lineRef l, InFetchedCopy)]
+  else
+    []
+
+-- `KeyOfNeither`, on the line [a], when the key the lines [a] and [b] require
+-- two directories under is the `[package] name` of neither, both of which are
+-- read, with what each name is as the key of its line.
+clashNote : Option String ->
+  String ->
+  DepLine ->
+  DepLine ->
+  <IO> List (String, LineNote)
+clashNote stdlib rootDir a b = match (
+  readPackageName a.dlRoot,
+  readPackageName b.dlRoot,
+)
+  (Some nameA, Some nameB) =>
+    if nameA == a.dlName || nameB == a.dlName then
+      []
+    else
+      [
+          (
+            lineRef a,
+            KeyOfNeither
+              (OwnName nameA (ownKey stdlib rootDir a nameA))
+              (OwnName nameB (ownKey stdlib rootDir b nameB)),
+          ),
+        ]
+        ++ (if any (d => d.dlName == nameA) (readDepLines rootDir) then
+          [(lineRef a, RootDeclares nameA)]
+        else
+          [])
+  _ => []
+
+-- What the package name [name] of the line [l] is as that line's key
+-- (`whyNotKey`): no key, a key a line of the manifest declares already, or a key.
+ownKey : Option String -> String -> DepLine -> String -> <IO> OwnKey
+ownKey stdlib rootDir l name =
+  let dir = dirOf l.dlManifest
+  match whyNotKey stdlib dir rootDir (canonicalOrSelf l.dlRoot) name []
+    Some why => OwnKeyRefused why
+    None => match find (d => d.dlName == name) (readDepLines dir)
+      Some held => OwnKeyTaken held
+      None => OwnKeyFree
+
+-- [notes] with the reason each key fault of [errs] has no line to write, and
+-- the key each two-roots fault's packages are rewritten as, read from the
+-- manifests of the load of the root package at [rootDir] over the stdlib
+-- [stdlib].
+export
+withNotKeys : Option String ->
+  String ->
+  List PackageError ->
+  PackageNotes ->
+  <IO> PackageNotes
+withNotKeys stdlib rootDir errs notes = { notes |
+  pnNotKeys = flatMap (notKeyIn stdlib rootDir errs) errs,
+  pnLineNotes = notes.pnLineNotes ++ flatMap (clashNotesIn stdlib rootDir) errs,
+}
+
+clashNotesIn : Option String ->
+  String ->
+  PackageError ->
+  <IO> List (String, LineNote)
+clashNotesIn stdlib rootDir (TwoRoots a b) = clashNote stdlib rootDir a b
+clashNotesIn _ _ _ = []
+
+-- Why the package name of a `KeyNotName` fault, or the key of a
+-- `NamesNoPackage` one that names no stdlib, cannot be written as the key, when
+-- it cannot (`whyNotKey`), and for a key fault the line that holds the key
+-- already.  The key of a `NamesNoPackage` line is judged at the line's own
+-- directory.  Every other fault carries no note.
+notKeyIn : Option String ->
+  String ->
+  List PackageError ->
+  PackageError ->
+  <IO> List (String, NotKey)
+notKeyIn stdlib rootDir errs (KeyNotName l name) =
+  let dir = dirOf l.dlManifest
+  let lines = readDepLines dir
+  let holder = find (d => d.dlName == name) lines
+  map
+    (why => (
+      lineRef l,
+      NotKey { nkWhy = why, nkHolder = map (keyHolder errs l) holder },
+    ))
+    (toList
+      (whyNotKey
+        stdlib
+        dir
+        rootDir
+        (canonicalOrSelf l.dlRoot)
+        name
+        (map (d => d.dlName) lines)))
+notKeyIn stdlib rootDir _ (NamesNoPackage l what)
+  | what /= TheStdlib =
+    map
+      (why => (lineRef l, NotKey { nkWhy = why, nkHolder = None }))
+      (toList
+        (whyNotKey
+          stdlib
+          (dirOf l.dlManifest)
+          rootDir
+          (canonicalOrSelf l.dlRoot)
+          l.dlName
+          []))
+notKeyIn _ _ _ _ = []
+
+-- What the line [held] of the manifest of [l] is to the fault of [l], which
+-- needs the key [held] has.
+keyHolder : List PackageError -> DepLine -> DepLine -> <IO> KeyHolder
+keyHolder errs l held
+  | canonicalOrSelf held.dlRoot == canonicalOrSelf l.dlRoot = HeldSame held
+  | any (isKeyFaultAt held) errs =
+    optionOr (HeldFaulted held) (map (HeldRing held) (keyRing errs l))
+  | isNone (readPackageName held.dlRoot) = HeldUnnamed held
+  | otherwise = HeldOther held
+
+isKeyFaultAt : DepLine -> PackageError -> Bool
+isKeyFaultAt held (KeyNotName l _) =
+  l.dlManifest == held.dlManifest && l.dlLine == held.dlLine
+isKeyFaultAt _ _ = False
+
+-- The lines of the key faults that hold each other's keys in a ring through
+-- the key fault at [l], from [l] on, each with the name its package needs as
+-- its key: each line holds the key the line before it needs, and [l] the key
+-- the last needs.  `None` when [l] is on no ring.
+keyRing : List PackageError -> DepLine -> Option (List (DepLine, String))
+keyRing errs start = go [] start (length errs)
+  where
+    go seen cur fuel = match find (isKeyFaultAt cur) errs
+      Some (KeyNotName _ need) =>
+        let seen2 = seen ++ [(cur, need)]
+        match find (keyFaultDeclaring cur need) errs
+          Some (KeyNotName next _) =>
+            if next.dlManifest == start.dlManifest
+              && next.dlLine == start.dlLine then
+              Some seen2
+            else if fuel <= 0 then
+              None
+            else
+              go seen2 next (fuel - 1)
+          _ => None
+      _ => None
+
+-- Whether [err] is a key fault in the manifest of [l] at a line that declares
+-- the key [key].
+keyFaultDeclaring : DepLine -> String -> PackageError -> Bool
+keyFaultDeclaring l key (KeyNotName at _) =
+  at.dlManifest == l.dlManifest && at.dlName == key
+keyFaultDeclaring _ _ _ = False
+
+citedManifests : PackageError -> List String
+citedManifests err =
+  let atFaults = faultManifests err
+  match err
+    ShadowingName _ what => match what.shOwner
+      RootPackage => atFaults ++ [shadowedManifest what.shPath]
+      _ => atFaults
+    _ => atFaults

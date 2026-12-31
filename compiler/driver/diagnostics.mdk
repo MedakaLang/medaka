@@ -70,16 +70,25 @@ import types.tc_types.{
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
+import driver.source_read.{sourceNotUtf8Message}
+import driver.load_graph.{GraphJudged}
 import driver.loader.{
-  sourceNotUtf8Message, GraphJudged, JudgedLoad(..), LoadError(..),
-  LoadedDecls(..), ModuleParser, OverrideNote(..), loadErrorSite,
-  loadErrorMessage, loadProgramFilesLocatedCachedNotesE,
-  loadProgramFilesLocatedCachedSourcesJudgedE, loadedSourceOf,
-  parseCachedLocated, idAndDecls, projectTrust, stdlibOwnership,
-  nestedImportNote, availableModulesHint, entryDirectory, importWritten,
-  missingModuleHelp, idAndPath, findProjectRootOrSelf
+  JudgedLoad(..), ModuleParser, loadProgramFilesLocatedCachedNotesE,
+  loadProgramFilesLocatedCachedSourcesJudgedE
 }
-export import driver.loader.{siblingPairsOf}
+import driver.load_error.{LoadError(..), loadErrorSite, loadErrorMessage}
+import driver.load_records.{
+  LoadedDecls(..), loadedSourceOf, idAndDecls, idAndPath
+}
+import driver.override_notes.{OverrideNote(..)}
+import driver.parse_memo.{parseCachedLocated}
+import driver.module_trust.{projectTrust, stdlibOwnership}
+import driver.missing_module.{
+  nestedImportNote, availableModulesHint, importWritten, missingModuleHelp
+}
+import driver.entry_file.{entryDirectory}
+import driver.search_roots.{findProjectRootOrSelf}
+export import driver.test_siblings.{siblingPairsOf}
 import support.util.{
   joinNl, listLen, lookupAssoc, anyList, allList, filterList, reverseL
 }
@@ -242,7 +251,6 @@ judgedInputs inputs modules =
 
 -- The check drive's report beside its outputs: a single file's entry drive, or a
 -- graph's keyed drive under `chainKey` (`checkChainReport`).
-export
 checkReportOf : ChainSteps -> String -> FrontDriveIn -> (TcReport, DriveOutputs)
 checkReportOf steps chainKey original =
   let d = { original |
@@ -270,7 +278,6 @@ checkDriveReport : String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReport chainKey d = checkDriveReportWith NoSteps chainKey d
 
 -- `checkDriveReport` whose drive serves and records as [steps] says.
-export
 checkDriveReportWith : ChainSteps -> String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReportWith steps chainKey d =
   let (report, outputs) = checkReportOf steps chainKey d
@@ -920,12 +927,6 @@ undrivenReport = TcReport {
 
 -- resolve over runtime + core (prelude) + target
 
--- resolve has no per-error loc in the compiler pipeline → None.
-
--- Only run typecheck when resolve found no errors (same gate as diagnostics.ml).
-
--- each tcErr is (msg, Option Loc): carry the captured span (B.10.2b).
-
 -- ── text entry point (for diff gate) ──────────────────────────────────────
 
 export
@@ -1569,7 +1570,6 @@ projectEntryAnalysisOr exportsFor kept load =
 newStale : Unit -> Ref (List (String, Diag))
 newStale _ = Ref []
 
-export
 seedAll : List String -> List (String, List Diag) -> List (String, List Diag)
 seedAll files buckets = fold (acc f => seedBucket f acc) buckets files
 
@@ -1711,7 +1711,7 @@ classKey TrustHeld = "held"
 -- per-module isolation, so a private helper named
 -- the same across two modules but with different types never collides.
 -- Guard-exhaustiveness warnings still come from the RAW (pre-desugar) module decls
--- (checkGuardExhaustiveness needs the surface `EGuards` shape, gone after desugar),
+-- (checkGuardExhaustivenessWith needs the surface `EGuards` shape, gone after desugar),
 -- bucketed per file alongside the module's type diagnostics.
 -- It hands back the drive's whole report and outputs, whose `trDiagnostics` is
 -- the per-module `(schemes, errs, warns)` list, beside the bucketed diagnostics.
@@ -2038,7 +2038,6 @@ desugaredModPairs : List LoadedDecls -> List (String, List Decl)
 desugaredModPairs mods = desugarGraph mods
 
 -- A module's desugared declarations by its id, as a drive takes them.
-export
 midToDesugaredPair : LoadedDecls -> (String, List Decl)
 midToDesugaredPair m = (m.modId, desugarModule m.modId m.path m.decls)
 

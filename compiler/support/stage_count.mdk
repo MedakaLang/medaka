@@ -88,7 +88,6 @@ stagePrefix = "[stage]\t"
 
 -- True for a line `stageDump` printed, a stage's or the trace's; the build driver
 -- separates a child's from its other stderr with it.
-export
 isStageLine : String -> Bool
 isStageLine l = startsWith stagePrefix l || isTypeTraceLine l
 

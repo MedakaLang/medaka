@@ -491,7 +491,6 @@ contigGo position seen (d :: rest)
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
 -- first ELoc).  DFunDef only; other decls have no body span → None.
-export
 declLoc : Decl -> Option Loc
 declLoc (DAttrib _ d) = declLoc d
 declLoc (DFunDef _ _ _ body _ _) = firstExprLoc body

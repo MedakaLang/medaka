@@ -1191,7 +1191,10 @@ test "VM source-site literals do not capture user bindings" = expectAll [
   runCase
     "main = let __site__ = s x y ex ey => x + y in __site__ \"fish\" 2 3 4 5\n"
     ["5\n"],
-  runCase "__site__ s x y ex ey = x + y\nmain = __site__ \"fish\" 2 3 4 5\n" [
+  runCase """
+    __site__ s x y ex ey = x + y
+    main = __site__ "fish" 2 3 4 5
+    """ [
     "5\n",
   ],
 ]
@@ -1430,7 +1433,12 @@ endingPrograms = [
   ("exits", "main = exit 3\n", 3, ""),
   (
     "overflows the stack",
-    "deep : Int -> Int\ndeep n = 1 + deep (n + 1)\n\nmain = println (deep 0)\n",
+    """
+    deep : Int -> Int
+    deep n = 1 + deep (n + 1)
+
+    main = println (deep 0)
+    """,
     1,
     "[E-STACK-OVERFLOW]",
   ),

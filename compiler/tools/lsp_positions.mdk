@@ -1,9 +1,9 @@
 import support.source_index.{
   SourceIndex, sourcePositionToOffset, offsetToUtf16Position,
-  utf16PositionToOffset, clampSourcePositionToOffset
+  utf16PositionToOffset, indexSource, offsetToSourcePosition
 }
 import frontend.ast.{Loc(..)}
-import json.{Json(..), jObject}
+import json.{Json(..), jObject, get}
 import json.decoder as Decode
 
 position : (Int, Int) -> Json
@@ -34,12 +34,15 @@ positionDecoder =
     (deferMap (line col => (line, col)) (Decode.field "line" Decode.int))
     (Decode.field "character" Decode.int)
 
+-- The place in [src] that the `position` of a request names: the line from 1, the column
+-- from 0 in characters.
 export
-clampedLocToLspRange : SourceIndex -> Loc -> Option Json
-clampedLocToLspRange index (Loc _ sl sc el ec) = match (
-  offsetToUtf16Position index (clampSourcePositionToOffset index sl sc),
-  offsetToUtf16Position index (clampSourcePositionToOffset index el ec),
-)
-  (Some a, Some b) =>
-    Some (jObject [("start", position a), ("end", position b)])
-  _ => None
+sourceCursor : String -> Json -> Option (Int, Int)
+sourceCursor src params = sourceCursorIndexed (indexSource src) params
+
+export
+sourceCursorIndexed : SourceIndex -> Json -> Option (Int, Int)
+sourceCursorIndexed index params = do
+  pos <- get "position" params
+  off <- lspPositionToOffset index pos
+  map ((line, col) => (line - 1, col)) (offsetToSourcePosition index off)

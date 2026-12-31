@@ -1,0 +1,536 @@
+-- The record a finished emission leaves in the store: every unit's source digest, key
+-- and interface digest, the digest of each thing besides those that its key and its
+-- closure are computed from (its imports, the modules it sees, its surface), the names
+-- the program-wide identity was planned over, and the entry's IR.  A later run of the
+-- program plans from it: which modules it need not hold the bodies of
+-- (`tools.unit_bodies`), and which units alone it has to lower (`tools.part_plan`).
+--
+-- A record is filed under the path of its entry, so the first emission of a tree finds
+-- none and emits the whole program, though its sources may be, but for an edit, those
+-- another tree emitted.  So every emission that leaves a record also leaves it, with
+-- the entry's IR, in its unit directory, under a name that says the compiler, the
+-- configuration and the modules and holds no path (`writeBase`).  A build keeps the
+-- pair with the binary it made, and hands the pair of the binary a tree was given to
+-- that tree's emissions (`MEDAKA_UNIT_BASE`, a directory), which plan against it when
+-- the store holds no record of their own (`baseRecord`).
+
+import support.replace_file.{writeAllAtomically}
+import frontend.ast.{Decl(..)}
+import frontend.observed_decls.{ObservedParts, observedParts}
+import frontend.visibility.{useModuleIds}
+import list.{findMap, take}
+import string.{endsWith, join, lines, split}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+import frontend.decl_heads.{hasHeadBody}
+
+import tools.unit_run.{
+  importClosures, KeyConfig(..), unconfined, UnitRun(..), UnitState(..)
+}
+import tools.unit_store.{
+  UnitStore(..), sealed, readSealed, attempted, plainField
+}
+
+-- One unit of a program record.
+public export data UnitRecord = UnitRecord {
+  recMid : String,
+  recSource : String,
+  recKey : String,
+  recIface : String,
+  -- The digest of the modules the module's source imports (`importsDigest`).
+  recImports : String,
+  -- The digest of the modules the unit sees (`seesDigest`).
+  recSees : String,
+  -- The digest of the module's surface (`surfaceDigest`); empty for the
+  -- prelude's unit, which the loader does not hand over.
+  recSurface : String,
+}
+
+-- A program record: the type names and the files the identity was planned
+-- over, every unit but the entry in the program's order, and the entry's
+-- module, source digest, the digest of its IR and the names its lowering
+-- read.
+public export data ProgramRecord = ProgramRecord {
+  prTypes : List String,
+  prFiles : List (String, String),
+  prUnits : List UnitRecord,
+  prEntry : String,
+  prEntrySource : String,
+  prEntryIr : String,
+  prEntryReads : List String,
+}
+
+recordMagic : String
+recordMagic = "mdk-prog-7"
+
+-- The record file and the entry's IR file of the program whose units are
+-- [mids], in order, under the configuration [keyConfig], whose entry the
+-- emitter was handed as [srcName] and whose modules' trap sites carry [files].
+-- One program has one record: the latest emission's.
+export
+recordFiles : UnitStore ->
+  KeyConfig ->
+  String ->
+  List (String, String) ->
+  List String ->
+  (String, String)
+recordFiles store keyConfig srcName files mids =
+  let id =
+    sha256Hex
+      (joinNl
+        ([recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName]
+          ++ map ((mid, file) => "\{mid}=\{file}") files
+          ++ mids))
+  ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
+
+-- The file that names the modules, in order, of the last emission of the
+-- entry [srcName] under [keyConfig], whatever they were: what a run whose
+-- modules have no record says of them is read from it.
+export
+lastPath : UnitStore -> KeyConfig -> String -> String
+lastPath store keyConfig srcName =
+  let id =
+    sha256Hex
+      (joinNl [recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName])
+  "\{store.storeDir}/prog-last-\{id}.mids"
+
+-- The record file and the entry's IR file of such a pair in [dir].
+baseFiles : String ->
+  UnitStore ->
+  KeyConfig ->
+  List (String, String) ->
+  List String ->
+  (String, String)
+baseFiles dir store keyConfig files mids =
+  let id =
+    sha256Hex
+      (joinNl
+        ([recordMagic, "base", store.storeCompiler, keyConfig.kcProgram]
+          ++ map ((mid, file) => "\{mid}=\{file}") files
+          ++ mids))
+  ("\{dir}/base-\{id}.rec", "\{dir}/base-\{id}.ll")
+
+-- The modules of [record], in order, entry last.
+recordMids : ProgramRecord -> List String
+recordMids record =
+  map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry]
+
+-- Leave [record] and the entry's IR [entryIr] in the unit directory [dir] for
+-- another tree.  It is a shortcut, as the record is: nothing here fails the
+-- emission.
+export
+writeBase : String ->
+  UnitStore ->
+  KeyConfig ->
+  ProgramRecord ->
+  String ->
+  <IO> Unit
+writeBase dir store keyConfig record entryIr = match encodeRecord record
+  None => ()
+  Some body =>
+    let (recPath, llPath) =
+      baseFiles dir store keyConfig record.prFiles (recordMids record)
+    attempted (writeAllAtomically [(llPath, entryIr), (recPath, sealed body)])
+
+-- The record and entry IR at [paths], when both read and the record is of the
+-- trap-site [files].
+export
+recordAt : (String, String) ->
+  List (String, String) ->
+  <IO> Option (ProgramRecord, String)
+recordAt (recPath, llPath) files = match (
+  andThen (readSealed recPath) decodeRecord,
+  readFile llPath,
+)
+  (Some record, Ok entryText) if record.prFiles == files =>
+    Some (record, entryText)
+  _ => None
+
+-- The pair the tree was handed for the modules [mids], when it holds one whose
+-- entry IR is the text the record says: the two files were copied one by one.
+export
+baseRecord : UnitStore ->
+  KeyConfig ->
+  List (String, String) ->
+  List String ->
+  <IO> Option (ProgramRecord, String)
+baseRecord store keyConfig files mids =
+  let dir = optionOr "" (getEnv "MEDAKA_UNIT_BASE")
+  let handed =
+    if dir == "" then
+      None
+    else
+      recordAt (baseFiles dir store keyConfig files mids) files
+  match handed
+    Some (record, entryText) if wholePair mids record entryText =>
+      ePutStrLn
+        "units: this tree has no record of an emission, and plans from the one handed to it"
+      handed
+    _ => None
+
+-- The record the tree was handed (`MEDAKA_UNIT_BASE`), whatever its modules
+-- are, when this compiler left it for units keyed as [keyConfig] keys them and
+-- an entry with no profile, as a tree's build emits its own: its name says
+-- so.  A program with no record of its own is forecast from it
+-- (`bodiesWanted`): the scratch program of a `medaka test` run is mostly the
+-- modules of the program the tree's build emitted, and so is another program
+-- of the tree's project.  Only the units of the record are read, which a
+-- profile is no part of.
+handedRecord : UnitStore -> KeyConfig -> <IO> Option ProgramRecord
+handedRecord store keyConfig =
+  let dir = optionOr "" (getEnv "MEDAKA_UNIT_BASE")
+  let named name = do
+    record <- andThen (readSealed "\{dir}/\{name}") decodeRecord
+    let (recPath, _) =
+      baseFiles
+        dir
+        store
+        (unconfined keyConfig)
+        record.prFiles
+        (recordMids record)
+    if recPath == "\{dir}/\{name}" then Some record else None
+  if dir == "" then
+    None
+  else
+    findMap
+      named
+      (filter (endsWith ".rec") (optionOr [] (toOption (listDir dir))))
+
+-- Whether [record] is of the modules [mids] and [entryText] the IR it names.
+wholePair : List String -> ProgramRecord -> String -> Bool
+wholePair mids record entryText =
+  recordMids record == mids && sha256Hex entryText == record.prEntryIr
+
+-- The digest of what another module reads of the declarations [decls] of
+-- [mid] as the loader parsed them, without the signatures and the
+-- constructors that stand alone (`frontend.observed_decls.observedParts`):
+-- every declaration but the body of a function that has a signature, and but
+-- what a reader is keyed on by its name.  [brought] is over the modules as
+-- parsed too (`broughtNames`).  A module whose surface changed hands on something else in
+-- its interface digest, so a run that finds one emits the whole program
+-- without first trying a part.
+export
+surfaceDigest : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  String
+surfaceDigest brought among mid decls =
+  let parts : ObservedParts = observedParts brought among mid decls
+  sha256Hex parts.opRest
+
+-- The digest of the modules [decls] imports.
+export
+importsDigest : List Decl -> String
+importsDigest decls = sha256Hex (joinNl (useModuleIds decls))
+
+-- The digest of the modules [mid] sees among [closures] (`importClosures`).
+export
+seesDigest : OrdMap (OrdMap Unit) -> String -> String
+seesDigest closures mid =
+  sha256Hex (joinNl (omKeys (optionOr omEmpty (omLookup mid closures))))
+
+-- A record as text, a row a line and a tab between fields; none when a field
+-- holds a tab or a line break.
+encodeRecord : ProgramRecord -> Option String
+encodeRecord record =
+  let rows =
+    [[recordMagic]]
+      ++ [["E", record.prEntry, record.prEntrySource, record.prEntryIr]]
+      ++ map (name => ["T", name]) record.prTypes
+      ++ map (name => ["R", name]) record.prEntryReads
+      ++ map ((mid, file) => ["F", mid, file]) record.prFiles
+      ++ map
+        (u => [
+          "U",
+          u.recMid,
+          u.recSource,
+          u.recKey,
+          u.recIface,
+          u.recImports,
+          u.recSees,
+          u.recSurface,
+        ])
+        record.prUnits
+  if all (all plainField) rows then
+    Some (joinNl (map (join "\t") rows) ++ "\n")
+  else
+    None
+
+decodeRecord : String -> Option ProgramRecord
+decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
+  [magic] :: ["E", entry, source, ir] :: rest if magic == recordMagic =>
+    let types =
+      flatMap
+        (row => match row
+          ["T", name] => [name]
+          _ => [])
+        rest
+    let files =
+      flatMap
+        (row => match row
+          ["F", mid, file] => [(mid, file)]
+          _ => [])
+        rest
+    let reads =
+      flatMap
+        (row => match row
+          ["R", name] => [name]
+          _ => [])
+        rest
+    let units =
+      flatMap
+        (row => match row
+          ["U", mid, src, key, iface, imports, sees, surface] => [
+            UnitRecord {
+              recMid = mid,
+              recSource = src,
+              recKey = key,
+              recIface = iface,
+              recImports = imports,
+              recSees = sees,
+              recSurface = surface,
+            },
+          ]
+          _ => [])
+        rest
+    if length types + length files + length reads + length units
+      == length rest then
+      Some ProgramRecord {
+        prTypes = types,
+        prFiles = files,
+        prUnits = units,
+        prEntry = entry,
+        prEntrySource = source,
+        prEntryIr = ir,
+        prEntryReads = reads,
+      }
+    else
+      None
+  _ => None
+
+-- Leave the record of the emission [state] ends, when the store holds every
+-- unit but the entry's.  The record is a shortcut for a later run and its
+-- absence costs that run its time, so nothing here fails the emission.
+export
+saveRecord : UnitRun -> UnitState -> <IO> Unit
+saveRecord run state = match run.runStore
+  None => ()
+  Some store =>
+    let others = filter ((mid, _) => mid /= run.runEntry) run.runUnits
+    let (recPath, _) =
+      recordFiles
+        store
+        run.runKeyConfig
+        run.runSource
+        run.runFileList
+        (map fst run.runUnits)
+    let last = match andThen (readSealed recPath) decodeRecord
+      Some earlier => earlier.prUnits
+      None => []
+    -- The surface of a module whose source is the one last recorded is the
+    -- one recorded with it.  A program with no record of its own, one whose
+    -- modules are not those of the last emission, reads the record of that
+    -- emission, whose modules are all but a few of this one's.
+    let known =
+      fold
+        (acc (u : UnitRecord) =>
+          omInsert "\{u.recMid}=\{u.recSource}" u.recSurface acc)
+        omEmpty
+        (lastSurfaces store run ++ last)
+    let parsed =
+      fold (acc (mid, decls) => omInsert mid decls acc) omEmpty run.runParsed
+    let sees = importClosures run.runEntry run.runParsed
+    let rows = filterMap (unitRecordOf run store state known parsed sees) others
+    match movedSince last rows
+      Some said => ePutStrLn said
+      None => ()
+    match omLookup run.runEntry store.storeSources
+      Some source if state.stEntry /= "" && length rows == length others =>
+        let record = ProgramRecord {
+          prTypes = run.runTypeNames,
+          prFiles = run.runFileList,
+          prUnits = rows,
+          prEntry = run.runEntry,
+          prEntrySource = source,
+          prEntryIr = sha256Hex state.stEntry,
+          prEntryReads = state.stEntryReads,
+        }
+        writeRecord
+          store
+          run.runKeyConfig
+          run.runSource
+          record
+          (Some state.stEntry)
+        writeBase run.runDir store run.runKeyConfig record state.stEntry
+      _ => ()
+
+-- What an emission of the whole program says of its units [rows] against
+-- those the last emission of the same modules recorded ([last]): how many have
+-- another key, and which modules have another source or hand on another
+-- interface digest.  A unit with another key was lowered again unless the
+-- store held it, so this names what an emission's lowering was owed to.
+-- Nothing when every key stands or nothing was recorded.
+movedSince : List UnitRecord -> List UnitRecord -> Option String
+movedSince last rows =
+  let before =
+    fold (acc (u : UnitRecord) => omInsert u.recMid u acc) omEmpty last
+  let differing =
+    pick =>
+      filterMap
+        ((u : UnitRecord) => match omLookup u.recMid before
+          Some was if pick was /= pick u => Some u.recMid
+          _ => None)
+        rows
+  let keys = differing ((u : UnitRecord) => u.recKey)
+  if isEmpty keys then
+    None
+  else
+    Some
+      "units: \{debug (length keys)} of \{debug (length rows)} have another key than at the last emission; another source: \{someOf (differing ((u : UnitRecord) => u.recSource))}; another interface digest: \{someOf (differing ((u : UnitRecord) => u.recIface))}"
+
+-- The first few of [names], and how many more there are.
+export
+someOf : List String -> String
+someOf names =
+  if isEmpty names then
+    "none"
+  else if length names <= 8 then
+    join ", " names
+  else
+    "\{join ", " (take 8 names)} and \{debug (length names - 8)} more"
+
+unitRecordOf : UnitRun ->
+  UnitStore ->
+  UnitState ->
+  OrdMap String ->
+  OrdMap (List Decl) ->
+  OrdMap (OrdMap Unit) ->
+  (String, List Decl) ->
+  Option UnitRecord
+unitRecordOf run store state known parsed sees (mid, decls) = match (
+  omLookup mid store.storeSources,
+  omLookup mid state.stStored,
+  omLookup mid state.stIfaces,
+)
+  (Some source, Some key, Some iface) => Some
+    UnitRecord {
+      recMid = mid,
+      recSource = source,
+      recKey = key,
+      recIface = iface,
+      recImports = importsDigest (optionOr decls (omLookup mid parsed)),
+      recSees = seesDigest sees mid,
+      -- A module handed on as its heads is one the record that forecast it
+      -- holds under this source (`lastSurfaces`), and its heads say nothing of
+      -- its surface: no surface is recorded for it otherwise, and a plan that
+      -- reads the record then emits the whole program.
+      recSurface = match (
+        omLookup "\{mid}=\{source}" known,
+        omLookup mid parsed,
+      )
+        (Some surface, _) => surface
+        (None, Some written) if not (any hasHeadBody written) =>
+          surfaceDigest run.runBroughtParsed omEmpty mid written
+        _ => "",
+    }
+  _ => None
+
+-- Write [record], with the entry's IR when it is [entryIr] and not the file
+-- already there.
+export
+writeRecord : UnitStore ->
+  KeyConfig ->
+  String ->
+  ProgramRecord ->
+  Option String ->
+  <IO> Unit
+writeRecord store keyConfig srcName record entryIr =
+  let mids = recordMids record
+  let (recPath, llPath) =
+    recordFiles store keyConfig srcName record.prFiles mids
+  match encodeRecord record
+    None => ()
+    Some body =>
+      attempted
+        (writeAllAtomically
+          ((match entryIr
+              Some text => [(llPath, text)]
+              None => [])
+            ++ [
+              (recPath, sealed body),
+              (lastPath store keyConfig srcName, joinNl mids ++ "\n"),
+              (lastRecordPath store keyConfig srcName, sealed body),
+              (sharedRecordPath store keyConfig record.prEntry, sealed body),
+            ]))
+
+-- A copy of the record of the last emission of the entry [srcName] under
+-- [keyConfig], whatever its modules were: an emission of other modules has no
+-- record of its own, and reads which units the store holds from this one
+-- (`bodiesWanted`).
+lastRecordPath : UnitStore -> KeyConfig -> String -> String
+lastRecordPath store keyConfig srcName =
+  let id =
+    sha256Hex
+      (joinNl [recordMagic, store.storeCompiler, keyConfig.kcProgram, srcName])
+  "\{store.storeDir}/prog-last-\{id}.units"
+
+-- `lastRecordPath` for a tree that has emitted nothing yet: the record of the
+-- last emission, by any tree, of a program whose entry is the module [entry].
+-- What is read from either is a forecast, or is taken for a module whose source
+-- digest is the recorded one, so a record of another program costs time and
+-- nothing else.
+sharedRecordPath : UnitStore -> KeyConfig -> String -> String
+sharedRecordPath store keyConfig entry =
+  let id =
+    sha256Hex
+      (joinNl [
+        recordMagic,
+        "any tree",
+        store.storeCompiler,
+        keyConfig.kcProgram,
+        entry,
+      ])
+  "\{store.storeDir}/prog-last-\{id}.units"
+
+-- The record of the last emission of the entry [srcName], the module [entry]:
+-- this tree's, or else any tree's.
+lastRecordOf : UnitStore ->
+  KeyConfig ->
+  String ->
+  String ->
+  <IO> Option ProgramRecord
+lastRecordOf store keyConfig srcName entry =
+  match readSealed (lastRecordPath store keyConfig srcName)
+    Some text => decodeRecord text
+    None =>
+      andThen (readSealed (sharedRecordPath store keyConfig entry)) decodeRecord
+
+-- The units of the record an emission of [run]'s program is forecast from
+-- (`forecastRecord`): the surface of each is the one a module of the same
+-- source has in the program of [run].
+lastSurfaces : UnitStore -> UnitRun -> <IO> List UnitRecord
+lastSurfaces store run =
+  match forecastRecord store run.runKeyConfig run.runSource run.runEntry
+    Some earlier => earlier.prUnits
+    None => []
+
+-- The record `bodiesWanted` reads which units the store holds from: that of
+-- the last emission of the entry, or else the one the tree was handed.
+export
+forecastRecord : UnitStore ->
+  KeyConfig ->
+  String ->
+  String ->
+  <IO> Option ProgramRecord
+forecastRecord store keyConfig srcName entry =
+  orElse
+    (lastRecordOf store keyConfig srcName entry)
+    (handedRecord store keyConfig)

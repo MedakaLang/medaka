@@ -20,16 +20,10 @@
 --        closure) — `queryFile` is the file `occCountFor` is measured
 --        against (there is no single "entry" in whole-project mode).
 
-import tools.refindex.{
-  RefIndex,
-  buildRefIndexDisk,
-  buildRefIndexProjectDisk,
-  defsOf,
-  usesOf,
-  riOps,
-  allDefKeys,
-  occCountFor,
+import tools.refindex_data.{
+  RefIndex, defsOf, usesOf, riOps, allDefKeys, occCountFor
 }
+import tools.refindex.{buildRefIndexDisk, buildRefIndexProjectDisk}
 import frontend.ast.{Loc(..)}
 import support.util.{sortUniqS, joinWith, splitOnChar, listLen}
 import entries.entry_support.{rootsOrDefault}

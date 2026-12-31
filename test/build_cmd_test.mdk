@@ -580,7 +580,11 @@ unreadLib last =
   "export\nf : Int -> Int\nf x = x + 1\n\ntable : Array Char\ntable = stringToChars \"unreadtable\"\n\nzero : Int\nzero = 0\n\n\{last}\n"
 
 unreadMain : String
-unreadMain = "import lib.{f}\n\nmain = println (f 41)\n"
+unreadMain = """
+  import lib.{f}
+
+  main = println (f 41)
+  """
 
 unreadBuilds : String ->
   String ->
@@ -1154,8 +1158,19 @@ edits = [
     (Some 1),
   Edit
     "a new private function that a small body the importer calls calls"
-    "export\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else n\n"
-    "spare : Int -> Int\nspare n = n + 2\n\nexport\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else spare n - 2\n"
+    """
+    export
+    plain : Int -> Int
+    plain n = if n > 9 then n - 9 else n
+    """
+    """
+    spare : Int -> Int
+    spare n = n + 2
+
+    export
+    plain : Int -> Int
+    plain n = if n > 9 then n - 9 else spare n - 2
+    """
     baseOutput
     (Some 2),
   -- `later` is small, so `shapes` hands on its body, which names its local
@@ -2367,7 +2382,11 @@ test "unit emit: a unit is lowered again when an extern it calls is declared oth
       ("roots.mdk", rootSrc),
       (
         "main.mdk",
-        "import roots.{rootText}\n\nmain = println (rootText 2.0)\n",
+        """
+        import roots.{rootText}
+
+        main = println (rootText 2.0)
+        """,
       ),
       ("runtime.mdk", catalog),
     ]
@@ -4201,7 +4220,11 @@ test "regions writes a placement beside the entry or where -o says, and none whe
     let fileText path = resultOr "(no file)" (readFile path)
     let files = [
       ("prog.mdk", sitedProgramSrc),
-      ("fails.mdk", "main =\n  println \"before\"\n  exit 3\n"),
+      ("fails.mdk", """
+        main =
+          println "before"
+          exit 3
+        """),
     ]
     match writeTree w files
       Err e => fail e

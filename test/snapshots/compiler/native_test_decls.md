@@ -47,7 +47,7 @@ import tools.probe_group.{
   memberOffer,
   offerHolds,
 }
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
 import list.{get, reverse}
 import string.{trimAscii}
@@ -735,7 +735,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
@@ -871,7 +871,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))

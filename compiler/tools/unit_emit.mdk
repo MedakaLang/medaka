@@ -1,0 +1,226 @@
+-- Takes one unit of a run from its declarations to its files: lowered, keyed, written
+-- to the store or beside the manifest, and handed on to the units after it.
+
+import support.replace_file.{writeAllAtomically}
+import frontend.ast.{Decl(..)}
+import ir.unit_rows.{
+  UnitRows(..),
+  decodeUnitRows,
+  encodeUnitRows,
+}
+import backend.llvm_emit_unit_facts.{
+  UnitFacts,
+  decodeUnitFacts,
+  encodeUnitFacts,
+  restOfUnitFacts,
+}
+import list.{take}
+import support.ordmap.{
+  omHasKey,
+  omInsert,
+  omLookup,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+
+import tools.unit_keys.{strongKey, answerTo, knowsBodies, withStored}
+import tools.unit_lowering.{lowering}
+import tools.unit_out.{
+  UnitOut(..), freshened, canonical, keptText, keptDigest, withKept
+}
+import tools.unit_read_keys.{keptRead, toldByName}
+import tools.unit_reads.{readsOf, readCheck}
+import tools.unit_run.{UnitRun(..), UnitState(..), refuse, withOut, isRoundTrip}
+import tools.unit_store.{
+  candidatesPath, candidateLimit, sealed, irDigestPath, readsPath, fileLines,
+  storedFiles, keptPath
+}
+import tools.unit_told.{
+  restDigest, Handed(..), handedText, restRows, namedItems, headItems,
+  toldDecls, bodyDigests
+}
+
+-- Lower and emit the unit [mid], which sees [visible], and go on with [next]
+-- from the state that holds what it hands on.  [number] names the file of a
+-- unit the store does not hold; none when another process looks for the unit
+-- in the store, and a store that does not take it then ends the emission.
+-- lint-disable-next-line rule-threaded-invariant
+export
+lowerOne : UnitRun ->
+  Option Int ->
+  (String, List Decl) ->
+  List (String, List Decl) ->
+  Option String ->
+  (UnitState -> <IO> Unit) ->
+  UnitState ->
+  <IO> Unit
+lowerOne run number (mid, decls) visible weak next state =
+  let privy = optionOr [] (omLookup mid run.runPrivy)
+  let imported =
+    flatMap
+      ((other, _) => match (
+        omLookup other state.stOuts,
+        if any (== other) privy then omLookup other state.stKept else None,
+      )
+        (Some out, Some kept) if other /= mid => [(other, withKept kept out)]
+        (Some out, None) if other /= mid => [(other, out)]
+        _ => [])
+      visible
+  match lowering run mid decls visible state (map snd imported)
+    Err refused => refused ()
+    Ok made => match readCheck run mid decls visible state imported made
+      Err why => refuse "unit \{mid}: \{why}"
+      Ok _ =>
+        let isEntry = mid == run.runEntry
+        let rows = made.lwRows
+        let told = made.lwTold
+        let (signed, observed, mentioned, headless) = toldDecls run mid decls
+        let reads = readsOf run mid made mentioned
+        let answer = answerTo run state mid
+        let key = match weak
+          Some w if knowsBodies run state mid => Some (strongKey w reads answer)
+          _ => None
+        let isStored = isSome key || isRoundTrip ()
+        let rowsText = if isStored then encodeUnitRows (canonical rows) else ""
+        let factsText = if isStored then encodeUnitFacts told else ""
+        let kept = if isSome key then keptText made.lwKept else ""
+        let owned = toldByName mid
+        let handed = Handed {
+          handedDigest =
+            restDigest
+              run
+              mid
+              decls
+              (if isStored then
+                encodeUnitRows (canonical (restRows owned rows))
+              else
+                "")
+              (if isStored then
+                encodeUnitFacts (restOfUnitFacts owned told)
+              else
+                "")
+              observed
+              (map (read => "\{read}=\{answer read}") mentioned)
+              headless,
+          handedBodies =
+            if isSome key then
+              bodyDigests rows
+                ++ namedItems owned rows told
+                ++ headItems mid rows
+                ++ signed
+                ++ (if mid == "core" then
+                  []
+                else
+                  [(keptRead mid, keptDigest mid decls kept)])
+            else
+              [],
+        }
+        let files =
+          if isEntry then
+            putStr made.lwText
+            Ok ([], False)
+          else
+            written run mid number key weak [
+              made.lwText,
+              rowsText,
+              factsText,
+              handedText handed,
+              joinNl reads,
+              kept,
+            ]
+        match files
+          Err why => refuse "unit \{mid}: \{why}"
+          Ok (file, isKept) => match handedOn rows told rowsText factsText
+            Err why => refuse "unit \{mid}: \{why}"
+            Ok out =>
+              let after = withOut mid out state
+              let held = match key
+                Some k if isKept => withStored mid k handed after
+                _ => after
+              next { held |
+                stKept =
+                  if omHasKey mid run.runSubjects then
+                    omInsert mid made.lwKept held.stKept
+                  else
+                    held.stKept,
+                stFiles = file ++ held.stFiles,
+                stEntry = if isEntry then made.lwText else held.stEntry,
+                stEntryReads = if isEntry then reads else held.stEntryReads,
+              }
+
+-- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
+-- are its IR, its rows, its emitter facts, what it tells the units that see it,
+-- the names its lowering read and what it keeps, to the store, and its key first among
+-- those under its weak key; any other's IR beside the manifest, where that of
+-- a keyed unit goes too when the store does not take it, on a full disk or one
+-- that may not be written: the store only saves time.  Answers the IR file the
+-- manifest lists and whether the store holds the unit.  The list of keys is moved
+-- into place last, so a process that reads a key from it finds the unit.
+export
+written : UnitRun ->
+  String ->
+  Option Int ->
+  Option String ->
+  Option String ->
+  List String ->
+  <IO> Result String (List String, Bool)
+written run mid number key weak texts = match (run.runStore, key, weak, texts)
+  (Some store, Some k, Some w, [text, rowsText, factsText, handedText, readsText, kept]) =>
+    let (ll, rowsPath, factsPath, ifacePath) = storedFiles store k
+    let earlier = match readFile (candidatesPath store w)
+      Ok listed => filter (/= k) (fileLines listed)
+      Err _ => []
+    let kept = writeAllAtomically [
+      (ll, text),
+      (irDigestPath store k, sha256Hex text ++ "\n"),
+      (rowsPath, sealed rowsText),
+      (factsPath, sealed factsText),
+      (ifacePath, sealed handedText),
+      (readsPath store k, sealed readsText),
+      (keptPath store k, sealed kept),
+      (
+        candidatesPath store w,
+        joinNl (k :: take (candidateLimit - 1) earlier) ++ "\n",
+      ),
+    ]
+    match (kept, number)
+      (Ok _, _) => Ok ([ll], True)
+      (Err why, None) => Err why
+      (Err why, Some n) =>
+        ePutStrLn "units: the store does not take \{mid}: \{why}"
+        besideManifest run n text
+  (_, _, _, text :: _) => besideManifest run (optionOr 0 number) text
+  _ => Err "not written: no text"
+
+besideManifest : UnitRun ->
+  Int ->
+  String ->
+  <IO> Result String (List String, Bool)
+besideManifest run n text =
+  let file = "\{run.runDir}/u\{debug n}.ll"
+  match writeFile file text
+    Ok _ => Ok ([file], False)
+    Err reason => Err "not written: \{debug reason}"
+
+-- What a lowered unit hands on: what a later process would read back of it,
+-- every binder under an id of its own.  A body that another unit inlined
+-- carries its binders' ids into that unit's bodies, and a unit that sees both
+-- would otherwise meet one id where a process that read the two back meets
+-- two, and number its own stored binders differently (`canonical`).  A round
+-- trip (`isRoundTrip`) decodes [rowsText] and [factsText] for it as well.
+handedOn : UnitRows ->
+  UnitFacts ->
+  String ->
+  String ->
+  <IO> Result String UnitOut
+handedOn rows told rowsText factsText =
+  if isRoundTrip () then match (
+    decodeUnitRows rowsText,
+    decodeUnitFacts factsText,
+  )
+    (Ok back, Ok facts) =>
+      Ok UnitOut { outRows = freshened back, outFacts = facts }
+    (Err why, _) => Err "rows do not read back: \{why}"
+    (_, Err why) => Err "facts do not read back: \{why}"
+  else
+    Ok UnitOut { outRows = freshened rows, outFacts = told }

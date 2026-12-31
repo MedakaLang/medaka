@@ -1192,7 +1192,10 @@ test "one import that brings two constructors of a spelling is ambiguous between
       [
         ("a", "public export data T = X | Y\n"),
         ("b", "public export data U = X | Z\n"),
-        ("hub", "export import a.*\nexport import b.*\n"),
+        ("hub", """
+          export import a.*
+          export import b.*
+          """),
       ]
       """
 import hub.{T(..), U(..)}

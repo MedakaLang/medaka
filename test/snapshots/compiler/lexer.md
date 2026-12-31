@@ -1,5 +1,5 @@
 # META
-source_lines=245
+source_lines=244
 stages=DESUGAR,MARK
 # SOURCE
 -- Tokenize Medaka source and apply indentation-sensitive layout.
@@ -155,7 +155,6 @@ offsetToLineCol s off = posLineColFrom (stringToChars s) off 0 1 0
 -- step back: a terminal lexer error names the opening quote of its literal,
 -- which lies before the tokens of that literal's holes.  It is counted from the
 -- start and the walk resumes where it was.
-export
 offsetsToLines : Array Char -> List Int -> List Int
 offsetsToLines src offs = offsetsToLinesGo src offs 0 1
 
@@ -281,7 +280,7 @@ collectComments s =
 (DFunDef false "keptCount" ((PCons (PCon "PlacedToken" (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
-(DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "offsetsToLines" ((PVar "src") (PVar "offs")) (EApp (EApp (EApp (EApp (EVar "offsetsToLinesGo") (EVar "src")) (EVar "offs")) (ELit (LInt 0))) (ELit (LInt 1))))
 (DTypeSig false "offsetsToLinesGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "offsetsToLinesGo" ((PVar "_src") (PList) (PVar "_p") (PVar "_line")) (EListLit))
@@ -341,7 +340,7 @@ collectComments s =
 (DFunDef false "keptCount" ((PCons (PCon "PlacedToken" (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
-(DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "offsetsToLines" ((PVar "src") (PVar "offs")) (EApp (EApp (EApp (EApp (EVar "offsetsToLinesGo") (EVar "src")) (EVar "offs")) (ELit (LInt 0))) (ELit (LInt 1))))
 (DTypeSig false "offsetsToLinesGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "offsetsToLinesGo" ((PVar "_src") (PList) (PVar "_p") (PVar "_line")) (EListLit))

@@ -538,7 +538,6 @@ fillDeclOrigin _ (o@(OriginModule _)) = o
 -- expression bodies included, so a second walk would allocate a second tree for each
 -- declaration.  The stamp ignores the field name; `resolve_origins_test.mdk` reads it
 -- to check each of the four places by name.
-export
 mapOriginsInDecl : (Ty -> (Ty, Bool)) ->
   (String -> String -> TyConOrigin -> TyConOrigin) ->
   Decl ->

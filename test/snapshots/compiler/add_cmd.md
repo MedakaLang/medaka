@@ -26,9 +26,9 @@ stages=DESUGAR,MARK
    Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
    runs. -}
 
-import driver.loader.{
-  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
-}
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
@@ -507,7 +507,9 @@ replaceText file seen text = match rewriteSource file seen text
   Err why => Err "\{file}: \{hostTextAt file why}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
@@ -626,7 +628,9 @@ replaceText file seen text = match rewriteSource file seen text
 (DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "rewriteSource") (EVar "file")) (EVar "seen")) (EVar "text")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "why")))) (ELit (LString "")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))

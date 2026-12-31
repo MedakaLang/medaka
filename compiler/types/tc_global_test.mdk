@@ -174,21 +174,37 @@ test "an overlap is found among many impls, whatever stands first in each head" 
     expectEqual [] (codesOver coherence (among "")),
     expectEqual
       ["T-CONFLICTING-IMPL"]
-      (codesOver coherence (among "impl Sz D7 where\n  sz _ = 2\n")),
+      (codesOver coherence (among """
+        impl Sz D7 where
+          sz _ = 2
+        """)),
     expectEqual
       ["T-CONFLICTING-IMPL"]
       (codesOver
         coherence
-        (among "impl Sz a where\n  sz _ = 1\nimpl Sz b where\n  sz _ = 2\n")),
+        (among """
+          impl Sz a where
+            sz _ = 1
+          impl Sz b where
+            sz _ = 2
+          """)),
     expectEqual
       []
-      (codesOver coherence (among "impl Sz a where\n  sz _ = 1\n")),
+      (codesOver coherence (among """
+        impl Sz a where
+          sz _ = 1
+        """)),
     expectEqual
       ["T-CONFLICTING-IMPL"]
       (codesOver
         coherence
         (among
-          "impl Sz (Int -> a) where\n  sz _ = 1\nimpl Sz (Int -> b) where\n  sz _ = 2\n")),
+          """
+          impl Sz (Int -> a) where
+            sz _ = 1
+          impl Sz (Int -> b) where
+            sz _ = 2
+          """)),
   ]
 
 test "two interfaces' impls of one head do not conflict" =
@@ -208,10 +224,22 @@ test "the conflict reported of several is the one the last impl is in" =
   let m = inRootScope (fresh ())
   let src =
     base
-      ++ "impl Sz Bool where\n  sz _ = 1\n"
-      ++ "impl Sz Char where\n  sz _ = 1\n"
-      ++ "impl Sz Char where\n  sz _ = 2\n"
-      ++ "impl Sz Bool where\n  sz _ = 2\n"
+      ++ """
+        impl Sz Bool where
+          sz _ = 1
+        """
+      ++ """
+        impl Sz Char where
+          sz _ = 1
+        """
+      ++ """
+        impl Sz Char where
+          sz _ = 2
+        """
+      ++ """
+        impl Sz Bool where
+          sz _ = 2
+        """
   let (_, ie) = envsOf m (moduleDecls src)
   checkCoherence m ie moduleOrdinal
   expectEqual

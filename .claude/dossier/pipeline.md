@@ -14,7 +14,7 @@ Both are workarounds for the flatten; under DICT §7.1 U1 (prelude is a node) a 
 2-node graph needs neither, since SHADOW S1's per-module scoping already answers them.
 
 The node's name is no residual: every prelude-only arm names it `canonicalPathId`
-(`driver/loader.mdk`) through the shared `singleRootId`, and the entry of a graph load gets
+(`driver/module_mint.mdk`) through the shared `singleRootId`, and the entry of a graph load gets
 the same key (`mintEntry`), so one file has one id as a test target, as an entry and as an
 import (#1223, closed). Plain `moduleIdOfPath` (first root) is not that key; it diverges
 when a target sits below its own `medaka.toml`.
@@ -136,7 +136,7 @@ Support files:
 
 | File | Role |
 |------|------|
-| `compiler/driver/loader.mdk` | Multi-file dep walk, topo sort, cycle detection; `medaka.toml` root walk-up |
+| `compiler/driver/loader.mdk` | Multi-file dep walk, topo sort, cycle detection; `search_roots.mdk` finds the `medaka.toml` root, `module_mint.mdk` mints the ids |
 | `compiler/driver/diagnostics.mdk` | Accumulating error pipeline — no exit-on-error |
 | `compiler/driver/build_cmd.mdk` | `medaka build` — Core IR → LLVM emit → clang |
 | `compiler/driver/medaka_cli.mdk` | CLI: `check`/`fmt`/`new`/`build`/`run`/`test`/`doc`/`lint`/`manifest`/`repl`/`lsp`. Argument-handling conventions (unknown-flag rejection, exit codes, stream discipline, `--json`) are ratified in `docs/ops/CLI-CONFORMANCE.md` — the single normative source, re-derivable with `make cli-conformance-census` |
@@ -151,7 +151,7 @@ Support files:
 | `compiler/tools/lsp.mdk` | LSP/stdio: diagnostics/fmt/symbols/hover/definition/references/rename/highlight/completion/signature help/code actions/folding/inlay |
 | `compiler/tools/mcp.mdk` | `medaka mcp` — MCP stdio, 9 tools (check/type_at/explain_dispatch/symbols/definition/references/fmt/lint/test). **Prefer over grep/Bash.** `docs/ops/MCP.md` |
 | `compiler/tools/lint.mdk` | `medaka lint` — AST linter, RAW pre-desugar AST; `Rule`/`ProjectRule`; `--fix`/`--deny`/`--disable`/`--only` |
-| `compiler/tools/doctest.mdk` | Doctest extraction. One file has one id as target, entry and import (`singleRootId`, `mintEntry`; pinned in `compiler/driver/loader_test.mdk`). |
+| `compiler/tools/doctest.mdk` | Doctest extraction. One file has one id as target, entry and import (`singleRootId`, `mintEntry`; pinned in `compiler/driver/module_mint_test.mdk` and `compiler/driver/loader_test.mdk`). |
 | `compiler/tools/check.mdk` / `check_policy.mdk` | `medaka check` entry + policy checker |
 | `compiler/tools/test_cmd.mdk` / `prop_runner.mdk` | `medaka test` — doctests + property tests |
 | `compiler/tools/doc.mdk` / `new_cmd.mdk` / `repl.mdk` | `medaka doc` / `new` / `repl` |

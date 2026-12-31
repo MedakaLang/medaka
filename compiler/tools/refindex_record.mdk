@@ -1,0 +1,245 @@
+-- compiler/tools/refindex_record.mdk — what a name written in one module resolves to, and the
+-- record of its declarations and uses.
+
+import frontend.ast.{Loc(..)}
+import hash_map.{HashMap}
+import list.{drop, findMap, reverse, unique}
+import support.util.{splitOnChar, splitLast}
+import tools.refindex_context.{Ctx, bump, hmGetC, hmSetC, nextFresh, originFor}
+import tools.refindex_data.{LooseUse(..)}
+import tools.refindex_keys.{
+  sep, nsIface, inertKey, scopeSlot, extKey, keyModId, ifaceTyKey
+}
+import tools.refindex_sites.{withUri, lastSegment, startLineOf}
+
+-- The module a walk is in: the build's state, the module's id and file, and its scope.
+--   names   : scope slot -> the key of its own or imported name
+--   aliases : qualifier -> the modules it names, from `import S as A` or derived from
+--             any other import
+--   clashes : scope slot -> the further keys two imports of one rung bind it to
+public export data Walk = Walk {
+  ctx : Ctx,
+  me : String,
+  uri : String,
+  names : HashMap String String,
+  aliases : HashMap String (List String),
+  clashes : HashMap String (List String),
+}
+
+-- The key of [n] in the innermost of the frames that has it.  The search costs the depth
+-- the source nests to, so each step is counted.
+export
+lookupScope : Ctx -> String -> List (List (String, String)) -> Option String
+lookupScope ctx n xs0 = go xs0
+  where
+    go [] = None
+    go (frame :: rest) =
+      bump ctx
+      match assocFind ctx n frame
+        Some k => Some k
+        None => go rest
+
+assocFind : Ctx -> String -> List (String, String) -> Option String
+assocFind ctx n xs0 = go xs0
+  where
+    go [] = None
+    go ((k, v) :: rest) =
+      bump ctx
+      if k == n then Some v else go rest
+
+export
+recordDef : Ctx -> String -> String -> Loc -> Unit
+recordDef ctx key uri loc =
+  pushDef ctx key uri loc
+  pushOcc ctx uri loc key
+
+export
+recordRef : Ctx -> String -> String -> Loc -> Unit
+recordRef ctx key uri loc =
+  pushRef ctx key uri loc
+  pushOcc ctx uri loc key
+
+-- a use of [key], written [name], whose token the parse does not locate.
+export
+recordLoose : Walk -> String -> String -> Unit
+recordLoose w key name = pushLoose w key name None False
+
+export
+pushLoose : Walk -> String -> String -> Option Loc -> Bool -> Unit
+pushLoose w key name at isBinder =
+  let (first, last) = !w.ctx.span
+  let use = LooseUse {
+    luKey = key,
+    luName = lastSegment name,
+    luUri = w.uri,
+    luFirst = first,
+    luLast = last,
+    luAt = at,
+    luBinder = isBinder,
+  }
+  pushRow w.ctx w.ctx.looseIn w.uri use
+
+-- a name that is written and names no binder.
+export
+recordInert : Walk -> String -> Unit
+recordInert w name = pushLoose w inertKey name None False
+
+export
+pushRow : Ctx -> HashMap String (Ref (List a)) -> String -> a -> Unit
+pushRow ctx m k row = match hmGetC ctx m k
+  Some r =>
+    bump ctx
+    r := row :: !r
+  None => hmSetC ctx m k (Ref [row])
+
+-- a use of the name [name] of namespace [ns] at [loc].  When two imports of one rung
+-- bind the name, the position names each of them.
+export
+recordUse : Walk -> String -> String -> Loc -> Unit
+recordUse w ns name loc =
+  recordRef w.ctx (resolveIn w ns name) w.uri loc
+  recordClash w ns name loc
+
+recordClash : Walk -> String -> String -> Loc -> Unit
+recordClash w ns name loc = each (pushOcc w.ctx w.uri loc) (clashKeys w ns name)
+
+-- the keys besides `resolveIn`'s that [name] is bound to.
+clashKeys : Walk -> String -> String -> List String
+clashKeys w ns name = match splitLast (splitOnChar '.' name)
+  Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
+  _ => optionOr [] (hmGetC w.ctx w.clashes (scopeSlot ns name))
+
+-- Records one declaration under [key], newest first; `defsOf` reverses.
+--
+-- A (uri, span) is recorded once.  `defsOfDecl` records a record's field once per
+-- variant, each time at the span of the type's name, so the field `x` of
+-- `A { x : Int } | B { x : Int }` comes twice, and a rename that edited one range
+-- twice would corrupt the source.  The check is a hash probe and not a scan of the
+-- key's list, whose cost would grow with the square of a function's clauses.
+export
+pushDef : Ctx -> String -> String -> Loc -> Unit
+pushDef ctx key uri loc =
+  let site = defSiteId key uri loc
+  match hmGetC ctx ctx.defSeen site
+    Some _ => ()
+    None =>
+      hmSetC ctx ctx.defSeen site ()
+      pushDefFresh ctx key uri loc
+
+pushDefFresh : Ctx -> String -> String -> Loc -> Unit
+pushDefFresh ctx key uri loc = match hmGetC ctx ctx.defs key
+  Some r =>
+    bump ctx
+    r := (uri, loc) :: !r
+  None => hmSetC ctx ctx.defs key (Ref [(uri, loc)])
+
+-- What tells one definition site from another: its key, file and span.
+defSiteId : String -> String -> Loc -> String
+defSiteId key uri (Loc _ sl sc el ec) =
+  "\{key}\{sep}\{uri}\{sep}\{intToString sl}\{sep}\{intToString sc}\{sep}\{intToString el}\{sep}\{intToString ec}"
+
+export
+pushRef : Ctx -> String -> String -> Loc -> Unit
+pushRef ctx key uri loc = match hmGetC ctx ctx.refs key
+  Some r =>
+    bump ctx
+    r := (uri, loc) :: !r
+  None => hmSetC ctx ctx.refs key (Ref [(uri, loc)])
+
+export
+pushOcc : Ctx -> String -> Loc -> String -> Unit
+pushOcc ctx uri loc key = match hmGetC ctx ctx.occ uri
+  Some r =>
+    bump ctx
+    r := (loc, key) :: !r
+  None => hmSetC ctx ctx.occ uri (Ref [(loc, key)])
+
+-- The key a module-level [name] of namespace [ns] denotes in this module, a dotted
+-- `A.name` through the modules `A` names.
+export
+resolveIn : Walk -> String -> String -> String
+resolveIn w ns name = optionOrElse (_ => extKey ns name) (lookupIn w ns name)
+
+export
+lookupIn : Walk -> String -> String -> Option String
+lookupIn w ns name = match splitLast (splitOnChar '.' name)
+  Some ([q], bare) => qualifiedKey w [ns] q bare
+  _ => match hmGetC w.ctx w.names (scopeSlot ns name)
+    Some k => Some k
+    None => hmGetC w.ctx w.ctx.prelude (scopeSlot ns name)
+
+-- The key of [bare] in the first module [q] names that exports it, in any of [nss].
+qualifiedKey : Walk -> List String -> String -> String -> Option String
+qualifiedKey w nss q bare = match qualifiedKeys w nss q bare
+  key :: _ => Some key
+  [] => None
+
+-- The keys of [bare] in the modules [q] names, each once: two imports may share an
+-- alias, and a name both modules declare is ambiguous.
+export
+qualifiedKeys : Walk -> List String -> String -> String -> List String
+qualifiedKeys w nss q bare =
+  let keyIn m = findMap (ns => originFor w.ctx w.me m ns bare) nss
+  -- Bound: the modules one qualifier names, which is one but for a shared alias.
+  -- lint-disable-next-line rule-list-as-set
+  unique (filterMap keyIn (optionOr [] (hmGetC w.ctx w.aliases q)))
+
+-- The key of the interface [name], in the namespace interfaces are in (`nsIface`).
+export
+resolveIface : Walk -> String -> String
+resolveIface w name = resolveIn w nsIface name
+
+-- The module that declares the interface [ifaceName] of an `impl` header, for the keys of
+-- the methods the `impl` writes.  The method's name would not do: a scope has one slot for
+-- it, which two interfaces with a method of that name share, and an `impl` need not import
+-- it.  Nor would `nsTy`, where a type may have the interface's name.  An interface nothing
+-- declares gives `?ext`, the module a use of an unknown method is keyed under (`extKey`).
+export
+ifaceModId : Walk -> String -> String
+ifaceModId w ifaceName = keyModId (resolveIface w ifaceName)
+
+-- an interface named by a constraint, a `requires` or a superinterface.
+export
+recordIfaceMention : Walk -> String -> Unit
+recordIfaceMention w name =
+  recordLoose w (ifaceTyKey (resolveIface w name)) name
+
+-- A scope frame for the names [binds], each with a key of its own and recorded at its own
+-- token.  The alternatives of an or-pattern bind the same name, so a name met again is
+-- another site of the binder it has.
+export
+mkNamedFrame : Walk -> List (String, Loc) -> List (String, String)
+mkNamedFrame w binds = mkNamedFrameGo w [] binds
+
+mkNamedFrameGo : Walk ->
+  List (String, String) ->
+  List (String, Loc) ->
+  List (String, String)
+mkNamedFrameGo _ acc [] = reverse acc
+-- Bound: `acc` holds the distinct names of one binding group, such as a clause's
+-- parameters.
+-- lint-disable-next-line rule-list-as-set
+mkNamedFrameGo w acc ((n, l) :: rest) = match assocFind w.ctx n acc
+  Some key =>
+    recordLocal w key n l
+    mkNamedFrameGo w acc rest
+  None => mkNamedFrameGo w (mkOneLocal w n l :: acc) rest
+
+recordLocal : Walk -> String -> String -> Loc -> Unit
+recordLocal w key name loc =
+  if startLineOf loc > 0 then
+    recordDef w.ctx key w.uri (locWithUriOf w loc)
+  else
+    pushDef w.ctx key w.uri (locWithUriOf w loc)
+    pushLoose w key name None True
+
+mkOneLocal : Walk -> String -> Loc -> (String, String)
+mkOneLocal w name loc =
+  let fid = nextFresh w.ctx
+  let key = "\{w.me}\{sep}local\{sep}\{name}\{sep}\{intToString fid}"
+  recordLocal w key name loc
+  (name, key)
+
+export
+locWithUriOf : Walk -> Loc -> Loc
+locWithUriOf w l = withUri w.uri l

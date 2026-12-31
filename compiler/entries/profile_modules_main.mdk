@@ -37,7 +37,6 @@ import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 import entries.entry_support.{rootsOrDefault, desugarPair, loadedInputs}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   runtimeP :: coreP :: entry :: roots =>

@@ -1,5 +1,5 @@
 # META
-source_lines=125
+source_lines=126
 stages=DESUGAR,MARK
 # SOURCE
 -- The builder of a development tree, and whether it emits a program of that tree.
@@ -10,7 +10,8 @@ import support.util.{envOr, splitOnChar}
 import string.{chars, splitOnce, startsWith}
 import support.ordmap.{omKeys, omLookup}
 import driver.interface_files.{preludeCompilerEnv}
-import driver.loader.{findProjectRoot, manifestSiteRoot}
+import driver.search_roots.{findProjectRoot}
+import driver.project_manifest.{manifestSiteRoot}
 import driver.package_graph.{entryDirOf}
 import support.path.{joinPath, canonicalOrSelf}
 import types.target_profile.{targetProfileEnv}
@@ -62,7 +63,7 @@ builderProbe paths options = builderOf paths options (probeTarget options)
 -- root, as the build names the compiler's.  Under any other root a module's
 -- unit would be another than the build's, kept under a name only this path
 -- gives.  A program built to hold itself reads the same units: the profile is
--- in the entry's unit alone (`tools.emit_units.KeyConfig`).
+-- in the entry's unit alone (`tools.unit_run.KeyConfig`).
 export
 builderOf : BuildPaths ->
   BuildOptions ->
@@ -135,7 +136,8 @@ isBuilderSetting line = match splitOnce "=" line
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "splitOnce" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "preludeCompilerEnv" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "manifestSiteRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "manifestSiteRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))
@@ -163,7 +165,8 @@ isBuilderSetting line = match splitOnce "=" line
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "splitOnce" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "preludeCompilerEnv" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "manifestSiteRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "manifestSiteRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))

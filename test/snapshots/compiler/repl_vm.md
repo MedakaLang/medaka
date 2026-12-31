@@ -1,12 +1,12 @@
 # META
-source_lines=606
+source_lines=592
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
 -- a VM session (`repl_session`), linked against the standard library package
 -- of this binary. Values live in the session between inputs, and a runtime
 -- error is the failure of the input that raised it.
-import frontend.ast.{Decl(..), Expr, ExternDecl(..), Loc}
+import frontend.ast.{Decl(..), ExternDecl(..)}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
@@ -20,7 +20,7 @@ import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.core_ir.{LinkedRows}
 import tools.vm_run.{
@@ -32,7 +32,7 @@ import tools.repl_session.{
   prepareQuery, acceptDeclarations, acceptExpression, runExpression, resultOnly,
   sessionRows, expressionScheme, sessionBindings, sessionTypeIdentity,
   linkedWith, checkedAs, prepareModule, acceptModule, holdsModule, inputMethods,
-  LibraryModule(..), withLibraries
+  LibraryModule(..), PromptExpr(..), withLibraries
 }
 import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
@@ -121,11 +121,12 @@ expressionPrefix = "main = "
 expressionOffset : Int
 expressionOffset = stringLength expressionPrefix
 
--- [source] read as an expression, with its location. An Err is the parse
--- error of that reading, or None when the text parses as something else.
-expressionOf : String -> Result (Option ParseError) (Loc, Expr)
+-- [source] read as an expression. An Err is the parse error of that reading, or
+-- None when the text parses as something else.
+expressionOf : String -> Result (Option ParseError) PromptExpr
 expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
-  Ok [DFunDef _ "main" [] body site _] => Ok (site, body)
+  Ok [DFunDef _ "main" [] body site _] =>
+    Ok PromptExpr { text = source, site = site, body = body }
   Ok _ => Err None
   Err e => Err (Some e)
 
@@ -173,10 +174,10 @@ rendering : ReplHost ->
   String ->
   Result (List String) (ReplInput, SessionObject)
 rendering host scope source = do
-  (site, body) <- mapErr
+  e <- mapErr
     (_ => ["the result rendering does not parse"])
     (expressionOf source)
-  input <- resolveLines (prepareExpression scope source site body)
+  input <- resolveLines (prepareExpression scope e)
   (_, built) <- compiled host scope input
   Ok (input, built)
 
@@ -284,15 +285,13 @@ unsaved host state source input typed built =
       _ <- oneLine (runExpression input built.object)
       Ok (state, resultLine text (Err []))
 
--- The type of [body] as general as its text is, which is not evaluated.
+-- The type of [e] as general as its text is, which is not evaluated.
 generalScheme : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) (Option PubScheme)
-generalScheme host state source site body = do
-  input <- resolveHinted host (prepareQuery state source site body)
+generalScheme host state e = do
+  input <- resolveHinted host (prepareQuery state e)
   typed <- mapErr reportLines (checkInput host.settings input)
   Ok (unsavedScheme typed)
 
@@ -301,36 +300,30 @@ generalScheme host state source site body = do
 -- general type; any other value has no type to be evaluated at.
 unapplied : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   List String ->
   <IO> Result (List String) (ReplSession, List String)
-unapplied host state source site body failure =
-  match generalScheme host state source site body
-    Ok (Some scheme) =>
-      if isFunction scheme then
-        Ok (state, resultLine (ppPubScheme scheme) (Ok "<closure>"))
-      else
-        Err failure
-    _ => Err failure
+unapplied host state e failure = match generalScheme host state e
+  Ok (Some scheme) =>
+    if isFunction scheme then
+      Ok (state, resultLine (ppPubScheme scheme) (Ok "<closure>"))
+    else
+      Err failure
+  _ => Err failure
 
--- The session after evaluating the expression [body], with the line to print:
+-- The session after evaluating the expression [e], with the line to print:
 -- the value and its type, a function as `<closure>`, or the type alone when
 -- the value has no rendering.
-export
 evaluate : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) (ReplSession, List String)
-evaluate host state source site body = do
-  input <- resolveHinted host (prepareExpression state source site body)
+evaluate host state e = do
+  input <- resolveHinted host (prepareExpression state e)
   match compiled host state input
-    Err failure => unapplied host state source site body failure
+    Err failure => unapplied host state e failure
     Ok (typed, built) => match expressionScheme input typed.checked
-      Err _ => unsaved host state source input typed built
+      Err _ => unsaved host state e.text input typed built
       Ok scheme => do
         (next, _) <- oneLine (acceptExpression input built.object typed.checked)
         if isFunction scheme then
@@ -348,16 +341,12 @@ evaluate host state source site body = do
               (rendered host (resultOnly next) "debug it"),
           )
 
--- The type of the expression [body], which is not evaluated.
-export
+-- The type of the expression [e], which is not evaluated.
 typeOf : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) String
-typeOf host state source site body =
-  map schemeText (generalScheme host state source site body)
+typeOf host state e = map schemeText (generalScheme host state e)
 
 declaredLine : Decl -> Option String
 declaredLine (DData { dataName = name }) = Some "type \{name}"
@@ -372,7 +361,6 @@ valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 -- [state] holding the modules the imports of [parsed] load, with [parsed] as
 -- the load leaves it, each import naming its module by the id the session holds
 -- it under. The modules stay held when the input that asked for them is refused.
-export
 holdingImports : ReplHost ->
   ReplSession ->
   String ->
@@ -447,7 +435,7 @@ declaredValueLine : ReplHost ->
   <IO> String
 declaredValueLine host next methods (name, scheme) =
   if elem name methods then match expressionOf name
-    Ok (site, body) => match typeOf host next name site body
+    Ok e => match typeOf host next e
       Ok text => "val \{name} : \{text}"
       Err _ => valueLine (name, scheme)
     Err _ => valueLine (name, scheme)
@@ -457,7 +445,6 @@ declaredValueLine host next methods (name, scheme) =
 -- The session after the declarations [parsed], with a line for each value,
 -- type and interface they declare. [state] holds the modules they import, and
 -- [parsed] names them as it does (`holdingImports`).
-export
 declare : ReplHost ->
   ReplSession ->
   String ->
@@ -481,7 +468,6 @@ declare host state source parsed = do
 
 -- A line for each value the session binds, in name order. The last result is
 -- no declaration of the user's.
-export
 browse : ReplSession -> List String
 browse state =
   map valueLine (filter ((name, _) => name /= "it") (sessionBindings state))
@@ -524,7 +510,7 @@ dispatchInput host state source =
   if trimAscii source == "" then
     state
   else match expressionOf source
-    Ok (site, body) => settled state (evaluate host state source site body)
+    Ok e => settled state (evaluate host state e)
     Err exprError => match parseLocatedResult source
       Ok [] => state
       Ok decls => match holdingImports host state source decls
@@ -545,7 +531,7 @@ typeCommand host state commandLength source =
   else match expressionOf source
     Err (Some e) => printParseErr (expressionOffset - commandLength) e
     Err None => ePutStrLn ":type requires an expression"
-    Ok (site, body) => match typeOf host state source site body
+    Ok e => match typeOf host state e
       Ok text => putStrLn text
       Err errors => each printErr errors
 
@@ -610,7 +596,7 @@ prompt host state pending =
           prompt host (dispatchInput host state source) ""
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "ExternDecl" true) (mem "Loc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "keyedWalk" false))))
@@ -622,12 +608,12 @@ prompt host state pending =
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "LinkedRows" false))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "VmCompileInput" false) (mem "SessionObject" true) (mem "compileSessionObject" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "repl_compile") ((mem "TypedInput" true) (mem "checkInput" false))))
-(DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "withLibraries" false))))
+(DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "PromptExpr" true) (mem "withLibraries" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -648,8 +634,8 @@ prompt host state pending =
 (DFunDef false "expressionPrefix" () (ELit (LString "main = ")))
 (DTypeSig false "expressionOffset" (TyCon "Int"))
 (DFunDef false "expressionOffset" () (EApp (EVar "stringLength") (EVar "expressionPrefix")))
-(DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
-(DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
+(DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyCon "PromptExpr"))))
+(DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ERecordCreate "PromptExpr" ((fa "text" (EVar "source")) (fa "site" (EVar "site")) (fa "body" (EVar "body")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
@@ -664,7 +650,7 @@ prompt host state pending =
 (DTypeSig false "stringKind" (TyCon "Int"))
 (DFunDef false "stringKind" () (ELit (LInt 10)))
 (DTypeSig false "rendering" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplInput") (TyCon "SessionObject")))))))
-(DFunDef false "rendering" ((PVar "host") (PVar "scope") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam (PWild) (EListLit (ELit (LString "the result rendering does not parse"))))) (EApp (EVar "expressionOf") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "site") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EApp (EApp (EVar "prepareExpression") (EVar "scope")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "scope")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "built")) () (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "built"))))))))))))))
+(DFunDef false "rendering" ((PVar "host") (PVar "scope") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam (PWild) (EListLit (ELit (LString "the result rendering does not parse"))))) (EApp (EVar "expressionOf") (EVar "source")))) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EVar "prepareExpression") (EVar "scope")) (EVar "e")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "scope")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "built")) () (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "built"))))))))))))
 (DTypeSig false "shown" (TyFun (TyTuple (TyCon "ReplInput") (TyCon "SessionObject")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "shown" ((PTuple (PVar "input") (PVar "built"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam ((PVar "value")) (EApp (EVar "oneLine") (EApp (EApp (EVar "vmValueScalar") (EVar "value")) (EVar "stringKind"))))))
 (DTypeSig false "rendered" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))
@@ -693,14 +679,14 @@ prompt host state pending =
 (DFunDef false "schemeText" ((PCon "None")) (ELit (LString "?")))
 (DTypeSig false "unsaved" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "ReplInput") (TyFun (TyCon "TypedInput") (TyFun (TyCon "SessionObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))))
 (DFunDef false "unsaved" ((PVar "host") (PVar "state") (PVar "source") (PVar "input") (PVar "typed") (PVar "built")) (EBlock (DoLet false false (PVar "scheme") (EApp (EVar "unsavedScheme") (EVar "typed"))) (DoLet false false (PVar "text") (EApp (EVar "schemeText") (EVar "scheme"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "isFunction")) (EVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EMatch (EApp (EApp (EApp (EApp (EVar "renderingAtAnyType") (EVar "host")) (EVar "state")) (EApp (EVar "trimAscii") (EVar "source"))) (EVar "text")) (arm (PCon "Ok" (PVar "prepared")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "shown") (EVar "prepared"))) (ELam ((PVar "value")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Ok") (EVar "value")))))))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Err") (EListLit)))))))))))))
-(DTypeSig false "generalScheme" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "PubScheme"))))))))))
-(DFunDef false "generalScheme" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EApp (EVar "prepareQuery") (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "reportLines")) (EApp (EApp (EVar "checkInput") (EFieldAccess (EVar "host") "settings")) (EVar "input")))) (ELam ((PVar "typed")) (EApp (EVar "Ok") (EApp (EVar "unsavedScheme") (EVar "typed"))))))))
-(DTypeSig false "unapplied" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))))
-(DFunDef false "unapplied" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body") (PVar "failure")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PCon "Some" (PVar "scheme"))) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))) (EApp (EVar "Err") (EVar "failure")))) (arm PWild () (EApp (EVar "Err") (EVar "failure")))))
-(DTypeSig true "evaluate" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "evaluate" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EApp (EVar "prepareExpression") (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EMatch (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input")) (arm (PCon "Err" (PVar "failure")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unapplied") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (EVar "failure"))) (arm (PCon "Ok" (PTuple (PVar "typed") (PVar "built"))) () (EMatch (EApp (EApp (EVar "expressionScheme") (EVar "input")) (EFieldAccess (EVar "typed") "checked")) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsaved") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "input")) (EVar "typed")) (EVar "built"))) (arm (PCon "Ok" (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "checked")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "next") PWild) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EBlock (DoLet false false (PVar "general") (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EVar "unsavedScheme") (EVar "typed")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "general"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EApp (EApp (EVar "rendered") (EVar "host")) (EApp (EVar "resultOnly") (EVar "next"))) (ELit (LString "debug it"))))))))))))))))))
-(DTypeSig true "typeOf" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))))
-(DFunDef false "typeOf" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EVar "map") (EVar "schemeText")) (EApp (EApp (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body"))))
+(DTypeSig false "generalScheme" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "PubScheme"))))))))
+(DFunDef false "generalScheme" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EVar "prepareQuery") (EVar "state")) (EVar "e")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "reportLines")) (EApp (EApp (EVar "checkInput") (EFieldAccess (EVar "host") "settings")) (EVar "input")))) (ELam ((PVar "typed")) (EApp (EVar "Ok") (EApp (EVar "unsavedScheme") (EVar "typed"))))))))
+(DTypeSig false "unapplied" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "unapplied" ((PVar "host") (PVar "state") (PVar "e") (PVar "failure")) (EMatch (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "e")) (arm (PCon "Ok" (PCon "Some" (PVar "scheme"))) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))) (EApp (EVar "Err") (EVar "failure")))) (arm PWild () (EApp (EVar "Err") (EVar "failure")))))
+(DTypeSig false "evaluate" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "evaluate" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EVar "prepareExpression") (EVar "state")) (EVar "e")))) (ELam ((PVar "input")) (EMatch (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input")) (arm (PCon "Err" (PVar "failure")) () (EApp (EApp (EApp (EApp (EVar "unapplied") (EVar "host")) (EVar "state")) (EVar "e")) (EVar "failure"))) (arm (PCon "Ok" (PTuple (PVar "typed") (PVar "built"))) () (EMatch (EApp (EApp (EVar "expressionScheme") (EVar "input")) (EFieldAccess (EVar "typed") "checked")) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsaved") (EVar "host")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EVar "input")) (EVar "typed")) (EVar "built"))) (arm (PCon "Ok" (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "checked")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "next") PWild) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EBlock (DoLet false false (PVar "general") (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EVar "unsavedScheme") (EVar "typed")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "general"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EApp (EApp (EVar "rendered") (EVar "host")) (EApp (EVar "resultOnly") (EVar "next"))) (ELit (LString "debug it"))))))))))))))))))
+(DTypeSig false "typeOf" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))
+(DFunDef false "typeOf" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EVar "map") (EVar "schemeText")) (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "e"))))
 (DTypeSig false "declaredLine" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "declaredLine" ((PRec "DData" ((rf "dataName" (PVar "name"))) false)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "declaredLine" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name"))) false)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
@@ -709,7 +695,7 @@ prompt host state pending =
 (DFunDef false "declaredLine" (PWild) (EVar "None"))
 (DTypeSig false "valueLine" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyCon "String")))
 (DFunDef false "valueLine" ((PTuple (PVar "name") (PVar "scheme"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "scheme")))) (ELit (LString ""))))
-(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DTypeSig false "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "keyed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules"))) (ELam ((PVar "held")) (EApp (EVar "Ok") (ETuple (EVar "held") (EVar "keyed"))))))))) (EApp (EVar "Ok") (ETuple (EVar "state") (EVar "parsed")))))
 (DTypeSig false "holdingModules" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession")))))))
 (DFunDef false "holdingModules" (PWild (PVar "state") (PList)) (EApp (EVar "Ok") (EVar "state")))
@@ -725,10 +711,10 @@ prompt host state pending =
 (DTypeSig false "foreignRefusal" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "foreignRefusal" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a foreign function, and the REPL calls no C or JavaScript; declare it in a file and build the program that uses it with `medaka build`"))))
 (DTypeSig false "declaredValueLine" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "declaredValueLine" ((PVar "host") (PVar "next") (PVar "methods") (PTuple (PVar "name") (PVar "scheme"))) (EIf (EApp (EApp (EVar "elem") (EVar "name")) (EVar "methods")) (EMatch (EApp (EVar "expressionOf") (EVar "name")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "next")) (EVar "name")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme"))))) (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))
-(DTypeSig true "declare" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "declaredValueLine" ((PVar "host") (PVar "next") (PVar "methods") (PTuple (PVar "name") (PVar "scheme"))) (EIf (EApp (EApp (EVar "elem") (EVar "name")) (EVar "methods")) (EMatch (EApp (EVar "expressionOf") (EVar "name")) (arm (PCon "Ok" (PVar "e")) () (EMatch (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "next")) (EVar "e")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme"))))) (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))
+(DTypeSig false "declare" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "declare" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "refuseForeign") (EVar "parsed"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EVar "prepareInput") (EVar "state")) (EVar "source")) (EVar "parsed")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "typed") (PVar "built")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptDeclarations") (EApp (EApp (EApp (EVar "checkedAs") (EFieldAccess (EVar "typed") "current")) (EFieldAccess (EVar "typed") "evidence")) (EVar "input"))) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "published")))) (ELam ((PVar "accepted")) (ELet false (PVar "next") (EApp (EApp (EApp (EVar "linkedWith") (EFieldAccess (EVar "built") "instances")) (EFieldAccess (EVar "built") "identity")) (EVar "accepted")) (EApp (EVar "Ok") (ETuple (EVar "next") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "declaredValueLine") (EVar "host")) (EVar "next")) (EApp (EVar "inputMethods") (EVar "input")))) (EFieldAccess (EVar "typed") "published")) (EApp (EApp (EVar "filterMap") (EVar "declaredLine")) (EVar "parsed")))))))))))))))))
-(DTypeSig true "browse" (TyFun (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "browse" (TyFun (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "browse" ((PVar "state")) (EApp (EApp (EVar "map") (EVar "valueLine")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (ELit (LString "it"))))) (EApp (EVar "sessionBindings") (EVar "state")))))
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printErr" ((PVar "message")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
@@ -738,9 +724,9 @@ prompt host state pending =
 (DFunDef false "settled" (PWild (PCon "Ok" (PTuple (PVar "next") (PVar "lines")))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "putStrLn")) (EVar "lines"))) (DoExpr (EVar "next"))))
 (DFunDef false "settled" ((PVar "state") (PCon "Err" (PVar "errors"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state"))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyCon "ReplSession"))))))
-(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
+(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PVar "e")) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "e")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
 (DTypeSig false "typeCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))))))))
+(DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PVar "e")) () (EMatch (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "e")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))))))))
 (DTypeSig false "browseCommand" (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "browseCommand" ((PVar "state")) (EMatch (EApp (EVar "browse") (EVar "state")) (arm (PList) () (EApp (EVar "putStrLn") (ELit (LString "(no user-defined bindings)")))) (arm (PVar "lines") () (EApp (EApp (EVar "each") (EVar "putStrLn")) (EVar "lines")))))
 (DTypeSig false "resetCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "ReplSession")))))
@@ -753,7 +739,7 @@ prompt host state pending =
 (DFunDef false "prompt" ((PVar "host") (PVar "state") (PVar "pending")) (EBlock (DoExpr (EApp (EVar "putStr") (EIf (EBinOp "==" (EVar "pending") (ELit (LString ""))) (ELit (LString "> ")) (ELit (LString "  "))))) (DoExpr (EMatch (EApp (EVar "readLineOpt") (ELit LUnit)) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PVar "command") (EApp (EVar "trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "pending") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "command"))) (EMatch (EApp (EApp (EApp (EVar "runCommand") (EVar "host")) (EVar "state")) (EVar "command")) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EVar "next")) (ELit (LString "")))) (arm (PCon "None") () (ELit LUnit))) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pending"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n")))) (DoExpr (EIf (EApp (EVar "needsMore") (EVar "source")) (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EVar "state")) (EVar "source")) (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EApp (EApp (EApp (EVar "dispatchInput") (EVar "host")) (EVar "state")) (EVar "source"))) (ELit (LString ""))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "ExternDecl" true) (mem "Loc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "keyedWalk" false))))
@@ -765,12 +751,12 @@ prompt host state pending =
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "LinkedRows" false))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "VmCompileInput" false) (mem "SessionObject" true) (mem "compileSessionObject" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "repl_compile") ((mem "TypedInput" true) (mem "checkInput" false))))
-(DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "withLibraries" false))))
+(DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "PromptExpr" true) (mem "withLibraries" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -791,8 +777,8 @@ prompt host state pending =
 (DFunDef false "expressionPrefix" () (ELit (LString "main = ")))
 (DTypeSig false "expressionOffset" (TyCon "Int"))
 (DFunDef false "expressionOffset" () (EApp (EVar "stringLength") (EVar "expressionPrefix")))
-(DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
-(DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
+(DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyCon "PromptExpr"))))
+(DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ERecordCreate "PromptExpr" ((fa "text" (EVar "source")) (fa "site" (EVar "site")) (fa "body" (EVar "body")))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
@@ -807,7 +793,7 @@ prompt host state pending =
 (DTypeSig false "stringKind" (TyCon "Int"))
 (DFunDef false "stringKind" () (ELit (LInt 10)))
 (DTypeSig false "rendering" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplInput") (TyCon "SessionObject")))))))
-(DFunDef false "rendering" ((PVar "host") (PVar "scope") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam (PWild) (EListLit (ELit (LString "the result rendering does not parse"))))) (EApp (EVar "expressionOf") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "site") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EApp (EApp (EVar "prepareExpression") (EVar "scope")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "scope")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "built")) () (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "built"))))))))))))))
+(DFunDef false "rendering" ((PVar "host") (PVar "scope") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam (PWild) (EListLit (ELit (LString "the result rendering does not parse"))))) (EApp (EVar "expressionOf") (EVar "source")))) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EVar "prepareExpression") (EVar "scope")) (EVar "e")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "scope")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "built")) () (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "built"))))))))))))
 (DTypeSig false "shown" (TyFun (TyTuple (TyCon "ReplInput") (TyCon "SessionObject")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "shown" ((PTuple (PVar "input") (PVar "built"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam ((PVar "value")) (EApp (EVar "oneLine") (EApp (EApp (EVar "vmValueScalar") (EVar "value")) (EVar "stringKind"))))))
 (DTypeSig false "rendered" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))
@@ -836,14 +822,14 @@ prompt host state pending =
 (DFunDef false "schemeText" ((PCon "None")) (ELit (LString "?")))
 (DTypeSig false "unsaved" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "ReplInput") (TyFun (TyCon "TypedInput") (TyFun (TyCon "SessionObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))))
 (DFunDef false "unsaved" ((PVar "host") (PVar "state") (PVar "source") (PVar "input") (PVar "typed") (PVar "built")) (EBlock (DoLet false false (PVar "scheme") (EApp (EVar "unsavedScheme") (EVar "typed"))) (DoLet false false (PVar "text") (EApp (EVar "schemeText") (EVar "scheme"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "isFunction")) (EVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EMatch (EApp (EApp (EApp (EApp (EVar "renderingAtAnyType") (EVar "host")) (EVar "state")) (EApp (EVar "trimAscii") (EVar "source"))) (EVar "text")) (arm (PCon "Ok" (PVar "prepared")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "shown") (EVar "prepared"))) (ELam ((PVar "value")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Ok") (EVar "value")))))))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EVar "runExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EVar "text")) (EApp (EVar "Err") (EListLit)))))))))))))
-(DTypeSig false "generalScheme" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "PubScheme"))))))))))
-(DFunDef false "generalScheme" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EApp (EVar "prepareQuery") (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "reportLines")) (EApp (EApp (EVar "checkInput") (EFieldAccess (EVar "host") "settings")) (EVar "input")))) (ELam ((PVar "typed")) (EApp (EVar "Ok") (EApp (EVar "unsavedScheme") (EVar "typed"))))))))
-(DTypeSig false "unapplied" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))))
-(DFunDef false "unapplied" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body") (PVar "failure")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PCon "Some" (PVar "scheme"))) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))) (EApp (EVar "Err") (EVar "failure")))) (arm PWild () (EApp (EVar "Err") (EVar "failure")))))
-(DTypeSig true "evaluate" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "evaluate" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EApp (EVar "prepareExpression") (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (ELam ((PVar "input")) (EMatch (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input")) (arm (PCon "Err" (PVar "failure")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unapplied") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (EVar "failure"))) (arm (PCon "Ok" (PTuple (PVar "typed") (PVar "built"))) () (EMatch (EApp (EApp (EVar "expressionScheme") (EVar "input")) (EFieldAccess (EVar "typed") "checked")) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsaved") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "input")) (EVar "typed")) (EVar "built"))) (arm (PCon "Ok" (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "checked")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "next") PWild) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EBlock (DoLet false false (PVar "general") (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EVar "unsavedScheme") (EVar "typed")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "general"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EApp (EApp (EVar "rendered") (EVar "host")) (EApp (EVar "resultOnly") (EVar "next"))) (ELit (LString "debug it"))))))))))))))))))
-(DTypeSig true "typeOf" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))))
-(DFunDef false "typeOf" ((PVar "host") (PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EApp (EApp (EMethodRef "map") (EVar "schemeText")) (EApp (EApp (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body"))))
+(DTypeSig false "generalScheme" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "PubScheme"))))))))
+(DFunDef false "generalScheme" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EVar "prepareQuery") (EVar "state")) (EVar "e")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "reportLines")) (EApp (EApp (EVar "checkInput") (EFieldAccess (EVar "host") "settings")) (EVar "input")))) (ELam ((PVar "typed")) (EApp (EVar "Ok") (EApp (EVar "unsavedScheme") (EVar "typed"))))))))
+(DTypeSig false "unapplied" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "unapplied" ((PVar "host") (PVar "state") (PVar "e") (PVar "failure")) (EMatch (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "e")) (arm (PCon "Ok" (PCon "Some" (PVar "scheme"))) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EApp (EVar "Ok") (ETuple (EVar "state") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))) (EApp (EVar "Err") (EVar "failure")))) (arm PWild () (EApp (EVar "Err") (EVar "failure")))))
+(DTypeSig false "evaluate" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "evaluate" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EVar "prepareExpression") (EVar "state")) (EVar "e")))) (ELam ((PVar "input")) (EMatch (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input")) (arm (PCon "Err" (PVar "failure")) () (EApp (EApp (EApp (EApp (EVar "unapplied") (EVar "host")) (EVar "state")) (EVar "e")) (EVar "failure"))) (arm (PCon "Ok" (PTuple (PVar "typed") (PVar "built"))) () (EMatch (EApp (EApp (EVar "expressionScheme") (EVar "input")) (EFieldAccess (EVar "typed") "checked")) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsaved") (EVar "host")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EVar "input")) (EVar "typed")) (EVar "built"))) (arm (PCon "Ok" (PVar "scheme")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptExpression") (EVar "input")) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "checked")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "next") PWild) () (EIf (EApp (EVar "isFunction") (EVar "scheme")) (EBlock (DoLet false false (PVar "general") (EApp (EApp (EVar "optionOr") (EVar "scheme")) (EApp (EVar "unsavedScheme") (EVar "typed")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "general"))) (EApp (EVar "Ok") (ELit (LString "<closure>")))))))) (EApp (EVar "Ok") (ETuple (EVar "next") (EApp (EApp (EVar "resultLine") (EApp (EVar "ppPubScheme") (EVar "scheme"))) (EApp (EApp (EApp (EVar "rendered") (EVar "host")) (EApp (EVar "resultOnly") (EVar "next"))) (ELit (LString "debug it"))))))))))))))))))
+(DTypeSig false "typeOf" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))))))
+(DFunDef false "typeOf" ((PVar "host") (PVar "state") (PVar "e")) (EApp (EApp (EMethodRef "map") (EVar "schemeText")) (EApp (EApp (EApp (EVar "generalScheme") (EVar "host")) (EVar "state")) (EVar "e"))))
 (DTypeSig false "declaredLine" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "declaredLine" ((PRec "DData" ((rf "dataName" (PVar "name"))) false)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "declaredLine" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name"))) false)) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
@@ -852,7 +838,7 @@ prompt host state pending =
 (DFunDef false "declaredLine" (PWild) (EVar "None"))
 (DTypeSig false "valueLine" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyCon "String")))
 (DFunDef false "valueLine" ((PTuple (PVar "name") (PVar "scheme"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "scheme")))) (ELit (LString ""))))
-(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DTypeSig false "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "keyed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules"))) (ELam ((PVar "held")) (EApp (EVar "Ok") (ETuple (EVar "held") (EVar "keyed"))))))))) (EApp (EVar "Ok") (ETuple (EVar "state") (EVar "parsed")))))
 (DTypeSig false "holdingModules" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession")))))))
 (DFunDef false "holdingModules" (PWild (PVar "state") (PList)) (EApp (EVar "Ok") (EVar "state")))
@@ -868,10 +854,10 @@ prompt host state pending =
 (DTypeSig false "foreignRefusal" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "foreignRefusal" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a foreign function, and the REPL calls no C or JavaScript; declare it in a file and build the program that uses it with `medaka build`"))))
 (DTypeSig false "declaredValueLine" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "declaredValueLine" ((PVar "host") (PVar "next") (PVar "methods") (PTuple (PVar "name") (PVar "scheme"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "methods")) (EMatch (EApp (EVar "expressionOf") (EVar "name")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "next")) (EVar "name")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme"))))) (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))
-(DTypeSig true "declare" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "declaredValueLine" ((PVar "host") (PVar "next") (PVar "methods") (PTuple (PVar "name") (PVar "scheme"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "methods")) (EMatch (EApp (EVar "expressionOf") (EVar "name")) (arm (PCon "Ok" (PVar "e")) () (EMatch (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "next")) (EVar "e")) (arm (PCon "Ok" (PVar "text")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))) (arm (PCon "Err" PWild) () (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme"))))) (EApp (EVar "valueLine") (ETuple (EVar "name") (EVar "scheme")))))
+(DTypeSig false "declare" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "declare" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "refuseForeign") (EVar "parsed"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "resolveHinted") (EVar "host")) (EApp (EApp (EApp (EVar "prepareInput") (EVar "state")) (EVar "source")) (EVar "parsed")))) (ELam ((PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compiled") (EVar "host")) (EVar "state")) (EVar "input"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "typed") (PVar "built")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EApp (EApp (EVar "acceptDeclarations") (EApp (EApp (EApp (EVar "checkedAs") (EFieldAccess (EVar "typed") "current")) (EFieldAccess (EVar "typed") "evidence")) (EVar "input"))) (EFieldAccess (EVar "built") "object")) (EFieldAccess (EVar "typed") "published")))) (ELam ((PVar "accepted")) (ELet false (PVar "next") (EApp (EApp (EApp (EVar "linkedWith") (EFieldAccess (EVar "built") "instances")) (EFieldAccess (EVar "built") "identity")) (EVar "accepted")) (EApp (EVar "Ok") (ETuple (EVar "next") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "declaredValueLine") (EVar "host")) (EVar "next")) (EApp (EVar "inputMethods") (EVar "input")))) (EFieldAccess (EVar "typed") "published")) (EApp (EApp (EMethodRef "filterMap") (EVar "declaredLine")) (EVar "parsed")))))))))))))))))
-(DTypeSig true "browse" (TyFun (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "browse" (TyFun (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "browse" ((PVar "state")) (EApp (EApp (EMethodRef "map") (EVar "valueLine")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (ELit (LString "it"))))) (EApp (EVar "sessionBindings") (EVar "state")))))
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printErr" ((PVar "message")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
@@ -881,9 +867,9 @@ prompt host state pending =
 (DFunDef false "settled" (PWild (PCon "Ok" (PTuple (PVar "next") (PVar "lines")))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "putStrLn")) (EVar "lines"))) (DoExpr (EVar "next"))))
 (DFunDef false "settled" ((PVar "state") (PCon "Err" (PVar "errors"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state"))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyCon "ReplSession"))))))
-(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
+(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PVar "e")) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "e")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
 (DTypeSig false "typeCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))))))))
+(DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PVar "e")) () (EMatch (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "e")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))))))))
 (DTypeSig false "browseCommand" (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "browseCommand" ((PVar "state")) (EMatch (EApp (EVar "browse") (EVar "state")) (arm (PList) () (EApp (EVar "putStrLn") (ELit (LString "(no user-defined bindings)")))) (arm (PVar "lines") () (EApp (EApp (EDictApp "each") (EVar "putStrLn")) (EVar "lines")))))
 (DTypeSig false "resetCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "ReplSession")))))

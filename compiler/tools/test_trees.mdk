@@ -25,11 +25,12 @@ import frontend.resolve.{
   resolveLastAgain, resolvedCore, resolvedErrorsByModule, resolvedModules
 }
 import frontend.resolve_trust.{ownClasses}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
 import driver.loader.{
-  LoadedDecls(..), JudgedLoad(..), entryFileOf,
-  loadProgramFilesLocatedCachedSourcesJudgedE, stdlibOwnership, fileOwnership,
-  idAndDecls, idAndPath
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
+import driver.entry_file.{entryFileOf}
+import driver.module_trust.{stdlibOwnership, fileOwnership}
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
   shippedModuleParser, withHeldPrelude, FileVerdict, SideFile(..),
@@ -995,7 +996,6 @@ elaboratedRootProps modules userDecls =
 
 -- One drive over [program] with [decls] injected into its last module: the
 -- trees with their facts, and the diagnostics of the same elaboration.
-export
 helperElaboration : WrittenProgram ->
   List Decl ->
   (ProgramTrees, List (String, TcDiag))
@@ -1020,7 +1020,6 @@ wholeHelperDrive program = HelperDrive {
 -- The program's own elaboration diagnostics: the baseline a helper pass is
 -- measured against.  A diagnostics-only drive, so it restores the evidence
 -- table the trees evaluated after it were elaborated under.
-export
 helperElabDiags : WrittenProgram -> List (String, TcDiag)
 helperElabDiags program =
   let elab =

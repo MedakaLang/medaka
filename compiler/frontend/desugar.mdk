@@ -902,7 +902,7 @@ deriveForNewtype name params kinds con fty iface =
 -- impl was only needed on a rare path.  This standalone pass reports each such
 -- name.  It must run on the RAW pre-desugar AST because that is the only tree that
 -- still HAS the derives (`expandDecl` clears the field), exactly like
--- `checkGuardExhaustiveness`'s standalone pass over the surface `EGuards` shape.
+-- `checkGuardExhaustivenessWith`'s standalone pass over the surface `EGuards` shape.
 -- Pure: it returns messages + locs and the driver pushes them, so errors keep
 -- accumulating rather than raising here.
 export

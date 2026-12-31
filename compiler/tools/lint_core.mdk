@@ -10,31 +10,15 @@ import tools.lint_scope.{FileScopes}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..), Diag(..)}
 import driver.diagnostic_value as DV
-import support.util.{listLen, filterList, lookupAssoc, anyList}
+import support.util.{lookupAssoc, anyList}
 export import support.memo.{Memo, memoGet, memoMap, memoNew, memoReady}
 import tools.lint_index.{
-  IndexRow(..),
-  RowKind(..),
-  Ns(..),
-  ProjectIndex,
-  Answer,
-  rowSig,
-  emptyProjectIndex,
-  mkProjectIndexWith,
-  mkProjectIndexRoots,
-  mkProjectIndexDeps,
-  indexFingerprint,
-  recording,
-  recordedAnswers,
-  answersHold,
-  stdlibRowsNamed,
-  stdlibValueNames,
-  stdlibHasValueModule,
-  withLocalModStates,
-  localModAsked,
-  localModOfKey,
+  IndexRow(..), RowKind(..), Ns(..), ProjectIndex, Answer, rowSig,
+  emptyProjectIndex, mkProjectIndexWith, mkProjectIndexDeps, indexFingerprint,
+  recording, recordedAnswers, answersHold, stdlibRowsNamed, stdlibValueNames,
+  stdlibHasValueModule, withLocalModStates, localModAsked, localModOfKey
 }
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import frontend.exhaust.{Oracle}
 import frontend.lexer.{Comment}
 
@@ -516,8 +500,7 @@ mkProjectRule m summarize evaluate = ProjectRule {
 -- test while answering `reverse` wrong.  Consumers must therefore say WHICH
 -- module they mean (`stdlibSigIn`) or handle every candidate
 -- (`stdlibEntriesOf`); there is deliberately no "the signature of X" accessor,
--- because for 55 names there is no such thing.  `stdlibAmbiguousNames` is that
--- set, derived — never a list written down here.
+-- because for 55 names there is no such thing.
 --
 -- A rule's `check` is PURE and reading the stdlib needs `<IO>`, so the index is
 -- never built inside a rule.  Each IO entry point builds it ONCE and passes it
@@ -555,16 +538,6 @@ mkStdlibIndex : String ->
   StdlibIndex
 mkStdlibIndex stdDigest projDigest stdlibRows projectRows =
   StdlibIndex (mkProjectIndexWith stdDigest projDigest stdlibRows projectRows)
-
--- The same over the project rows of each root, given as (canonical root, its
--- files' row digests, their rows) (`lint_index.mkProjectIndexRoots`).
-export
-mkStdlibIndexRoots : String ->
-  List IndexRow ->
-  List (String, List String, List IndexRow) ->
-  StdlibIndex
-mkStdlibIndexRoots stdDigest stdlibRows roots =
-  StdlibIndex (mkProjectIndexRoots stdDigest stdlibRows roots)
 
 -- The same with the projects the roots depend on
 -- (`lint_index.mkProjectIndexDeps`).
@@ -650,7 +623,7 @@ export
 stdlibSigIn : StdlibIndex -> String -> String -> Option Ty
 stdlibSigIn idx modName name = lookupAssoc modName (stdlibEntriesOf idx name)
 
--- …rendered.  `printer.ppTy` is the precedence type printer, so `list.reverse`
+-- …rendered.  `ppTy` is the precedence type printer, so `list.reverse`
 -- reads back as exactly the `List a -> List a` its source declares.
 export
 stdlibSigTextIn : StdlibIndex -> String -> String -> Option String
@@ -666,14 +639,6 @@ stdlibIndexNames (StdlibIndex ix) = stdlibValueNames ix
 export
 stdlibKnowsModule : StdlibIndex -> String -> Bool
 stdlibKnowsModule (StdlibIndex ix) modName = stdlibHasValueModule ix modName
-
--- The names declared by more than one stdlib module, sorted.  Exported because
--- it is the set every consumer has to have an answer for — a rule that treats a
--- stdlib name as having one signature is wrong for exactly these.
-export
-stdlibAmbiguousNames : StdlibIndex -> List String
-stdlibAmbiguousNames idx =
-  filterList (n => listLen (stdlibEntriesOf idx n) > 1) (stdlibIndexNames idx)
 
 -- THE one IO entry point.  Call it ONCE per process and thread the result: it
 -- parses the whole stdlib, which is cheap once and wasteful per file. Callers

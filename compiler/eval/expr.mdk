@@ -97,7 +97,6 @@ refusingLast [] = []
 refusingLast [_] = [POr []]
 refusingLast (_ :: ps) = PWild :: refusingLast ps
 
-export
 applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
 applyOpt (VClosureF env pats f) arg = applyClosureF env pats f arg
@@ -180,7 +179,6 @@ withCallFile env thunk =
   currentEvalLoc := loc
   value
 
-export
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
   Expr ->
@@ -201,7 +199,6 @@ applyClosure env (p :: ps) body site arg =
   map (binds => VClosure (extendEnv env binds) ps body site) (matchPat p arg)
 
 -- `applyClosure` for a `VClosureF`.
-export
 applyClosureF : EvalEnv (Value e) ->
   List Pat ->
   (EvalEnv (Value e) -> <e> Value e) ->

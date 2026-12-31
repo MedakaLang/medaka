@@ -1,7 +1,7 @@
 import frontend.ast.{
   EvEntry(..), EvId(..), EvTable, Decl(..), Expr(..), Lit(..), Pat(..), Loc,
   UsePath(..), UseMember(..), DataVis(..), Variant(..), ConPayload(..),
-  IfaceMethod(..), noDeclLoc, noBinderId, variantName
+  IfaceMethod(..), noDeclLoc, noBinderId, isImport, variantName
 }
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
@@ -163,14 +163,23 @@ prepareInput state source parsed =
 resultName : String
 resultName = "$replValue"
 
+-- An expression typed at the prompt: its text, what that text parses to, and where
+-- the parse places it.
+public export data PromptExpr = PromptExpr {
+  text : String,
+  site : Loc,
+  body : Expr,
+}
+
+-- The declaration that holds the value of [e].
+resultDecl : PromptExpr -> Decl
+resultDecl e = DFunDef True resultName [PLit LUnit] e.body e.site noBinderId
+
 export
 prepareExpression : ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   Result (List ResError) ReplInput
-prepareExpression state source site body =
-  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+prepareExpression state e =
   -- The called name alone holds the span, as in parsed source. File bounds are
   -- placed by span, so one on the call as well would have the function's bound
   -- placed on the call's result.
@@ -179,24 +188,19 @@ prepareExpression state source site body =
       True
       "main"
       []
-      (EApp (ELoc site (EVar resultName)) (ELit LUnit))
-      site
+      (EApp (ELoc e.site (EVar resultName)) (ELit LUnit))
+      e.site
       noBinderId
-  prepare True state source [compute, enter]
+  prepare True state e.text [resultDecl e, enter]
 
 -- The expression wrapped as `prepareExpression` wraps it, under an entry that
 -- does not evaluate it: no use fixes its type, so its scheme is as general
 -- as the text is.
 export
-prepareQuery : ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
-  Result (List ResError) ReplInput
-prepareQuery state source site body =
-  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
-  let enter = DFunDef True "main" [] (ELit LUnit) site noBinderId
-  prepare True state source [compute, enter]
+prepareQuery : ReplSession -> PromptExpr -> Result (List ResError) ReplInput
+prepareQuery state e =
+  let enter = DFunDef True "main" [] (ELit LUnit) e.site noBinderId
+  prepare True state e.text [resultDecl e, enter]
 
 prepare : Bool ->
   ReplSession ->
@@ -433,7 +437,6 @@ linkedWith instances identity state = { state |
   typeIdentity = Some identity,
 }
 
-export
 loadInput : ReplSession -> BytecodeObject -> <IO> Result String VmProgram
 loadInput state object = do
   bytes <- mapErr display (encodeObject object)
@@ -784,13 +787,8 @@ importing state _ = state
 qualifying : ReplSession -> List String -> ReplSession
 qualifying state path = opening state (qualifierImport path noDeclLoc)
 
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport _ = False
-
 -- An input sees the latest value of each name, except where it declares its own.
 -- A previously compiled function keeps the module imports under which it was built.
-export
 inputDecls : ReplSession -> List Decl -> List Decl
 inputDecls state local =
   let (values, methods) = declaredValueSets local

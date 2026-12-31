@@ -1,5 +1,5 @@
 # META
-source_lines=150
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_explain.mdk — which interface dispatches a source position belongs
@@ -88,7 +88,6 @@ judged observed site =
    The typechecker commits a route even to a goal it reports an error for, and an error
    anywhere may have shaped any other answer, so a rejected program shows its unmet goals
    and none of its evidence. -}
-export
 verdictOn : Bool -> Option Goal -> Evidence -> Verdict
 verdictOn False goal (NoEvidence why) = NotDecided [Failure goal why]
 verdictOn False _ evidence = Decided evidence
@@ -169,7 +168,7 @@ usedMethod use = usedName use
 (DFunDef false "explainAll" ((PVar "observed")) (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "judged") (EVar "observed")))) (EFieldAccess (EVar "observed") "obSites")))
 (DTypeSig false "judged" (TyFun (TyCon "Observation") (TyFun (TyCon "DispatchSite") (TyCon "Finding"))))
 (DFunDef false "judged" ((PVar "observed") (PVar "site")) (EApp (EApp (EVar "Finding") (EVar "site")) (EApp (EApp (EApp (EVar "verdictOn") (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0)))) (EFieldAccess (EVar "site") "dsGoal")) (EFieldAccess (EVar "site") "dsEvidence"))))
-(DTypeSig true "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))
+(DTypeSig false "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))
 (DFunDef false "verdictOn" ((PCon "False") (PVar "goal") (PCon "NoEvidence" (PVar "why"))) (EApp (EVar "NotDecided") (EListLit (EApp (EApp (EVar "Failure") (EVar "goal")) (EVar "why")))))
 (DFunDef false "verdictOn" ((PCon "False") PWild (PVar "evidence")) (EApp (EVar "Decided") (EVar "evidence")))
 (DFunDef false "verdictOn" ((PCon "True") (PVar "goal") (PVar "evidence")) (EMatch (EApp (EApp (EVar "filter") (EVar "isFinding")) (EApp (EApp (EVar "failures") (EVar "goal")) (EVar "evidence"))) (arm (PList) () (EVar "Withheld")) (arm (PVar "found") () (EApp (EVar "NotDecided") (EVar "found")))))
@@ -213,7 +212,7 @@ usedMethod use = usedName use
 (DFunDef false "explainAll" ((PVar "observed")) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "judged") (EVar "observed")))) (EFieldAccess (EVar "observed") "obSites")))
 (DTypeSig false "judged" (TyFun (TyCon "Observation") (TyFun (TyCon "DispatchSite") (TyCon "Finding"))))
 (DFunDef false "judged" ((PVar "observed") (PVar "site")) (EApp (EApp (EVar "Finding") (EVar "site")) (EApp (EApp (EApp (EVar "verdictOn") (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0)))) (EFieldAccess (EVar "site") "dsGoal")) (EFieldAccess (EVar "site") "dsEvidence"))))
-(DTypeSig true "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))
+(DTypeSig false "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))
 (DFunDef false "verdictOn" ((PCon "False") (PVar "goal") (PCon "NoEvidence" (PVar "why"))) (EApp (EVar "NotDecided") (EListLit (EApp (EApp (EVar "Failure") (EVar "goal")) (EVar "why")))))
 (DFunDef false "verdictOn" ((PCon "False") PWild (PVar "evidence")) (EApp (EVar "Decided") (EVar "evidence")))
 (DFunDef false "verdictOn" ((PCon "True") (PVar "goal") (PVar "evidence")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "isFinding")) (EApp (EApp (EVar "failures") (EVar "goal")) (EVar "evidence"))) (arm (PList) () (EVar "Withheld")) (arm (PVar "found") () (EApp (EVar "NotDecided") (EVar "found")))))

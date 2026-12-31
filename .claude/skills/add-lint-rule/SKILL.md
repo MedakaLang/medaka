@@ -287,10 +287,10 @@ functions of `lint_index.mdk`:
 - By namespace and name (`Ns` is `NsValue` or `NsType`; a constructor and a method are values):
   `rowsNamed` (every candidate, project rows first, then stdlib rows), `projectRowsNamed`,
   `stdlibRowsNamed`.
-- By module: `rowsIn` (the candidates one module declares), `rowsOfModule` (every row of a module),
+- By module: `rowsIn` (the candidates one module declares),
   `indexKnowsModule` (whether the index holds any row of a module), `stdlibHasValueModule` (whether a
   stdlib module exports a signed value).
-- Enumerating a scope: `stdlibRows`, `projectRows`, `stdlibValueNames`, `stdlibValueModules`.
+- Enumerating a scope: `stdlibRows`, `projectRows`, `stdlibValueNames`.
 - Wildcard guard: `localModAsked`.
 - Rows: `IndexRow` with the fields `ixrModule`, `ixrName`, `ixrKind` (`RkValue`, `RkCtor`, `RkType`,
   `RkIface`, `RkMethod`), `ixrSig`, `ixrParent`, `ixrFields`, `ixrArity`, `ixrExported`, `ixrLoc`.
@@ -298,7 +298,7 @@ functions of `lint_index.mdk`:
   `rowHasSig` tests for one, and `rowNs` gives a kind's namespace.
 
 The per-file rule helpers in `lint_core.mdk` wrap the stdlib scope: `stdlibEntriesOf`, `stdlibSigIn`,
-`stdlibSigTextIn`, `stdlibIndexNames`, `stdlibAmbiguousNames`, `stdlibKnowsModule`. `projectIndexOf`
+`stdlibSigTextIn`, `stdlibIndexNames`, `stdlibKnowsModule`. `projectIndexOf`
 turns a `StdlibIndex` into the `ProjectIndex` the `lint_index` accessors take, so a rule that reads
 project rows imports them from `tools.lint_index`. `lint_rule_duplicate_body.mdk` imports
 `ProjectIndex` from it; that is the one `tools` module such a rule adds to the §1 import list.
@@ -308,7 +308,7 @@ for rules.
 
 **What a rule must not assume.**
 
-- Ambiguity. A name can be declared by several modules (`stdlibAmbiguousNames` lists them). Every
+- Ambiguity. A name can be declared by several modules. Every
   candidate comes back, and there is no "the row for X" accessor. Handle each candidate or abstain;
   never take the head of the list.
 - Unsigned bindings. A row with no signature declares no type. Abstain on it.

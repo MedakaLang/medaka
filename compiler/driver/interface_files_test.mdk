@@ -15,9 +15,9 @@ import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.prelude_sources.{readPreludeSourcesAs}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesLocatedE, loadErrorMessage
-}
+import driver.load_records.{LoadedDecls(..)}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
@@ -121,10 +121,19 @@ keptHeads : List Decl
 keptHeads = parseLocated "import lib.{twice}\n"
 
 libSrc : String
-libSrc = "import list.{map}\n\ntwice : Int -> Int\ntwice n = n + n\n"
+libSrc = """
+  import list.{map}
+
+  twice : Int -> Int
+  twice n = n + n
+  """
 
 entrySrc : String
-entrySrc = "import lib.{twice}\n\nfour = twice 2\n"
+entrySrc = """
+  import lib.{twice}
+
+  four = twice 2
+  """
 
 test "a part parser gives the part of every stdlib module but the entry, and says which" = withScratchDir
   (dir => match partStdlib HeadsPart dir
@@ -169,7 +178,11 @@ test "a load of heads takes those a keeper holds of a module with no saved synta
     Some (parser, lib, entry, state) =>
       let kept = "\{dir}/kept.mdk"
       let other = "\{dir}/other.mdk"
-      let keptSrc = "import lib.{twice}\n\neight = twice 4\n"
+      let keptSrc = """
+        import lib.{twice}
+
+        eight = twice 4
+        """
       let given = parser kept keptSrc
       let unkept = parser other keptSrc
       let _ = parser lib libSrc

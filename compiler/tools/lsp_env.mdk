@@ -1,0 +1,254 @@
+-- compiler/tools/lsp_env.mdk — the names a checked document can write, each with the
+-- scheme its drive gave it (`HoverEnv`), and the scheme of the name written at a place.
+
+import driver.diagnostics.{internalFrontWalk}
+import driver.interface_files.{PreludeInputs}
+import frontend.ast.{TyConOrigin(..), locLine, Decl, Loc(..)}
+import frontend.desugar.{desugarStamped}
+import frontend.parser.{parseWithPositionsOpt, Positions}
+import frontend.resolve.{fileDriveName, resolveFile}
+import list.{head, maximumBy, findMap, reverse, lookup}
+import support.ordmap.{OrdMap}
+import tools.lint_scope.{
+  Binder, BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
+  isLocalBinder
+}
+import tools.lsp_names.{RecordType(..)}
+import tools.name_places.{NamePlace(..), isUpperName}
+import tools.source_tokens.{Tok}
+import types.publish.{
+  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubScheme, pubSchemeIn
+}
+import types.repr.{Mono(..), Scheme(..)}
+import types.target_profile.{selectedProfile}
+import types.tc_mono.{headMonoNode}
+import types.type_spelling.{TypeScope, scopeOfFile}
+import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
+
+-- The env of a document over the prelude alone.  A hover or a completion lands on a name
+-- of the prelude as readily as on one of the document, so both are in it, kept apart: a
+-- lookup asks the document's own schemes first.
+-- [userRaw] is a located parse: a local is found by the place of its binder, which an
+-- unlocated parse does not have.
+export
+docEnv : PreludeInputs -> String -> List Decl -> HoverEnv
+docEnv prelude docId userRaw =
+  -- Hover, completion and inlay hints report no faults, so the env is built
+  -- with the internal-extern guard off whatever the buffer's file is trusted for.
+  let walk = internalFrontWalk [] prelude.pnRuntimeSrc prelude.pnCoreSrc
+  let resolved =
+    resolveFile walk (fileDriveName docId) (desugarStamped docId "" userRaw)
+  reportEnv
+    docId
+    (checkOneReportK (driveInputsFor !selectedProfile False []) False resolved)
+
+-- The single-document env of a drive's report: its own schemes and the
+-- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
+export
+reportEnv : String -> TcReport -> HoverEnv
+reportEnv docId report =
+  let (preludeSchemes, entry) = entrySplit report
+  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
+  { env | heTypeScope = scopeOfFile docId env.heTypeScope }
+
+-- The lookup tiers one drive gave a document: the entry's own schemes, then the
+-- prelude's (a project's are in its seed), then the locals and the import seed
+-- its `PartialAnalysis` holds, with the names an import binds and the capitalised
+-- names the document can write.
+public export data HoverEnv = HoverEnv {
+  heSchemes : List (String, PubScheme),
+  hePrelude : List (String, PubScheme),
+  heLocals : List (String, PubScheme, Option Loc),
+  heSeed : List (String, PubScheme),
+  heImported : OrdMap Unit,
+  heTypeScope : TypeScope,
+  heNames : Unit -> ScopeNames,
+}
+
+export
+hoverEnvOf : List (String, PubScheme) ->
+  List (String, PubScheme) ->
+  PartialAnalysis ->
+  HoverEnv
+hoverEnvOf schemes prelude pa = HoverEnv {
+  heSchemes = schemes,
+  hePrelude = prelude,
+  heLocals = pa.paLocals,
+  heSeed = pa.paSeed,
+  heImported = pa.paImported,
+  heTypeScope = pa.paTypeScope,
+  heNames = pa.paNames,
+}
+
+-- The scheme found for a name, by the tier that answered: the env, a local, the import
+-- seed.  Each scheme carries the context it was published with.
+public export data HoverHit =
+  | EnvHit PubScheme
+  | LocalHit PubScheme
+  | SeedHit PubScheme
+
+-- An identifier under a cursor: its text and place, and as the source writes it,
+-- with the qualifier in front when it has one.
+-- [wnHead] marks the first name of a line, outside braces: where a clause of a
+-- `where` or `let` helper is named.
+public export data WrittenName = WrittenName {
+  wnText : String,
+  wnLoc : Loc,
+  wnQualified : Option String,
+  wnHead : Bool,
+  wnSort : NameSort,
+}
+
+-- What kind of thing a name stands for where it is written.  A field, after a `.` that no
+-- qualifier is before or as a label, has no scheme here.
+public export data NameSort =
+  | SortValue
+  | SortConstructor
+  | SortType
+  | SortField
+  | SortQualifier
+  deriving (Eq)
+
+nameSort : Tok -> NamePlace -> NameSort
+nameSort tok place =
+  let upper = isUpperName tok.tkText
+  match place
+    _ if tok.tkQualifier => SortQualifier
+    PlaceType | PlaceTypeHead => SortType
+    PlaceField => SortField
+    PlaceImport if upper => SortType
+    _ if upper => SortConstructor
+    _ => SortValue
+
+-- The name that covers the (0-based) line and column or ends there, or None on a
+-- string's text, a comment, an operator or a blank.  No two names touch.
+export
+writtenNameAt : List (Tok, NamePlace) -> (Int, Int) -> Option WrittenName
+writtenNameAt tokens = nameCovering (writtenNames tokens)
+
+nameCovering : List WrittenName -> (Int, Int) -> Option WrittenName
+nameCovering names (line, col) =
+  findMap
+    (name => match name.wnLoc
+      Loc _ l c _ ec if l == line + 1 && c <= col && col <= ec => Some name
+      _ => None)
+    names
+
+writtenNames : List (Tok, NamePlace) -> List WrittenName
+writtenNames tokens = go None 0 [] tokens
+  where
+    go _ _ names [] = reverse names
+    go before above names ((tok, place) :: rest) =
+      let line = locLine tok.tkLoc
+      let qualifier = if tok.tkAfterDot && not tok.tkPath then before else None
+      let name = WrittenName {
+        wnText = tok.tkText,
+        wnLoc = tok.tkLoc,
+        wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
+        wnHead = above < line && not tok.tkInBrace,
+        wnSort =
+          if tok.tkAfterDot && not tok.tkPath && isNone qualifier then
+            SortField
+          else
+            nameSort tok place,
+      }
+      let next = if tok.tkQualifier then Some tok.tkText else None
+      go next line (name :: names) rest
+
+-- The lexical scopes of a buffer that parses.
+export
+scopesOf : Option (List Decl, Positions) -> Option FileScopes
+scopesOf = map ((decls, _) => buildScopes decls)
+
+-- The scheme of the binding a name refers to where it stands.  A name a local
+-- binder of the buffer binds has that binder's scheme, or none when the drive
+-- captured none for it: another binding of the same spelling is not its type.
+-- Any other name is a global, looked up as it is written.  A type, a variable of one and
+-- a label have no scheme.
+export
+hoverSchemeAt : Option FileScopes -> HoverEnv -> WrittenName -> Option HoverHit
+hoverSchemeAt scopes env name = match name.wnQualified
+  _ if name.wnSort == SortField || name.wnSort == SortType => None
+  _ if isUpperName name.wnText =>
+    if name.wnSort == SortConstructor then
+      (env.heNames ()).snCtors
+        |> lookup (optionOr name.wnText name.wnQualified)
+        |> map EnvHit
+    else
+      None
+  Some qualified => globalScheme qualified env
+  None => match flatMap (localBinderAt name) scopes
+    Some binder => map LocalHit (binderScheme binder env.heLocals)
+    None => globalScheme name.wnText env
+
+-- The env carries neither the import seed's names nor `runtime.mdk`'s externs.
+globalScheme : String -> HoverEnv -> Option HoverHit
+globalScheme name env = match lookup name (env.heSchemes ++ env.hePrelude)
+  Some p => Some (EnvHit p)
+  None => map SeedHit (lookup name env.heSeed)
+
+localBinderAt : WrittenName -> FileScopes -> Option Binder
+localBinderAt name scopes = match binderOf scopes name.wnLoc
+  Some binder =>
+    if isLocalBinder binder && binder.binderName == name.wnText then
+      Some binder
+    else
+      None
+  None => if name.wnHead then clauseBinder name scopes else None
+
+-- The helper whose later clause [name] heads, a place the scope model holds no
+-- site for: layout puts it under the first clause, so it is the last binder of the
+-- name above it in its own column.
+clauseBinder : WrittenName -> FileScopes -> Option Binder
+clauseBinder name scopes =
+  let (Loc _ line col _ _) = name.wnLoc
+  let above b = match b.binderSpan
+    Loc _ l c _ _ => b.binderKind == BWhere && c == col && l < line
+  maximumBy
+    (a b => compare (locLine a.binderSpan) (locLine b.binderSpan))
+    (filter above (bindersNamed scopes name.wnText))
+
+-- The scheme the drive captured where [binder] stands.
+export
+binderScheme : Binder ->
+  List (String, PubScheme, Option Loc) ->
+  Option PubScheme
+binderScheme binder locals =
+  findMap
+    ((name, scheme, loc) => match loc
+      Some at if name == binder.binderName && sameStart at binder.binderSpan =>
+        Some scheme
+      _ => None)
+    locals
+
+sameStart : Loc -> Loc -> Bool
+sameStart (Loc _ l1 c1 _ _) (Loc _ l2 c2 _ _) = l1 == l2 && c1 == c2
+
+-- Render a hit with the context it was published with: an own binding never
+-- takes the prelude's context, and a prelude binding takes its own.
+export
+ppHoverScheme : TypeScope -> HoverHit -> String
+ppHoverScheme scope (EnvHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
+
+-- The type of the value [tok] names, without its arguments, when it may be a record's.
+export
+recordTypeOf : Option FileScopes -> HoverEnv -> Tok -> Option RecordType
+recordTypeOf scopes env tok = do
+  name <- head (writtenNames [(tok, PlaceValue)])
+  hit <- hoverSchemeAt scopes env name
+  recordOf hit
+
+export
+recordOf : HoverHit -> Option RecordType
+recordOf (EnvHit p | LocalHit p | SeedHit p) =
+  let (Forall _ _ _ _ _ t) = p.psScheme
+  match headMonoNode t
+    TCon name (OriginModule declarer) => Some (DeclaredIn declarer name)
+    TCon name _ => Some (Written name)
+    _ => None
+
+export
+scopesOfSource : String -> Option FileScopes
+scopesOfSource text = scopesOf (parseWithPositionsOpt text)

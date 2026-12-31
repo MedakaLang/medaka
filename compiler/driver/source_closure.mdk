@@ -82,7 +82,6 @@ noteMakers mades baked = noteMakersIn mades baked (sourceRoot ())
 -- `noteMakers` for the sources under [root].  They are read once for all that
 -- lack a record, and where no record can be kept none is made: every start
 -- would read the sources for nothing.
-export
 noteMakersIn : List MadeBy -> String -> String -> <IO> Unit
 noteMakersIn mades baked root =
   if baked /= "" then

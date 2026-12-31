@@ -80,7 +80,10 @@ check () = match fixtureFiles "test/exhaust_fixtures"
 test "exhaust: guard warnings match each fixture's .expected" = check ()
 
 test "a record clause with variable fields can still miss a constructor" =
-  let src = "data Shape = Point { x : Int } | Empty\nf (Point { x }) = x\n"
+  let src = """
+    data Shape = Point { x : Int } | Empty
+    f (Point { x }) = x
+    """
   expectSome (indexOf "missing `Empty`" (exhaustToLines (parse src)))
 
 test "an unconditional outer clause still checks local clauses" =
@@ -98,7 +101,10 @@ test "an attributed declaration is checked as the bare one is" = expectEach [
     expectSome
       (indexOf
         "clauses of `f`: missing `False`"
-        (exhaustToLines (parse "@noinline\nf True = 1\n"))),
+        (exhaustToLines (parse """
+          @noinline
+          f True = 1
+          """))),
   ),
   (
     "a definition's local clauses",
@@ -144,7 +150,10 @@ test "a top-level `let rec` is checked as a plain definition is" = expectEach [
     expectSome
       (indexOf
         "clauses of `go`: missing `B`"
-        (exhaustToLines (parse "data T = A Int | B\nlet rec go (A x) = x\n"))),
+        (exhaustToLines (parse """
+          data T = A Int | B
+          let rec go (A x) = x
+          """))),
   ),
   (
     "a clause that covers its type",
@@ -193,7 +202,10 @@ test "a clause whose body has no span is reported at its name" = expectEach [
   ),
   (
     "under an attribute",
-    expectEqual [Some (2, 0)] (warningStarts "@inline\nf (Some x) = x + 0\n"),
+    expectEqual [Some (2, 0)] (warningStarts """
+      @inline
+      f (Some x) = x + 0
+      """),
   ),
   (
     "top-level `let rec`",
@@ -234,14 +246,24 @@ test "a module with no guard spelled otherwise never asks whether it is bound" =
   expectEqual
     0
     (snd
-      (otherwiseAsks "g : Int -> Int\ng x\n  | x > 100 = 1\n  | x > 5 = 2\n"))
+      (otherwiseAsks """
+        g : Int -> Int
+        g x
+          | x > 100 = 1
+          | x > 5 = 2
+        """))
 
 test "a guard spelled otherwise asks whether it is bound" =
   expectAtLeast
     1
     (snd
       (otherwiseAsks
-        "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"))
+        """
+        g : Int -> Int
+        g x
+          | x > 100 = 1
+          | otherwise = 2
+        """))
 
 -- The warnings of `src` when resolve rejected the constructor spelling `C`
 -- (`rejects`) or accepted every spelling (`False`).

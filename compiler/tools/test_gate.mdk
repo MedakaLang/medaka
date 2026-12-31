@@ -9,9 +9,11 @@ import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
 import frontend.resolve_trust.{TrustClasses}
-import driver.loader.{
-  LoadedDecls(..), idAndPath, LoadError, readSource, projectTrust, heldTrust,
-  EntryTrust, entryTrust, heldEntryTrust
+import driver.load_records.{LoadedDecls(..), idAndPath}
+import driver.load_error.{LoadError}
+import driver.source_read.{readSource}
+import driver.module_trust.{
+  projectTrust, heldTrust, EntryTrust, entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}

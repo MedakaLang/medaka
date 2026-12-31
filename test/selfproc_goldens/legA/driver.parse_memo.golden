@@ -1,0 +1,3 @@
+parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
+parseCachedWith : (String -> <e> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <e> Result ParseError (List Decl)
+retainParsed : Ref (Map String (List Decl)) -> List String -> Unit

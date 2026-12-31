@@ -230,7 +230,11 @@ test "a rewrite that writes a name the file binds says whose name is meant" = ex
         (Some
           "`length` over `filter` builds an intermediate list. Rewrite as 'count (x => x > count) xs', meaning the prelude's `count`; this file binds or may import another `count`, so no fix is offered")
         (messageOf
-          "over xs =\n  let count = 3\n  length (filter (x => x > count) xs)\n"),
+          """
+          over xs =
+            let count = 3
+            length (filter (x => x > count) xs)
+          """),
     ),
     (
       "bound in the definition being rewritten",

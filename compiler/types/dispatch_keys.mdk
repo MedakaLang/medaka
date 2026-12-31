@@ -119,7 +119,7 @@ public export data MethodPositions = MethodPositions {
 } deriving (Eq, Debug)
 
 -- The interpreter must not call this directly: its drivers get the table through
--- `eval.installDispatchTables`, which installs it together with the method reqCount
+-- `eval.dict_params.installDispatchTables`, which installs it together with the method reqCount
 -- tables `applyMethodDicts` reads (#315, #413).  Only the lowering, which reads no
 -- installed state, uses it bare.
 export

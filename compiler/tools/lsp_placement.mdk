@@ -1,0 +1,163 @@
+-- compiler/tools/lsp_placement.mdk — which file a document's URI names, the project that
+-- file is in and what it is trusted for, and the names an open document goes by: the
+-- ledger's key of its file and the URI its client spelled.
+
+import driver.module_trust.{isPreludeFile, EntryTrust(..), entryTrustFrom}
+import driver.search_roots.{
+  targetSearchRootsOf, DerivedProject, deriveProject, projectRootFrom
+}
+import driver.profile_select.{carryManifestProfileIn}
+import frontend.resolve_trust.{TrustClass(..)}
+import list.{partition, lookup}
+import string.{indexOf}
+import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
+import support.util.{startsWith, preludeModuleId}
+import tools.lsp_publish.{fileUri, uriLocalPath, uriSpellings}
+import types.target_profile.{selectedProfile}
+
+-- The key an MCP door gives a caller's `file` path as a document's uri.  The
+-- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
+-- its first `/` holds a `:` would name a scheme, and a path with no `/` would
+-- name no directory.  Those two get `./` in front; an absolute path, a path
+-- already starting `./` or `../`, and any other relative path keep their text.
+export
+mcpDocumentKey : String -> String
+mcpDocumentKey path
+  | startsWith "/" path || startsWith "./" path || startsWith "../" path = path
+  | otherwise = match indexOf "/" path
+    None => "./" ++ path
+    Some slash => match indexOf ":" path
+      Some colon => if colon < slash then "./" ++ path else path
+      None => path
+
+-- The module id of a document analysed alone: the prelude's for the prelude's own
+-- file, and none for any other.
+export
+documentId : String -> Placement -> <IO> String
+documentId stdlibDir (OnDisk file _) =
+  if isPreludeFile stdlibDir file then preludeModuleId else ""
+documentId _ (NoFile _) = ""
+
+-- The local file a URI names (`tools.lsp_publish`), or `None` when it names
+-- none; the loader works in plain paths. A raw `%` in a client's spelling is
+-- ambiguous, so the decoded path wins when it exists on disk, else the text as
+-- spelled when that exists, else the decoded path.
+export
+pathOfUri : String -> <FileRead> Option String
+pathOfUri uri = match filter fileExists (uriSpellings uri)
+  path :: _ => Some path
+  [] => uriLocalPath uri
+
+-- Where the document open under a URI is analysed: as the file at a local
+-- path, in the project derived from it; or, when its URI names no local file,
+-- as a text of no project whose imports resolve over the stdlib alone.
+public export data Placement = OnDisk String DerivedProject | NoFile String
+
+export
+placementOf : String -> String -> <IO> Placement
+placementOf stdlibDir uri = match pathOfUri uri
+  Some path => OnDisk path (deriveProject stdlibDir path)
+  None => NoFile uri
+
+-- The name the document's own diagnostics are stated under: its file's path,
+-- or the URI that names no file.
+export
+placedName : Placement -> String
+placedName (OnDisk path _) = path
+placedName (NoFile uri) = uri
+
+-- What the internal-extern guard trusts the document for: one under the
+-- stdlib, or in a project that grants `allow-internal`; a document in no
+-- project is trusted for nothing.
+export
+placedTrust : String -> Placement -> <IO> EntryTrust
+placedTrust stdlibDir (OnDisk file derived) =
+  entryTrustFrom (projectRootFrom derived) file stdlibDir
+placedTrust _ (NoFile _) =
+  EntryTrust { etTrusted = False, etClass = TrustNoFile }
+
+-- The search roots of the document's imports, the stdlib last.
+export
+placedRoots : String -> Placement -> List String
+placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
+placedRoots stdlibDir (NoFile _) = [stdlibDir]
+
+export
+uriOfPath : String -> String
+uriOfPath path = fileUri path
+
+-- Put the profile of the project holding a document in force, chosen afresh per
+-- drive because one server serves many projects.  A manifest whose `[target]`
+-- cannot be read leaves the file under no profile; the fault is the package
+-- graph's, which the document's analysis states.  A document in no project is
+-- under no profile.
+export
+selectProfileOf : Placement -> <IO> Unit
+selectProfileOf (OnDisk _ derived) =
+  bestEffort
+    "the package graph states the fault the profile could not be read for"
+    (carryManifestProfileIn derived)
+selectProfileOf (NoFile _) = selectedProfile := None
+
+-- The ledger's key for the file at [path]: its real path, or, when it has none
+-- (a dangling link), its directory's real path joined with its own name, so a
+-- later live file at that path is the same entry.
+export
+ledgerKey : (path : String) -> <FileRead> String
+ledgerKey path = match canonicalizePath path
+  Ok real => real
+  Err _ => joinPath (canonicalOrSelf (dirOf path)) (baseName path)
+
+-- The ledger's key for the document open under [uri]: its file's, or, when
+-- [uri] names no local file, [uri] itself.
+export
+documentKey : String -> <FileRead> String
+documentKey uri = match pathOfUri uri
+  Some path => ledgerKey path
+  None => uri
+
+-- The ledger key and URI of each open document, the one open under [own] first:
+-- a file open under two URIs is named by the first.
+export
+openNames : String -> List (String, a) -> <FileRead> List (String, String)
+openNames own xs = ownFirst own (openTable xs)
+
+-- The ledger key and URI of each document in [xs]: one canonicalisation each,
+-- read once per message and ordered for each analysis the message runs by
+-- `ownFirst`.
+export
+openTable : List (String, a) -> <FileRead> List (String, String)
+openTable xs = map ((uri, _) => (documentKey uri, uri)) xs
+
+-- [table] with the entry open under [own] first.
+export
+ownFirst : String -> List (String, String) -> List (String, String)
+ownFirst own table =
+  let (ownNames, rest) = partition ((_, uri) => uri == own) table
+  ownNames ++ rest
+
+-- Whether [key] is a path the MCP doors pass as a document key, not a URI.
+isSchemeLessKey : String -> Bool
+isSchemeLessKey key = uriLocalPath key == Some key
+
+-- The URI [path] is named by: that of the open document whose file it is, as
+-- its client spelled it, else its ledger key's `file:` URI. A path that is not
+-- absolute, and a document keyed by a scheme-less string, belong to
+-- medaka_find, whose goldens pin `uriOfPath`: no publication names them.
+export
+nameOfPath : List (String, String) -> String -> <FileRead> String
+nameOfPath opens path
+  | not (startsWith "/" path) = uriOfPath path
+  | otherwise = match openDocumentAt opens path
+    (_, Some uri) => if isSchemeLessKey uri then uriOfPath uri else uri
+    (key, None) => fileUri key
+
+-- The ledger key of the file at [path], and the URI of the open document of
+-- that file [opens] lists first, if one is open.
+export
+openDocumentAt : List (String, String) ->
+  String ->
+  <FileRead> (String, Option String)
+openDocumentAt opens path =
+  let key = ledgerKey path
+  (key, lookup key opens)

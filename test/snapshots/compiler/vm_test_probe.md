@@ -1,5 +1,5 @@
 # META
-source_lines=56
+source_lines=55
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -17,7 +17,6 @@ import tools.probe_transcript.{builtLine}
 -- and runs only the object the token names.
 
 -- The entry index and the object, by digest.
-export
 probeToken : PreparedVm -> String
 probeToken prepared =
   "\{intToString prepared.entry}-\{Hex.encode (Sha256Fast.digest prepared.bytes)}"
@@ -67,7 +66,7 @@ tokenParts token = do
 (DUse false (UseGroup ("string") ((mem "splitOnce" false))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "PreparedVm" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "builtLine" false))))
-(DTypeSig true "probeToken" (TyFun (TyCon "PreparedVm") (TyCon "String")))
+(DTypeSig false "probeToken" (TyFun (TyCon "PreparedVm") (TyCon "String")))
 (DFunDef false "probeToken" ((PVar "prepared")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "prepared") "entry")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EFieldAccess (EVar "prepared") "bytes"))))) (ELit (LString ""))))
 (DTypeSig true "saveVmProbe" (TyFun (TyCon "String") (TyFun (TyCon "PreparedVm") (TyEffect ("FileWrite" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "saveVmProbe" ((PVar "path") (PVar "prepared")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "path") (ELit (LString ".bco")))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "prepared") "bytes")))) (ELam (PWild) (EApp (EVar "sayBuilt") (EVar "prepared")))))
@@ -86,7 +85,7 @@ tokenParts token = do
 (DUse false (UseGroup ("string") ((mem "splitOnce" false))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "PreparedVm" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "builtLine" false))))
-(DTypeSig true "probeToken" (TyFun (TyCon "PreparedVm") (TyCon "String")))
+(DTypeSig false "probeToken" (TyFun (TyCon "PreparedVm") (TyCon "String")))
 (DFunDef false "probeToken" ((PVar "prepared")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "prepared") "entry")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EFieldAccess (EVar "prepared") "bytes"))))) (ELit (LString ""))))
 (DTypeSig true "saveVmProbe" (TyFun (TyCon "String") (TyFun (TyCon "PreparedVm") (TyEffect ("FileWrite" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "saveVmProbe" ((PVar "path") (PVar "prepared")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "path") (ELit (LString ".bco")))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "prepared") "bytes")))) (ELam (PWild) (EApp (EVar "sayBuilt") (EVar "prepared")))))

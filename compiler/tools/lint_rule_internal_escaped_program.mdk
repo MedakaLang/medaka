@@ -1,0 +1,169 @@
+-- lint rule rule-escaped-program: a program of several lines that a test file writes as one line with `\n` escapes. Write a `"""` block.
+
+import driver.diagnostics.{Severity(..)}
+import frontend.ast.{Decl(..), Expr(..), Lit(..), Loc(..), bareDecl}
+import frontend.lexer.{
+  Token(..), lineStartsOf, offsetToLineColFast, tokenizeWithOffsetPairs
+}
+import frontend.parser.{Positions, parseResult}
+import list.{head, last}
+import string.{
+  contains, join, repeat, replaceAll, split, startsWith, stripSuffix
+}
+import tools.lint_core.{
+  Applicability(..), Category(..), FileFacts(..), Finding(..), Fix(..),
+  FixEdit(..), Fixability(..), Ratchet(..), Rule, RuleMeta(..), Scope(..),
+  StdlibIndex, factLines, memoNew, mkRule
+}
+import tools.lint_shared.{ruleNameEscapedProgram}
+import tools.printer.{exprToString}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameEscapedProgram,
+      summary =
+        "a program of several lines that a test file writes as one line with `\\n` escapes. Prefer a `\"\"\"` block",
+      doc =
+        "A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\\n` escapes neither its lines nor their indentation can be seen. A `\"\"\"` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.\n\nThe rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.\n\nBefore:\n  check \"f x = x\\n\\nmain = f 1\\n\"\nAfter:\n  check \"\"\"\n    f x = x\n\n    main = f 1\n    \"\"\"",
+      category = Style,
+      scope = Internal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = Fixable,
+      needs = [],
+    }
+    ruleEscapedProgram
+    None
+
+ruleEscapedProgram : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Finding
+ruleEscapedProgram _ _ facts _ decls
+  | any mayHoldProgram (factLines facts) && any isTest decls =
+    findingsIn facts.ffSrc
+  | otherwise = []
+
+-- Whether a literal on [line] can be one the rule reports: two line breaks at the
+-- least, the last of them at its end.  Few files have such a line, and only those
+-- are read as tokens.
+mayHoldProgram : String -> Bool
+mayHoldProgram line = contains "\\n\"" line && length (split "\\n" line) > 2
+
+isTest : Decl -> Bool
+isTest decl = match bareDecl decl
+  DTest _ _ _ _ => True
+  _ => False
+
+findingsIn : String -> List Finding
+findingsIn src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  go tokens offsets
+  where
+    starts = lineStartsOf src
+    go ((TString text) :: ts) ((start, end) :: os)
+      | isEscaped (stringSlice start end src) = match programLines text
+        Some rows => findingAt src starts (start, end) text rows :: go ts os
+        None => go ts os
+    go (_ :: ts) (_ :: os) = go ts os
+    go _ _ = []
+
+-- Whether a literal is written between single quotes with a line break escaped.
+isEscaped : String -> Bool
+isEscaped spelling =
+  contains "\\n" spelling
+    && stringSlice 0 1 spelling == "\""
+    && stringSlice 0 3 spelling /= "\"\"\""
+
+-- The lines of a text that is a program of two or more.  A text that starts or ends
+-- with a blank line, starts indented or leaves its last line open is a piece of a
+-- program, put between others: a block would show less, or could not hold it.  One
+-- with a carriage return is about its bytes.
+programLines : String -> Option (List String)
+programLines text = do
+  rows <- map (split "\n") (stripSuffix "\n" text)
+  first <- head rows
+  final <- last rows
+  guard
+    (length rows > 1
+      && not (startsBlank first)
+      && final /= ""
+      && not (contains "\r" text)
+      && parses text)
+  Some rows
+
+startsBlank : String -> Bool
+startsBlank line = line == "" || startsWith " " line
+
+parses : String -> Bool
+parses text = match parseResult text
+  Ok decls => not (isEmpty decls)
+  Err _ => False
+
+findingAt : String ->
+  Array Int ->
+  (Int, Int) ->
+  String ->
+  List String ->
+  Finding
+findingAt src starts (start, end) text rows =
+  let (line, col) = offsetToLineColFast starts start
+  let (endLine, endCol) = offsetToLineColFast starts end
+  let loc = Loc "" line col endLine endCol
+  let depth = indentAt src (arrayGetUnsafe (line - 1) starts)
+  let margin = if depth == col then depth else depth + 2
+  Finding {
+    rule = ruleNameEscapedProgram,
+    message =
+      "a program of \{intToString (length rows)} lines is written on one line with `\\n`; a `\"\"\"` block shows its lines",
+    severity = SevWarning,
+    loc = Some loc,
+    fix = memoNew (_ => blockFix loc margin text rows),
+  }
+
+indentAt : String -> Int -> Int
+indentAt src lineStart = go lineStart
+  where
+    go at =
+      if stringSlice at (at + 1) src == " " then go (at + 1) else at - lineStart
+
+blockFix : Loc -> Int -> String -> List String -> Option Fix
+blockFix loc indent text rows =
+  let block = blockOf indent rows
+  if readsAs text block then
+    Some Fix {
+      fixApplicability = Safe,
+      fixEdits = [FixEdit loc block],
+      fixMessage = "write a `\"\"\"` block",
+    }
+  else
+    None
+
+-- [rows] as a `"""` block whose lines stand at column [indent].
+blockOf : Int -> List String -> String
+blockOf indent rows =
+  let margin = repeat indent " "
+  let placed = line => if line == "" then "" else "\{margin}\{escaped line}"
+  "\"\"\"\n\{join "\n" (map placed rows)}\n\{margin}\"\"\""
+
+-- [line] as the formatter spells it in a string, but with its quotes as they are
+-- where they cannot end the block.
+escaped : String -> String
+escaped line =
+  let quoted = exprToString (ELit (LString line))
+  let inner = stringSlice 1 (stringLength quoted - 1) quoted
+  if contains "\"\"\"" line then inner else replaceAll "\\\"" "\"" inner
+
+readsAs : String -> String -> Bool
+readsAs text block =
+  let (tokens, _) = tokenizeWithOffsetPairs "x = \{block}\n"
+  any
+    (token => match token
+      TString value => value == text
+      _ => False)
+    tokens

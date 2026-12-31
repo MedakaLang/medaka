@@ -1,0 +1,12 @@
+addLineText : String -> ImportNotes -> String
+addLineThen : String -> ImportNotes -> String -> String
+declaresText : String -> List String -> String
+importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+inImporter : String -> String
+modulesShown : Int
+modulesText : List String -> String
+noImportNotes : ImportNotes
+noteText : Option String -> String
+otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
+ownText : ImportNotes -> String
+packageStepText : String -> ImportNotes -> String

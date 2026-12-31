@@ -383,7 +383,6 @@ splitCensus libs program =
 
 -- Every L-owned binding and impl entry, and every L-owned type that code outside
 -- L constructs or matches.
-export
 censusItems : List String -> CProgram -> List CensusItem
 censusItems libs (program@(CProgram binds _ ctorTypes impls _ facts)) =
   flatMap (classifyBind libs facts) binds

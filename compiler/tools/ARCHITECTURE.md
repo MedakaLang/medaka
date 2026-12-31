@@ -24,7 +24,18 @@ set of entries (#4141).
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | The file a `medaka test` run is over (`TestTarget`), and its one parse, desugar and comment scan per process | per-process memo |
-| `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
+| `printer.mdk` | Source text from the AST, without comments: an expression, a declaration, a program | `exprToString`, `declToString`, `programToString` |
+| `printer_doc.mdk` | The Wadler/Leijen document algebra and its layout engine | `Doc`, `render` |
+| `printer_comments.mdk` | The comments a declaration is printed with, and how far a construct may claim one | `setComments` |
+| `printer_spans.mdk` | The source lines a node covers, and the lines layout units start at | `exprSpan`, `setUnitStarts` |
+| `printer_pieces.mdk` | A run of layout units with the comments and blank lines between them | `pieceDocs`, `delimitedPieces` |
+| `printer_literals.mdk` | A literal as source, with its escapes | `printLit` |
+| `printer_types.mdk` | A type as source, as a document and on one line | `printType`, `ppTy` |
+| `printer_patterns.mdk` | A pattern as source | `printPat` |
+| `printer_precedence.mdk` | How tightly an operator and an expression bind | `exprPrec` |
+| `printer_shapes.mdk` | The shape of an expression, which decides how it is laid out | `isDelimitedBody` |
+| `printer_expr.mdk` | An expression as source, with its blocks, arms, guards and bindings | `printExpr` |
+| `printer_decl.mdk` | A declaration as source | `printDecl` |
 | `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatParsed` |
 | `fmt_faithful.mdk` | Whether formatted text still says what its source says: the same declarations, each comment beside the same code | `sameProgram`, `sameDecl`, `commentsKept` |
 | `literal_spelling.mdk` | How a literal was written, kept across a rewrite: block and raw strings after `fmt` and in the text of a lint fix | `restoreVerbatimLiterals`, `respell` |
@@ -50,16 +61,30 @@ set of entries (#4141).
 | `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
-| `lsp.mdk` | The language server: hover, completion, references, rename, code actions, signature help | LSP server |
+| `lsp.mdk` | The language server `medaka lsp`: the capabilities it advertises, the dispatch of each request and notification, the code actions of a document, and the session loop | `runServer` |
+| `lsp_message.mdk` | The JSON-RPC messages of the server: framing, envelopes, field access, cancellation, and the session log | `writeMessage`, `waitingMessages` |
+| `lsp_documents.mdk` | What the server holds between messages (`Docs`), and the source and parse caches its project loads read | `Docs`, `docsGet`, `bufferDecls` |
+| `lsp_placement.mdk` | The file a document's URI names, the project it is in and its trust, and the names an open document goes by | `placementOf`, `ledgerKey`, `nameOfPath` |
+| `lsp_env.mdk` | The names a checked document can write with their schemes, and the scheme of the name written at a place | `HoverEnv`, `hoverSchemeAt` |
+| `lsp_document_env.mdk` | The env of an open document: what its last publish kept, or a drive over it or its project; the project load that reads open buffers | `hoverEnvFor`, `editorProjectLoad` |
+| `lsp_analysis.mdk` | The check of an open document, and its diagnostics by the owner that states them | `analyzeDocument` |
+| `lsp_sync.mdk` | The open, change, close and watched-file notifications: which documents are analysed again, and what is published | `publishEdit`, `handleDidClose` |
+| `lsp_asked.mdk` | The name under a request's cursor, asked of the project its document is in | `askedOf`, `projectDocument` |
+| `lsp_hover.mdk` | Hover, and the type of the name at a position, which `mcp_explain.mdk` asks for too | `handleHover`, `typeAtPoint` |
+| `lsp_completion.mdk` | Completion | `handleCompletion` |
+| `lsp_inlay_hints.mdk` | The inferred types shown after unsigned top-level names | `handleInlayHint` |
+| `lsp_semantic_tokens.mdk` | The semantic tokens of a source | `handleSemanticTokens` |
+| `lsp_formatting.mdk` | Formatting of a document and of a range of it | `handleFormatting` |
+| `lsp_navigation.mdk` | Definition, references and document highlights | `handleDefinition` |
 | `lsp_client.mdk` | What a client says of itself when a session starts, and the files the server asks it to watch | `Client` |
-| `lsp_rename.mdk` | Rename in an editor: the edits of a checked rename as versioned document edits | `renameEdits` |
+| `lsp_rename.mdk` | Rename in an editor: its requests, and the edits of a checked rename as versioned document edits | `handleRename` |
 | `rename_check.mdk` | A rename planned by `agent_rename.mdk` and kept only when the files it reaches still check; `medaka_rename` and the language server both ask it | `checkedRename` |
 | `lsp_imports.mdk` | The quick fixes that import a missing name | `importActions` |
 | `import_edit.mdk` | The edit that adds an import to a source, into an import of the module when there is one | `importEdit` |
 | `signature_site.mdk` | The application around a cursor, read off the tokens: what it applies and which argument the cursor is at | `callSiteAt` |
-| `lsp_signature.mdk` | A type as a signature with its parameters marked | `signatureHelp` |
+| `lsp_signature.mdk` | Signature help: the application around the cursor, and its type as a signature with its parameters marked | `handleSignatureHelp` |
 | `lsp_folding.mdk` | The folding ranges of a source, read off its tokens | `foldsOf` |
-| `lsp_symbols.mdk` | The declarations of a project that a workspace query is near | `workspaceSymbols` |
+| `lsp_symbols.mdk` | The symbols of a document, and the declarations of its projects that a workspace query is near | `handleDocumentSymbol`, `handleWorkspaceSymbol` |
 | `format_range.mdk` | The formatter's edits for some lines of a source | `rangeEdits` |
 | `lsp_names.mdk` | What a name under an editor's cursor is and where its places are, asked of a snapshot | name under the cursor |
 | `file_names.mdk` | The names a file binds that the reference index holds no binder of: an import's qualifier, a declaration's type variables | qualifier, type variable |
@@ -68,13 +93,37 @@ set of entries (#4141).
 | `source_repair.mdk` | A source in the middle of an edit, with what does not parse left out in place | source repair |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
+| `mcp_check.mdk` | The MCP tool `medaka_check`: which files its arguments ask for, and one answer of their check, formatting and style findings | `runCheckTool` |
+| `mcp_programs.mdk` | Files checked each as a program of its own, none twice, and their diagnostics as one document | `checkedPrograms` |
+| `mcp_format.mdk` | The formatting a `medaka_check` call asks for with `fix` | `fmtFiles` |
+| `mcp_lint.mdk` | The style findings a `medaka_check` call asks for with `lint` | `runLintTool` |
+| `mcp_find.mdk` | The MCP tool `medaka_find`: the choice among its answers, a file's outline, and what the server holds between calls (`McpState`) | `findReply` |
+| `mcp_explain.mdk` | The MCP tool `medaka_explain`: the type at a position or of a name on a line, beside the dispatch there | `runExplainTool` |
 | `mcp_dispatch.mdk` | The dispatch half of the MCP tool `medaka_explain`: the traced check, and its answer as JSON and as text | `explainReply` |
 | `mcp_changed.mdk` | The check of a change for `medaka_check` and `medaka check --changed`: the files git says changed, each checked with its project's dependents | `changedFiles`, `checkWithDependents` |
-| `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
+| `mcp_run_tests.mdk` | The MCP tool `medaka_test`: the run of a file's tests, and the report as JSON | `runTestTool` |
+| `mcp.mdk` | `medaka mcp`: the MCP server's handshake, its tool registry and the session loop | `runMcpServer`, tool registry |
+| `mcp_wire.mdk` | How the MCP server writes: messages to stdout, its own words to stderr, and the log of its calls | `writeMessage` |
+| `mcp_notices.mdk` | What a result says of the server that made it: a stale binary or prelude, and the worker's identity | `noticedResult` |
 | `request_id.mdk` | The id of a JSON-RPC message that does not parse, for the answer it still gets | `requestIdIn` |
-| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments | — |
+| `mcp_reply.mdk` | A tool's answer, and the result it becomes in the style of the session | `ToolReply`, `toolResult` |
+| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments, and the readers of `paths` | — |
 | `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
-| `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
+| `refindex.mdk` | The builds of the whole-project reference index under references and rename: from an entry's imports, or from every file of a project | `buildRefIndexDisk`, `buildRefIndexProjectDisk` |
+| `refindex_data.mdk` | A built reference index, and the questions asked of it | `RefIndex`, `defsOf`, `usesOf` |
+| `refindex_keys.mdk` | The keys the index files a name under, by what the name resolves to | `mkKey`, `scopeSlot` |
+| `refindex_context.mdk` | The state of an index while it is built, and the questions a module asks of the ones before it | `Ctx` |
+| `refindex_sites.mdk` | The token a name is written at, read off the places the parse gives | `patBinders` |
+| `refindex_record.mdk` | What a name in one module resolves to, and the record of its declarations and uses | `Walk`, `resolveIn` |
+| `refindex_walk.mdk` | The uses in expressions, patterns and types | `walkExpr` |
+| `refindex_defs.mdk` | The names a module's declarations declare | `collectDefs` |
+| `refindex_decl_walk.mdk` | The uses in declarations, `impl` heads and imports | `walkDecls` |
+| `refindex_exports.mdk` | What a module exports, its own names and those it re-exports | `registerExports` |
+| `refindex_imports.mdk` | The names a module's imports bring in scope | `processImports` |
+| `refindex_prelude.mdk` | The names of `core` and `runtime` every module has in scope | `seedPrelude` |
+| `refindex_module.mdk` | One module indexed after those it imports | `indexParsed` |
+| `refindex_order.mdk` | The files of a project, and its modules in dependency order | `topoOrderModules` |
+| `refindex_held.mdk` | The index built again after an edit, from what is kept of the modules nothing changed for | `buildSymbolIndex` |
 | `packed_index.mdk` | A reference index packed into flat arrays, one file at a time, and the packs of every file assembled into the index a server holds between calls | packed index |
 | `agent_symbols.mdk` | Snapshots of a project's sources, and search, definition, references and implementations over their reference index; matches a position by its token and resolves no name itself | snapshot, symbol handle |
 | `run_cmd.mdk` | Loads and checks the program for `run`, applies the target profile and hands the checked entry to the selected engine | `runRunCmd`, `runHelpText` |
@@ -138,6 +187,28 @@ set of entries (#4141).
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
 | `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's, named or by `--stdlib` (the module list is `driver.interface_files.stdlibModulePaths`) | interface verbs |
 
+The emission of a program in units, which `emitter_cmd.mdk` starts:
+
+| Module | Owns | Entry points |
+|---|---|---|
+| `emit_units.mdk` | Emits a whole program a module at a time, each unit lowered against what the modules it sees hand on | `emitUnits` |
+| `unit_store.mdk` | The store of emitted units: its directory and compiler, the files it holds for a unit, the seal a text is read back through | `UnitStore`, `unitStoreOfEnv`, `storedFiles` |
+| `unit_run.mdk` | What every unit of one emission is emitted against, where the emission stands, and which modules each unit sees | `UnitRun`, `UnitState`, `visibleTo` |
+| `unit_emit.mdk` | One unit taken from its declarations to its files | `lowerOne` |
+| `unit_lowering.mdk` | One unit lowered: what of it is handed on, what it keeps, what it read | `Lowering`, `lowering` |
+| `unit_out.mdk` | What a unit hands on, and what it keeps for its test sibling | `UnitOut`, `Kept` |
+| `unit_told.mdk` | The digests a unit tells for the keys of the units that see it: one a name, and one over the rest | `Handed`, `restDigest` |
+| `unit_read_keys.mdk` | The names those digests are told and read under | `functionRead`, `isShared` |
+| `unit_reads.mdk` | What one lowering read, and the check that it read nothing else | `readsOf`, `readCheck` |
+| `program_names.mdk` | The names a Core program holds, for those reads | `namesRead`, `typesNamed` |
+| `unit_keys.mdk` | The key the store holds a unit under, and the units it holds | `weakKey`, `strongKey`, `heldKey` |
+| `unit_workers.mdk` | The units of a run lowered in several processes | `fillStore` |
+| `program_record.mdk` | The record a finished emission leaves for a later run to plan from | `ProgramRecord`, `saveRecord` |
+| `unit_bodies.mdk` | Which modules an emission holds the bodies of | `bodiesWanted` |
+| `part_plan.mdk` | Whether a program can be emitted from its record and the few units that changed | `PartPlan`, `partPlanOf` |
+| `part_emit.mdk` | That emission | `emitPart`, `attemptPart` |
+| `emit_again.mdk` | An emission run again with every body | `againWithBodies`, `againUnserved` |
+
 `lint_fix.mdk` applies the span edits of `Fix` values in passes of at most eight, keeping the
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output
 does not parse. `fixSource` in `tools/lint.mdk` runs that loop over the rules that emit edits, then
@@ -153,7 +224,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer_comments.mdk`, `printer_decl.mdk`, `printer_pieces.mdk`, `printer_spans.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex_prelude.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

@@ -250,7 +250,6 @@ pushDictApp gctx app = pushGoal gctx Obligation {
   oDest = EvRoutes app.pdaRoutesRef,
   oEv = app.pdaEv,
   oNode = app.pdaEv,
-  oEncl = app.pdaEncl,
   oLoc = app.pdaLoc,
   oScope = app.pdaScope,
   oPayload = GPDictApp app,
@@ -271,8 +270,17 @@ goalsOfKindIn k gs = filterList (o => goalKindTag o.oKind == goalKindTag k) gs
 export
 siteEntry : Obligation -> List PendingEntry
 siteEntry o = match o.oPayload
-  GPSite name m site =>
-    [PendingEntry name (evCell o.oDest) m o.oEncl site o.oLoc o.oScope o.oEv]
+  GPSite name m site => [
+    PendingEntry {
+      peName = name,
+      peRoute = evCell o.oDest,
+      peMono = m,
+      peKind = site,
+      peLoc = o.oLoc,
+      peScope = o.oScope,
+      peEv = o.oEv,
+    },
+  ]
   _ => []
 
 evCell : EvDest -> Ref Route
@@ -646,7 +654,6 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaMonos = monos,
     pdaIfaces = map (s => s.psIface) la.laSlots,
     pdaArgVecs = map (localSlotArgs mctx subst) la.laSlots,
-    pdaEncl = mctx.mcCells.currentFn.value,
     pdaLoc = mctx.mcLoc,
     pdaAt = at,
     pdaScope = useScope,
@@ -1100,12 +1107,11 @@ returnPosMethod typarams (IfaceMethod mname mty _ _)
 export
 exactReturnRoutes : SiteCtx ->
   String ->
-  String ->
   ScopeId ->
   Bool ->
   MethodReturnResolution ->
   (Route, List Route)
-exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
+exactReturnRoutes sx name scope isReturnPosition resolution = match (
   resolution.mrrOutcome,
   resolution.mrrSelectedRow,
 )
@@ -1121,8 +1127,8 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
     instanceRoute
       (rowRouteKey row)
       []
-      (selectedCallSupers sx name (Some row) encl scope args),
-    methodReturnEvidenceRoutes sx encl scope prerequisites,
+      (selectedCallSupers sx name (Some row) scope args),
+    methodReturnEvidenceRoutes sx scope prerequisites,
   )
   -- No instance was selected: the site keeps no route, never the occurrence's head
   -- tag, which names no instance.
@@ -1131,25 +1137,19 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
   _ => panic "ordinary return outcome and selected row disagree"
 
 methodReturnEvidenceRoutes : SiteCtx ->
-  String ->
   ScopeId ->
   List PrerequisiteEvidence ->
   List Route
-methodReturnEvidenceRoutes sx encl scope prerequisites =
-  map (methodReturnEvidenceRoute sx encl scope) prerequisites
+methodReturnEvidenceRoutes sx scope prerequisites =
+  map (methodReturnEvidenceRoute sx scope) prerequisites
 
-methodReturnEvidenceRoute : SiteCtx ->
-  String ->
-  ScopeId ->
-  PrerequisiteEvidence ->
-  Route
-methodReturnEvidenceRoute sx encl scope prerequisite =
+methodReturnEvidenceRoute : SiteCtx -> ScopeId -> PrerequisiteEvidence -> Route
+methodReturnEvidenceRoute sx scope prerequisite =
   match prerequisite.prerequisiteArguments
     first :: more =>
       routeOfD
         sx
         prerequisite.prerequisiteInterface
-        encl
         scope
         KeepNone
         first
@@ -1276,19 +1276,12 @@ declaredHeadInstance sx headIds iface args
     Some context => DeclaredContext context
     None => DeclaredNoMatch
 
--- ONE constrained-call-arg route resolver — collapses routeOfMono (encl="",
--- KeepNone) / routeOfMonoEncl (KeepNone) / routeOfMonoTop (encl="", CountImpls).
--- Only a non-empty [encl] can supply an active dict, and only from that owner's
--- constraint-var slots.  [policy] decides the undetermined arm (see Undetermined).
-routeOf : SiteCtx ->
-  IfaceRef ->
-  String ->
-  ScopeId ->
-  Undetermined ->
-  Mono ->
-  Route
-routeOf sx iface encl useScope policy m =
-  routeOfD sx iface encl useScope policy m [] (reqWalkStart sx.sxModule.mcGraph)
+-- The route of a constrained call's argument predicate `iface m`, posed at the scope
+-- [useScope]: the givens visible there are what can answer it with a dictionary
+-- parameter.  [policy] decides the undetermined arm (see Undetermined).
+routeOf : SiteCtx -> IfaceRef -> ScopeId -> Undetermined -> Mono -> Route
+routeOf sx iface useScope policy m =
+  routeOfD sx iface useScope policy m [] (reqWalkStart sx.sxModule.mcGraph)
 
 -- TOP-LEVEL constraint routes (a constrained-fn CALL site, e.g. `roundtrip 10`).
 -- Like routesOfMonos but passes the CountImpls policy to routeOf, so the UNDETERMINED
@@ -1321,22 +1314,21 @@ routeOf sx iface encl useScope policy m =
 -- absence-of-regression, never correctness of the new path — as before.
 export
 routesOfMonosTopV : SiteCtx ->
-  String ->
   ScopeId ->
   List Mono ->
   List IfaceRef ->
   List (List Mono) ->
   List Route
 -- no vectors at all (a caller with nothing to offer) ⇒ the scalar router, unchanged.
-routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 vectors0
+routesOfMonosTopV sx useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 vectors0
   where
-    go monos ifaces [] = routesOfMonosTop sx encl useScope monos ifaces
+    go monos ifaces [] = routesOfMonosTop sx useScope monos ifaces
     go [] _ _ = []
     go (m :: rest) [] (_ :: vs) =
-      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
+      routeOf sx ifaceRefNone useScope (CountImpls ifaceRefNone) m
         :: go rest [] vs
     go (m :: rest) (iface :: ifacesRest) (v :: vs) =
-      topRouteV sx encl useScope iface m v :: go rest ifacesRest vs
+      topRouteV sx useScope iface m v :: go rest ifacesRest vs
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
@@ -1347,25 +1339,18 @@ routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 v
 -- slot the mono of `b`, while the predicate's arg 0 is `a`'s): both slots are evidence
 -- for the SAME predicate, so both must select on the same goal.  That is what
 -- `vectorGoal` returning the head separately encodes; the scalar arm keeps [m].
-topRouteV : SiteCtx ->
-  String ->
-  ScopeId ->
-  IfaceRef ->
-  Mono ->
-  List Mono ->
-  Route
-topRouteV sx encl useScope iface m goals = match vectorGoal iface goals
+topRouteV : SiteCtx -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
+topRouteV sx useScope iface m goals = match vectorGoal iface goals
   Some (g0, gs) =>
     routeOfD
       sx
       iface
-      encl
       useScope
       (CountImpls iface)
       g0
       gs
       (reqWalkStart sx.sxModule.mcGraph)
-  None => routeOf sx iface encl useScope (CountImpls iface) m
+  None => routeOf sx iface useScope (CountImpls iface) m
 
 -- `Some (arg0, tail)` exactly when the widening applies: a NON-EMPTY argument vector
 -- under a KNOWN interface.  Everything else is None ⇒ the scalar route.
@@ -1384,31 +1369,28 @@ vectorGoal _ [] = None
 vectorGoal iface (g0 :: gs) = if iface.irName == "" then None else Some (g0, gs)
 
 routesOfMonosTop : SiteCtx ->
-  String ->
   ScopeId ->
   List Mono ->
   List IfaceRef ->
   List Route
-routesOfMonosTop sx encl useScope monos0 ifaces0 = go monos0 ifaces0
+routesOfMonosTop sx useScope monos0 ifaces0 = go monos0 ifaces0
   where
     go [] _ = []
     go (m :: rest) [] =
-      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
-        :: go rest []
+      routeOf sx ifaceRefNone useScope (CountImpls ifaceRefNone) m :: go rest []
     go (m :: rest) (iface :: ifacesRest) =
-      routeOf sx iface encl useScope (CountImpls iface) m :: go rest ifacesRest
+      routeOf sx iface useScope (CountImpls iface) m :: go rest ifacesRest
 
 export
-slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
-slotRoutes sx encl scope slots = map (slotRoute sx encl scope) slots
+slotRoutes : SiteCtx -> ScopeId -> List PredicateSlot -> List Route
+slotRoutes sx scope slots = map (slotRoute sx scope) slots
 
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-slotRoute sx encl scope slot = match slot.psArgs
+slotRoute : SiteCtx -> ScopeId -> PredicateSlot -> Route
+slotRoute sx scope slot = match slot.psArgs
   PSArgsKnown (g0 :: gs) =>
     routeOfD
       sx
       slot.psIface
-      encl
       scope
       KeepNone
       g0

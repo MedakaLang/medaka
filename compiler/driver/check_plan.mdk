@@ -13,7 +13,7 @@ import driver.interface_files.{
   PartLoad(..), PreludeInputs, headedAmong, headsBefore, partialPaths,
   servedFromHeads, servedHeadsUnlessProfile
 }
-import driver.loader.{
+import driver.load_records.{
   LoadedDecls(..), idAndPath, loadedSourceDigest, loadedSourceOf
 }
 import driver.module_store.{

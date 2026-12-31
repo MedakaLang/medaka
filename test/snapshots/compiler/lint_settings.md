@@ -1,5 +1,5 @@
 # META
-source_lines=146
+source_lines=145
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_settings.mdk — the settings file of a source tree,
@@ -62,7 +62,6 @@ holding path settings =
 
 -- Whether an `outside` entry covers the file [key]: a path covers itself and all below
 -- it, and `dir/*` all below the directories in `dir`, but no file that is in `dir`.
-export
 leavesOut : String -> String -> Bool
 leavesOut key entry = match stripSuffix "/*" entry
   Some dir => match stripPrefix "\{dir}/" key
@@ -167,7 +166,7 @@ settingsKeys = [
 (DFunDef false "settingsLeavingOut" ((PVar "target")) (EBlock (DoLet false false (PVar "path") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoLet false false (PVar "nearest") (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "settingsAt") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "andThen") (EVar "nearest")) (EApp (EVar "holding") (EVar "path")))) (EVar "nearest") (EVar "None")))))
 (DTypeSig false "holding" (TyFun (TyCon "String") (TyFun (TyCon "LintSettings") (TyApp (TyCon "Option") (TyCon "LintSettings")))))
 (DFunDef false "holding" ((PVar "path") (PVar "settings")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "settingsKey") (EVar "settings")) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EApp (EVar "leavesOut") (EVar "key"))) (EFieldAccess (EVar "settings") "lsOutside")) (EVar "None") (EApp (EVar "Some") (EVar "settings"))))))
-(DTypeSig true "leavesOut" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "leavesOut" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "leavesOut" ((PVar "key") (PVar "entry")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/*"))) (EVar "entry")) (arm (PCon "Some" (PVar "dir")) () (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/")))) (EVar "key")) (arm (PCon "Some" (PVar "below")) () (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "below"))) (arm (PCon "None") () (EVar "False")))) (arm (PCon "None") () (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "entry")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/")))) (EVar "key"))))))
 (DTypeSig true "settingsKey" (TyFun (TyCon "LintSettings") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "settingsKey" ((PVar "settings") (PVar "path")) (EApp (EApp (EVar "baselineKeyOf") (EFieldAccess (EVar "settings") "lsRoot")) (EVar "path")))
@@ -211,7 +210,7 @@ settingsKeys = [
 (DFunDef false "settingsLeavingOut" ((PVar "target")) (EBlock (DoLet false false (PVar "path") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoLet false false (PVar "nearest") (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "settingsAt") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EMethodRef "andThen") (EVar "nearest")) (EApp (EVar "holding") (EVar "path")))) (EVar "nearest") (EVar "None")))))
 (DTypeSig false "holding" (TyFun (TyCon "String") (TyFun (TyCon "LintSettings") (TyApp (TyCon "Option") (TyCon "LintSettings")))))
 (DFunDef false "holding" ((PVar "path") (PVar "settings")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "settingsKey") (EVar "settings")) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "leavesOut") (EVar "key"))) (EFieldAccess (EVar "settings") "lsOutside")) (EVar "None") (EApp (EVar "Some") (EVar "settings"))))))
-(DTypeSig true "leavesOut" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "leavesOut" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "leavesOut" ((PVar "key") (PVar "entry")) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "/*"))) (EVar "entry")) (arm (PCon "Some" (PVar "dir")) () (EMatch (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/")))) (EVar "key")) (arm (PCon "Some" (PVar "below")) () (EApp (EApp (EVar "contains") (ELit (LString "/"))) (EVar "below"))) (arm (PCon "None") () (EVar "False")))) (arm (PCon "None") () (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "entry")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/")))) (EVar "key"))))))
 (DTypeSig true "settingsKey" (TyFun (TyCon "LintSettings") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "settingsKey" ((PVar "settings") (PVar "path")) (EApp (EApp (EVar "baselineKeyOf") (EFieldAccess (EVar "settings") "lsRoot")) (EVar "path")))

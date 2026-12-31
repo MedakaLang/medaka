@@ -16,7 +16,7 @@ import support.replace_file.{rewriteSource}
 import string.{lines}
 import args.{ArgSpec, Args(..), spec, switch, unknownFlagMessage}
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import driver.loader.{readSourceE, readTargetE}
+import driver.source_read.{readSourceE, readTargetE}
 import driver.front_gate.{ppParseError}
 import support.cli_targets.{expandLintTarget}
 
@@ -257,7 +257,7 @@ fmtOne mode file = match readForFmt mode file
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSourceE" false) (mem "readTargetE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSourceE" false) (mem "readTargetE" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "ppParseError" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "expandLintTarget" false))))
 (DTypeSig true "fmtHelpText" (TyCon "String"))
@@ -318,7 +318,7 @@ fmtOne mode file = match readForFmt mode file
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSourceE" false) (mem "readTargetE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSourceE" false) (mem "readTargetE" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "ppParseError" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "expandLintTarget" false))))
 (DTypeSig true "fmtHelpText" (TyCon "String"))

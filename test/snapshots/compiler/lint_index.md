@@ -1,5 +1,5 @@
 # META
-source_lines=1316
+source_lines=1297
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -125,7 +125,6 @@ public export data IndexRow = IndexRow {
   ixrLoc : Option Loc,
 }
 
-export
 rowNs : RowKind -> Ns
 rowNs RkValue = NsValue
 rowNs RkCtor = NsValue
@@ -319,7 +318,6 @@ unsignedRow m signed seen pub name loc
 -- is dropped, in type constructors, effect atoms, and constraints and
 -- their arguments alike.  This keeps an edit that only moves lines from changing any row's
 -- digest.
-export
 stripTy : Ty -> Ty
 stripTy (TyCon { tyConName = n, tyConOrigin = o, ... }) =
   TyCon { tyConName = n, tyConLoc = None, tyConOrigin = o }
@@ -526,7 +524,6 @@ decodeRowShard stamp path hash text =
 -- `<project root>/.medaka/<indexCacheDir>` (or under `MEDAKA_LINT_CACHE_DIR`, see
 -- `lintCacheBaseOf`).  `medaka lint` writes both without
 -- being asked (docs/ops/CLI-CONFORMANCE.md).
-export
 indexCacheDir : String
 indexCacheDir = "lint-index"
 
@@ -1224,14 +1221,6 @@ rowsIn : ProjectIndex -> String -> Ns -> String -> List IndexRow
 rowsIn ix modId ns name =
   filterList (r => r.ixrModule == modId) (rowsNamed ix ns name)
 
--- Every row of module `modId`, in file order.
-export
-rowsOfModule : ProjectIndex -> String -> List IndexRow
-rowsOfModule ix modId =
-  filterList
-    (r => r.ixrModule == modId)
-    (rowsAsked ix (QScope ProjectScope) ++ rowsAsked ix (QScope StdlibScope))
-
 -- Every row of a scope, in file order.
 export
 stdlibRows : ProjectIndex -> List IndexRow
@@ -1249,16 +1238,8 @@ stdlibValueNames ix =
   let std = scopeOf ix StdlibScope
   std.ixsNames
 
--- The stdlib modules that export a signed value; a module outside this list
--- has nothing the index can vouch for.
-export
-stdlibValueModules : ProjectIndex -> List String
-stdlibValueModules ix =
-  let _ = asked ix (QScope StdlibScope)
-  let std = scopeOf ix StdlibScope
-  std.ixsModules
-
--- Whether `modId` is one of `stdlibValueModules`, asked as one question.
+-- Whether `modId` is a stdlib module that exports a signed value.  The index can
+-- vouch for nothing about any other module.
 export
 stdlibHasValueModule : ProjectIndex -> String -> Bool
 stdlibHasValueModule ix modId = yesAsked ix (QValueModule modId)
@@ -1337,7 +1318,7 @@ localModOfKey key = match readQuery "" key
 (DImpl true "Eq" ((TyCon "Ns")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NsValue") (PCon "NsValue")) () (EVar "True")) (arm (PTuple (PCon "NsType") (PCon "NsType")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Abstract "SigSlot" () ((variant "NoSig" (ConPos)) (variant "SigVal" (ConPos (TyCon "Ty"))) (variant "SigRaw" (ConPos (TyCon "String")))) ())
 (DData Public "IndexRow" () ((variant "IndexRow" (ConNamed (field "ixrModule" (TyCon "String")) (field "ixrName" (TyCon "String")) (field "ixrKind" (TyCon "RowKind")) (field "ixrSig" (TyCon "SigSlot")) (field "ixrParent" (TyCon "String")) (field "ixrFields" (TyApp (TyCon "List") (TyCon "String"))) (field "ixrArity" (TyCon "Int")) (field "ixrExported" (TyCon "Bool")) (field "ixrLoc" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
-(DTypeSig true "rowNs" (TyFun (TyCon "RowKind") (TyCon "Ns")))
+(DTypeSig false "rowNs" (TyFun (TyCon "RowKind") (TyCon "Ns")))
 (DFunDef false "rowNs" ((PCon "RkValue")) (EVar "NsValue"))
 (DFunDef false "rowNs" ((PCon "RkCtor")) (EVar "NsValue"))
 (DFunDef false "rowNs" ((PCon "RkMethod")) (EVar "NsValue"))
@@ -1388,7 +1369,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "letRow" ((PVar "m") (PVar "signed") (PVar "seen") (PVar "pub") (PCon "LetBind" (PVar "n") PWild (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsignedRow") (EVar "m")) (EVar "signed")) (EVar "seen")) (EVar "pub")) (EVar "n")) (EVar "loc")))
 (DTypeSig false "unsignedRow" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "IndexRow")))))))))
 (DFunDef false "unsignedRow" ((PVar "m") (PVar "signed") (PVar "seen") (PVar "pub") (PVar "name") (PVar "loc")) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "name")) (EVar "signed")) (EApp (EApp (EVar "has") (EVar "name")) (EVar "seen"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mkRow") (EVar "m")) (EVar "name")) (EVar "RkValue")) (EVar "NoSig")) (ELit (LString ""))) (EListLit)) (ELit (LInt 0))) (EVar "pub")) (EApp (EVar "Some") (EVar "loc")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "stripTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) true)) (ERecordCreate "TyCon" ((fa "tyConName" (EVar "n")) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "o")))))
 (DFunDef false "stripTy" ((PCon "TyVar" (PVar "v"))) (EApp (EVar "TyVar") (EVar "v")))
 (DFunDef false "stripTy" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EVar "stripTy") (EVar "a"))) (EApp (EVar "stripTy") (EVar "b"))))
@@ -1452,7 +1433,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "readOptTy" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EVar "None"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "readTy") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Some") (EVar "t"))))))))
 (DTypeSig false "decodeRowShard" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))))
 (DFunDef false "decodeRowShard" ((PVar "stamp") (PVar "path") (PVar "hash") (PVar "text")) (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "text"))) (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "v") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "st") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "p") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "h") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EBinOp "/=" (EVar "v") (EVar "rowFormatVersion"))) (EBinOp "/=" (EVar "st") (EVar "stamp"))) (EBinOp "/=" (EVar "p") (EVar "path"))) (EBinOp "/=" (EVar "h") (EVar "hash"))) (EVar "None") (EBlock (DoLet false false (PVar "m") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "digest") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readRow") (EVar "path")) (EVar "m"))) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EApp (EVar "not") (EApp (EVar "cursorAtEnd") (EVar "cur")))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "m") (EVar "digest") (EVar "rows"))))))))))
-(DTypeSig true "indexCacheDir" (TyCon "String"))
+(DTypeSig false "indexCacheDir" (TyCon "String"))
 (DFunDef false "indexCacheDir" () (ELit (LString "lint-index")))
 (DTypeSig true "stdlibShardDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stdlibShardDir" (PWild) (EApp (EApp (EVar "stdlibShardDirOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME"))))) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))))
@@ -1629,16 +1610,12 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "projectRowsNamed" ((PVar "ix") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "ProjectScope")) (EVar "ns")) (EVar "name"))))
 (DTypeSig true "rowsIn" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
 (DFunDef false "rowsIn" ((PVar "ix") (PVar "modId") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "ns")) (EVar "name"))))
-(DTypeSig true "rowsOfModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))
-(DFunDef false "rowsOfModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope"))))))
 (DTypeSig true "stdlibRows" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "stdlibRows" ((PVar "ix")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope"))))
 (DTypeSig true "projectRows" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "projectRows" ((PVar "ix")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope"))))
 (DTypeSig true "stdlibValueNames" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stdlibValueNames" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EFieldAccess (EVar "std") "ixsNames"))))
-(DTypeSig true "stdlibValueModules" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stdlibValueModules" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EFieldAccess (EVar "std") "ixsModules"))))
 (DTypeSig true "stdlibHasValueModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "stdlibHasValueModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QValueModule") (EVar "modId"))))
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -1675,7 +1652,7 @@ localModOfKey key = match readQuery "" key
 (DImpl true "Eq" ((TyCon "Ns")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NsValue") (PCon "NsValue")) () (EVar "True")) (arm (PTuple (PCon "NsType") (PCon "NsType")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Abstract "SigSlot" () ((variant "NoSig" (ConPos)) (variant "SigVal" (ConPos (TyCon "Ty"))) (variant "SigRaw" (ConPos (TyCon "String")))) ())
 (DData Public "IndexRow" () ((variant "IndexRow" (ConNamed (field "ixrModule" (TyCon "String")) (field "ixrName" (TyCon "String")) (field "ixrKind" (TyCon "RowKind")) (field "ixrSig" (TyCon "SigSlot")) (field "ixrParent" (TyCon "String")) (field "ixrFields" (TyApp (TyCon "List") (TyCon "String"))) (field "ixrArity" (TyCon "Int")) (field "ixrExported" (TyCon "Bool")) (field "ixrLoc" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
-(DTypeSig true "rowNs" (TyFun (TyCon "RowKind") (TyCon "Ns")))
+(DTypeSig false "rowNs" (TyFun (TyCon "RowKind") (TyCon "Ns")))
 (DFunDef false "rowNs" ((PCon "RkValue")) (EVar "NsValue"))
 (DFunDef false "rowNs" ((PCon "RkCtor")) (EVar "NsValue"))
 (DFunDef false "rowNs" ((PCon "RkMethod")) (EVar "NsValue"))
@@ -1726,7 +1703,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "letRow" ((PVar "m") (PVar "signed") (PVar "seen") (PVar "pub") (PCon "LetBind" (PVar "n") PWild (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "unsignedRow") (EVar "m")) (EVar "signed")) (EVar "seen")) (EVar "pub")) (EVar "n")) (EVar "loc")))
 (DTypeSig false "unsignedRow" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "IndexRow")))))))))
 (DFunDef false "unsignedRow" ((PVar "m") (PVar "signed") (PVar "seen") (PVar "pub") (PVar "name") (PVar "loc")) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "name")) (EVar "signed")) (EApp (EApp (EVar "has") (EVar "name")) (EVar "seen"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mkRow") (EVar "m")) (EVar "name")) (EVar "RkValue")) (EVar "NoSig")) (ELit (LString ""))) (EListLit)) (ELit (LInt 0))) (EVar "pub")) (EApp (EVar "Some") (EVar "loc")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "stripTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) true)) (ERecordCreate "TyCon" ((fa "tyConName" (EVar "n")) (fa "tyConLoc" (EVar "None")) (fa "tyConOrigin" (EVar "o")))))
 (DFunDef false "stripTy" ((PCon "TyVar" (PVar "v"))) (EApp (EVar "TyVar") (EVar "v")))
 (DFunDef false "stripTy" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EVar "stripTy") (EVar "a"))) (EApp (EVar "stripTy") (EVar "b"))))
@@ -1790,7 +1767,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "readOptTy" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EVar "None"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "readTy") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Some") (EVar "t"))))))))
 (DTypeSig false "decodeRowShard" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))))
 (DFunDef false "decodeRowShard" ((PVar "stamp") (PVar "path") (PVar "hash") (PVar "text")) (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "text"))) (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "v") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "st") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "p") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "h") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EBinOp "/=" (EVar "v") (EVar "rowFormatVersion"))) (EBinOp "/=" (EVar "st") (EVar "stamp"))) (EBinOp "/=" (EVar "p") (EVar "path"))) (EBinOp "/=" (EVar "h") (EMethodRef "hash"))) (EVar "None") (EBlock (DoLet false false (PVar "m") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "digest") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readRow") (EVar "path")) (EVar "m"))) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EApp (EVar "not") (EApp (EVar "cursorAtEnd") (EVar "cur")))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "m") (EVar "digest") (EVar "rows"))))))))))
-(DTypeSig true "indexCacheDir" (TyCon "String"))
+(DTypeSig false "indexCacheDir" (TyCon "String"))
 (DFunDef false "indexCacheDir" () (ELit (LString "lint-index")))
 (DTypeSig true "stdlibShardDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stdlibShardDir" (PWild) (EApp (EApp (EVar "stdlibShardDirOf") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME"))))) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))))
@@ -1967,16 +1944,12 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "projectRowsNamed" ((PVar "ix") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EApp (EApp (EVar "QNamed") (EVar "ProjectScope")) (EVar "ns")) (EVar "name"))))
 (DTypeSig true "rowsIn" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
 (DFunDef false "rowsIn" ((PVar "ix") (PVar "modId") (PVar "ns") (PVar "name")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (EApp (EApp (EApp (EVar "rowsNamed") (EVar "ix")) (EVar "ns")) (EVar "name"))))
-(DTypeSig true "rowsOfModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))
-(DFunDef false "rowsOfModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "ixrModule") (EVar "modId")))) (EBinOp "++" (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope"))) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope"))))))
 (DTypeSig true "stdlibRows" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "stdlibRows" ((PVar "ix")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope"))))
 (DTypeSig true "projectRows" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "projectRows" ((PVar "ix")) (EApp (EApp (EVar "rowsAsked") (EVar "ix")) (EApp (EVar "QScope") (EVar "ProjectScope"))))
 (DTypeSig true "stdlibValueNames" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stdlibValueNames" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EFieldAccess (EVar "std") "ixsNames"))))
-(DTypeSig true "stdlibValueModules" (TyFun (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stdlibValueModules" ((PVar "ix")) (EBlock (DoLet false false PWild (EApp (EApp (EVar "asked") (EVar "ix")) (EApp (EVar "QScope") (EVar "StdlibScope")))) (DoLet false false (PVar "std") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "StdlibScope"))) (DoExpr (EFieldAccess (EVar "std") "ixsModules"))))
 (DTypeSig true "stdlibHasValueModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "stdlibHasValueModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QValueModule") (EVar "modId"))))
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))

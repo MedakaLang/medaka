@@ -2705,7 +2705,11 @@ test "renderer discovery reads through named binders, arrows and qualifiers" =
     ["named", "nested"]
     (publicRendererNames
       (parse
-        "export named : (plan : EmitPlan) -> (prog : CProgram) -> String\nexport nested : (EmitPlan -> Int) -> CProgram -> String\nexport other : Int -> String\n"))
+        """
+        export named : (plan : EmitPlan) -> (prog : CProgram) -> String
+        export nested : (EmitPlan -> Int) -> CProgram -> String
+        export other : Int -> String
+        """))
 
 test "the emission gateway matrix covers every public renderer derived from both emitters" =
   match (publicRendererRoutes "llvm", publicRendererRoutes "wasm")

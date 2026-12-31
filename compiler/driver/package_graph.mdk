@@ -1489,7 +1489,6 @@ packageGraphOf : String ->
 packageGraphOf entry roots = snd (judgePackageGraph entry roots)
 
 -- `packageGraphOf` beside what the judgement read, on either outcome.
-export
 judgePackageGraph : String ->
   List String ->
   <IO> (GraphReading, Result (List PackageError) PackageGraph)

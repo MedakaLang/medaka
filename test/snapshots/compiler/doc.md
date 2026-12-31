@@ -1,5 +1,5 @@
 # META
-source_lines=2140
+source_lines=2136
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -73,9 +73,10 @@ import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
-import driver.loader.{
-  canonicalPathId, loadProgramFilesLocatedE, readSource, stdlibHolds
-}
+import driver.module_mint.{canonicalPathId}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.source_read.{readSource}
+import driver.module_trust.{stdlibHolds}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
@@ -170,8 +171,8 @@ ppTyP p (TyEffect effs tail t) =
   let s = "<\{ppEffInsideDoc effs tail}> \{ppTyP 0 t}"
   if p >= 1 then "(" ++ s ++ ")" else s
 -- A label-free join takes its parenthesised type-argument spelling
--- (`f (e | e2) b`), matching printer.mdk.
--- Intentional cross-file duplicate of printer.mdk's `ppTyPrec` clause; not
+-- (`f (e | e2) b`), matching printer_types.mdk.
+-- Intentional cross-file duplicate of printer_types.mdk's `ppTyPrec` clause; not
 -- consolidating (same divergent-by-design printer trio as `ppEffAtomDoc` below).
 -- lint-disable-next-line rule-duplicate-body
 ppTyP _ (TyRow [] (a :: b :: rest) _) = "(\{joinWith " | " (a :: b :: rest)})"
@@ -459,11 +460,8 @@ valueSig name schemes None = match M.get name schemes
   Some s => "\{name} : \{ppScheme s}"
   None => name
 
--- Last match wins: checkProgramSeeded returns globalS ++ topSchemes, so the
--- user's top-level binding appears LAST (after any same-named interface method
--- scheme from the prelude).  OCaml check_program_impl returns results first
--- and uses List.assoc_opt (first match on a user-first list), so the two
--- are equivalent.  A last-match here mirrors OCaml's user-binding preference.
+-- Last match wins, so a user's top-level binding is preferred to a same-named
+-- interface method scheme that stands before it.
 type SchemeIndex = M.Map String Scheme
 
 schemeIndex : List (String, Scheme) -> SchemeIndex
@@ -2093,11 +2091,9 @@ sentenceEnd prose m
 -- Inferred schemes via the SAME multi-module loader path `check`/`run`/LSP
 -- project-hover use (`projectEntrySchemes`, driver.diagnostics) — loads the
 -- import graph rooted at `filename`, typechecks it, and returns the entry
--- module's own top-level schemes with siblings resolved.  #213: the prior
--- single-module `checkOneScheme runtimeDecls coreDecls ("__user__", rawUser)`
--- left any name imported from a non-core sibling unbound during the check, so
--- an inferred (no `DTypeSig`) entry whose signature depended on an import
--- rendered wrong or missing.  A fresh `Ref []` cache/parseCache per call is
+-- module's own top-level schemes with siblings resolved.  A check of the file
+-- alone would leave a name imported from a sibling unbound, and an inferred (no
+-- `DTypeSig`) entry whose signature depends on it wrong or missing (#213).  A fresh `Ref []` cache/parseCache per call is
 -- correct here — `doc` is a single CLI invocation, no cross-call reuse.
 -- `projectEntrySchemes` returns `None` only on a LOAD error (missing/cyclic
 -- import, or a fault in the package graph, which a file with no import hits
@@ -2156,7 +2152,10 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false) (mem "stdlibHolds" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibHolds" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
@@ -2678,7 +2677,10 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false) (mem "stdlibHolds" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibHolds" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))

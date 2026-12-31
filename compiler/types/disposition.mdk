@@ -157,7 +157,6 @@ insertInheritors (_ :: rest) acc = insertInheritors rest acc
 --
 -- > slotKey "core::Ord" "lt"
 -- "core::Ord#lt"
-export
 slotKey : String -> String -> String
 slotKey ifaceWord method = "\{ifaceWord}#\{method}"
 

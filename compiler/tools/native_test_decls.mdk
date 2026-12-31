@@ -43,7 +43,7 @@ import tools.probe_group.{
   memberOffer,
   offerHolds,
 }
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
 import list.{get, reverse}
 import string.{trimAscii}

@@ -1,5 +1,5 @@
 # META
-source_lines=2424
+source_lines=2423
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_exprs.mdk - the grammar of expressions, statements,
@@ -46,7 +46,6 @@ import frontend.parse_patterns.{
 }
 import frontend.parse_types.{annotTail, parseTy}
 
-export
 located : Parser Expr -> Parser Expr
 located p = defer
   s <- getPos
@@ -2441,7 +2440,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
 (DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
-(DTypeSig true "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EVar "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))
 (DTypeSig false "parseExpr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseExpr" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseAssign")) (ELam ((PVar "e")) (EApp (EVar "annotOpt") (EVar "e"))))) (EVar "pos")))))
@@ -3170,7 +3169,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
 (DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
-(DTypeSig true "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))
 (DTypeSig false "parseExpr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseExpr" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseAssign")) (ELam ((PVar "e")) (EApp (EVar "annotOpt") (EVar "e"))))) (EVar "pos")))))

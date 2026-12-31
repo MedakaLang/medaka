@@ -309,7 +309,6 @@ bindMeta n subject found = match lookupAssoc n found.foundBinds
   None => Some (Found ((n, subject) :: found.foundBinds) found.foundHeads)
 
 -- The right side with the bound subexpressions put in.
-export
 instantiate : Hint -> Found -> Expr
 instantiate h found = fill found.foundBinds h.hintRhs
 

@@ -356,7 +356,6 @@ catalogBinding scope n =
 -- The binding of the alias-qualified spelling [q], written `A.n` as the
 -- occurrence holds it: every distinct declaration the surfaces of the imports
 -- aliased `A` bind `n` to, or `None` when none binds it.
-export
 qualifiedBinding : NameScope -> String -> Option NameBinding
 qualifiedBinding scope q = match qualifiedBrought scope q
   [] => None

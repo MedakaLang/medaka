@@ -1,5 +1,5 @@
 # META
-source_lines=538
+source_lines=530
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostTextAt, dirOf}
@@ -41,20 +41,16 @@ import driver.check_json.{
   CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
   cjWithOverrideNotes, ppCheckJson
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.load_error.{LoadError(..)}
 import driver.loader.{
-  LoadedDecls(..),
-  LoadError(..),
-  ModuleParser,
-  loadProgramFilesUsing,
-  OverrideNote,
-  idAndDecls,
-  targetSearchRoots,
-  loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
-  idAndPath,
-  projectTrust,
-  readSource,
+  ModuleParser, loadProgramFilesUsing, loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE
 }
+import driver.override_notes.{OverrideNote}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{projectTrust}
+import driver.source_read.{readSource}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}
@@ -133,12 +129,10 @@ entryParseErrorText stdlibDir tsrc target roots e =
 -- and keep the ungated driver.  Not an argv flag, because the emitter reads
 -- every argument after the entry as a search root.  The value carries
 -- `--allow-internal`.
-export
 frontGateEnv : String
 frontGateEnv = "MEDAKA_FRONT_GATE"
 
 -- The `env` assignment that asks the child for the gate.
-export
 frontGateAssignment : Bool -> String
 frontGateAssignment True = "\{frontGateEnv}=allow-internal"
 frontGateAssignment False = "\{frontGateEnv}=1"
@@ -302,14 +296,12 @@ public export data GateAsk = GateAsk {
   askDiagJson : Bool,
 }
 
-export
 diagJsonEnv : String
 diagJsonEnv = "MEDAKA_DIAG_JSON"
 
 -- The acknowledgement file: the child writes it once the gate has run and
 -- delivered its verdict, so a parent that asked for the gate can tell a child
 -- that ran it from an older emitter that ignores `frontGateEnv`.
-export
 gateAckEnv : String
 gateAckEnv = "MEDAKA_FRONT_GATE_ACK"
 
@@ -559,7 +551,13 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "ppCheckJson" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "idAndDecls" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "idAndPath" false) (mem "projectTrust" false) (mem "readSource" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "loader") ((mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))
@@ -575,9 +573,9 @@ fileWithNotes _ _ _ = None
 (DFunDef false "loadFailureDiags" ((PVar "judge") (PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "lerr")) (EMatch (ETuple (EVar "lerr") (EApp (EVar "parseResult") (EVar "tsrc"))) (arm (PTuple (PCon "LoadParseFailed" PWild PWild PWild) PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "judge")) (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PTuple PWild (PCon "Err" (PVar "e"))) () (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (EVar "tsrc")) (fa "diags" (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EApp (EVar "judge") (EVar "target"))) (EVar "target")) (EVar "tsrc")) (EVar "e")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "judge")) (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))))
 (DTypeSig true "entryParseErrorText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "entryParseErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "roots") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "fileErrorText") (EApp (EVar "judgeText") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "e")))))
-(DTypeSig true "frontGateEnv" (TyCon "String"))
+(DTypeSig false "frontGateEnv" (TyCon "String"))
 (DFunDef false "frontGateEnv" () (ELit (LString "MEDAKA_FRONT_GATE")))
-(DTypeSig true "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
+(DTypeSig false "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "frontGateAssignment" ((PCon "True")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "=allow-internal"))))
 (DFunDef false "frontGateAssignment" ((PCon "False")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "=1"))))
 (DTypeSig true "frontGateOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Bool")))))
@@ -600,9 +598,9 @@ fileWithNotes _ _ _ = None
 (DTypeSig false "entrySource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "entrySource" ((PVar "entry")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "entry"))))
 (DData Public "GateAsk" () ((variant "GateAsk" (ConNamed (field "askAllowInternal" (TyCon "Bool")) (field "askDiagJson" (TyCon "Bool"))))) ())
-(DTypeSig true "diagJsonEnv" (TyCon "String"))
+(DTypeSig false "diagJsonEnv" (TyCon "String"))
 (DFunDef false "diagJsonEnv" () (ELit (LString "MEDAKA_DIAG_JSON")))
-(DTypeSig true "gateAckEnv" (TyCon "String"))
+(DTypeSig false "gateAckEnv" (TyCon "String"))
 (DFunDef false "gateAckEnv" () (ELit (LString "MEDAKA_FRONT_GATE_ACK")))
 (DTypeSig true "gateAssignments" (TyFun (TyCon "GateAsk") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "gateAssignments" ((PVar "ask") (PVar "diagPath") (PVar "ackPath")) (EListLit (EApp (EVar "frontGateAssignment") (EFieldAccess (EVar "ask") "askAllowInternal")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "diagJsonEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EVar "diagPath") (ELit (LString ""))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gateAckEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "ackPath"))) (ELit (LString "")))))
@@ -659,7 +657,13 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "ppCheckJson" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "idAndDecls" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "idAndPath" false) (mem "projectTrust" false) (mem "readSource" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "loader") ((mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))
@@ -675,9 +679,9 @@ fileWithNotes _ _ _ = None
 (DFunDef false "loadFailureDiags" ((PVar "judge") (PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "lerr")) (EMatch (ETuple (EVar "lerr") (EApp (EVar "parseResult") (EVar "tsrc"))) (arm (PTuple (PCon "LoadParseFailed" PWild PWild PWild) PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "judge")) (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PTuple PWild (PCon "Err" (PVar "e"))) () (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (EVar "tsrc")) (fa "diags" (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EApp (EVar "judge") (EVar "target"))) (EVar "target")) (EVar "tsrc")) (EVar "e")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "loadErrorDiags") (EVar "judge")) (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))))
 (DTypeSig true "entryParseErrorText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "entryParseErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "roots") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "fileErrorText") (EApp (EVar "judgeText") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "e")))))
-(DTypeSig true "frontGateEnv" (TyCon "String"))
+(DTypeSig false "frontGateEnv" (TyCon "String"))
 (DFunDef false "frontGateEnv" () (ELit (LString "MEDAKA_FRONT_GATE")))
-(DTypeSig true "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
+(DTypeSig false "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "frontGateAssignment" ((PCon "True")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "=allow-internal"))))
 (DFunDef false "frontGateAssignment" ((PCon "False")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "=1"))))
 (DTypeSig true "frontGateOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Bool")))))
@@ -700,9 +704,9 @@ fileWithNotes _ _ _ = None
 (DTypeSig false "entrySource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "entrySource" ((PVar "entry")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "entry"))))
 (DData Public "GateAsk" () ((variant "GateAsk" (ConNamed (field "askAllowInternal" (TyCon "Bool")) (field "askDiagJson" (TyCon "Bool"))))) ())
-(DTypeSig true "diagJsonEnv" (TyCon "String"))
+(DTypeSig false "diagJsonEnv" (TyCon "String"))
 (DFunDef false "diagJsonEnv" () (ELit (LString "MEDAKA_DIAG_JSON")))
-(DTypeSig true "gateAckEnv" (TyCon "String"))
+(DTypeSig false "gateAckEnv" (TyCon "String"))
 (DFunDef false "gateAckEnv" () (ELit (LString "MEDAKA_FRONT_GATE_ACK")))
 (DTypeSig true "gateAssignments" (TyFun (TyCon "GateAsk") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "gateAssignments" ((PVar "ask") (PVar "diagPath") (PVar "ackPath")) (EListLit (EApp (EVar "frontGateAssignment") (EFieldAccess (EVar "ask") "askAllowInternal")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "diagJsonEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EVar "diagPath") (ELit (LString ""))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gateAckEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "ackPath"))) (ELit (LString "")))))

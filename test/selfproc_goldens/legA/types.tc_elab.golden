@@ -24,6 +24,7 @@ dictPassLetBind : ModuleCtx -> Map String Unit -> LetBind -> LetBind
 dictPassModulesIfEnabled : ModuleCtx -> (String -> List Decl -> List String) -> Bool -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 doStmtDictSites : PassEvidence -> DoStmt -> List String
 drivenEvidence : GraphCtx -> Unit -> List EvEntry
+entailAt : SiteCtx -> PendingEntry -> EntailKind -> (Route, List Route)
 fieldAssignDictSites : PassEvidence -> FieldAssign -> List String
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundValue : GraphCtx -> List GrantBinder -> Mono -> Expr -> Expr
@@ -101,17 +102,17 @@ prependImplDictIfUser : ModuleCtx -> IfaceRef -> Int -> List String -> ImplMetho
 prependLocalDictClause : List String -> FunClause -> FunClause
 prependLocalDicts : List String -> Expr -> Expr
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
-resolveAdmittedSite : SiteCtx -> String -> Ref String -> Ref Route -> Ref (List Route) -> Mono -> String -> ScopeId -> Unit
-resolveArgStamp : SiteCtx -> String -> Ref Route -> Ref (List Route) -> Mono -> Mono -> List (String, Mono) -> String -> Option Loc -> ScopeId -> Unit
+resolveAdmittedSite : SiteCtx -> PendingEntry -> Ref String -> Ref (List Route) -> Mono -> Unit
+resolveArgStamp : SiteCtx -> PendingEntry -> Ref (List Route) -> Mono -> List (String, Mono) -> Unit
 resolveArgStamps : SiteCtx -> List PendingEntry -> Unit
 resolveArithSite : Ref Route -> Mono -> Unit
 resolveDictApps : SiteCtx -> List PendingDictApp -> Unit
-resolveExactReturnSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Ref (List Route) -> Mono -> MethodReturnRequest -> String -> Option Loc -> ScopeId -> Unit
+resolveExactReturnSite : SiteCtx -> Map String Unit -> PendingEntry -> Ref (List Route) -> MethodReturnRequest -> Unit
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
-resolveNumLitSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Mono -> Mono -> ClassPredicate -> String -> Option Loc -> ScopeId -> Unit
-resolveOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> String -> ScopeId -> Unit
-resolvePredicateOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> ClassPredicate -> String -> ScopeId -> Unit
-resolveSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Ref (List Route) -> Mono -> Mono -> String -> Option Loc -> ScopeId -> Unit
+resolveNumLitSite : SiteCtx -> Map String Unit -> PendingEntry -> Mono -> ClassPredicate -> Unit
+resolveOpSite : SiteCtx -> Bool -> PendingEntry -> Unit
+resolvePredicateOpSite : SiteCtx -> Bool -> PendingEntry -> ClassPredicate -> Unit
+resolveSite : SiteCtx -> Map String Unit -> PendingEntry -> Ref (List Route) -> Mono -> Unit
 rewriteBinopExpr : ModuleCtx -> PassEvidence -> Expr -> Expr
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr
 rewriteLocalDoStmt : GraphCtx -> DoStmt -> DoStmt
@@ -125,6 +126,7 @@ sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot
 siteRDictName : Route -> List String
 siteRDictNamesL : List Route -> List String
 spineNode : Expr -> SpineNode
+stampRoute : PendingEntry -> Route -> Unit
 stringTag : Ty
 tailParams : GraphCtx -> List GrantBinder -> String -> List (Ref Effvar) -> Option (List String)
 tailTerm : GraphCtx -> List GrantBinder -> (String, EffRow) -> Expr

@@ -34,7 +34,7 @@ import driver.build_request.{
   probeBuildPaths, BuildOptions(..), probeBuildOptions
 }
 import driver.scratch_project.{ScratchProbe(..), scratchProbeManifest}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import list.{zip}
@@ -444,7 +444,7 @@ propResult _ = None
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
@@ -550,7 +550,7 @@ propResult _ = None
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))

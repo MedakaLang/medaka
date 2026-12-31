@@ -44,7 +44,6 @@ placeAt at tokens offsets =
     |> optionOr PlaceValue
 
 -- The place of each of [tokens].
-export
 namePlaces : List Token -> List NamePlace
 namePlaces tokens = go statement [] TNewline [] tokens
   where

@@ -19,16 +19,11 @@
 -- through its imports, and is a certain answer only when there is one.
 
 import array.{get as arrayAt}
-import driver.loader.{
-  DerivedProject(..),
-  canonicalPathId,
-  deriveProject,
-  importSpellings,
-  moduleFileOf,
-  projectDirOf,
-  readDeps,
-  rekeyImports,
-}
+import driver.search_roots.{DerivedProject(..), deriveProject, projectDirOf}
+import driver.module_mint.{canonicalPathId}
+import driver.import_edges.{importSpellings, rekeyImports}
+import driver.import_spelling.{moduleFileOf}
+import driver.project_manifest.{readDeps}
 import driver.diagnostic_value.{Diag}
 import frontend.ast.{
   Decl(..), Loc(..), binopDispatchMethod, locLine, unopMethod
@@ -54,11 +49,8 @@ import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
 import support.manifest.{manifestThere}
 import support.source_index.{
-  SourceIndex,
-  indexSource,
-  offsetToSourcePosition,
-  sourcePositionToOffset,
-  utf16PositionToOffset,
+  SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset,
+  utf16PositionToOffset
 }
 import tools.index_entry.{ExternalUse(..), Extra(..)}
 import tools.index_store.{Store, loadEntry, openStore, pruneStore, saveEntry}
@@ -67,26 +59,14 @@ import tools.packed_index.{
   PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
   looseUsesOf, packFile, usesOf
 }
-import tools.refindex.{
-  DeclForm(..),
-  Declared(..),
-  ImplSite(..),
-  LooseUse(..),
-  RefIndex(..),
-  SymbolSources(..),
-  Held,
-  binaryKey,
-  buildSymbolIndex,
-  doctestDecls,
-  unaryKey,
-  enumerateWithin,
-  mkKey,
-  nsCtor,
-  nsEffect,
-  nsField,
-  nsMethod,
-  nsTy,
+import tools.refindex_data.{
+  DeclForm(..), Declared(..), ImplSite(..), LooseUse(..), RefIndex(..)
 }
+import tools.refindex_held.{SymbolSources(..), Held, buildSymbolIndex}
+import tools.refindex_module.{doctestDecls}
+import tools.refindex_order.{enumerateWithin}
+import tools.refindex_walk.{binaryKey, unaryKey}
+import tools.refindex_keys.{mkKey, nsCtor, nsEffect, nsField, nsMethod, nsTy}
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.name_places.{isUpperName}

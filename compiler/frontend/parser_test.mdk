@@ -1252,7 +1252,10 @@ test "a superinterface's argument that is no variable is named" =
       "variables",
       expectEqual
         ("parsed", (0, 0))
-        (refusal "interface S a b requires Mk a b, Eq a where\n  s : a\n"),
+        (refusal """
+          interface S a b requires Mk a b, Eq a where
+            s : a
+          """),
     ),
   ]
 
@@ -2656,16 +2659,45 @@ printedAsWritten src = (
 test "a guard's qualifier may be a pipeline or a composition" =
   expectEach
     (map printedAsWritten [
-      "f x\n  | x |> isEven = 1\n  | otherwise = 0\n",
-      "f x\n  | (Some y) <- x |> parse, y > 1 = y\n  | otherwise = 0\n",
-      "f x = match x\n  y if y |> not >> not => 1\n  _ => 0\n",
+      """
+      f x
+        | x |> isEven = 1
+        | otherwise = 0
+      """,
+      """
+      f x
+        | (Some y) <- x |> parse, y > 1 = y
+        | otherwise = 0
+      """,
+      """
+      f x = match x
+        y if y |> not >> not => 1
+        _ => 0
+      """,
     ])
 
 test "a function bound in a `where` takes a `where` of its own" =
   expectEach
     (map printedAsWritten [
-      "f x = g x\n  where\n    g y\n      | y > limit = 1\n      | otherwise = 0\n      where\n        limit = 10\n",
-      "f x = g x\n  where\n    g y =\n      let z = y + 1\n      z * limit\n      where\n        limit = 10\n    h = 2\n",
+      """
+      f x = g x
+        where
+          g y
+            | y > limit = 1
+            | otherwise = 0
+            where
+              limit = 10
+      """,
+      """
+      f x = g x
+        where
+          g y =
+            let z = y + 1
+            z * limit
+            where
+              limit = 10
+          h = 2
+      """,
     ])
 
 test "alternatives in a list or a record field need no parentheses" =

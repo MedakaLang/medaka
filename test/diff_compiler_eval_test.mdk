@@ -757,11 +757,21 @@ rejectedPrograms : List (String, String, String)
 rejectedPrograms = [
   (
     "main_used",
-    "import a.{main as amain}\n\nsame = amain == amain\n\nmain = println same\n",
+    """
+    import a.{main as amain}
+
+    same = amain == amain
+
+    main = println same
+    """,
     "`main`",
   ),
   ("type_error", "main = println (1 + \"x\")\n", "String"),
-  ("unbound", "main = println 1\n\nf x = missing\n", "`missing`"),
+  ("unbound", """
+    main = println 1
+
+    f x = missing
+    """, "`missing`"),
 ]
 
 typedModulesOracle : String

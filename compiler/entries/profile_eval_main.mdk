@@ -13,7 +13,7 @@
 --   parse           lex, parse and desugar the target
 --   eval            evalModulesOutputFacts over [("target", decls)], its output
 --                   string forced
---   ceval           cevalModulesOutput over the same input, its lowering to Core
+--   ceval           cevalModulesOutputFacts over the same input, its lowering to Core
 --                   IR included
 --
 -- Neither evaluator's input is marked or typechecked, as in eval_modules_main.mdk
@@ -32,7 +32,6 @@ import support.timer.{perfEnabled, now, emitPhaseAO, emitTotalA, allocSnap}
 import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   _ :: corePath :: targetPath :: _ => run corePath targetPath

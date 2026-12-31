@@ -578,8 +578,16 @@ f x = 1
 """
 
 placeDecl PConnected = "f x = same (conv x) 1\n"
-placeDecl PLocal = "f x =\n  let n = 1\n  same x n\n"
-placeDecl PEnclosing = "f x =\n  let n = same x 1\n  n\n"
+placeDecl PLocal = """
+  f x =
+    let n = 1
+    same x n
+  """
+placeDecl PEnclosing = """
+  f x =
+    let n = same x 1
+    n
+  """
 
 -- The type `f` is used at, with `t` where the literal's type lands.
 useType : Place -> NumTy -> String
@@ -639,10 +647,16 @@ i5Modules imported other goal place =
     "public export data Box a = Box a\n"
       ++ "public export data Pair a b = Pair a b\n"
       ++ "extern anInt : Int\n"
-      ++ "export interface Tag a where\n  tag : a -> Int\n"
+      ++ """
+        export interface Tag a where
+          tag : a -> Int
+        """
       ++ join "" (map (h => "export \{tagImpl plain h}") imported)
   let inst =
-    "import base.{Box(..), Pair(..), Tag}\nextern anInt : Int\n"
+    """
+    import base.{Box(..), Pair(..), Tag}
+    extern anInt : Int
+    """
       ++ join "" (map (h => "export \{tagImpl plain h}") other)
   let entry =
     """

@@ -137,7 +137,7 @@ emitCallMode e sym argOps _ resTy = emitImplCall e sym argOps resTy
 
 -- A call of define `sym` whose parameter count [arity] is known only here: the impl a
 -- dictionary slot or an RKey site selects, which no application stamp can name.  Its
--- mode is the one `core_ir_lower.callModeFor` gives every stamped application.
+-- mode is the one `call_modes.callModeFor` gives every stamped application.
 export
 emitArityCall : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
 emitArityCall e sym argOps arity resTy =

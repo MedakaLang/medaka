@@ -125,7 +125,7 @@ out, actually remove the call.
 
 ## ⚠️ An unprofiled stage is an unprofilable bug
 
-`checkGuardExhaustiveness` is a standalone pass over the RAW, PRE-DESUGAR AST (it needs
+`checkGuardExhaustivenessWith` is a standalone pass over the RAW, PRE-DESUGAR AST (it needs
 the surface `EGuards` shape that desugar lowers away), so it is in **no stage table**
 and was in **no profiler** — which is exactly why a quadratic hid in it, and why
 `medaka check` was 2.3s slower than the sum of every profiled stage. It is now emitted

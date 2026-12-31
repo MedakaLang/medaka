@@ -470,7 +470,7 @@ ifaceWordOf o name = match ifaceIdentity o name
 -- ── the function head tag ─────────────────────────────────────────────────
 -- The head tag of an impl for an arrow (`impl Sz (Int -> Int)`).  It is minted here
 -- because three places derive a head: `tc_mono.headTyconTy`/`headTyconMono`,
--- `dispatch_keys.headTycon`, and through the latter `core_ir_lower.headTyconHead`.
+-- `dispatch_keys.headTycon`, and through the latter `dispatch_keys.headTyconHead`.
 --
 -- It carries no arity, unlike a tuple's tag.  A tuple cell carries its arity at run time,
 -- so the tag can tell two tuple impls apart by it.  A closure carries no tag at all, and

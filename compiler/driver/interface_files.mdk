@@ -11,11 +11,14 @@ import support.ordmap.{
 import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
 }
-import driver.loader.{
-  LoadedDecls(..), ModuleParser, JudgedLoad(..), idAndDecls,
-  loadProgramFilesLocatedCachedSourcesJudgedE, loadErrorMessage, loadedSourceOf,
-  loadedSourceDigest, availableModuleIds
+import driver.load_records.{
+  LoadedDecls(..), idAndDecls, loadedSourceOf, loadedSourceDigest
 }
+import driver.loader.{
+  ModuleParser, JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
+}
+import driver.load_error.{loadErrorMessage}
+import driver.missing_module.{availableModuleIds}
 import io.{runCommandOk}
 import frontend.visibility.{declUseIds, exportedValueNames, useModuleIds}
 import types.effect_rows.{Atom}
@@ -571,7 +574,6 @@ savedHeadsFile key decls =
 
 -- A module's heads as a check hands them on and a file keeps them
 -- (`frontend.decl_heads.moduleHeads`).
-export
 headsOfModule : List Decl -> List Decl
 headsOfModule decls = moduleHeads isDriverPin (exportedValueNames decls) decls
 
@@ -1007,7 +1009,6 @@ seedNamedLibraries notice maker inputs owned loaded =
 -- computes) whose loaded imports are served too.  The entry is never served.  The
 -- driver pins stay whole.  A module given as heads that the drive checks instead is
 -- refused there, so the two answers cannot part silently.
-export
 servedHeads : DriveInputs ->
   ServedLibraries ->
   List LoadedDecls ->
@@ -1651,7 +1652,6 @@ libraryIdentities maker inputs owned loaded =
 -- [maker] stands for the compiler in it and in the key of each import: the
 -- identity is a digest of that key.  The key the file itself is found by names
 -- the compiler by all its sources, and is new with every build.
-export
 libraryIdentitiesOf : String ->
   PreludeInputs ->
   List LoadedModule ->

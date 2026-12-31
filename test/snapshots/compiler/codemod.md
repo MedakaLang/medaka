@@ -1,5 +1,5 @@
 # META
-source_lines=333
+source_lines=329
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/codemod.mdk — `medaka codemod`: named rewrites of a file's
@@ -71,7 +71,6 @@ public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
-export
 allCodemods : List Codemod
 allCodemods = [effectLabelsCodemod]
 
@@ -85,15 +84,12 @@ effectLabelsCodemod = Codemod {
 }
 
 -- ── accessors (the CLI uses these; never the record fields) ──────────────────
-export
 codemodName : Codemod -> String
 codemodName (Codemod { name, ... }) = name
 
-export
 codemodDescr : Codemod -> String
 codemodDescr (Codemod { descr, ... }) = descr
 
-export
 codemodArgHelp : Codemod -> String
 codemodArgHelp (Codemod { argHelp, ... }) = argHelp
 
@@ -346,15 +342,15 @@ codemodFlagEq tok = do
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
-(DTypeSig true "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
+(DTypeSig false "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
 (DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
 (DFunDef false "effectLabelsCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "effect-labels"))) (fa "descr" (ELit (LString "strip and/or rename effect-row labels (e.g. <Rand>, <Net>, …)"))) (fa "argHelp" (ELit (LString "--strip L1,L2   --rename Old=New   (repeatable)"))) (fa "mk" (EVar "mkEffectLabels")) (fa "warn" (EVar "warnEffectLabels")))))
-(DTypeSig true "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodName" ((PRec "Codemod" ((rf "name" None)) true)) (EVar "name"))
-(DTypeSig true "codemodDescr" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodDescr" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodDescr" ((PRec "Codemod" ((rf "descr" None)) true)) (EVar "descr"))
-(DTypeSig true "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodArgHelp" ((PRec "Codemod" ((rf "argHelp" None)) true)) (EVar "argHelp"))
 (DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))))
 (DFunDef false "codemodMk" ((PRec "Codemod" ((rf "mk" None)) true) (PVar "args")) (EApp (EVar "mk") (EVar "args")))
@@ -433,15 +429,15 @@ codemodFlagEq tok = do
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
-(DTypeSig true "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
+(DTypeSig false "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
 (DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
 (DFunDef false "effectLabelsCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "effect-labels"))) (fa "descr" (ELit (LString "strip and/or rename effect-row labels (e.g. <Rand>, <Net>, …)"))) (fa "argHelp" (ELit (LString "--strip L1,L2   --rename Old=New   (repeatable)"))) (fa "mk" (EVar "mkEffectLabels")) (fa "warn" (EVar "warnEffectLabels")))))
-(DTypeSig true "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodName" ((PRec "Codemod" ((rf "name" None)) true)) (EVar "name"))
-(DTypeSig true "codemodDescr" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodDescr" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodDescr" ((PRec "Codemod" ((rf "descr" None)) true)) (EVar "descr"))
-(DTypeSig true "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
+(DTypeSig false "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodArgHelp" ((PRec "Codemod" ((rf "argHelp" None)) true)) (EVar "argHelp"))
 (DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))))
 (DFunDef false "codemodMk" ((PRec "Codemod" ((rf "mk" None)) true) (PVar "args")) (EApp (EVar "mk") (EVar "args")))

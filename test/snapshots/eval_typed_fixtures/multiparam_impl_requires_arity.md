@@ -2,7 +2,7 @@
 source_lines=59
 stages=EVAL
 # SOURCE
--- #609 regression, ARG-POSITION leg (argImplDictRoutesForEncl).  The same defect as
+-- #609 regression, ARG-POSITION leg (argImplDictRoutes).  The same defect as
 -- multiparam_impl_selection.mdk one leg over: `routeKey` selected the method's impl
 -- on the full param vector, but the SELECTED IMPL'S OWN `requires`-context routes
 -- were still chosen on the arg-0 mono alone.  `[mono]` length-mismatches a

@@ -1,5 +1,5 @@
 # META
-source_lines=144
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_manifest.mdk — the tests of a file as functions, for
@@ -125,7 +125,6 @@ exampleFunction ex =
 -- The entries of [source] that [text] names, each as a line that says which
 -- test the name stands for: what a diagnostic about a function written here
 -- needs beside it.
-export
 entriesNamedIn : TestsSource -> String -> List String
 entriesNamedIn source text =
   flatMap
@@ -180,7 +179,7 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
 (DFunDef false "functionText" ((PVar "fn") (PVar "params") (PVar "body")) (EApp (EVar "declToString") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "fn")) (EVar "params")) (EVar "body")) (EVar "noDeclLoc")) (EVar "noBinderId"))))
 (DTypeSig false "exampleFunction" (TyFun (TyCon "Example") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "exampleFunction" ((PVar "ex")) (EBlock (DoLet false true (PVar "text") (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "synthSrcNamed") (ELit (LString ""))) (EVar "fn")) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseResult") (EApp (EVar "text") (ELit (LString "example")))) (arm (PCon "Ok" PWild) () (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the doctest example at line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString ""))) (EVar "text")))) (arm (PCon "Err" PWild) () (EListLit))))))
-(DTypeSig true "entriesNamedIn" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "entriesNamedIn" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "entriesNamedIn" ((PVar "source") (PVar "text")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "e")) (EIf (EApp (EApp (EVar "contains") (EFieldAccess (EVar "e") "teName")) (EVar "text")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "teName"))) (ELit (LString "` is "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "teWhat"))) (ELit (LString "")))) (EListLit)))) (EFieldAccess (EVar "source") "tsEntries")))
 (DTypeSig true "testsRefusal" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "testsRefusal" ((PVar "tests") (PVar "refusal")) (EMatch (EApp (EApp (EVar "entriesNamedIn") (EVar "tests")) (EVar "refusal")) (arm (PList) () (EVar "refusal")) (arm (PVar "named") () (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EVar "refusal") (EBinOp "++" (EBinOp "++" (ELit (LString "note: the tests are checked as functions written after line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "tests") "tsLastLine")))) (ELit (LString ", the file's last:")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "named")))))))
@@ -218,7 +217,7 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
 (DFunDef false "functionText" ((PVar "fn") (PVar "params") (PVar "body")) (EApp (EVar "declToString") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "fn")) (EVar "params")) (EVar "body")) (EVar "noDeclLoc")) (EVar "noBinderId"))))
 (DTypeSig false "exampleFunction" (TyFun (TyCon "Example") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "exampleFunction" ((PVar "ex")) (EBlock (DoLet false true (PVar "text") (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "synthSrcNamed") (ELit (LString ""))) (EVar "fn")) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseResult") (EApp (EVar "text") (ELit (LString "example")))) (arm (PCon "Ok" PWild) () (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the doctest example at line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString ""))) (EVar "text")))) (arm (PCon "Err" PWild) () (EListLit))))))
-(DTypeSig true "entriesNamedIn" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "entriesNamedIn" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "entriesNamedIn" ((PVar "source") (PVar "text")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "e")) (EIf (EApp (EApp (EVar "contains") (EFieldAccess (EVar "e") "teName")) (EVar "text")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "teName"))) (ELit (LString "` is "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "teWhat"))) (ELit (LString "")))) (EListLit)))) (EFieldAccess (EVar "source") "tsEntries")))
 (DTypeSig true "testsRefusal" (TyFun (TyCon "TestsSource") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "testsRefusal" ((PVar "tests") (PVar "refusal")) (EMatch (EApp (EApp (EVar "entriesNamedIn") (EVar "tests")) (EVar "refusal")) (arm (PList) () (EVar "refusal")) (arm (PVar "named") () (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EVar "refusal") (EBinOp "++" (EBinOp "++" (ELit (LString "note: the tests are checked as functions written after line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "tests") "tsLastLine")))) (ELit (LString ", the file's last:")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "named")))))))

@@ -18,7 +18,7 @@ import backend.wasm_demand.{validateWasmDemand}
 -- refused: the emitters keep no field-order table to fall back on.
 --
 -- The call check: every application carries the mode its head's defined arity
--- gives it (`core_ir_lower.definedArityOf`, the helper the lowering's stamp
+-- gives it (`call_modes.definedArityOf`, the helper the lowering's stamp
 -- reads).  A known head's defined arity is the pattern count of the clause it
 -- names (a top-level or let-group binding, the entry an `RKey` route selects,
 -- the binding a `CDict` names, less the dictionaries the
@@ -291,8 +291,7 @@ validatePlanImplGroups (CProgram _ _ _ impls _ _) plan =
 -- a slot.  It is off for wasm: the wasm plan is built over a reach-filtered
 -- program that drops every impl of a method no reachable body names, so an
 -- instance's table there has empty fills, which the wasm emitter fills with a
--- trap (`wasm_emit.slotFunctionW`).
-export
+-- trap (`wasm_emit_dicts.slotFunctionW`).
 validateMethodTables : Backend -> EmitPlan -> CProgram -> List String
 validateMethodTables WasmBackend _ _ = []
 validateMethodTables _ plan _ =
@@ -483,10 +482,6 @@ validateExterns (Walk _ found _ _ _ _ _ _) = reverseL found
 validateRecords : Walk -> List String
 validateRecords (Walk _ _ bad _ _ _ _ _) = reverseL bad
 
-export
-renderRecordRefusal : List String -> String
-renderRecordRefusal bad = joinWith "\n" bad
-
 -- One line per application whose mode its head's defined arity contradicts, in
 -- program order; empty for a well-stamped program.
 validateCalls : CProgram -> Walk -> List String
@@ -671,7 +666,7 @@ leadingMethodDicts method k ((PVar x _ _) :: rest) =
 leadingMethodDicts _ k _ = k
 
 -- The impl-symbol check: every impl entry carries the symbol words
--- `core_ir_lower.stampImplSymbols` wrote, and a supplied method's interface word
+-- `instance_symbols.stampImplSymbols` wrote, and a supplied method's interface word
 -- is the qualified word its canonical key opens with.  The emitters only prefix
 -- and join the stamp, so an entry with none would define a symbol named after
 -- nothing.
@@ -707,18 +702,11 @@ implSymbolFaults (CImplEntry method _ _ (CImplDefault _ tag _ (ImplSym sym iface
 -- Rows are deduplicated by (method, symbol tag, key) first, so a multi-clause impl
 -- and the joint list's duplicated prelude impls never fire it.
 --
--- Run by both emitters before they write any text.  An entry carries no source
+-- The text of the first collision, if any.  An entry carries no source
 -- location, so the message names the canonical dispatch keys,
--- `<module>::<Interface>|<type arguments>|`.  It panics with its own unprefixed text
+-- `<module>::<Interface>|<type arguments>|`.  The caller panics with this unprefixed text
 -- rather than joining the `internal error:` findings of the other checks, because
 -- the message is user-actionable.
-export
-validateImplSymbolInjectivity : CProgram -> Unit
-validateImplSymbolInjectivity cp = match implSymbolCollision cp
-  Some message => panic message
-  None => ()
-
--- The refusal text for the first collision, if any.
 implSymbolCollision : CProgram -> Option String
 implSymbolCollision (CProgram _ _ _ impls _ _) =
   let rows = dedupBy implPreImageKey (flatMap taggedImplSymRow impls)
@@ -759,10 +747,6 @@ checkImplSymbolsInjective ((ImplPin { method = m, key, symTag = tag }) :: rest) 
 implBodyTag : CImplBody -> String
 implBodyTag (CImplTagged tag _ _ _ _ _ _) = tag
 implBodyTag (CImplDefault _ tag _ _ _ _ _) = tag
-
-export
-renderCallRefusal : List String -> String
-renderCallRefusal bad = joinWith "\n" bad
 
 -- The names in `names` that have no extern catalog row.
 missingCatalogRows : List String -> List String
@@ -1488,7 +1472,7 @@ walkStmts ctx scope ((CSAssign _ e) :: rest) w =
 
 -- ── the tail check ───────────────────────────────────────────────────────────
 -- One line per application whose tail flag disagrees with its position, in
--- program order; empty for a program `core_ir_lower.markTailSites` flagged.
+-- program order; empty for a program `call_modes.markTailSites` flagged.
 -- The walk states the position rules itself rather than calling the pass that
 -- applies them, so the two can disagree.  Tail position starts at the body of a
 -- clause with a parameter and of a lambda, and passes through the branches of
@@ -1498,10 +1482,6 @@ walkStmts ctx scope ((CSAssign _ e) :: rest) w =
 validateTails : CProgram -> List String
 validateTails (CProgram groups _ _ impls _ _) =
   reverseL (tailImpls impls (tailBinds groups []))
-
-export
-renderTailRefusal : List String -> String
-renderTailRefusal bad = joinWith "\n" bad
 
 tailBinds : List CBind -> List String -> List String
 tailBinds [] acc = acc
@@ -1800,10 +1780,6 @@ shapeName : BoundShape -> String
 shapeName (BoundLit t) = "a \{runtimeTypeName t} literal"
 shapeName BoundInt = "an integer literal"
 shapeName BoundCell = "a constructor cell"
-
-export
-renderBinderRefusal : List String -> String
-renderBinderRefusal bad = joinWith "\n" bad
 
 validatePhysicalDemand : Backend -> EmitPlan -> CProgram -> List String
 validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical

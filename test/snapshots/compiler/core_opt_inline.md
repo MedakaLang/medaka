@@ -1,5 +1,5 @@
 # META
-source_lines=1693
+source_lines=1689
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -134,7 +134,6 @@ inlineBudget : Int
 inlineBudget = 48
 
 -- The node budget of a body P6 inlines at every call.
-export
 smallBodyBudget : Int
 smallBodyBudget = 16
 
@@ -148,14 +147,12 @@ public export data InlineReach =
   deriving (Eq, Debug)
 
 -- How many inlinings may nest inside one inlined body.
-export
 inlineDepth : Int
 inlineDepth = 6
 
 -- How many inlinings one call site outside every inlined body may open in all,
 -- so a chain of small functions that each call the next several times cannot
 -- grow the program exponentially.
-export
 inlineSiteBudget : Int
 inlineSiteBudget = 64
 
@@ -1654,7 +1651,6 @@ signedReturn None = None
 -- The number of Core IR nodes in an expression, counted up to one past the
 -- budget.  A node of any shape `coreChildren` does not list (an unlowered
 -- match, a record) counts as over the budget, so its function is never inlined.
-export
 coreSize : CExpr -> Int
 coreSize ex = coreSizeGo [ex] 0
 
@@ -1711,14 +1707,14 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
 (DTypeSig true "inlineBudget" (TyCon "Int"))
 (DFunDef false "inlineBudget" () (ELit (LInt 48)))
-(DTypeSig true "smallBodyBudget" (TyCon "Int"))
+(DTypeSig false "smallBodyBudget" (TyCon "Int"))
 (DFunDef false "smallBodyBudget" () (ELit (LInt 16)))
 (DData Public "InlineReach" () ((variant "PayingCalls" (ConPos)) (variant "EverySmallCall" (ConPos)) (variant "ThroughWrappers" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InlineReach")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PayingCalls") (PCon "PayingCalls")) () (EVar "True")) (arm (PTuple (PCon "EverySmallCall") (PCon "EverySmallCall")) () (EVar "True")) (arm (PTuple (PCon "ThroughWrappers") (PCon "ThroughWrappers")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "InlineReach")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PayingCalls") () (ELit (LString "PayingCalls"))) (arm (PCon "EverySmallCall") () (ELit (LString "EverySmallCall"))) (arm (PCon "ThroughWrappers") () (ELit (LString "ThroughWrappers")))))))
-(DTypeSig true "inlineDepth" (TyCon "Int"))
+(DTypeSig false "inlineDepth" (TyCon "Int"))
 (DFunDef false "inlineDepth" () (ELit (LInt 6)))
-(DTypeSig true "inlineSiteBudget" (TyCon "Int"))
+(DTypeSig false "inlineSiteBudget" (TyCon "Int"))
 (DFunDef false "inlineSiteBudget" () (ELit (LInt 64)))
 (DData Private "Callee" () ((variant "Callee" (ConNamed (field "ceParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ceBody" (TyCon "CExpr")) (field "ceSize" (TyCon "Int")) (field "ceFree" (TyApp (TyCon "List") (TyCon "String"))) (field "ceSigned" (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (field "ceBranches" (TyCon "Bool")) (field "ceFallsThrough" (TyCon "Bool")) (field "ceEntry" (TyCon "Bool")) (field "ceRaises" (TyCon "Bool")) (field "ceForwards" (TyCon "Bool")) (field "ceUnwraps" (TyCon "Bool"))))) ())
 (DData Private "Inliner" () ((variant "Inliner" (ConNamed (field "inReach" (TyCon "InlineReach")) (field "inCallees" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inDictCallees" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Callee")))) (field "inEntries" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inFacts" (TyCon "SimplifyFacts")) (field "inTable" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "inLinked" (TyCon "LinkedRows")) (field "inForeign" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Callee"))))) (field "inForeignDict" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Callee")))))) (field "inForeignEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Callee"))))) (field "inRound" (TyCon "String")) (field "inFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "inOwner" (TyApp (TyCon "Ref") (TyCon "String"))) (field "inTag" (TyApp (TyCon "Ref") (TyCon "String"))) (field "inTrial" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "inPath" (TyCon "String")) (field "inOrdinal" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "inRefused" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
@@ -2091,7 +2087,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "signedReturn" (TyFun (TyApp (TyCon "Option") (TyCon "BinderRow")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
 (DFunDef false "signedReturn" ((PCon "Some" (PVar "row"))) (EIf (EFieldAccess (EVar "row") "brSigned") (EFieldAccess (EVar "row") "brReturns") (EVar "None")))
 (DFunDef false "signedReturn" ((PCon "None")) (EVar "None"))
-(DTypeSig true "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
+(DTypeSig false "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
 (DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "coreSizeGo" ((PList) (PVar "n")) (EVar "n"))
@@ -2138,14 +2134,14 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
 (DTypeSig true "inlineBudget" (TyCon "Int"))
 (DFunDef false "inlineBudget" () (ELit (LInt 48)))
-(DTypeSig true "smallBodyBudget" (TyCon "Int"))
+(DTypeSig false "smallBodyBudget" (TyCon "Int"))
 (DFunDef false "smallBodyBudget" () (ELit (LInt 16)))
 (DData Public "InlineReach" () ((variant "PayingCalls" (ConPos)) (variant "EverySmallCall" (ConPos)) (variant "ThroughWrappers" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InlineReach")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PayingCalls") (PCon "PayingCalls")) () (EVar "True")) (arm (PTuple (PCon "EverySmallCall") (PCon "EverySmallCall")) () (EVar "True")) (arm (PTuple (PCon "ThroughWrappers") (PCon "ThroughWrappers")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "InlineReach")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PayingCalls") () (ELit (LString "PayingCalls"))) (arm (PCon "EverySmallCall") () (ELit (LString "EverySmallCall"))) (arm (PCon "ThroughWrappers") () (ELit (LString "ThroughWrappers")))))))
-(DTypeSig true "inlineDepth" (TyCon "Int"))
+(DTypeSig false "inlineDepth" (TyCon "Int"))
 (DFunDef false "inlineDepth" () (ELit (LInt 6)))
-(DTypeSig true "inlineSiteBudget" (TyCon "Int"))
+(DTypeSig false "inlineSiteBudget" (TyCon "Int"))
 (DFunDef false "inlineSiteBudget" () (ELit (LInt 64)))
 (DData Private "Callee" () ((variant "Callee" (ConNamed (field "ceParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ceBody" (TyCon "CExpr")) (field "ceSize" (TyCon "Int")) (field "ceFree" (TyApp (TyCon "List") (TyCon "String"))) (field "ceSigned" (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (field "ceBranches" (TyCon "Bool")) (field "ceFallsThrough" (TyCon "Bool")) (field "ceEntry" (TyCon "Bool")) (field "ceRaises" (TyCon "Bool")) (field "ceForwards" (TyCon "Bool")) (field "ceUnwraps" (TyCon "Bool"))))) ())
 (DData Private "Inliner" () ((variant "Inliner" (ConNamed (field "inReach" (TyCon "InlineReach")) (field "inCallees" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inDictCallees" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Callee")))) (field "inEntries" (TyApp (TyCon "OrdMap") (TyCon "Callee"))) (field "inFacts" (TyCon "SimplifyFacts")) (field "inTable" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "inLinked" (TyCon "LinkedRows")) (field "inForeign" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Callee"))))) (field "inForeignDict" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Callee")))))) (field "inForeignEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Callee"))))) (field "inRound" (TyCon "String")) (field "inFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "inOwner" (TyApp (TyCon "Ref") (TyCon "String"))) (field "inTag" (TyApp (TyCon "Ref") (TyCon "String"))) (field "inTrial" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "inPath" (TyCon "String")) (field "inOrdinal" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "inRefused" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
@@ -2518,7 +2514,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "signedReturn" (TyFun (TyApp (TyCon "Option") (TyCon "BinderRow")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
 (DFunDef false "signedReturn" ((PCon "Some" (PVar "row"))) (EIf (EFieldAccess (EVar "row") "brSigned") (EFieldAccess (EVar "row") "brReturns") (EVar "None")))
 (DFunDef false "signedReturn" ((PCon "None")) (EVar "None"))
-(DTypeSig true "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
+(DTypeSig false "coreSize" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "coreSize" ((PVar "ex")) (EApp (EApp (EVar "coreSizeGo") (EListLit (EVar "ex"))) (ELit (LInt 0))))
 (DTypeSig false "coreSizeGo" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "coreSizeGo" ((PList) (PVar "n")) (EVar "n"))

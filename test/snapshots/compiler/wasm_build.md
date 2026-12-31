@@ -26,7 +26,7 @@ import list.{findMap, zip}
 import string.{endsWith, startsWith}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import driver.package_graph.{entryDirOf}
 import types.target_profile.{TargetProfile, selectedProfile, profileName}
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader, isEdgeLoader}
@@ -309,7 +309,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false))))
 (DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))
@@ -364,7 +364,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false))))
 (DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))

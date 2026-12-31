@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=279
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -30,7 +30,6 @@ export
 externVar : ExternDeclFact -> CExpr
 externVar fact = CVar fact.symbol AGlobal
 
-export
 externFact : ExternSource -> ExternDeclFact
 externFact s = ExternDeclFact {
   symbol = s.sourceSymbol,
@@ -298,7 +297,7 @@ bindArgs bound body0 =
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
 (DFunDef false "externVar" ((PVar "fact")) (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "fact") "symbol")) (EVar "AGlobal")))
-(DTypeSig true "externFact" (TyFun (TyCon "ExternSource") (TyCon "ExternDeclFact")))
+(DTypeSig false "externFact" (TyFun (TyCon "ExternSource") (TyCon "ExternDeclFact")))
 (DFunDef false "externFact" ((PVar "s")) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EFieldAccess (EVar "s") "sourceSymbol")) (fa "originModule" (EFieldAccess (EVar "s") "sourceModule")) (fa "declaredName" (EFieldAccess (EVar "s") "sourceName")) (fa "bindingKind" (EFieldAccess (EVar "s") "sourceBinding")) (fa "hostBindings" (EFieldAccess (EVar "s") "sourceHosts")) (fa "callableShape" (EFieldAccess (EVar "s") "sourceAbi")) (fa "provenance" (EFieldAccess (EVar "s") "sourceProvenance")))))
 (DTypeSig true "implicitRuntimeFacts" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))
 (DFunDef false "implicitRuntimeFacts" () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "shape"))) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (fa "originModule" (ELit (LString "runtime"))) (fa "declaredName" (EVar "name")) (fa "bindingKind" (EApp (EVar "RuntimeBinding") (EVar "name"))) (fa "hostBindings" (EListLit)) (fa "callableShape" (EApp (EVar "Some") (EVar "shape"))) (fa "provenance" (EVar "NoSourceSignature")))))) (EVar "runtimeAbiRows")))
@@ -362,7 +361,7 @@ bindArgs bound body0 =
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
 (DFunDef false "externVar" ((PVar "fact")) (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "fact") "symbol")) (EVar "AGlobal")))
-(DTypeSig true "externFact" (TyFun (TyCon "ExternSource") (TyCon "ExternDeclFact")))
+(DTypeSig false "externFact" (TyFun (TyCon "ExternSource") (TyCon "ExternDeclFact")))
 (DFunDef false "externFact" ((PVar "s")) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EFieldAccess (EVar "s") "sourceSymbol")) (fa "originModule" (EFieldAccess (EVar "s") "sourceModule")) (fa "declaredName" (EFieldAccess (EVar "s") "sourceName")) (fa "bindingKind" (EFieldAccess (EVar "s") "sourceBinding")) (fa "hostBindings" (EFieldAccess (EVar "s") "sourceHosts")) (fa "callableShape" (EFieldAccess (EVar "s") "sourceAbi")) (fa "provenance" (EFieldAccess (EVar "s") "sourceProvenance")))))
 (DTypeSig true "implicitRuntimeFacts" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))
 (DFunDef false "implicitRuntimeFacts" () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "shape"))) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (fa "originModule" (ELit (LString "runtime"))) (fa "declaredName" (EVar "name")) (fa "bindingKind" (EApp (EVar "RuntimeBinding") (EVar "name"))) (fa "hostBindings" (EListLit)) (fa "callableShape" (EApp (EVar "Some") (EVar "shape"))) (fa "provenance" (EVar "NoSourceSignature")))))) (EVar "runtimeAbiRows")))

@@ -1,4 +1,3 @@
-checkHasErrors : String -> String -> String -> Bool
 checkModulesReport : TcReport -> String
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 routeImportCheck : String -> String -> String -> List Decl -> List Decl -> List Decl -> List Decl -> String

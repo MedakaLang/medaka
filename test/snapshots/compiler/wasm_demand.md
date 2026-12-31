@@ -1,5 +1,5 @@
 # META
-source_lines=3328
+source_lines=3323
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -756,7 +756,6 @@ export
 paramEnv : List Pat -> Env
 paramEnv pats = paramEnvOver pats envEmpty
 
-export
 paramBind : Pat -> Env -> Env
 paramBind (PVar x _ bid) env = envBind x bid env
 paramBind _ env = env
@@ -767,7 +766,6 @@ envRestrict : List String -> Env -> Env
 envRestrict = omRestrict
 
 -- [env] with each of [names] bound as an unstamped local where it is not bound yet
-export
 envExtendUnstamped : List String -> Env -> Env
 envExtendUnstamped names env =
   fold (acc x => if envHas x acc then acc else envBindUnstamped x acc) env names
@@ -783,7 +781,6 @@ stampRowOf prog ord = omLookup ord prog.rows
 
 -- the stamp row of the binder a reference to [x] reaches: its local binder when
 -- [x] is bound in [env], else the top-level binding of that name
-export
 varRow : WasmTypeContext -> Env -> String -> Option BinderRow
 varRow prog env x = match envLookup x env
   LocalBinder ord | LocalFunction ord _ _ => stampRowOf prog ord
@@ -936,7 +933,6 @@ stampOrElse : RuntimeType -> RuntimeType -> RuntimeType
 stampOrElse RTValue b = b
 stampOrElse a _ = a
 
-export
 envBindGroup : CBind -> Env -> Env
 envBindGroup (CBind name _ _ bid) env = envBind name bid env
 
@@ -959,7 +955,6 @@ armsStamp prog env xs0 = go xs0
       stampOrElse (cexprStamp prog (envBindPat pat env) body) (go rest)
     go ((CArmAlt _ _ _) :: rest) = go rest
 
-export
 isPolyNumBinop : WasmTypeContext -> Env -> CExpr -> CExpr -> Bool
 isPolyNumBinop prog env l r =
   isPolyNumOperand prog env l || isPolyNumOperand prog env r
@@ -3599,18 +3594,18 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "paramEnvOver" ((PVar "pats") (PVar "base")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "paramBind") (EVar "p")) (EVar "acc")))) (EVar "base")) (EVar "pats")))
 (DTypeSig true "paramEnv" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Env")))
 (DFunDef false "paramEnv" ((PVar "pats")) (EApp (EApp (EVar "paramEnvOver") (EVar "pats")) (EVar "envEmpty")))
-(DTypeSig true "paramBind" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "paramBind" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "paramBind" ((PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "env")) (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env")))
 (DFunDef false "paramBind" (PWild (PVar "env")) (EVar "env"))
 (DTypeSig true "envRestrict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envRestrict" () (EVar "omRestrict"))
-(DTypeSig true "envExtendUnstamped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "envExtendUnstamped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envExtendUnstamped" ((PVar "names") (PVar "env")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "envHas") (EVar "x")) (EVar "acc")) (EVar "acc") (EApp (EApp (EVar "envBindUnstamped") (EVar "x")) (EVar "acc"))))) (EVar "env")) (EVar "names")))
 (DTypeSig true "envBindPat" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindPat" ((PVar "pat") (PVar "env")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "envBind") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))) (EVar "acc")))) (EVar "env")) (EApp (EVar "CW.patBinderIds") (EVar "pat"))))
 (DTypeSig false "stampRowOf" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow")))))
 (DFunDef false "stampRowOf" ((PVar "prog") (PVar "ord")) (EApp (EApp (EVar "omLookup") (EVar "ord")) (EFieldAccess (EVar "prog") "rows")))
-(DTypeSig true "varRow" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow"))))))
+(DTypeSig false "varRow" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow"))))))
 (DFunDef false "varRow" ((PVar "prog") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "x")) (EVar "env")) (arm (POr (PCon "LocalBinder" (PVar "ord")) (PCon "LocalFunction" (PVar "ord") PWild PWild)) () (EApp (EApp (EVar "stampRowOf") (EVar "prog")) (EVar "ord"))) (arm (PCon "LocalUnstamped") () (EVar "None")) (arm (PCon "LocalSynthetic" PWild) () (EVar "None")) (arm (PCon "NotLocal") () (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EVar "prog") "tops")))))
 (DTypeSig true "varStamp" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
 (DFunDef false "varStamp" ((PVar "prog") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EApp (EVar "varRow") (EVar "prog")) (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "row")) () (EFieldAccess (EVar "row") "brType")) (arm (PCon "None") () (EVar "RTValue"))))
@@ -3646,7 +3641,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig false "stampOrElse" (TyFun (TyCon "RuntimeType") (TyFun (TyCon "RuntimeType") (TyCon "RuntimeType"))))
 (DFunDef false "stampOrElse" ((PCon "RTValue") (PVar "b")) (EVar "b"))
 (DFunDef false "stampOrElse" ((PVar "a") PWild) (EVar "a"))
-(DTypeSig true "envBindGroup" (TyFun (TyCon "CBind") (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "envBindGroup" (TyFun (TyCon "CBind") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindGroup" ((PCon "CBind" (PVar "name") PWild PWild (PVar "bid")) (PVar "env")) (EApp (EApp (EApp (EVar "envBind") (EVar "name")) (EVar "bid")) (EVar "env")))
 (DTypeSig true "envBindGroups" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindGroups" ((PVar "binds") (PVar "env")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "g")) (EApp (EApp (EVar "envBindGroup") (EVar "g")) (EVar "acc")))) (EVar "env")) (EVar "binds")))
@@ -3657,7 +3652,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "blockStamp" ((PVar "prog") (PVar "env") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "blockStamp") (EVar "prog")) (EVar "env")) (EVar "rest")))
 (DTypeSig false "armsStamp" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "RuntimeType")))))
 (DFunDef false "armsStamp" ((PVar "prog") (PVar "env") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "RTValue")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EApp (EApp (EVar "stampOrElse") (EApp (EApp (EApp (EVar "cexprStamp") (EVar "prog")) (EApp (EApp (EVar "envBindPat") (EVar "pat")) (EVar "env"))) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "isPolyNumBinop" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
+(DTypeSig false "isPolyNumBinop" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
 (DFunDef false "isPolyNumBinop" ((PVar "prog") (PVar "env") (PVar "l") (PVar "r")) (EBinOp "||" (EApp (EApp (EApp (EVar "isPolyNumOperand") (EVar "prog")) (EVar "env")) (EVar "l")) (EApp (EApp (EApp (EVar "isPolyNumOperand") (EVar "prog")) (EVar "env")) (EVar "r"))))
 (DTypeSig false "isPolyNumOperand" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "isPolyNumOperand" ((PVar "prog") (PVar "env") (PCon "CVar" (PVar "x") PWild)) (EMatch (EApp (EApp (EApp (EVar "varRow") (EVar "prog")) (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "row")) () (EBinOp "==" (EFieldAccess (EVar "row") "brType") (EVar "RTValue"))) (arm (PCon "None") () (EVar "False"))))
@@ -4611,18 +4606,18 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "paramEnvOver" ((PVar "pats") (PVar "base")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "paramBind") (EVar "p")) (EVar "acc")))) (EVar "base")) (EVar "pats")))
 (DTypeSig true "paramEnv" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Env")))
 (DFunDef false "paramEnv" ((PVar "pats")) (EApp (EApp (EVar "paramEnvOver") (EVar "pats")) (EVar "envEmpty")))
-(DTypeSig true "paramBind" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "paramBind" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "paramBind" ((PCon "PVar" (PVar "x") PWild (PVar "bid")) (PVar "env")) (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EVar "env")))
 (DFunDef false "paramBind" (PWild (PVar "env")) (EVar "env"))
 (DTypeSig true "envRestrict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envRestrict" () (EVar "omRestrict"))
-(DTypeSig true "envExtendUnstamped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "envExtendUnstamped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envExtendUnstamped" ((PVar "names") (PVar "env")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "envHas") (EVar "x")) (EVar "acc")) (EVar "acc") (EApp (EApp (EVar "envBindUnstamped") (EVar "x")) (EVar "acc"))))) (EVar "env")) (EVar "names")))
 (DTypeSig true "envBindPat" (TyFun (TyCon "Pat") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindPat" ((PVar "pat") (PVar "env")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "envBind") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))) (EVar "acc")))) (EVar "env")) (EApp (EVar "CW.patBinderIds") (EVar "pat"))))
 (DTypeSig false "stampRowOf" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow")))))
 (DFunDef false "stampRowOf" ((PVar "prog") (PVar "ord")) (EApp (EApp (EVar "omLookup") (EVar "ord")) (EFieldAccess (EVar "prog") "rows")))
-(DTypeSig true "varRow" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow"))))))
+(DTypeSig false "varRow" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BinderRow"))))))
 (DFunDef false "varRow" ((PVar "prog") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "x")) (EVar "env")) (arm (POr (PCon "LocalBinder" (PVar "ord")) (PCon "LocalFunction" (PVar "ord") PWild PWild)) () (EApp (EApp (EVar "stampRowOf") (EVar "prog")) (EVar "ord"))) (arm (PCon "LocalUnstamped") () (EVar "None")) (arm (PCon "LocalSynthetic" PWild) () (EVar "None")) (arm (PCon "NotLocal") () (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EVar "prog") "tops")))))
 (DTypeSig true "varStamp" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
 (DFunDef false "varStamp" ((PVar "prog") (PVar "env") (PVar "x")) (EMatch (EApp (EApp (EApp (EVar "varRow") (EVar "prog")) (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "row")) () (EFieldAccess (EVar "row") "brType")) (arm (PCon "None") () (EVar "RTValue"))))
@@ -4658,7 +4653,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig false "stampOrElse" (TyFun (TyCon "RuntimeType") (TyFun (TyCon "RuntimeType") (TyCon "RuntimeType"))))
 (DFunDef false "stampOrElse" ((PCon "RTValue") (PVar "b")) (EVar "b"))
 (DFunDef false "stampOrElse" ((PVar "a") PWild) (EVar "a"))
-(DTypeSig true "envBindGroup" (TyFun (TyCon "CBind") (TyFun (TyCon "Env") (TyCon "Env"))))
+(DTypeSig false "envBindGroup" (TyFun (TyCon "CBind") (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindGroup" ((PCon "CBind" (PVar "name") PWild PWild (PVar "bid")) (PVar "env")) (EApp (EApp (EApp (EVar "envBind") (EVar "name")) (EVar "bid")) (EVar "env")))
 (DTypeSig true "envBindGroups" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "Env") (TyCon "Env"))))
 (DFunDef false "envBindGroups" ((PVar "binds") (PVar "env")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "g")) (EApp (EApp (EVar "envBindGroup") (EVar "g")) (EVar "acc")))) (EVar "env")) (EVar "binds")))
@@ -4669,7 +4664,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "blockStamp" ((PVar "prog") (PVar "env") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "blockStamp") (EVar "prog")) (EVar "env")) (EVar "rest")))
 (DTypeSig false "armsStamp" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "RuntimeType")))))
 (DFunDef false "armsStamp" ((PVar "prog") (PVar "env") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "RTValue")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EApp (EApp (EVar "stampOrElse") (EApp (EApp (EApp (EVar "cexprStamp") (EVar "prog")) (EApp (EApp (EVar "envBindPat") (EVar "pat")) (EVar "env"))) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "isPolyNumBinop" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
+(DTypeSig false "isPolyNumBinop" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "Bool"))))))
 (DFunDef false "isPolyNumBinop" ((PVar "prog") (PVar "env") (PVar "l") (PVar "r")) (EBinOp "||" (EApp (EApp (EApp (EVar "isPolyNumOperand") (EVar "prog")) (EVar "env")) (EVar "l")) (EApp (EApp (EApp (EVar "isPolyNumOperand") (EVar "prog")) (EVar "env")) (EVar "r"))))
 (DTypeSig false "isPolyNumOperand" (TyFun (TyCon "WasmTypeContext") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "isPolyNumOperand" ((PVar "prog") (PVar "env") (PCon "CVar" (PVar "x") PWild)) (EMatch (EApp (EApp (EApp (EVar "varRow") (EVar "prog")) (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "row")) () (EBinOp "==" (EFieldAccess (EVar "row") "brType") (EVar "RTValue"))) (arm (PCon "None") () (EVar "False"))))

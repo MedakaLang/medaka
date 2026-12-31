@@ -16,9 +16,15 @@ test "unit definitions retain owner-qualified constructor origins" =
       emptyOrigins
       "a"
       omEmpty
-      (parse "data A = Cons | Nil\nf = 1\n")
+      (parse """
+        data A = Cons | Nil
+        f = 1
+        """)
   let origins =
-    addUnitOrigins first "b" omEmpty (parse "data B = Cons | Nil\ng = 2\n")
+    addUnitOrigins first "b" omEmpty (parse """
+      data B = Cons | Nil
+      g = 2
+      """)
   let a = optionOr omEmpty (omLookup "A" origins.constructors)
   let b = optionOr omEmpty (omLookup "B" origins.constructors)
   expectAll [

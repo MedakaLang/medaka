@@ -121,15 +121,7 @@ heldTo name options =
 
 -- Run the probe built to `paths.bpOut` with the run's seed, the environment the
 -- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
-export
-runProbe : ProbeBackend ->
-  BuildPaths ->
-  List String ->
-  <IO> Result String (Int, String, String)
-runProbe backend paths extra = runProbeWith backend paths extra []
-
--- [runProbe] with [arguments] for the probe program itself: the `args` its
--- `main` reads.
+-- [arguments] are for the probe program itself: the `args` its `main` reads.
 export
 runProbeWith : ProbeBackend ->
   BuildPaths ->

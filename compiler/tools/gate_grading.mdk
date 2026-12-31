@@ -2,12 +2,9 @@
 -- from the text of the gate's module and of the modules it imports.
 
 import support.path.{hostTextAt, dirOf, joinPath}
-import driver.loader.{
-  entrySearchRoots,
-  findProjectRootOrSelf,
-  moduleFileOf,
-  readDeps,
-}
+import driver.search_roots.{entrySearchRoots, findProjectRootOrSelf}
+import driver.import_spelling.{moduleFileOf}
+import driver.project_manifest.{readDeps}
 import array.{sliceClamped}
 import int.{parse as parseInt}
 import list.{reverse}

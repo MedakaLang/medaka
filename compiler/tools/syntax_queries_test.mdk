@@ -33,7 +33,14 @@ test "a symbol goes to the end of a string or comment on its last line" =
     end <- get "end" range
     line <- get "line" end
     asInt line
-  let source = "a = 1 {- one\n two -}\nb = \"\"\"\nhello\n\"\"\"\nc = 3\n"
+  let source = """
+    a = 1 {- one
+     two -}
+    b = \"\"\"
+    hello
+    \"\"\"
+    c = 3
+    """
   expectEqual
     [Some 2, Some 5, Some 6]
     (map endLine (strictDocumentSymbols source))

@@ -107,7 +107,11 @@ test "target_check: a program that calls args or exit passes where there is a pr
     let calls = [
       ("a.mdk", "main = println (debug (args ()))\n"),
       ("e.mdk", "main = exit 0\n"),
-      ("u.mdk", "stop : Unit -> Unit\nstop _ = exit 1\nmain = println 1\n"),
+      ("u.mdk", """
+        stop : Unit -> Unit
+        stop _ = exit 1
+        main = println 1
+        """),
     ]
     expectAll [
       programCase dir calls ["check", "--target", "wasmgc/node"] "a.mdk" 0 [],
@@ -155,7 +159,13 @@ test "target_check: a built-in the VM alone binds, reached through the stdlib on
     let files = [
       (
         "p.mdk",
-        "import process.{run, runOptions}\n\nmain = match run \"/bin/true\" runOptions\n  Ok _ => println \"ran\"\n  Err _ => println \"failed\"\n",
+        """
+        import process.{run, runOptions}
+
+        main = match run "/bin/true" runOptions
+          Ok _ => println "ran"
+          Err _ => println "failed"
+        """,
       ),
     ]
     let argv = ["run", "--engine", "eval"]

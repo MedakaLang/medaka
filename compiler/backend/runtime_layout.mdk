@@ -4,7 +4,6 @@ export
 abiVersion : Int
 abiVersion = 5
 
-export
 wordBytes : Int
 wordBytes = 8
 
@@ -16,7 +15,6 @@ export
 reservedTypeBase : Int
 reservedTypeBase = 65536
 
-export
 papHeader : Int
 papHeader = -1
 
@@ -28,11 +26,9 @@ export
 closureCaptureStart : Int
 closureCaptureStart = 3
 
-export
 closureVectorSlot : Int
 closureVectorSlot = 2
 
-export
 applyBufferArity : Int
 applyBufferArity = 16
 

@@ -95,16 +95,18 @@ freshScope store parent level moduleId owner =
   store.ssNext := i + 1
   sid
 
--- `givenVisibleFrom` with the use site's side read once: the ordinals of the use
--- scope and each of its ancestors, innermost first.  A scan testing many givens
--- against one use site walks the parent chain once instead of once per given.
+-- The ordinals of the use scope and each of its ancestors, innermost first.  A given
+-- is visible from the use site when its binder's scope is on this chain
+-- (`visibleOnChain`): a scan testing many givens against one use site walks the parent
+-- chain once instead of once per given.
 export
 visibleChain : ScopeStore -> ScopeId -> List Int
 visibleChain store useScope = match (scopeFrame store useScope).sfParent
   Some parent => scopeOrdinal useScope :: visibleChain store parent
   None => [scopeOrdinal useScope]
 
--- `givenVisibleFrom store useScope binderScope`, given `visibleChain store useScope`.
+-- Whether a given bound at `binderScope` is visible from the use scope whose
+-- `visibleChain` is `chain`.
 export
 visibleOnChain : List Int -> ScopeId -> Bool
 visibleOnChain chain binderScope =

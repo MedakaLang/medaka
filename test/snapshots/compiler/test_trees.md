@@ -1,5 +1,5 @@
 # META
-source_lines=1060
+source_lines=1059
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_trees.mdk — the prelude, graph and elaborated trees one
@@ -29,11 +29,12 @@ import frontend.resolve.{
   resolveLastAgain, resolvedCore, resolvedErrorsByModule, resolvedModules
 }
 import frontend.resolve_trust.{ownClasses}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
 import driver.loader.{
-  LoadedDecls(..), JudgedLoad(..), entryFileOf,
-  loadProgramFilesLocatedCachedSourcesJudgedE, stdlibOwnership, fileOwnership,
-  idAndDecls, idAndPath
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
+import driver.entry_file.{entryFileOf}
+import driver.module_trust.{stdlibOwnership, fileOwnership}
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
   shippedModuleParser, withHeldPrelude, FileVerdict, SideFile(..),
@@ -999,7 +1000,6 @@ elaboratedRootProps modules userDecls =
 
 -- One drive over [program] with [decls] injected into its last module: the
 -- trees with their facts, and the diagnostics of the same elaboration.
-export
 helperElaboration : WrittenProgram ->
   List Decl ->
   (ProgramTrees, List (String, TcDiag))
@@ -1024,7 +1024,6 @@ wholeHelperDrive program = HelperDrive {
 -- The program's own elaboration diagnostics: the baseline a helper pass is
 -- measured against.  A diagnostics-only drive, so it restores the evidence
 -- table the trees evaluated after it were elaborated under.
-export
 helperElabDiags : WrittenProgram -> List (String, TcDiag)
 helperElabDiags program =
   let elab =
@@ -1070,7 +1069,10 @@ perfRow label ops work =
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false) (mem "resErrorLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "ResolveWalk" false) (mem "resolveGraph" false) (mem "resolveLastAgain" false) (mem "resolvedCore" false) (mem "resolvedErrorsByModule" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "ownClasses" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "JudgedLoad" true) (mem "entryFileOf" false) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "stdlibOwnership" false) (mem "fileOwnership" false) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "entryFileOf" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false) (mem "fileOwnership" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
@@ -1212,11 +1214,11 @@ perfRow label ops work =
 (DFunDef false "elaborateModulesMangledReport" ((PVar "ownership") (PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PRec "Driven" ((rf "made" (PVar "elab")) (rf "report" None) (rf "outputs" None)) false) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EVar "judgedInputs") (EApp (EApp (EApp (EVar "testDriveInputs") (EVar "ownership")) (EListLit)) (EApp (EVar "resolvedCore") (EVar "resolved")))) (EApp (EVar "resolvedModules") (EVar "resolved")))) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoExpr (EMatch (EVar "elab") (arm (PRec "ElabResult" ((rf "erCore" (PVar "coreE")) (rf "erModules" (PVar "modulesE")) (rf "erPerModule" (PVar "perModule")) (rf "erResidual" (PVar "residual"))) true) () (ETuple (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EVar "coreE") (EVar "modulesE"))) (EApp (EVar "factsOfElab") (EVar "elab")) (EBinOp "++" (EVar "residual") (EApp (EApp (EVar "perModuleErrors") (EVar "perModule")) (EListLit))) (EVar "report") (EVar "outputs")))))))
 (DTypeSig true "elaboratedRootProps" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "elaboratedRootProps" ((PVar "modules") (PVar "userDecls")) (EApp (EApp (EVar "optionOr") (EVar "userDecls")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "last") (EVar "modules")))))
-(DTypeSig true "helperElaboration" (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))
+(DTypeSig false "helperElaboration" (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))
 (DFunDef false "helperElaboration" ((PVar "program") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (ERecordUpdate (EVar "program") ((fa "modules" (EApp (EApp (EVar "injectIntoLast") (EVar "decls")) (EFieldAccess (EVar "program") "modules")))))) (DoLet false false (PTuple (PTuple (PVar "core") (PVar "modules")) (PVar "facts") (PVar "diags")) (EApp (EApp (EVar "elaborateModulesMangled") (EFieldAccess (EVar "written") "ownership")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EFieldAccess (EVar "written") "runtime")) (EFieldAccess (EVar "written") "core"))) (EFieldAccess (EVar "written") "modules")))) (DoLet false false (PVar "helperDrive") (EApp (EVar "wholeHelperDrive") (EVar "program"))) (DoExpr (ETuple (ERecordCreate "ProgramTrees" ((fa "written" (EVar "written")) (fa "core" (EVar "core")) (fa "modules" (EVar "modules")) (fa "facts" (EVar "facts")) (fa "helperDrive" (EVar "helperDrive")))) (EVar "diags")))))
 (DTypeSig false "wholeHelperDrive" (TyFun (TyCon "WrittenProgram") (TyCon "HelperDrive")))
 (DFunDef false "wholeHelperDrive" ((PVar "program")) (ERecordCreate "HelperDrive" ((fa "own" (ELam (PWild) (EApp (EVar "helperElabDiags") (EVar "program")))) (fa "bridged" (ELam ((PVar "decls")) (EApp (EApp (EVar "helperElaboration") (EVar "program")) (EVar "decls")))))))
-(DTypeSig true "helperElabDiags" (TyFun (TyCon "WrittenProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
+(DTypeSig false "helperElabDiags" (TyFun (TyCon "WrittenProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "helperElabDiags" ((PVar "program")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EFieldAccess (EVar "program") "ownership")) (EListLit)) (EFieldAccess (EVar "program") "core"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EFieldAccess (EVar "program") "runtime")) (EFieldAccess (EVar "program") "core"))) (EFieldAccess (EVar "program") "modules")))) (DoExpr (EBinOp "++" (EFieldAccess (EVar "elab") "erResidual") (EApp (EApp (EVar "perModuleErrors") (EFieldAccess (EVar "elab") "erPerModule")) (EListLit))))))
 (DTypeSig false "perModuleErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
 (DFunDef false "perModuleErrors" ((PVar "rows") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "out") (PTuple (PVar "mid") (PTuple (PVar "errors") PWild))) (EApp (EApp (EApp (EVar "prependTcRows") (EVar "mid")) (EVar "errors")) (EVar "out")))) (EVar "acc")) (EVar "rows")))
@@ -1233,7 +1235,10 @@ perfRow label ops work =
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false) (mem "resErrorLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "ResolveWalk" false) (mem "resolveGraph" false) (mem "resolveLastAgain" false) (mem "resolvedCore" false) (mem "resolvedErrorsByModule" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "ownClasses" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "JudgedLoad" true) (mem "entryFileOf" false) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "stdlibOwnership" false) (mem "fileOwnership" false) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "entryFileOf" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false) (mem "fileOwnership" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
@@ -1375,11 +1380,11 @@ perfRow label ops work =
 (DFunDef false "elaborateModulesMangledReport" ((PVar "ownership") (PVar "valueMain") (PVar "resolved")) (EBlock (DoLet false false (PRec "Driven" ((rf "made" (PVar "elab")) (rf "report" None) (rf "outputs" None)) false) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EVar "judgedInputs") (EApp (EApp (EApp (EVar "testDriveInputs") (EVar "ownership")) (EListLit)) (EApp (EVar "resolvedCore") (EVar "resolved")))) (EApp (EVar "resolvedModules") (EVar "resolved")))) (EVar "valueMain")) (EVar "None")) (EVar "resolved"))) (DoExpr (EMatch (EVar "elab") (arm (PRec "ElabResult" ((rf "erCore" (PVar "coreE")) (rf "erModules" (PVar "modulesE")) (rf "erPerModule" (PVar "perModule")) (rf "erResidual" (PVar "residual"))) true) () (ETuple (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EVar "coreE") (EVar "modulesE"))) (EApp (EVar "factsOfElab") (EVar "elab")) (EBinOp "++" (EVar "residual") (EApp (EApp (EVar "perModuleErrors") (EVar "perModule")) (EListLit))) (EVar "report") (EVar "outputs")))))))
 (DTypeSig true "elaboratedRootProps" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "elaboratedRootProps" ((PVar "modules") (PVar "userDecls")) (EApp (EApp (EVar "optionOr") (EVar "userDecls")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "last") (EVar "modules")))))
-(DTypeSig true "helperElaboration" (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))
+(DTypeSig false "helperElaboration" (TyFun (TyCon "WrittenProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))
 (DFunDef false "helperElaboration" ((PVar "program") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (ERecordUpdate (EVar "program") ((fa "modules" (EApp (EApp (EVar "injectIntoLast") (EVar "decls")) (EFieldAccess (EVar "program") "modules")))))) (DoLet false false (PTuple (PTuple (PVar "core") (PVar "modules")) (PVar "facts") (PVar "diags")) (EApp (EApp (EVar "elaborateModulesMangled") (EFieldAccess (EVar "written") "ownership")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EFieldAccess (EVar "written") "runtime")) (EFieldAccess (EVar "written") "core"))) (EFieldAccess (EVar "written") "modules")))) (DoLet false false (PVar "helperDrive") (EApp (EVar "wholeHelperDrive") (EVar "program"))) (DoExpr (ETuple (ERecordCreate "ProgramTrees" ((fa "written" (EVar "written")) (fa "core" (EVar "core")) (fa "modules" (EVar "modules")) (fa "facts" (EVar "facts")) (fa "helperDrive" (EVar "helperDrive")))) (EVar "diags")))))
 (DTypeSig false "wholeHelperDrive" (TyFun (TyCon "WrittenProgram") (TyCon "HelperDrive")))
 (DFunDef false "wholeHelperDrive" ((PVar "program")) (ERecordCreate "HelperDrive" ((fa "own" (ELam (PWild) (EApp (EVar "helperElabDiags") (EVar "program")))) (fa "bridged" (ELam ((PVar "decls")) (EApp (EApp (EVar "helperElaboration") (EVar "program")) (EVar "decls")))))))
-(DTypeSig true "helperElabDiags" (TyFun (TyCon "WrittenProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
+(DTypeSig false "helperElabDiags" (TyFun (TyCon "WrittenProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "helperElabDiags" ((PVar "program")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EFieldAccess (EVar "program") "ownership")) (EListLit)) (EFieldAccess (EVar "program") "core"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EFieldAccess (EVar "program") "runtime")) (EFieldAccess (EVar "program") "core"))) (EFieldAccess (EVar "program") "modules")))) (DoExpr (EBinOp "++" (EFieldAccess (EVar "elab") "erResidual") (EApp (EApp (EVar "perModuleErrors") (EFieldAccess (EVar "elab") "erPerModule")) (EListLit))))))
 (DTypeSig false "perModuleErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
 (DFunDef false "perModuleErrors" ((PVar "rows") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "out") (PTuple (PVar "mid") (PTuple (PVar "errors") PWild))) (EApp (EApp (EApp (EVar "prependTcRows") (EVar "mid")) (EVar "errors")) (EVar "out")))) (EVar "acc")) (EVar "rows")))

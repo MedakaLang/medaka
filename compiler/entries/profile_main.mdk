@@ -76,7 +76,6 @@ import support.timer.{
 import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   runtimePath :: corePath :: targetPath :: _ =>

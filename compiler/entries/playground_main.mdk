@@ -101,16 +101,10 @@ import frontend.resolve.{
 import frontend.resolve_trust.{TrustClass(..)}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
-import driver.loader.{
-  LoadError(..),
-  LoadedDecls(..),
-  idAndDecls,
-  idAndPath,
-  stdlibOwnership,
-  loadProgramFilesLocatedCachedE,
-  loadErrorSite,
-  loadErrorMessage,
-}
+import driver.load_error.{LoadError(..), loadErrorSite, loadErrorMessage}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.module_trust.{stdlibOwnership}
+import driver.loader.{loadProgramFilesLocatedCachedE}
 import driver.diagnostics.{
   FileDiags(..), hasDiags, analyzeProjectResolved, ProjectAnalysis(..),
   ProjectLoad(..), ProjectQuery(..), QueryTrust(..), freshLoad, fileFront,
@@ -325,10 +319,7 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     emit
                     rsrc
                     csrc
-                    tsrc
-                    entry
-                    runtimeP
-                    coreP
+                    WrittenEntry { wePath = entry, weSource = tsrc }
                     (ownedOf loaded)
                     loaded
                     exportsFor
@@ -337,10 +328,7 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     emit
                     rsrc
                     csrc
-                    tsrc
-                    entry
-                    runtimeP
-                    coreP
+                    WrittenEntry { wePath = entry, weSource = tsrc }
                     roots
                     (ownedOf loaded)
                     loaded
@@ -383,15 +371,12 @@ seedShippedInterface coreP rsrc csrc =
 analyzeSingle : Bool ->
   String ->
   String ->
-  String ->
-  String ->
-  String ->
-  String ->
+  WrittenEntry ->
   List String ->
   List LoadedDecls ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
-analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor =
+analyzeSingle emit rsrc csrc written owned loaded exportsFor =
   let paths = map idAndPath loaded
   let front =
     fileFront
@@ -405,21 +390,18 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
       TrustNoFile
       rsrc
       csrc
-      (parseLocated tsrc)
+      (parseLocated written.weSource)
   let diags = flatMap snd front.foDiags
   match any isDiagError diags
-    True =>
-      emitDiagnostics
-        (cjAllToJson [FileDiags { path = entry, source = tsrc, diags = diags }])
+    True => emitDiagnostics (cjAllToJson [entryDiags written diags])
     False => guardedEmit
       front.foOutputs
       (resolveLoaded rsrc csrc (map idAndDecls loaded))
       emit
-      tsrc
-      entry
+      written
       paths
       []
-      [FileDiags { path = entry, source = tsrc, diags = filterWarnings diags }]
+      [entryDiags written (filterWarnings diags)]
 
 -- The loader's modules resolved for the emit.  The analysis read the file as
 -- `userModuleId`, a name the diagnostic renderers print as "this program", so
@@ -437,18 +419,15 @@ resolveLoaded rsrc csrc mods =
 analyzeMulti : Bool ->
   String ->
   String ->
-  String ->
-  String ->
-  String ->
-  String ->
+  WrittenEntry ->
   List String ->
   List String ->
   List LoadedDecls ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
-analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded exportsFor =
+analyzeMulti emit rsrc csrc written roots owned loaded exportsFor =
   let paths = map idAndPath loaded
-  let load = { freshLoad (_ => None) entry roots rsrc csrc |
+  let load = { freshLoad (_ => None) written.wePath roots rsrc csrc |
     plParseCache = playgroundParseCache,
     plOwnership = _ => (False, owned),
   }
@@ -468,8 +447,7 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded expor
         outputs
         resolvedProgram
         emit
-        tsrc
-        entry
+        written
         paths
         owned
         (map onlyWarnings files)
@@ -503,20 +481,17 @@ onlyWarnings file = { file | diags = filterWarnings file.diags }
 guardedEmit : DriveOutputs ->
   ResolvedProgram ->
   Bool ->
-  String ->
-  String ->
+  WrittenEntry ->
   List (String, String) ->
   List String ->
   List FileDiags ->
   <IO> Unit
-guardedEmit outputs resolved emit tsrc entry paths owned warned =
-  match parseLocatedResult tsrc
-    Err pe => emitParseError entry tsrc pe
+guardedEmit outputs resolved emit written paths owned warned =
+  match parseLocatedResult written.weSource
+    Err pe => emitParseError written.wePath written.weSource pe
     Ok decls => match mainShapeError decls
-      Some d =>
-        emitDiagnostics
-          (cjAllToJson [FileDiags { path = entry, source = tsrc, diags = [d] }])
-      None => doEmit outputs resolved emit tsrc entry paths owned warned
+      Some d => emitDiagnostics (cjAllToJson [entryDiags written [d]])
+      None => doEmit outputs resolved emit written paths owned warned
 
 -- Find a top-level `main` DFunDef among a module's raw decls (skipping @attr
 -- wrappers).  Returns its param list + body so callers can inspect arity and
@@ -578,13 +553,12 @@ mainShapeError decls = match findMainFunDef decls
 doEmit : DriveOutputs ->
   ResolvedProgram ->
   Bool ->
-  String ->
-  String ->
+  WrittenEntry ->
   List (String, String) ->
   List String ->
   List FileDiags ->
   <IO> Unit
-doEmit outputs resolved emit tsrc entry paths owned warned =
+doEmit outputs resolved emit written paths owned warned =
   -- `resolved` is the program the emit compiles: `analyzeMulti` hands over the
   -- value its analysis drove, `analyzeSingle` the loader's modules resolved.
   let modules = resolvedModules resolved
@@ -592,24 +566,19 @@ doEmit outputs resolved emit tsrc entry paths owned warned =
     Some msg =>
       emitDiagnostics
         (cjAllToJson [
-          FileDiags {
-            path = entry,
-            source = tsrc,
-            diags =
-              [Diag SevError (Coded EMainAsyncPayload) msg None None None Alone],
-          },
+          entryDiags written [
+            Diag SevError (Coded EMainAsyncPayload) msg None None None Alone,
+          ],
         ])
-    None =>
-      finishClean
-        emit
-        WrittenEntry { wePath = entry, weSource = tsrc }
-        paths
-        owned
-        warned
-        resolved
+    None => finishClean emit written paths owned warned resolved
 
 -- The entry's path and source, where a refusal lands.
 data WrittenEntry = WrittenEntry { wePath : String, weSource : String }
+
+-- [diags] as the diagnostics of the entry.
+entryDiags : WrittenEntry -> List Diag -> FileDiags
+entryDiags written diags =
+  FileDiags { path = written.wePath, source = written.weSource, diags = diags }
 
 -- A success marker is the host's admission boundary, so both modes validate
 -- carriage from the same elaboration and target verdict before either marker.

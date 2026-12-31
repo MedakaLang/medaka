@@ -356,7 +356,10 @@ test "a row on an arrow before the last is T-FFI-EARLY-ROW" = expectEach [
         ffiCheckExternsLabelled
         (aliasCtx "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\n")
         True
-        "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\nextern probe : Early\n"),
+        """
+        type Early = Int -> <FFI "c"> Int -> <FFI "c"> Int
+        extern probe : Early
+        """),
   ),
   (
     "an empty row on the first arrow is no row",

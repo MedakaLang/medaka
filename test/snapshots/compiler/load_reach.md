@@ -20,7 +20,7 @@ stages=DESUGAR,MARK
 -- (`manifestThere`), which a link that leads nowhere is.  An entry whose name begins with `.` is not read
 -- either, and a link into such a directory leads to that directory.
 
-import driver.loader.{readDeps}
+import driver.project_manifest.{readDeps}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{reverse, sort}
 import string.{endsWith, startsWith}
@@ -162,7 +162,7 @@ entry held reach dir name =
           if real /= full then ledLater reach (dirOf real)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))
@@ -197,7 +197,7 @@ entry held reach dir name =
 (DFunDef false "entry" ((PVar "held") (PVar "reach") (PVar "dir") (PVar "name")) (EIf (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "reach") "rcLeft")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "reach") "rcLeft")) (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "reach") "rcLeft")) (ELit (LInt 1))))) (DoLet false false (PVar "full") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "real") (EApp (EVar "realOf") (EVar "full"))) (DoExpr (EApp (EApp (EVar "say") (EVar "reach")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "d ")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (DoExpr (EIf (EBinOp "/=" (EVar "real") (EVar "full")) (EApp (EApp (EVar "ledLater") (EVar "reach")) (EVar "real")) (EIf (EApp (EVar "manifestThere") (EVar "full")) (EApp (EApp (EVar "say") (EVar "reach")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "m ")) (EApp (EVar "$core.display") (EApp (EVar "manifestIn") (EVar "full")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "digestAt") (EApp (EVar "manifestIn") (EVar "full"))))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "walk") (EVar "held")) (EVar "reach")) (EVar "full"))))))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "realOf") (EVar "full"))) (DoLet false false (PVar "text") (EIf (EApp (EVar "held") (EVar "real")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EApp (EVar "digestAt") (EVar "full")))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "say") (EVar "reach")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "f ")) (EApp (EVar "$core.display") (EVar "full"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString ""))))) (DoExpr (EIf (EBinOp "/=" (EVar "real") (EVar "full")) (EApp (EApp (EVar "ledLater") (EVar "reach")) (EApp (EVar "dirOf") (EVar "real"))) (ELit LUnit)))) (ELit LUnit)))))) (ELit LUnit)))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))

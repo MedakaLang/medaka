@@ -1,0 +1,509 @@
+-- Emits a program from its record and the units of a part (`tools.part_plan`).
+--
+-- When each changed module imports what it did, declares the types it did, has the
+-- interface digest it had and tells nothing otherwise under a name another unit read,
+-- every other unit's key is the one recorded, because nothing a key holds has moved; and
+-- the entry's IR is the one recorded, because the entry is lowered from its own source
+-- and from what the units hand on.
+--
+-- A unit that did read such a name (`readersOf`) has another key, which only lowering it
+-- gives.  The attempt leaves the names of those units and ends, and the run makes it
+-- again with them in the part (`attemptPart`): each is lowered from its recorded source
+-- under the same conditions, and may in turn tell something otherwise that a further unit
+-- read.  The part grows that way up to `partWidest` units over `partRounds` attempts.
+-- When a unit of the part does not meet the conditions, when the entry read what moved,
+-- or when the part would grow past that, the run emits the program as a run with no
+-- record does, finding the units the attempts lowered in the store.
+--
+-- No module but those of the part is checked on that path.  A module is checked against a
+-- function of another by a name it writes, and against the constructors of a type by a
+-- constructor or a field it writes, and a unit reads each under every such name of its
+-- source (`tools.unit_reads.readsOf`), so a module no read of which moved checks as it did.
+
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.package_identity.{planNamedIdentity}
+import frontend.ast.{Decl(..)}
+import frontend.observed_decls.{broughtNames}
+import ir.core_pass.{LintWhen(..), PassConfig}
+import list.{reverse}
+import string.{join}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  omSize,
+}
+import support.stage_count.{stageExit}
+import support.util.{joinNl}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.dispatch_keys.{buildCtorToType}
+import types.program_facts.{ProgramFacts}
+
+import tools.emit_again.{againUnserved}
+import tools.part_plan.{PartPlan(..), wholeSaid}
+import tools.program_record.{UnitRecord(..), writeBase, someOf, writeRecord}
+import tools.unit_emit.{lowerOne}
+import tools.unit_keys.{
+  weakKey, heldKey, storedUnit, withStored, withBodiesOf, readFor
+}
+import tools.unit_run.{
+  importClosures, bodyLimitOfEnv, privyTo, subjectsOf, UnitRun(..), startState,
+  sortedByClosure, UnitState(..), refuse, visibleTo
+}
+import tools.unit_store.{
+  readSealed, readsPath, fileLines, storedFiles, attempted
+}
+import tools.unit_told.{handedOf}
+
+-- The runtime's process primitives for the driver (`runtime/medaka_rt.c`): a
+-- fork for an attempt the maker can go on without, whose standard output goes
+-- nowhere and whose standard error goes to the file named; the wait for it, 0
+-- when it ended with status 0; and an exit that runs no handler.
+extern medakaUnitTryTo : String -> <FFI "c"> Int
+extern medakaUnitTried : Int -> <FFI "c"> Int
+extern medakaUnitExit : Int -> <FFI "c"> Unit
+
+-- The most units a part may hold once the units that read what a changed one
+-- tells otherwise have joined it, and the most attempts a part is given to
+-- find them.  A unit that joins is lowered from its recorded source, so what
+-- it costs is its lowering and the front end over its import closure.
+partWidest : Int
+partWidest = 16
+
+partRounds : Int
+partRounds = 3
+
+-- Where an attempt leaves the units that would have to join its part.
+askedPath : String -> String
+askedPath dir = "\{dir}/part.asked"
+
+-- Where an attempt that ends without the part leaves the reason.
+whyPath : String -> String
+whyPath dir = "\{dir}/part.why"
+
+-- Where an attempt's standard error goes: the warnings of the modules it
+-- checked, which the run prints when the attempt emitted its part.
+saidPath : String -> String
+saidPath dir = "\{dir}/part.said"
+
+-- End an attempt in [dir] that cannot emit its part, for the reason [why].
+gaveUp : String -> String -> <IO> Unit
+gaveUp dir why =
+  attempted (writeFile (whyPath dir) why)
+  stageExit 1
+
+-- Where an attempt leaves the module it read as its heads and the module
+-- store does not serve.
+unservedPath : String -> String
+unservedPath dir = "\{dir}/part.unserved"
+
+-- End an attempt in [dir] whose drive read the module [mid] as its heads and
+-- finds that the module store does not serve it: the drive would have to check
+-- a module it holds no body of.  The run then starts again with every body
+-- (`againUnserved`).
+export
+partUnserved : String -> String -> <IO> Unit
+partUnserved dir mid =
+  attempted (writeFile (unservedPath dir) mid)
+  stageExit 1
+
+-- Emit the program of [plan], none of whose units changed, into [dir]: the
+-- recorded units' files in the manifest, and the recorded IR of the entry on
+-- stdout.
+export
+emitRecorded : String -> PartPlan -> <IO> Unit
+emitRecorded dir plan = match writePartManifest dir plan omEmpty
+  Err why => refuse "units: no manifest written: \{why}"
+  Ok _ =>
+    ePutStrLn "units: no module changed since the last emission"
+    -- The binary this build links may be the first of its name in the build
+    -- cache (a new commit, a new day), and takes the pair with it.
+    writeBase dir plan.ppStore plan.ppKeyConfig plan.ppRecord plan.ppEntryText
+    putStr plan.ppEntryText
+
+-- The manifest of [plan] with the units of [keys] under their new keys.
+writePartManifest : String ->
+  PartPlan ->
+  OrdMap String ->
+  <IO> Result String Unit
+writePartManifest dir plan keys =
+  let listed =
+    map
+      ((u : UnitRecord) =>
+        let (ll, _, _, _) =
+          storedFiles plan.ppStore (optionOr u.recKey (omLookup u.recMid keys))
+        ll)
+      plan.ppRecord.prUnits
+  match writeFile "\{dir}/manifest" (joinNl listed ++ "\n")
+    Err reason => Err (debug reason)
+    Ok _ => Ok ()
+
+-- The module a type's dispatch word names (`types.route_key.typeTagOf`), and
+-- none for a word of the prelude.
+typeModule : String -> String
+typeModule word = match stringLastIndexOf "." word
+  Some i => stringSlice 0 i word
+  None => ""
+
+-- Lower the changed units of [plan] from [units], the elaborated program
+-- loaded from `partEntryText`, its made-up entry last, and leave the manifest
+-- and the new record in place when each of them imports what it did, declares
+-- the types it did and hands on what it did.  [sources] is the source digest
+-- of each module as this load read it and [files] the trap-site file of each:
+-- a changed unit that is not what the plan was made from, or not where the
+-- record has it, ends the attempt.  The process ends here: with 0 when the
+-- manifest is written, and otherwise with another status and nothing written
+-- but units in the store, each under the key of what it was lowered from.
+export
+emitPart : String ->
+  PartPlan ->
+  PassConfig ->
+  RuntimeExternDomain ->
+  ProgramFacts ->
+  OrdMap String ->
+  List (String, String) ->
+  List (String, List Decl) ->
+  <IO> Unit
+emitPart dir plan config domain facts sources files units =
+  let record = plan.ppRecord
+  let srcName = plan.ppSource
+  let part = match reverse units
+    _ :: others => reverse others
+    [] => []
+  let asPlanned =
+    all
+      (mid =>
+        isSome (omLookup mid sources)
+          && omLookup mid sources == omLookup mid plan.ppStore.storeSources
+          && find ((m, _) => m == mid) files
+            == find ((m, _) => m == mid) record.prFiles)
+      plan.ppChanged
+  -- A changed module may declare other types than the record was planned
+  -- over.  An id is a function of the set of names
+  -- (`backend.package_identity.assignIds`), so the part is planned over the
+  -- names an emission of the program would be: those the record holds for the
+  -- modules that are kept, and those the changed modules declare now.  It
+  -- stands only while each name of a kept module keeps the id its unit was
+  -- lowered with; a type of a changed module that takes another id tells its
+  -- readers so (`toldDecls`), or moves its module's interface digest.
+  let changed = omFromNames plan.ppChanged omEmpty
+  let keptNames =
+    filter (name => not (omHasKey (typeModule name) changed)) record.prTypes
+  let typeNames =
+    keptNames
+      ++ omKeys
+        (omFromNames
+          (map
+            snd
+            (buildCtorToType
+              (flatMap
+                ((mid, decls) => if omHasKey mid changed then decls else [])
+                part)))
+          omEmpty)
+  let files = map snd record.prFiles
+  let planned = match (
+    planNamedIdentity record.prTypes files,
+    planNamedIdentity typeNames files,
+  )
+    (Some before, Some now) if all
+      (name => omLookup name before.types == omLookup name now.types)
+      keptNames => Some now
+    _ => None
+  match planned
+    None if asPlanned =>
+      gaveUp
+        dir
+        "the types of the changed modules move the id of a type another module declares"
+    Some identity if asPlanned =>
+      let closures = importClosures "" part
+      let privy = privyTo facts.pfSibling closures (map fst part)
+      let run = UnitRun {
+        runDir = dir,
+        runRequirement = RawUnchecked,
+        runProfile = None,
+        runConfig = { config | wholeProgram = False, lint = LintNever },
+        runDomain = domain,
+        runSource = srcName,
+        runUnits = part,
+        runEntry = "",
+        runIdentity = identity,
+        runClosures = closures,
+        runSorted = sortedByClosure closures part,
+        runStore = Some plan.ppStore,
+        runKeyConfig = plan.ppKeyConfig,
+        runFiles = omFromPairs record.prFiles omEmpty,
+        runBodyLimit = bodyLimitOfEnv (),
+        runTypeNames = typeNames,
+        runFileList = record.prFiles,
+        runParsed = [],
+        runPrivy = privy,
+        runSubjects = subjectsOf privy,
+        runBrought = broughtNames part,
+        runBroughtParsed = omEmpty,
+      }
+      let kept =
+        filter
+          ((u : UnitRecord) => not (any (== u.recMid) plan.ppChanged))
+          record.prUnits
+      let start = { startState facts |
+        stStored =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recKey acc)
+            omEmpty
+            kept,
+        stIfaces =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recIface acc)
+            omEmpty
+            kept,
+        stEntryReads = record.prEntryReads,
+      }
+      partFrom
+        run
+        plan
+        (filter ((mid, _) => any (== mid) plan.ppChanged) run.runSorted)
+        start
+    _ => gaveUp dir "a changed module is not the one the part was planned from"
+
+-- Run [attempt] on [plan], which ends its process with 0 when it emitted the
+-- units of the plan it is given, in a process of its own, and print what it
+-- wrote to standard error and the entry's recorded IR when it did: an
+-- attempt that did not emit says nothing, and the emission of the program
+-- says it.  An attempt that found
+-- units reading what a changed one tells otherwise leaves their names in [dir],
+-- and is made again with them in the part.  Whether an attempt emitted: when
+-- none did, nothing was printed and the caller emits the program.
+export
+attemptPart : String ->
+  PartPlan ->
+  (PartPlan -> <IO, FFI "c"> Unit) ->
+  <IO, FFI "c"> Bool
+attemptPart dir plan attempt = go partRounds plan
+  where
+    go rounds current =
+      attempted (writeFile (askedPath dir) "")
+      attempted (writeFile (whyPath dir) "")
+      attempted (writeFile (unservedPath dir) "")
+      let pid = medakaUnitTryTo (saidPath dir)
+      if pid == 0 then
+        attempt current
+        medakaUnitExit 1
+        False
+      else if pid > 0 && medakaUnitTried pid == 0 then
+        ePutStr (optionOr "" (toOption (readFile (saidPath dir))))
+        ePutStrLn (partSaid plan current)
+        putStr current.ppEntryText
+        True
+      else if pid <= 0 then
+        False
+      else match readFile (unservedPath dir)
+        Ok mid if mid /= "" =>
+          againUnserved mid
+          False
+        _ => widened rounds current
+    widened rounds current = match joining current (askedPath dir)
+      Ok (Some wider) if rounds > 1 => go (rounds - 1) wider
+      Ok (Some _) =>
+        whole "units still read what moved after \{debug partRounds} attempts"
+      -- An attempt that left no reason ended at an error in its modules,
+      -- which the emission of the whole program reports.
+      Ok None => match readFile (whyPath dir)
+        Ok why if why /= "" => whole why
+        _ => False
+      Err why => whole why
+    whole why =
+      wholeSaid why
+      False
+
+-- [plan] with the units the attempt on it asked for, named in the file [path]:
+-- none when it asked for none, and the reason when one of them is no recorded
+-- unit or the part would pass `partWidest`.
+joining : PartPlan -> String -> <IO> Result String (Option PartPlan)
+joining plan path = match readFile path
+  Ok text =>
+    let recorded =
+      omFromNames
+        (map (u => (u : UnitRecord).recMid) plan.ppRecord.prUnits)
+        omEmpty
+    let asked =
+      filter
+        (mid => not (any (== mid) plan.ppChanged))
+        (omKeys (omFromNames (filter (/= "") (fileLines text)) omEmpty))
+    if isEmpty asked then
+      Ok None
+    else if not (all (mid => omHasKey mid recorded) asked) then
+      Err "a unit that read what moved is not in the record"
+    else if length plan.ppChanged + length asked > partWidest then
+      Err
+        "\{debug (length asked)} more units read what moved (\{someOf asked}), and a part holds at most \{debug partWidest}"
+    else
+      Ok (Some ({ plan | ppChanged = plan.ppChanged ++ asked }))
+  Err _ => Ok None
+
+-- What an emission says of the part [lowered], which grew from [plan].
+partSaid : PartPlan -> PartPlan -> String
+partSaid plan lowered =
+  let changed = join ", " plan.ppChanged
+  match filter (mid => not (any (== mid) plan.ppChanged)) lowered.ppChanged
+    [] =>
+      "units: \{changed} changed since the last emission, and no other unit is lowered again"
+    readers =>
+      "units: \{changed} changed since the last emission; \{join ", " readers} read what moved and are lowered again, and no other unit is"
+
+-- Lower the changed units left, each after the changed units it sees, and
+-- finish the part when none is left.
+partFrom : UnitRun ->
+  PartPlan ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO> Unit
+partFrom run plan pending start = go pending start []
+  where
+    go [] state asked =
+      if not (all (mid => omHasKey mid state.stStored) plan.ppChanged) then
+        gaveUp run.runDir "a unit of the part took no key"
+      else if isEmpty asked then
+        finishPart run plan state
+      else
+        attempted (writeFile (askedPath run.runDir) (joinNl asked ++ "\n"))
+        stageExit 1
+    go ((mid, decls) :: rest) state0 asked =
+      match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
+        Some recorded =>
+          let visible = visibleTo run mid
+          -- The record gives a kept unit's key, and its file its bodies.
+          let state =
+            withBodiesOf run (filter (/= mid) (map fst visible)) state0
+          let weak = weakKey run state mid decls
+          let key = heldKey run state mid weak
+          let next =
+            after => match (
+              omLookup mid after.stIfaces,
+              omLookup mid after.stStored,
+            )
+              (Some digest, Some now) if digest
+                == recorded.recIface =>
+                match readersOf run plan mid recorded.recKey now
+                  Ok readers => go rest after (readers ++ asked)
+                  Err why => gaveUp run.runDir "\{why} \{mid} tells otherwise"
+              _ =>
+                gaveUp
+                  run.runDir
+                  "\{mid} hands every unit that sees it something else"
+          match (storedUnit run key, key, weak)
+            (Some (_, handed), Some k, _) =>
+              next (withStored mid k handed state)
+            (_, _, Some _) => match readFor run mid visible state
+              Err _ =>
+                gaveUp run.runDir "the store does not hold what \{mid} sees"
+              Ok ready => lowerOne run None (mid, decls) visible weak next ready
+            _ => gaveUp run.runDir "\{mid} is lowered under no key"
+        None => gaveUp run.runDir "\{mid} is no unit of the last emission"
+
+-- The units the part does not lower that see the changed unit [mid] and read
+-- a name it tells otherwise under the key [was] than under [now]: the key of
+-- every other such unit stands as recorded, and each of these is lowered again
+-- for its own.  A unit that does not see [mid] has no answer of it in its key
+-- (`answerTo`), whatever names it read.  An error when the entry read such a
+-- name, whose IR the part does not print, or when the store does not hold
+-- what a key handed on: the start of a sentence that ends with the unit.  A
+-- unit whose reads the store does not hold is taken to have asked.
+readersOf : UnitRun ->
+  PartPlan ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (List String)
+readersOf run plan mid was now = match run.runStore
+  Some store if was /= now =>
+    let (_, _, _, before) = storedFiles store was
+    let (_, _, _, after) = storedFiles store now
+    match (readSealed before, readSealed after)
+      (Some a, Some b) =>
+        let moved =
+          movedBodies (handedOf a).handedBodies (handedOf b).handedBodies
+        if omSize moved == 0 then
+          Ok []
+        else if any
+          (name => omHasKey name moved)
+          plan.ppRecord.prEntryReads then
+          Err "the entry \{plan.ppRecord.prEntry} read what"
+        else
+          let asked =
+            filterMap
+              ((u : UnitRecord) =>
+                if any (== u.recMid) plan.ppChanged then
+                  None
+                else match readSealed (readsPath store u.recKey)
+                  Some text if not
+                    (any (name => omHasKey name moved) (fileLines text)) => None
+                  _ => Some u.recMid)
+              plan.ppRecord.prUnits
+          if isEmpty asked then
+            Ok []
+          else
+            let sees = plan.ppSees ()
+            Ok
+              (filter
+                (reader =>
+                  omHasKey mid (optionOr omEmpty (omLookup reader sees)))
+                asked)
+      _ => Err "the store does not hold what"
+  Some _ => Ok []
+  None => Err "there is no store to say what"
+
+-- The names whose digest differs between [was] and [now], or that one of them
+-- lacks.
+movedBodies : List (String, String) -> List (String, String) -> OrdMap Unit
+movedBodies was now =
+  let before = omFromPairs was omEmpty
+  let after = omFromPairs now omEmpty
+  omFromNames
+    (filter
+      (name => omLookup name before /= omLookup name after)
+      (map fst was ++ map fst now))
+    omEmpty
+
+-- Write the manifest and the record of the program of [plan] with its changed
+-- units as [state] holds them.
+finishPart : UnitRun -> PartPlan -> UnitState -> <IO> Unit
+finishPart run plan state =
+  let record = plan.ppRecord
+  let units =
+    map
+      ((u : UnitRecord) => match (
+        omLookup u.recMid plan.ppStore.storeSources,
+        omLookup u.recMid state.stStored,
+      )
+        (Some source, Some key) if any
+          (== u.recMid)
+          plan.ppChanged =>
+          match find ((mid, _, _) => mid == u.recMid) plan.ppLinks
+            Some (_, imports, sees) => { u |
+              recSource = source,
+              recKey = key,
+              recImports = imports,
+              recSees = sees,
+            }
+            None => { u | recSource = source, recKey = key }
+        _ => u)
+      record.prUnits
+  match writePartManifest run.runDir plan state.stStored
+    Err _ => stageExit 1
+    Ok _ =>
+      -- The entry's IR is written with the record: the plan may be from a
+      -- pair the tree was handed, and the store then holds no file of it.
+      let now = { record | prUnits = units, prTypes = run.runTypeNames }
+      writeRecord
+        plan.ppStore
+        plan.ppKeyConfig
+        plan.ppSource
+        now
+        (Some plan.ppEntryText)
+      writeBase run.runDir plan.ppStore plan.ppKeyConfig now plan.ppEntryText
+      stageExit 0

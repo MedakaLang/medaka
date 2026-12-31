@@ -1,5 +1,5 @@
 # META
-source_lines=1780
+source_lines=1779
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
@@ -427,7 +427,7 @@ renameUnitEntry (mid, (rm, decls)) =
   (mid, map (renameDecl (makeRenamePlan rm)) decls)
 
 -- ── renaming only the constructors that collide, for the untyped eval drivers ──
--- `eval.runtimeTypeTag` finds the type of a `VCon` by its constructor's bare name in the
+-- `eval.dispatch.runtimeTypeTag` finds the type of a `VCon` by its constructor's bare name in the
 -- program-wide `ctorToTypeRef`, so two modules' constructors of one name would give the
 -- values of one type the other's type, and dispatch would take the wrong impl.  This is
 -- `mangleUnits`' rename, narrowed for an interpreter:
@@ -797,8 +797,8 @@ looseCtorRow newtypeCtors (c, definer) =
 -- the ctor's scheme, so an offered `<nmod>__Wrap` would shadow whatever the front
 -- end bound under that spelling.  The surface still lists an `export newtype`'s
 -- ctor, and only the DECLARING module's surface says it is one (`expNewtypeCtors`
--- crosses no hop), so that is where this reads.  `eval.ctorsByTypeOf`
--- (`compiler/eval/eval.mdk`) is the interpreter-side peer.
+-- crosses no hop), so that is where this reads.  `eval.module_frames.ctorsByTypeOf`
+-- is the interpreter-side peer.
 --
 -- Visibility is the producer's.  A real module's surface holds only the ctors of
 -- its `public export data` and those its `export import`s carry; core's is every
@@ -1265,7 +1265,6 @@ export
 mangledName : String -> String -> String
 mangledName mid name = encodePair mid name
 
-export
 safeChar : String -> Bool
 safeChar c =
   c >= "a" && c <= "z"
@@ -1274,7 +1273,7 @@ safeChar c =
     || c == "_"
 
 -- Encode an arbitrary String as a legal emitted identifier, injectively.  This is the
--- one definition of that encoding: `core_ir_lower.stampImplSymbols` calls it to spell
+-- one definition of that encoding: `instance_symbols.stampImplSymbols` calls it to spell
 -- every impl symbol, and both backends read that stamp, so they and the injectivity
 -- guard cannot drift apart about what symbol was emitted.
 --
@@ -1374,7 +1373,7 @@ makeRenamePlan globals = RenamePlan {
 -- symbol, since a later pass inserts references to symbols this unit never
 -- named (a private function of an inlined body, the twin of an indexing); and
 -- every runtime extern, which keeps its spelling here and which later passes know
--- by it (`core_ir_lower.isPanicHead`, `core_ir_lower.namesItsCaller`).
+-- by it (`trap_sites.isPanicHead`, `core_ir_lower.namesItsCaller`).
 renameLocalName : RenamePlan -> String -> String
 renameLocalName plan name =
   if isSymbolSpelling name
@@ -1569,7 +1568,7 @@ renameScoped rm bound (EUnOp op x dr) = EUnOp op (renameScoped rm bound x) dr
 renameScoped rm bound (EInfix op l r) =
   EInfix op (renameScoped rm bound l) (renameScoped rm bound r)
 -- The record-head site id is passed through, not renamed.
--- `typecheck.inferFieldAccess` publishes under this id the resolved record's
+-- `tc_infer.inferFieldAccess` publishes under this id the resolved record's
 -- owner-qualified name (`stampedRecordHead`, derived from the record's own declaring
 -- module), which is already the spelling this pass gives that record's `DData`.  A
 -- `renameDefName` on top would qualify it a second time whenever the importing
@@ -2014,7 +2013,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "unitDefNames" ((PTuple PWild (PVar "decls"))) (EApp (EApp (EVar "flatMap") (EVar "declBinderNames")) (EVar "decls")))
 (DTypeSig true "mangledName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "mangledName" ((PVar "mid") (PVar "name")) (EApp (EApp (EVar "encodePair") (EVar "mid")) (EVar "name")))
-(DTypeSig true "safeChar" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "safeChar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "safeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "a"))) (EBinOp "<=" (EVar "c") (ELit (LString "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "A"))) (EBinOp "<=" (EVar "c") (ELit (LString "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "0"))) (EBinOp "<=" (EVar "c") (ELit (LString "9"))))) (EBinOp "==" (EVar "c") (ELit (LString "_")))))
 (DTypeSig true "injectiveIdent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "injectiveIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "allSafeChars") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "startsZZ") (EVar "s")))) (EVar "s") (EBinOp "++" (EBinOp "++" (ELit (LString "zZ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "escapeGo") (EVar "cs")) (ELit (LInt 0))) (EListLit)))) (ELit (LString "")))))))
@@ -2411,7 +2410,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "unitDefNames" ((PTuple PWild (PVar "decls"))) (EApp (EApp (EDictApp "flatMap") (EVar "declBinderNames")) (EVar "decls")))
 (DTypeSig true "mangledName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "mangledName" ((PVar "mid") (PVar "name")) (EApp (EApp (EVar "encodePair") (EVar "mid")) (EVar "name")))
-(DTypeSig true "safeChar" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "safeChar" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "safeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "a"))) (EBinOp "<=" (EVar "c") (ELit (LString "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "A"))) (EBinOp "<=" (EVar "c") (ELit (LString "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "0"))) (EBinOp "<=" (EVar "c") (ELit (LString "9"))))) (EBinOp "==" (EVar "c") (ELit (LString "_")))))
 (DTypeSig true "injectiveIdent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "injectiveIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "allSafeChars") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "startsZZ") (EVar "s")))) (EVar "s") (EBinOp "++" (EBinOp "++" (ELit (LString "zZ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "escapeGo") (EVar "cs")) (ELit (LInt 0))) (EListLit)))) (ELit (LString "")))))))

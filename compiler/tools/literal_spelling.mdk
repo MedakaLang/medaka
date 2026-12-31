@@ -11,7 +11,7 @@ import list.{zip}
 import string.{contains}
 
 -- The formatter re-renders every string literal in the canonical
--- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
+-- double-quoted spelling (`printLit`, tools/printer_literals.mdk) — the AST's `Lit`
 -- type has no room to remember that a literal was written `"""..."""`.  This
 -- restores the original spelling as a pure TEXT patch applied AFTER
 -- formatting: a literal's span starts at its opening quote (at the `r` for a raw
@@ -168,7 +168,8 @@ literalAt placed (from, to) = Literal {
 
 -- `new`, the text that replaces the source `old`, with each literal of `old` that is
 -- kept as written spelled so where `new` still has it.  `None` when `new` holds such a
--- literal's text only inside another literal, where its spelling is lost.
+-- literal's text only inside another literal, where its spelling is lost.  A `"""`
+-- block of `new` is a spelling the fix chose, and stands.
 export
 respell : String -> String -> Option String
 respell old new
@@ -183,12 +184,12 @@ respell old new
     else
       Some
         (applyTripleSubs
-          (filterMap
-            (lit =>
+          (after
+            |> filter (lit => not (isTripleStringAt new lit.from))
+            |> filterMap (lit =>
               map
                 ((_, raw) => (lit.from, lit.to, raw))
-                (find ((value, _) => value == lit.value) kept))
-            after)
+                (find ((value, _) => value == lit.value) kept)))
           new)
 
 keptSpelling : (Literal, (Bool, String)) -> Option (List Token, String)

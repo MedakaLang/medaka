@@ -91,7 +91,6 @@ data ModInfo v =
 -- the dispositions that select the inherited defaults and the evidence that answers
 -- every method and dictionary site.  `cevalModules` (ir/core_ir_eval.mdk) is the same
 -- driver over Core IR, and a fix to one belongs in the other.
-export
 evalModulesWith : ProgramFacts ->
   List (String, Value e) ->
   List Decl ->

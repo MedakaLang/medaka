@@ -1,5 +1,5 @@
 # META
-source_lines=43
+source_lines=42
 stages=DESUGAR,MARK
 # SOURCE
 -- Regions for the compiler's own passes.  `withRegion site f` runs `f` with the
@@ -31,7 +31,6 @@ public export data RegionSite =
   | CheckModuleBody
   | EmitFunction
 
-export
 siteNumber : RegionSite -> Int
 siteNumber ParseModule = 1
 siteNumber ResolveModule = 2
@@ -47,7 +46,7 @@ withRegion site f =
   regionLeave token (f ())
 # DESUGAR
 (DData Public "RegionSite" () ((variant "ParseModule" (ConPos)) (variant "ResolveModule" (ConPos)) (variant "DesugarModule" (ConPos)) (variant "CheckModuleBody" (ConPos)) (variant "EmitFunction" (ConPos))) ())
-(DTypeSig true "siteNumber" (TyFun (TyCon "RegionSite") (TyCon "Int")))
+(DTypeSig false "siteNumber" (TyFun (TyCon "RegionSite") (TyCon "Int")))
 (DFunDef false "siteNumber" ((PCon "ParseModule")) (ELit (LInt 1)))
 (DFunDef false "siteNumber" ((PCon "ResolveModule")) (ELit (LInt 2)))
 (DFunDef false "siteNumber" ((PCon "DesugarModule")) (ELit (LInt 3)))
@@ -57,7 +56,7 @@ withRegion site f =
 (DFunDef false "withRegion" ((PVar "site") (PVar "f")) (EBlock (DoLet false false (PVar "token") (EApp (EVar "regionEnter") (EApp (EVar "siteNumber") (EVar "site")))) (DoExpr (EApp (EApp (EVar "regionLeave") (EVar "token")) (EApp (EVar "f") (ELit LUnit))))))
 # MARK
 (DData Public "RegionSite" () ((variant "ParseModule" (ConPos)) (variant "ResolveModule" (ConPos)) (variant "DesugarModule" (ConPos)) (variant "CheckModuleBody" (ConPos)) (variant "EmitFunction" (ConPos))) ())
-(DTypeSig true "siteNumber" (TyFun (TyCon "RegionSite") (TyCon "Int")))
+(DTypeSig false "siteNumber" (TyFun (TyCon "RegionSite") (TyCon "Int")))
 (DFunDef false "siteNumber" ((PCon "ParseModule")) (ELit (LInt 1)))
 (DFunDef false "siteNumber" ((PCon "ResolveModule")) (ELit (LInt 2)))
 (DFunDef false "siteNumber" ((PCon "DesugarModule")) (ELit (LInt 3)))

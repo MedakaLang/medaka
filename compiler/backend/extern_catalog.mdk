@@ -321,7 +321,6 @@ needsProcess name = any (k => elem k processHostKeys) (wasmHostKeys name)
 -- every import those helpers call, transitively: a helper's keys include the
 -- keys of each helper it calls.  An `EnvImport` row's own key is read from its
 -- disposition and is not repeated here.
-export
 wasmHelperKeyRows : List (String, List String)
 wasmHelperKeyRows = [
   ("ePutStr", ["mdk_write_err_byte"]),

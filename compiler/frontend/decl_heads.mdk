@@ -122,7 +122,6 @@ clauseHead : FunClause -> FunClause
 clauseHead (FunClause pats _) = FunClause pats headBody
 
 -- Whether [e] is the body a head holds in place of its own.
-export
 isHeadBody : Expr -> Bool
 isHeadBody (ELoc site inner) = site == declHeadSite || isHeadBody inner
 isHeadBody _ = False

@@ -1,5 +1,5 @@
 # META
-source_lines=217
+source_lines=194
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_json.mdk — diagnostics as JSON: one diagnostic, one file's, and the
@@ -27,29 +27,14 @@ import backend.llvm_symbols as LlvmSymbols
 
 -- Build a 0-based LSP Position JSON: { "character": ch, "line": line }
 -- (alphabetical: character < line)
-export
 cjPosition : Int -> Int -> Json
 cjPosition line ch = jObject [("character", JInt ch), ("line", JInt line)]
 
 -- Build an LSP Range JSON: { "end": ..., "start": ... }
 -- (alphabetical: end < start)
-export
 cjRange : Int -> Int -> Int -> Int -> Json
 cjRange sl sc el ec =
   jObject [("end", cjPosition el ec), ("start", cjPosition sl sc)]
-
--- Map an Option Loc to a range JSON (mirror of rangeOfLoc in lsp.mdk).
--- A `None` loc (a genuinely unlocated diagnostic — e.g. R-MODULE-LOAD, or any
--- span-less resolve / build-phase error) renders `null`, NOT a fabricated {0,0}
--- range: {0,0} is a real position on source line 1 that a reader/editor would
--- trust, so consumers must be able to tell "unlocated" from a diagnostic that
--- genuinely sits at 0,0. This mirrors the human path's `<unknown location>`.
--- The key is present with a null value (not omitted) so consumers distinguish
--- "unlocated" from "field missing". See the Diag JSON contract in
--- compiler/DIAGNOSTIC-CODES-DESIGN.md.
-export
-cjRangeOfLoc : String -> Option Loc -> Json
-cjRangeOfLoc src loc = cjRangeOfLocIn (sourceIndexOf src) loc
 
 -- The line index of [src], `None` for the empty source a caller passes when it
 -- has none.  A file's diagnostics share one index: building it is a scan of the
@@ -58,6 +43,8 @@ sourceIndexOf : String -> Option SourceIndex
 sourceIndexOf "" = None
 sourceIndexOf src = Some (indexSource src)
 
+-- `null` for a diagnostic with no position: 0,0 is a real place on the first line,
+-- which a reader would trust.
 cjRangeOfLocIn : Option SourceIndex -> Option Loc -> Json
 cjRangeOfLocIn None (Some (Loc _ sl sc el ec)) = cjRange (sl - 1) sc (el - 1) ec
 cjRangeOfLocIn (Some index) (Some (Loc _ sl sc el ec)) =
@@ -86,19 +73,9 @@ cjSevCode _ = 2
 -- uniform call shape).
 -- Stage 2: a single optional JSON field — `[]` when absent so the key is omitted
 -- entirely (keeps every non-suggestion diagnostic's JSON byte-identical to Stage 1).
-export
 optField : String -> Option Json -> List (String, Json)
 optField k (Some v) = [(k, v)]
 optField _ None = []
-
--- Render a machine-applicable Fix as { "range": {...}, "replacement": "..." },
--- the range covering exactly the span to overwrite (mirrors the LSP text edit).
-export
-cjFixJson : Fix -> Json
-cjFixJson = cjFixJsonWithSource ""
-
-cjFixJsonWithSource : String -> Fix -> Json
-cjFixJsonWithSource src = cjFixJsonIn (sourceIndexOf src)
 
 cjFixJsonIn : Option SourceIndex -> Fix -> Json
 cjFixJsonIn index (Fix loc repl) = jObject [
@@ -226,12 +203,10 @@ cjFoldIntoFile path extra files0 = go files0
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DTypeSig true "cjPosition" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DTypeSig false "cjPosition" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "cjPosition" ((PVar "line") (PVar "ch")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "ch"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))))))
-(DTypeSig true "cjRange" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))))
+(DTypeSig false "cjRange" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))))
 (DFunDef false "cjRange" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "end")) (EApp (EApp (EVar "cjPosition") (EVar "el")) (EVar "ec"))) (ETuple (ELit (LString "start")) (EApp (EApp (EVar "cjPosition") (EVar "sl")) (EVar "sc"))))))
-(DTypeSig true "cjRangeOfLoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json"))))
-(DFunDef false "cjRangeOfLoc" ((PVar "src") (PVar "loc")) (EApp (EApp (EVar "cjRangeOfLocIn") (EApp (EVar "sourceIndexOf") (EVar "src"))) (EVar "loc")))
 (DTypeSig false "sourceIndexOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SourceIndex"))))
 (DFunDef false "sourceIndexOf" ((PLit (LString ""))) (EVar "None"))
 (DFunDef false "sourceIndexOf" ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "indexSource") (EVar "src"))))
@@ -242,13 +217,9 @@ cjFoldIntoFile path extra files0 = go files0
 (DTypeSig false "cjSevCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "cjSevCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "cjSevCode" (PWild) (ELit (LInt 2)))
-(DTypeSig true "optField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DTypeSig false "optField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "optField" ((PVar "k") (PCon "Some" (PVar "v"))) (EListLit (ETuple (EVar "k") (EVar "v"))))
 (DFunDef false "optField" (PWild (PCon "None")) (EListLit))
-(DTypeSig true "cjFixJson" (TyFun (TyCon "Fix") (TyCon "Json")))
-(DFunDef false "cjFixJson" () (EApp (EVar "cjFixJsonWithSource") (ELit (LString ""))))
-(DTypeSig false "cjFixJsonWithSource" (TyFun (TyCon "String") (TyFun (TyCon "Fix") (TyCon "Json"))))
-(DFunDef false "cjFixJsonWithSource" ((PVar "src")) (EApp (EVar "cjFixJsonIn") (EApp (EVar "sourceIndexOf") (EVar "src"))))
 (DTypeSig false "cjFixJsonIn" (TyFun (TyApp (TyCon "Option") (TyCon "SourceIndex")) (TyFun (TyCon "Fix") (TyCon "Json"))))
 (DFunDef false "cjFixJsonIn" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "repl"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EVar "index")) (EApp (EVar "Some") (EVar "loc")))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "repl"))))))
 (DFunDef false "cjFixJsonIn" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (ELam ((PVar "loc")) (EApp (EApp (EVar "cjRangeOfLocIn") (EVar "index")) (EApp (EVar "Some") (EVar "loc"))))) (EVar "applicability")) (EVar "edits")))
@@ -282,12 +253,10 @@ cjFoldIntoFile path extra files0 = go files0
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DTypeSig true "cjPosition" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DTypeSig false "cjPosition" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "cjPosition" ((PVar "line") (PVar "ch")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "ch"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))))))
-(DTypeSig true "cjRange" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))))
+(DTypeSig false "cjRange" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))))
 (DFunDef false "cjRange" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "end")) (EApp (EApp (EVar "cjPosition") (EVar "el")) (EVar "ec"))) (ETuple (ELit (LString "start")) (EApp (EApp (EVar "cjPosition") (EVar "sl")) (EVar "sc"))))))
-(DTypeSig true "cjRangeOfLoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json"))))
-(DFunDef false "cjRangeOfLoc" ((PVar "src") (PVar "loc")) (EApp (EApp (EVar "cjRangeOfLocIn") (EApp (EVar "sourceIndexOf") (EVar "src"))) (EVar "loc")))
 (DTypeSig false "sourceIndexOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "SourceIndex"))))
 (DFunDef false "sourceIndexOf" ((PLit (LString ""))) (EVar "None"))
 (DFunDef false "sourceIndexOf" ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "indexSource") (EVar "src"))))
@@ -298,13 +267,9 @@ cjFoldIntoFile path extra files0 = go files0
 (DTypeSig false "cjSevCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "cjSevCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "cjSevCode" (PWild) (ELit (LInt 2)))
-(DTypeSig true "optField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DTypeSig false "optField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "optField" ((PVar "k") (PCon "Some" (PVar "v"))) (EListLit (ETuple (EVar "k") (EVar "v"))))
 (DFunDef false "optField" (PWild (PCon "None")) (EListLit))
-(DTypeSig true "cjFixJson" (TyFun (TyCon "Fix") (TyCon "Json")))
-(DFunDef false "cjFixJson" () (EApp (EVar "cjFixJsonWithSource") (ELit (LString ""))))
-(DTypeSig false "cjFixJsonWithSource" (TyFun (TyCon "String") (TyFun (TyCon "Fix") (TyCon "Json"))))
-(DFunDef false "cjFixJsonWithSource" ((PVar "src")) (EApp (EVar "cjFixJsonIn") (EApp (EVar "sourceIndexOf") (EVar "src"))))
 (DTypeSig false "cjFixJsonIn" (TyFun (TyApp (TyCon "Option") (TyCon "SourceIndex")) (TyFun (TyCon "Fix") (TyCon "Json"))))
 (DFunDef false "cjFixJsonIn" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "repl"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EMethodRef "index")) (EApp (EVar "Some") (EVar "loc")))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "repl"))))))
 (DFunDef false "cjFixJsonIn" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (ELam ((PVar "loc")) (EApp (EApp (EVar "cjRangeOfLocIn") (EMethodRef "index")) (EApp (EVar "Some") (EVar "loc"))))) (EVar "applicability")) (EVar "edits")))

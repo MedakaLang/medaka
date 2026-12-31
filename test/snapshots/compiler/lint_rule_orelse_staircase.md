@@ -69,8 +69,8 @@ rule =
 --   Option:  match <probe> { Some v => v  (or `Some v`) ; None  => <next level> }
 --   Result:  match <probe> { Ok   v => v  (or `Ok   v`) ; Err _ => <next level> }
 -- Two or more such levels — a probe, at least one re-probe, then a fallback — is
--- the staircase `orElse` and `findMap` exist for.  A single level is a
--- `withDefault`, not a staircase, and does not fire.
+-- the staircase `orElse` and `findMap` exist for.  A single level is an
+-- `optionOr`, not a staircase, and does not fire.
 -- Arm order is either way; the chain must be all-Option or all-Result.
 --
 -- This is the DUAL of rule-bind-chain-to-do: there the FAILURE arm is the verbatim

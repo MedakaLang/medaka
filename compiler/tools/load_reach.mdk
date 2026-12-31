@@ -16,7 +16,7 @@
 -- (`manifestThere`), which a link that leads nowhere is.  An entry whose name begins with `.` is not read
 -- either, and a link into such a directory leads to that directory.
 
-import driver.loader.{readDeps}
+import driver.project_manifest.{readDeps}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{reverse, sort}
 import string.{endsWith, startsWith}

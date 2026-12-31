@@ -48,7 +48,6 @@ import tools.prop_plan.{
   planErrorText,
   planDef,
   instantiateCtor,
-  buildPlanEnv,
   buildPlanEnvModules,
   listLengthBound,
   ctorWeights,
@@ -138,18 +137,26 @@ randBoolL : Unit -> Bool
 randBoolL _ = structuralRngChoose (rngNextLocal ()) 2 == 1
 
 -- ── what a draw may consult ─────────────────────────────────────────────────
--- The shared PlanEnv makes every structural and capability decision. GenEnv
--- maps a selected custom carrier to compiler-typed helper bindings.
+-- What a draw or a shrink reads: the shared plans, which make every structural and
+-- capability decision, the compiler-typed helper bindings of each custom carrier, and
+-- the program's own binding environment, which holds those helpers.
 public export data PropHelper = PropHelper String String String
-export data GenEnv = GenEnv PlanEnv (OrdMap PropHelper)
-export
-buildGenEnv : List Decl -> List Decl -> GenEnv
-buildGenEnv _ allDecls = GenEnv (buildPlanEnv allDecls) omEmpty
+export data GenEnv (e : Effect) = GenEnv {
+  gePlans : PlanEnv,
+  geHelpers : OrdMap PropHelper,
+  geProgram : EvalEnv (Value e),
+}
 
-export
-buildGenEnvWithHelpers : List Decl -> PlanEnv -> List PropHelper -> GenEnv
-buildGenEnvWithHelpers _ planEnv helpers =
-  GenEnv planEnv (helperMap helpers omEmpty)
+buildGenEnvWithHelpers : List Decl ->
+  PlanEnv ->
+  List PropHelper ->
+  EvalEnv (Value e) ->
+  GenEnv e
+buildGenEnvWithHelpers _ planEnv helpers program = GenEnv {
+  gePlans = planEnv,
+  geHelpers = helperMap helpers omEmpty,
+  geProgram = program,
+}
 
 helperMap : List PropHelper -> OrdMap PropHelper -> OrdMap PropHelper
 helperMap [] acc = acc
@@ -185,8 +192,8 @@ intShrinkCandidate n IntHalf = n / 2
 intShrinkCandidate n IntTowardZero = n + (if n > 0 then -1 else 1)
 
 -- ── prop evaluation ──────────────────────────────────────────────────────────
--- evalEnv is the program's binding environment (List (String, Value)); each
--- prop body is evaluated in a frame extending it with the generated inputs.
+-- Each prop body is evaluated in a frame extending the program's binding
+-- environment with the generated inputs.
 
 checkProp : EvalEnv (Value e) -> Expr -> List (String, Value e) -> <e> Bool
 checkProp rootEnv body inputs =
@@ -208,92 +215,82 @@ public export data PropOutcome v =
   | PropPassed
   | PropFailed (List (String, v)) Bool
 
-findFailurePlanned : GenEnv ->
-  EvalEnv (Value e) ->
+findFailurePlanned : GenEnv e ->
   List PropParam ->
   List GenPlan ->
   Expr ->
   Int ->
   Int ->
   <e> PropOutcome (Value e)
-findFailurePlanned genEnv evalEnv params plans body maxTests run0 = go run0
+findFailurePlanned genEnv params plans body maxTests run0 = go run0
   where
     go run
       | run > maxTests = PropPassed
       | otherwise =
-        let inputs = genInputsPlanned genEnv evalEnv params plans
-        if checkProp evalEnv body inputs then
+        let inputs = genInputsPlanned genEnv params plans
+        if checkProp genEnv.geProgram body inputs then
           go (run + 1)
         else
-          let (shrunk, fuelExhausted) =
-            shrinkLoop genEnv evalEnv params body inputs
+          let (shrunk, fuelExhausted) = shrinkLoop genEnv params body inputs
           PropFailed shrunk fuelExhausted
 
-genInputsPlanned : GenEnv ->
-  EvalEnv (Value e) ->
+genInputsPlanned : GenEnv e ->
   List PropParam ->
   List GenPlan ->
   <e> List (String, Value e)
-genInputsPlanned genEnv evalEnv params0 plans0 = go params0 plans0
+genInputsPlanned genEnv params0 plans0 = go params0 plans0
   where
     go [] [] = []
     go ((PropParam x _ _ _) :: rest) (plan :: plans) =
-      (x, genFromPlan genEnv evalEnv 0 plan) :: go rest plans
+      (x, genFromPlan genEnv 0 plan) :: go rest plans
     go _ _ = panic "property runner: prepared parameter plan mismatch"
 
 -- Interpret the same finite plan the native runner renders. Imported nominals
 -- resolve through PlanEnv by TypeKey, never through a spelling-only registry.
-genFromPlan : GenEnv -> EvalEnv (Value e) -> Int -> GenPlan -> <e> Value e
-genFromPlan _ _ _ GInt = VInt (randIntRange intMin intMax)
-genFromPlan _ _ _ GBool = VBool (randBoolL ())
-genFromPlan _ _ _ GFloat = genFloat ()
-genFromPlan _ _ _ GChar = VChar (genCharStr ())
-genFromPlan _ _ _ GString = VString (genString ())
-genFromPlan _ _ _ GUnit = VUnit
-genFromPlan ge env depth (GList plan) =
+genFromPlan : GenEnv e -> Int -> GenPlan -> <e> Value e
+genFromPlan _ _ GInt = VInt (randIntRange intMin intMax)
+genFromPlan _ _ GBool = VBool (randBoolL ())
+genFromPlan _ _ GFloat = genFloat ()
+genFromPlan _ _ GChar = VChar (genCharStr ())
+genFromPlan _ _ GString = VString (genString ())
+genFromPlan _ _ GUnit = VUnit
+genFromPlan ge depth (GList plan) =
   VList
     (genPlanList
       ge
-      env
       depth
       plan
-      (randIntRange 0 (listLengthBound (genEnvPlan ge) depth plan)))
-genFromPlan ge env depth (GArray plan) =
+      (randIntRange 0 (listLengthBound ge.gePlans depth plan)))
+genFromPlan ge depth (GArray plan) =
   VArray
     (arrayFromList
       (genPlanList
         ge
-        env
         depth
         plan
-        (randIntRange 0 (listLengthBound (genEnvPlan ge) depth plan))))
-genFromPlan ge env depth (GOption plan) =
-  chooseOption ge env depth plan (optionWeights (genEnvPlan ge) depth plan)
-genFromPlan ge env depth (GResult err ok) =
-  chooseResult ge env depth err ok (resultWeights (genEnvPlan ge) depth err ok)
-genFromPlan ge env depth (GTuple plans) =
-  VTuple (map (genFromPlan ge env depth) plans)
-genFromPlan ge env depth (nominal@(GNominal key _)) =
-  match planDef (genEnvPlan ge) key
-    Ok (PlanDef _ _ _ _ ctors) =>
-      genPlannedCtor
-        ge
-        env
-        depth
-        nominal
-        (choosePlanCtor ctors (ctorWeights (genEnvPlan ge) nominal depth))
-    Err e => panic (planErrorText e)
-genFromPlan ge env _ (custom@(GCustom _)) = drawCustomArbitrary ge env custom
-
-genEnvPlan : GenEnv -> PlanEnv
-genEnvPlan (GenEnv planEnv _) = planEnv
+        (randIntRange 0 (listLengthBound ge.gePlans depth plan))))
+genFromPlan ge depth (GOption plan) =
+  chooseOption ge depth plan (optionWeights ge.gePlans depth plan)
+genFromPlan ge depth (GResult err ok) =
+  chooseResult ge depth err ok (resultWeights ge.gePlans depth err ok)
+genFromPlan ge depth (GTuple plans) = VTuple (map (genFromPlan ge depth) plans)
+genFromPlan ge depth (nominal@(GNominal key _)) = match planDef ge.gePlans key
+  Ok (PlanDef _ _ _ _ ctors) =>
+    genPlannedCtor
+      ge
+      depth
+      nominal
+      (choosePlanCtor ctors (ctorWeights ge.gePlans nominal depth))
+  Err e => panic (planErrorText e)
+genFromPlan ge _ (custom@(GCustom _)) = drawCustomArbitrary ge custom
 
 -- Swap the evaluated program's complete U64 RNG state around one custom draw.
 -- `randomState`/`restoreRandomState` are invoked through the same evaluator
 -- environment as the property, so this keeps all three engines' public RNG
 -- contract rather than reaching into an interpreter-global ref.
-drawCustomArbitrary : GenEnv -> EvalEnv (Value e) -> GenPlan -> <e> Value e
-drawCustomArbitrary ge env custom =
+drawCustomArbitrary : GenEnv e -> GenPlan -> <e> Value e
+drawCustomArbitrary ge custom =
+  let env = ge.geProgram
   let programState = readRandomState env
   ensureCustomRandomState env
   let (hi, lo) = !customRngStateRef
@@ -307,22 +304,24 @@ drawCustomArbitrary ge env custom =
   restoreRandomStateValue env programState
   value
 
-customHelper : GenEnv -> GenPlan -> Option PropHelper
-customHelper (GenEnv _ helpers) (GCustom (CustomPlan _ _ word)) =
-  omLookup word helpers
+customHelper : GenEnv e -> GenPlan -> Option PropHelper
+customHelper ge (GCustom (CustomPlan _ _ word)) = omLookup word ge.geHelpers
 customHelper _ _ = None
 
 -- Before a property starts, validate every helper the selected plans can call.
 -- A caller may therefore return a normal protocol/runtime result rather than
 -- entering generation and tripping an evaluator panic for an absent helper.
-helperFailure : GenEnv -> EvalEnv (Value e) -> List GenPlan -> Option String
-helperFailure ge env plans =
+helperFailure : GenEnv e -> List GenPlan -> Option String
+helperFailure ge plans =
   helperFailureCustoms
     ge
-    (envBindingNames env)
-    (customPlansReachable (genEnvPlan ge) plans)
+    (envBindingNames ge.geProgram)
+    (customPlansReachable ge.gePlans plans)
 
-helperFailureCustoms : GenEnv -> OrdMap Unit -> List CustomPlan -> Option String
+helperFailureCustoms : GenEnv e ->
+  OrdMap Unit ->
+  List CustomPlan ->
+  Option String
 helperFailureCustoms ge names xs0 = go xs0
   where
     go [] = None
@@ -381,41 +380,25 @@ u64Pair : Value e -> (Int, Int)
 u64Pair (VU64 hi lo) = (hi, lo)
 u64Pair _ = panic "property runner: randomState returned a non-U64 value"
 
-genPlanList : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  Int ->
-  <e> List (Value e)
-genPlanList ge env depth plan n0 = go n0
+genPlanList : GenEnv e -> Int -> GenPlan -> Int -> <e> List (Value e)
+genPlanList ge depth plan n0 = go n0
   where
     go 0 = []
-    go n = genFromPlan ge env depth plan :: go (n - 1)
+    go n = genFromPlan ge depth plan :: go (n - 1)
 
-chooseOption : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  List Int ->
-  <e> Value e
-chooseOption ge env depth plan weights =
+chooseOption : GenEnv e -> Int -> GenPlan -> List Int -> <e> Value e
+chooseOption ge depth plan weights =
   if chooseWeight weights then
     VCon "None" []
   else
-    VCon "Some" [genFromPlan ge env depth plan]
+    VCon "Some" [genFromPlan ge depth plan]
 
-chooseResult : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  GenPlan ->
-  List Int ->
-  <e> Value e
-chooseResult ge env depth err ok weights =
+chooseResult : GenEnv e -> Int -> GenPlan -> GenPlan -> List Int -> <e> Value e
+chooseResult ge depth err ok weights =
   if chooseWeight weights then
-    VCon "Err" [genFromPlan ge env depth err]
+    VCon "Err" [genFromPlan ge depth err]
   else
-    VCon "Ok" [genFromPlan ge env depth ok]
+    VCon "Ok" [genFromPlan ge depth ok]
 
 -- All branch and constructor weights originate in prop_plan. A zero total is
 -- an internal invariant breach: planFor has already established a finite path.
@@ -452,27 +435,21 @@ nthList (x :: _) 0 = x
 nthList (_ :: rest) n = nthList rest (n - 1)
 nthList [] _ = panic "property runner: index out of range"
 
-genPlannedCtor : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  PlanCtor ->
-  <e> Value e
-genPlannedCtor ge env depth nominal (ctor@(PlanCtor _ runtime _)) =
-  match instantiateCtor (genEnvPlan ge) nominal ctor
+genPlannedCtor : GenEnv e -> Int -> GenPlan -> PlanCtor -> <e> Value e
+genPlannedCtor ge depth nominal (ctor@(PlanCtor _ runtime _)) =
+  match instantiateCtor ge.gePlans nominal ctor
     Ok fields =>
-      plannedCtorValue runtime (genPlannedFields ge env (depth + 1) fields)
+      plannedCtorValue runtime (genPlannedFields ge (depth + 1) fields)
     Err e => panic (planErrorText e)
 
-genPlannedFields : GenEnv ->
-  EvalEnv (Value e) ->
+genPlannedFields : GenEnv e ->
   Int ->
   List (Option String, GenPlan) ->
   <e> List (Option String, Value e)
-genPlannedFields ge env depth fields = go fields
+genPlannedFields ge depth fields = go fields
   where
     go [] = []
-    go ((name, plan) :: rest) = (name, genFromPlan ge env depth plan) :: go rest
+    go ((name, plan) :: rest) = (name, genFromPlan ge depth plan) :: go rest
 
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
@@ -495,32 +472,22 @@ positionalPlanFields ((None, value) :: rest) =
 positionalPlanFields ((Some _, _) :: _) =
   panic "property runner: mixed positional and named constructor fields"
 
-shrinkForParam : GenEnv ->
-  EvalEnv (Value e) ->
-  Ty ->
-  Value e ->
-  <e> List (Value e)
-shrinkForParam ge env ty value =
-  match planFor (genEnvPlan ge) "" "property parameter" ty
-    Ok (custom@(GCustom _)) => match customHelper ge custom
-      Some (PropHelper _ _ shrinkName) =>
-        match force (apply (force (lookupEnv env shrinkName)) value)
-          VList smaller => smaller
-          _ =>
-            panic
-              "property runner: typed custom shrink returned a non-List value"
-      None => panic "property runner: missing selected typed custom helper"
-    Ok plan => structuralShrink ge env plan value
-    Err e => panic (planErrorText e)
+shrinkForParam : GenEnv e -> Ty -> Value e -> <e> List (Value e)
+shrinkForParam ge ty value = match planFor ge.gePlans "" "property parameter" ty
+  Ok (custom@(GCustom _)) => match customHelper ge custom
+    Some (PropHelper _ _ shrinkName) =>
+      match force (apply (force (lookupEnv ge.geProgram shrinkName)) value)
+        VList smaller => smaller
+        _ =>
+          panic "property runner: typed custom shrink returned a non-List value"
+    None => panic "property runner: missing selected typed custom helper"
+  Ok plan => structuralShrink ge plan value
+  Err e => panic (planErrorText e)
 
-shrinkCustom : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  Value e ->
-  <e> List (Value e)
-shrinkCustom ge env custom value = match customHelper ge custom
+shrinkCustom : GenEnv e -> GenPlan -> Value e -> <e> List (Value e)
+shrinkCustom ge custom value = match customHelper ge custom
   Some (PropHelper _ _ shrinkName) =>
-    match force (apply (force (lookupEnv env shrinkName)) value)
+    match force (apply (force (lookupEnv ge.geProgram shrinkName)) value)
       VList smaller => smaller
       _ =>
         panic "property runner: typed custom shrink returned a non-List value"
@@ -529,162 +496,143 @@ shrinkCustom ge env custom value = match customHelper ge custom
 -- Interpret the planner's structural order for evaluator values.  The action
 -- algebra supplies deletion/child ordering; constructor replacement is kept
 -- ahead of fields, so native and eval take the same greedy path.
-structuralShrink : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  Value e ->
-  <e> List (Value e)
-structuralShrink _ _ GInt (VInt n) = shrinkInt n
-structuralShrink _ _ GBool (VBool True) = [VBool False]
-structuralShrink _ _ GBool _ = []
-structuralShrink _ _ GFloat (VFloat x) =
+structuralShrink : GenEnv e -> GenPlan -> Value e -> <e> List (Value e)
+structuralShrink _ GInt (VInt n) = shrinkInt n
+structuralShrink _ GBool (VBool True) = [VBool False]
+structuralShrink _ GBool _ = []
+structuralShrink _ GFloat (VFloat x) =
   if x == 0.0 then [] else [VFloat 0.0, VFloat (x / 2.0)]
-structuralShrink _ _ GString (VString s) =
+structuralShrink _ GString (VString s) =
   if s == "" then [] else [VString (stringSlice 0 (stringLength s / 2) s)]
-structuralShrink _ _ GChar (VChar _) = []
-structuralShrink _ _ GUnit _ = []
-structuralShrink ge env (GList plan) (VList values) =
-  shrinkListByActions ge env plan values (shrinkActions (GList plan))
-structuralShrink ge env (GArray plan) (VArray values) =
-  shrinkArrayByActions ge env plan (toList values) (shrinkActions (GArray plan))
-structuralShrink ge env (GOption plan) (VCon "Some" [value]) =
-  shrinkOptionByActions ge env plan value (shrinkActions (GOption plan))
-structuralShrink _ _ (GOption _) _ = []
-structuralShrink ge env (result@(GResult err _)) (VCon "Err" [value]) =
-  shrinkResultByActions ge env err "Err" value (shrinkActions result)
-structuralShrink ge env (result@(GResult _ ok)) (VCon "Ok" [value]) =
-  shrinkResultByActions ge env ok "Ok" value (shrinkActions result)
-structuralShrink _ _ (GResult _ _) _ = []
-structuralShrink ge env (GTuple plans) (VTuple values) =
-  shrinkTupleByActions ge env plans values (shrinkActions (GTuple plans))
-structuralShrink ge env (nominal@(GNominal key _)) value =
-  shrinkNominal ge env nominal key value
-structuralShrink ge env (custom@(GCustom _)) value =
-  shrinkCustom ge env custom value
-structuralShrink _ _ _ _ = []
+structuralShrink _ GChar (VChar _) = []
+structuralShrink _ GUnit _ = []
+structuralShrink ge (GList plan) (VList values) =
+  shrinkListByActions ge plan values (shrinkActions (GList plan))
+structuralShrink ge (GArray plan) (VArray values) =
+  shrinkArrayByActions ge plan (toList values) (shrinkActions (GArray plan))
+structuralShrink ge (GOption plan) (VCon "Some" [value]) =
+  shrinkOptionByActions ge plan value (shrinkActions (GOption plan))
+structuralShrink _ (GOption _) _ = []
+structuralShrink ge (result@(GResult err _)) (VCon "Err" [value]) =
+  shrinkResultByActions ge err "Err" value (shrinkActions result)
+structuralShrink ge (result@(GResult _ ok)) (VCon "Ok" [value]) =
+  shrinkResultByActions ge ok "Ok" value (shrinkActions result)
+structuralShrink _ (GResult _ _) _ = []
+structuralShrink ge (GTuple plans) (VTuple values) =
+  shrinkTupleByActions ge plans values (shrinkActions (GTuple plans))
+structuralShrink ge (nominal@(GNominal key _)) value =
+  shrinkNominal ge nominal key value
+structuralShrink ge (custom@(GCustom _)) value = shrinkCustom ge custom value
+structuralShrink _ _ _ = []
 
-shrinkListByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkListByActions : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkListByActions ge env plan values actions0 = go actions0
+shrinkListByActions ge plan values actions0 = go actions0
   where
     go [] = []
     go (DeleteElements :: actions) = map VList (deleteEach values) ++ go actions
     go (ShrinkChildren :: actions) =
-      map VList (shrinkElements ge env plan values) ++ go actions
+      map VList (shrinkElements ge plan values) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkArrayByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkArrayByActions : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkArrayByActions ge env plan values actions0 = go actions0
+shrinkArrayByActions ge plan values actions0 = go actions0
   where
     go [] = []
     go (DeleteElements :: actions) =
       map (xs => VArray (arrayFromList xs)) (deleteEach values) ++ go actions
     go (ShrinkChildren :: actions) =
-      map (xs => VArray (arrayFromList xs)) (shrinkElements ge env plan values)
+      map (xs => VArray (arrayFromList xs)) (shrinkElements ge plan values)
         ++ go actions
     go (_ :: actions) = go actions
 
-shrinkOptionByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkOptionByActions : GenEnv e ->
   GenPlan ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkOptionByActions ge env plan value actions0 = go actions0
+shrinkOptionByActions ge plan value actions0 = go actions0
   where
     go [] = []
     go (ReplaceEarlierNullary :: actions) = VCon "None" [] :: go actions
     go (ShrinkChildren :: actions) =
-      map (v => VCon "Some" [v]) (structuralShrink ge env plan value)
-        ++ go actions
+      map (v => VCon "Some" [v]) (structuralShrink ge plan value) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkResultByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkResultByActions : GenEnv e ->
   GenPlan ->
   String ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkResultByActions ge env plan tag value actions0 = go actions0
+shrinkResultByActions ge plan tag value actions0 = go actions0
   where
     go [] = []
     go (ShrinkChildren :: actions) =
-      map (v => VCon tag [v]) (structuralShrink ge env plan value) ++ go actions
+      map (v => VCon tag [v]) (structuralShrink ge plan value) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkTupleByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkTupleByActions : GenEnv e ->
   List GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkTupleByActions ge env plans values actions0 = go actions0
+shrinkTupleByActions ge plans values actions0 = go actions0
   where
     go [] = []
     go (ShrinkChildren :: actions) =
-      map VTuple (shrinkPlanValues ge env plans values) ++ go actions
+      map VTuple (shrinkPlanValues ge plans values) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkElements : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkElements : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   <e> List (List (Value e))
-shrinkElements ge env plan values0 = go values0
+shrinkElements ge plan values0 = go values0
   where
     go [] = []
     go (value :: values) =
-      let here = map (prependBefore values) (structuralShrink ge env plan value)
+      let here = map (prependBefore values) (structuralShrink ge plan value)
       here ++ map (prepend value) (go values)
 
-shrinkPlanValues : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkPlanValues : GenEnv e ->
   List GenPlan ->
   List (Value e) ->
   <e> List (List (Value e))
-shrinkPlanValues ge env plans0 values0 = go plans0 values0
+shrinkPlanValues ge plans0 values0 = go plans0 values0
   where
     go [] _ = []
     go _ [] = []
     go (plan :: plans) (value :: values) =
-      map (prependBefore values) (structuralShrink ge env plan value)
+      map (prependBefore values) (structuralShrink ge plan value)
         ++ map (prepend value) (go plans values)
 
-shrinkNominal : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  TypeKey ->
-  Value e ->
-  <e> List (Value e)
-shrinkNominal ge env nominal key value = match planDef (genEnvPlan ge) key
+shrinkNominal : GenEnv e -> GenPlan -> TypeKey -> Value e -> <e> List (Value e)
+shrinkNominal ge nominal key value = match planDef ge.gePlans key
   Ok (PlanDef _ _ _ _ ctors) =>
-    shrinkNominalByActions ge env nominal ctors value (shrinkActions nominal)
+    shrinkNominalByActions ge nominal ctors value (shrinkActions nominal)
   Err _ => []
 
-shrinkNominalByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkNominalByActions : GenEnv e ->
   GenPlan ->
   List PlanCtor ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkNominalByActions ge env nominal ctors value actions0 = go actions0
+shrinkNominalByActions ge nominal ctors value actions0 = go actions0
   where
     go [] = []
     go (ReplaceEarlierNullary :: actions) =
       earlierNullaryCtorValue ctors value ++ go actions
     go (ShrinkChildren :: actions) =
-      shrinkNominalFields ge env nominal ctors value ++ go actions
+      shrinkNominalFields ge nominal ctors value ++ go actions
     go (_ :: actions) = go actions
 
 earlierNullaryCtorValue : List PlanCtor -> Value e -> List (Value e)
@@ -719,31 +667,30 @@ earlierNullaryCtor ((PlanCtor _ runtime _) :: rest) current earlier =
   else
     earlierNullaryCtor rest current earlier
 
-shrinkNominalFields : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkNominalFields : GenEnv e ->
   GenPlan ->
   List PlanCtor ->
   Value e ->
   <e> List (Value e)
-shrinkNominalFields ge env nominal ctors (VCon runtime values) =
+shrinkNominalFields ge nominal ctors (VCon runtime values) =
   match planCtorRuntime runtime ctors
-    Some ctor => match instantiateCtor (genEnvPlan ge) nominal ctor
+    Some ctor => match instantiateCtor ge.gePlans nominal ctor
       Ok fields =>
         map
           (vs => VCon runtime vs)
-          (shrinkPlanValues ge env (map snd fields) values)
+          (shrinkPlanValues ge (map snd fields) values)
       Err _ => []
     None => []
-shrinkNominalFields ge env nominal ctors (VRecord runtime fields) =
+shrinkNominalFields ge nominal ctors (VRecord runtime fields) =
   match planCtorRuntime runtime ctors
-    Some ctor => match instantiateCtor (genEnvPlan ge) nominal ctor
+    Some ctor => match instantiateCtor ge.gePlans nominal ctor
       Ok plans =>
         map
           (vs => VRecord runtime (zip (map fst fields) vs))
-          (shrinkPlanValues ge env (map snd plans) (map snd fields))
+          (shrinkPlanValues ge (map snd plans) (map snd fields))
       Err _ => []
     None => []
-shrinkNominalFields _ _ _ _ _ = []
+shrinkNominalFields _ _ _ _ = []
 
 planCtorRuntime : String -> List PlanCtor -> Option PlanCtor
 planCtorRuntime _ [] = None
@@ -760,48 +707,44 @@ planCtorRuntime runtime ((ctor@(PlanCtor _ actual _)) :: rest) =
 -- <IO> here to print inline broke that polymorphism (a concrete effect
 -- can't be woven into an otherwise-generalized recursive effect variable).
 -- The exhaustion flag travels in `PropFailed` and the row's detail reports it.
-shrinkLoop : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkLoop : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   <e> (List (String, Value e), Bool)
-shrinkLoop genEnv evalEnv params body candidate =
-  shrinkLoopFuel genEnv evalEnv params body candidate shrinkFuel
+shrinkLoop genEnv params body candidate =
+  shrinkLoopFuel genEnv params body candidate shrinkFuel
 
-shrinkLoopFuel : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkLoopFuel : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   Int ->
   <e> (List (String, Value e), Bool)
-shrinkLoopFuel genEnv evalEnv params body candidate0 fuel0 = go candidate0 fuel0
+shrinkLoopFuel genEnv params body candidate0 fuel0 = go candidate0 fuel0
   where
     go candidate 0 = (candidate, True)
-    go candidate fuel =
-      match tryShrinkOne genEnv evalEnv params body candidate 0
-        Some better => go better (fuel - 1)
-        None => (candidate, False)
+    go candidate fuel = match tryShrinkOne genEnv params body candidate 0
+      Some better => go better (fuel - 1)
+      None => (candidate, False)
 
 -- Try each param in order; return the first candidate where some smaller value
 -- still fails the prop.
-tryShrinkOne : GenEnv ->
-  EvalEnv (Value e) ->
+tryShrinkOne : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   Int ->
   <e> Option (List (String, Value e))
-tryShrinkOne genEnv evalEnv params body candidate i0 = go i0
+tryShrinkOne genEnv params body candidate i0 = go i0
   where
     go i
       | i >= listLen params = None
       | otherwise =
         let (PropParam x _ _ ty) = nthList params i
         let currentV = assocVal x candidate
-        let smaller = shrinkForParam genEnv evalEnv ty currentV
-        match findSmaller evalEnv body candidate x smaller
+        let smaller = shrinkForParam genEnv ty currentV
+        match findSmaller genEnv.geProgram body candidate x smaller
           Some better => Some better
           None => go (i + 1)
 
@@ -990,10 +933,9 @@ runPreparedPropRequestsResults : PlanEnv ->
   List Decl ->
   <e> List PropResult
 runPreparedPropRequestsResults planEnv helpers rows evalEnv runtimeDecls = runPreparedRows
-  (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+  (buildGenEnvWithHelpers runtimeDecls planEnv helpers evalEnv)
   0
   rows
-  evalEnv
   (_ _ => ())
 
 -- [onRow i row] runs the moment request [i]'s row is known and before the next
@@ -1010,20 +952,18 @@ streamPreparedPropRequests : PlanEnv ->
 streamPreparedPropRequests planEnv helpers rows evalEnv runtimeDecls onRow =
   let _ =
     runPreparedRows
-      (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+      (buildGenEnvWithHelpers runtimeDecls planEnv helpers evalEnv)
       0
       rows
-      evalEnv
       onRow
   ()
 
-runPreparedRows : GenEnv ->
+runPreparedRows : GenEnv e ->
   Int ->
   List PreparedPropRequest ->
-  EvalEnv (Value e) ->
   (Int -> PropResult -> <e> Unit) ->
   <e> List PropResult
-runPreparedRows genEnv i0 rows evalEnv onRow = go i0 rows
+runPreparedRows genEnv i0 rows onRow = go i0 rows
   where
     go _ [] = []
     go i ((PreparedResult result) :: rest) =
@@ -1031,15 +971,8 @@ runPreparedRows genEnv i0 rows evalEnv onRow = go i0 rows
       result :: go (i + 1) rest
     go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params _ body) plans) :: rest) =
       seedPropRng seed
-      let result = runPlannedProp
-        genEnv
-        evalEnv
-        body
-        plans
-        name
-        seed
-        cases
-        (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
+      let result = runPlannedProp genEnv body plans name seed cases (_ =>
+        findFailurePlanned genEnv params plans body cases 1)
       onRow i result
       result :: go (i + 1) rest
     go i (_ :: rest) = go i rest
@@ -1123,8 +1056,7 @@ runtimeResult name seed cases detail =
 -- from [seed].  A law that fails is run once more on the counterexample it
 -- shrank to, and what that run printed goes under the row's detail: the cases
 -- before it, the shrinking steps included, printed for inputs no one reads.
-runPlannedProp : GenEnv ->
-  EvalEnv (Value e) ->
+runPlannedProp : GenEnv e ->
   Expr ->
   List GenPlan ->
   String ->
@@ -1132,17 +1064,17 @@ runPlannedProp : GenEnv ->
   Int ->
   (Unit -> <e> PropOutcome (Value e)) ->
   <e> PropResult
-runPlannedProp genEnv env body plans name seed cases finder =
-  match helperFailure genEnv env plans
+runPlannedProp genEnv body plans name seed cases finder =
+  match helperFailure genEnv plans
     Some detail => runtimeResult name seed cases detail
     None =>
       beginCustomPropStream seed
       let outcome = finder ()
-      let row = propResultOf (genEnvPlan genEnv) plans cases seed name outcome
+      let row = propResultOf genEnv.gePlans plans cases seed name outcome
       match outcome
         PropFailed shrunk _ =>
           resetOutput ()
-          let _ = checkProp env body shrunk
+          let _ = checkProp genEnv.geProgram body shrunk
           withReplayPrinted (readOutput ()) row
         PropPassed => row
 

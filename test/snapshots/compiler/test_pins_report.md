@@ -1,5 +1,5 @@
 # META
-source_lines=184
+source_lines=176
 stages=DESUGAR,MARK
 # SOURCE
 -- Command-layer grading for the typed known-red ledger. Engine runners return
@@ -88,10 +88,6 @@ gradedPropRaw : GradedProp -> PropResult
 gradedPropRaw (GradedProp raw _) = raw
 
 export
-gradedPropVerdict : GradedProp -> Option PinVerdict
-gradedPropVerdict (GradedProp _ verdict) = verdict
-
-export
 gradedPropPassed : GradedProp -> Bool
 gradedPropPassed (GradedProp raw None) = propResultPassed raw
 gradedPropPassed (GradedProp _ (Some verdict)) = pinVerdictPassed verdict
@@ -126,10 +122,6 @@ gradedPropPinDetail (GradedProp _ (Some verdict)) =
 export
 gradedTestRaw : GradedTest -> (String, String, Int, ExResult)
 gradedTestRaw (GradedTest engine name line raw _) = (engine, name, line, raw)
-
-export
-gradedTestVerdict : GradedTest -> Option PinVerdict
-gradedTestVerdict (GradedTest _ _ _ _ verdict) = verdict
 
 export
 gradedTestPassed : GradedTest -> Bool
@@ -210,8 +202,6 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "testObservation" ((PCon "Errored" (PVar "detail"))) (EApp (EVar "PinRuntimeError") (EApp (EVar "withoutPrinted") (EVar "detail"))))
 (DTypeSig true "gradedPropRaw" (TyFun (TyCon "GradedProp") (TyCon "PropResult")))
 (DFunDef false "gradedPropRaw" ((PCon "GradedProp" (PVar "raw") PWild)) (EVar "raw"))
-(DTypeSig true "gradedPropVerdict" (TyFun (TyCon "GradedProp") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))
-(DFunDef false "gradedPropVerdict" ((PCon "GradedProp" PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedPropPassed" (TyFun (TyCon "GradedProp") (TyCon "Bool")))
 (DFunDef false "gradedPropPassed" ((PCon "GradedProp" (PVar "raw") (PCon "None"))) (EApp (EVar "propResultPassed") (EVar "raw")))
 (DFunDef false "gradedPropPassed" ((PCon "GradedProp" PWild (PCon "Some" (PVar "verdict")))) (EApp (EVar "pinVerdictPassed") (EVar "verdict")))
@@ -229,8 +219,6 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedPropPinDetail" ((PCon "GradedProp" PWild (PCon "Some" (PVar "verdict")))) (EApp (EVar "Some") (EApp (EVar "pinVerdictDetail") (EVar "verdict"))))
 (DTypeSig true "gradedTestRaw" (TyFun (TyCon "GradedTest") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))
 (DFunDef false "gradedTestRaw" ((PCon "GradedTest" (PVar "engine") (PVar "name") (PVar "line") (PVar "raw") PWild)) (ETuple (EVar "engine") (EVar "name") (EVar "line") (EVar "raw")))
-(DTypeSig true "gradedTestVerdict" (TyFun (TyCon "GradedTest") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))
-(DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
 (DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
@@ -286,8 +274,6 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "testObservation" ((PCon "Errored" (PVar "detail"))) (EApp (EVar "PinRuntimeError") (EApp (EVar "withoutPrinted") (EVar "detail"))))
 (DTypeSig true "gradedPropRaw" (TyFun (TyCon "GradedProp") (TyCon "PropResult")))
 (DFunDef false "gradedPropRaw" ((PCon "GradedProp" (PVar "raw") PWild)) (EVar "raw"))
-(DTypeSig true "gradedPropVerdict" (TyFun (TyCon "GradedProp") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))
-(DFunDef false "gradedPropVerdict" ((PCon "GradedProp" PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedPropPassed" (TyFun (TyCon "GradedProp") (TyCon "Bool")))
 (DFunDef false "gradedPropPassed" ((PCon "GradedProp" (PVar "raw") (PCon "None"))) (EApp (EVar "propResultPassed") (EVar "raw")))
 (DFunDef false "gradedPropPassed" ((PCon "GradedProp" PWild (PCon "Some" (PVar "verdict")))) (EApp (EVar "pinVerdictPassed") (EVar "verdict")))
@@ -305,8 +291,6 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedPropPinDetail" ((PCon "GradedProp" PWild (PCon "Some" (PVar "verdict")))) (EApp (EVar "Some") (EApp (EVar "pinVerdictDetail") (EVar "verdict"))))
 (DTypeSig true "gradedTestRaw" (TyFun (TyCon "GradedTest") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))
 (DFunDef false "gradedTestRaw" ((PCon "GradedTest" (PVar "engine") (PVar "name") (PVar "line") (PVar "raw") PWild)) (ETuple (EVar "engine") (EVar "name") (EVar "line") (EVar "raw")))
-(DTypeSig true "gradedTestVerdict" (TyFun (TyCon "GradedTest") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))
-(DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
 (DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))

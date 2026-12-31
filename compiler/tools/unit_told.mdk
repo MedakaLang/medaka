@@ -1,0 +1,391 @@
+-- What a unit tells the units that see it, for their keys: a digest under each name a
+-- reader asks by (`tools.unit_read_keys`), and one interface digest over the rest
+-- (`restDigest`).  A thing told by name moves the key of the units that read the name
+-- and of no other; what is told by none has to be in the rest.
+
+import map as BM
+import backend.package_identity.{PackageIdentity}
+import frontend.ast.{BinderId(..), Decl(..), noBinderId, unminted}
+import frontend.observed_decls.{
+  ObservedParts, TypedPart, observedDecls, observedParts, typeName
+}
+import ir.core_ir.{
+  entryArityKey, entryKey, entryMethod, LinkedBinding(..), LinkedUnfolding(..),
+  UnfoldTarget(..)
+}
+import ir.core_opt_unfold.{tableHeadNames}
+import ir.core_walk.{bindName}
+import ir.unit_rows.{
+  UnitRows(..),
+  bodyBinderIds,
+  encodeUnitRows,
+}
+import backend.llvm_emit_unit_facts.{
+  UnitFacts,
+  namedUnitFacts,
+}
+import list.{reverse, sort}
+import string.{split}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.util.{joinNl}
+import types.dispatch_keys.{buildCtorToType}
+import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
+import types.runtime_types.{BinderRow}
+
+import tools.unit_out.{canonical, bodilessRows, noRows}
+import tools.unit_read_keys.{
+  functionRead, entryRead, rowRead, symbolRead, signatureRead, typeRead,
+  heldRead, headRead, bareName
+}
+import tools.unit_run.{UnitRun(..)}
+import tools.unit_store.{fileLines}
+
+-- The interface digest of the unit [mid]: the digest of everything a unit that
+-- sees it is lowered from, except what it tells by name (`namedItems`,
+-- `headItems`, `toldDecls`).  That is its rows without those ([rowsText],
+-- `restRows`), its emitter facts without those ([factsText]), the ids the
+-- program gives its file and its types but those in [headless], which tell
+-- theirs by name (`toldDecls`), and its declarations as another module
+-- reads them without the signatures and the constructors that stand alone
+-- ([observed]).  The bodies [observed] keeps are read against the signatures,
+-- the constructors and the fields of the names in them, so the digest holds
+-- the answer the unit gets for each read of those ([mentioned]).
+export
+restDigest : UnitRun ->
+  String ->
+  List Decl ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  OrdMap Unit ->
+  String
+restDigest run mid decls rowsText factsText observed mentioned headless =
+  sha256Hex
+    (joinNl
+      (identityRowsBut headless run.runIdentity run.runFiles mid decls
+        ++ [sha256Hex rowsText, sha256Hex factsText, sha256Hex observed]
+        ++ mentioned))
+
+-- What a stored unit tells the units that see it, for their keys: its
+-- interface digest, and the digest of each thing it tells by name, under the
+-- name a reader asks by (`functionRead` and the reads beside it).
+public export data Handed = Handed {
+  handedDigest : String,
+  handedBodies : List (String, String),
+}
+
+export
+handedText : Handed -> String
+handedText handed =
+  joinNl
+      (handed.handedDigest
+        :: map ((name, digest) => "\{name}\t\{digest}") handed.handedBodies)
+    ++ "\n"
+
+export
+handedOf : String -> Handed
+handedOf text = match fileLines text
+  digest :: rest => Handed {
+    handedDigest = digest,
+    handedBodies =
+      filterMap
+        (line => match split "\t" line
+          [name, body] => Some (name, body)
+          _ => None)
+        rest,
+  }
+  [] => Handed { handedDigest = "", handedBodies = [] }
+
+-- [rows] without the bodies and without the rows `namedItems` tells by name:
+-- what an interface digest is taken over.
+export
+restRows : (String -> Bool) -> UnitRows -> UnitRows
+restRows owned rows =
+  let bodiless = bodilessRows rows
+  { bodiless |
+    urBindings =
+      filter ((row : LinkedBinding) => not (owned row.lbName)) rows.urBindings,
+    urUnfoldings =
+      filter
+        ((row : LinkedUnfolding) => match row.luTarget
+          TopLevel name => not (owned name)
+          ImplEntry _ _ => True)
+        rows.urUnfoldings,
+  }
+
+-- What a unit tells of each function and value [owned] holds
+-- (`toldByName`), under `rowRead`: its binding row, its unfolding and its emitter
+-- facts; and of each symbol it exports, under `symbolRead`: its prototype.  A unit is lowered
+-- against the row and the facts of a name where its program holds the name,
+-- and declares a symbol where its text names it.
+export
+namedItems : (String -> Bool) -> UnitRows -> UnitFacts -> List (String, String)
+namedItems owned rows told =
+  let bindings =
+    fold
+      (acc (row : LinkedBinding) =>
+        if owned row.lbName then
+          omInsert
+            row.lbName
+            (optionOr [] (omLookup row.lbName acc) ++ [row])
+            acc
+        else
+          acc)
+      omEmpty
+      rows.urBindings
+  let unfoldings =
+    fold
+      (acc (row : LinkedUnfolding) => match row.luTarget
+        TopLevel name if owned name =>
+          omInsert name (optionOr [] (omLookup name acc) ++ [row]) acc
+        _ => acc)
+      omEmpty
+      rows.urUnfoldings
+  let (named, symbols) = namedUnitFacts owned told
+  let facts = omFromPairs named omEmpty
+  let names =
+    omKeys
+      (omFromNames
+        (omKeys bindings ++ omKeys unfoldings ++ map fst named)
+        omEmpty)
+  map
+      (name => (
+        rowRead name,
+        sha256Hex
+          (joinNl [
+            encodeUnitRows { noRows |
+              urBindings = optionOr [] (omLookup name bindings),
+              urUnfoldings = optionOr [] (omLookup name unfoldings),
+            },
+            optionOr "" (omLookup name facts),
+          ]),
+      ))
+      names
+    ++ map ((symbol, text) => (symbolRead symbol, sha256Hex text)) symbols
+
+-- The unfoldings of the unit of module [mid] by the head each forwards to,
+-- under `headRead`.  A unit's local binder that spells a head is renamed
+-- (`ir.core_opt_unfold.renameCapturingLocals`), so a unit is lowered against
+-- the unfoldings that forward to each name one of its binders spells.  `core`
+-- tells its unfoldings with the rest.
+export
+headItems : String -> UnitRows -> List (String, String)
+headItems mid rows =
+  if mid == "core" then
+    []
+  else
+    let byHead =
+      fold
+        (acc (row : LinkedUnfolding) =>
+          fold
+            (inner head =>
+              omInsert head (optionOr [] (omLookup head inner) ++ [row]) inner)
+            acc
+            (tableHeadNames (Some row.luUnfolding)))
+        omEmpty
+        rows.urUnfoldings
+    map
+      (head => (
+        headRead head,
+        sha256Hex
+          (encodeUnitRows { noRows |
+            urUnfoldings = optionOr [] (omLookup head byHead),
+          }),
+      ))
+      (omKeys byHead)
+
+-- The declarations of module [mid] as another module reads them, in three
+-- parts: what stands alone, the text of the rest, and the reads of the names
+-- the bodies in the rest are checked against
+-- (`frontend.observed_decls.observedParts`).  A signature that stands alone
+-- is told under `signatureRead` of the name the module declares, and a type
+-- whose constructors do under each constructor and each field: two types of
+-- a module may share a field's name, and a unit that writes the name reads
+-- both.  Every such type tells them under `heldRead`, for the units whose
+-- programs hold one.  A type exported with its constructors tells them under
+-- `typeRead` too, for the units whose source writes one: the source of
+-- another module can name no constructor or field of any other type.  A type
+-- whose head stands alone with its constructors (`TypedPart.tpHeadless`) tells
+-- them under `typeRead` of its own name as well when it is exported, for the
+-- units whose source writes that, and with them the id the program gives it:
+-- the rest holds nothing of such a type (`headless`).  `core` has nothing
+-- that stands alone.  No text here holds a binder
+-- id: an ordinal counts what the process gave out before, and a prelude id
+-- names no module for `frontend.observed_decls` to know it by.
+export
+toldDecls : UnitRun ->
+  String ->
+  List Decl ->
+  (List (String, String), String, List String, OrdMap Unit)
+toldDecls run mid decls0 =
+  let decls = mapTreeIds (_ => noBinderId) (_ => unminted) decls0
+  if mid == "core" then
+    ([], observedDecls omEmpty mid decls, [], omEmpty)
+  else
+    let parts : ObservedParts = observedParts run.runBrought omEmpty mid decls
+    -- The program plans a type's id under its dispatch word.
+    let words =
+      fold
+        (acc decl => match (typeName decl, buildCtorToType [decl])
+          (Some name, (_, word) :: _) => omInsert name word acc
+          _ => acc)
+        omEmpty
+        decls
+    let wordOf = (part : TypedPart) => optionOr "" (omLookup part.tpType words)
+    let typed =
+      shown =>
+        flatMap
+          ((part : TypedPart) =>
+            let digest =
+              if part.tpHeadless then
+                sha256Hex
+                  (joinNl [
+                    part.tpText,
+                    debug (omLookup (wordOf part) run.runIdentity.types),
+                  ])
+              else
+                sha256Hex part.tpText
+            let names =
+              if not shown then
+                part.tpNames
+              else if part.tpShown then
+                map bareName part.tpNames
+              else
+                []
+            let named =
+              if shown && part.tpHeadless && part.tpExported then
+                [bareName part.tpType]
+              else
+                []
+            map
+              (name => (name, digest))
+              (omKeys (omFromNames (named ++ names) omEmpty)))
+          parts.opTyped
+    (
+      map
+          ((name, text) => (signatureRead (bareName name), sha256Hex text))
+          parts.opSigned
+        ++ toldUnder typeRead (typed True)
+        ++ toldUnder heldRead (typed False),
+      parts.opRest,
+      map
+          signatureRead
+          (omKeys (omFromNames (map bareName parts.opMentions) omEmpty))
+        ++ map
+          typeRead
+          (omKeys (omFromNames (map bareName parts.opWords) omEmpty)),
+      omFromNames
+        (filterMap
+          ((part : TypedPart) =>
+            if part.tpHeadless then Some (wordOf part) else None)
+          parts.opTyped)
+        omEmpty,
+    )
+
+-- One digest for each name of [items], under [read] of the name: the digest
+-- a name has alone, and the digest of all it has in order otherwise.
+toldUnder : (String -> String) -> List (String, String) -> List (String, String)
+toldUnder read items =
+  let byName =
+    fold
+      (acc (name, digest) =>
+        omInsert name (digest :: optionOr [] (omLookup name acc)) acc)
+      omEmpty
+      items
+  map
+    (name => (
+      read name,
+      match optionOr [] (omLookup name byName)
+        [one] => one
+        several => sha256Hex (joinNl (reverse several)),
+    ))
+    (omKeys byName)
+
+-- The digest of each body [rows] expose, under the name a reader asks by: a
+-- function's alone, an instance's entries of one method together.  Each is
+-- taken over the body and the rows of the binders it carries, numbered as the
+-- body meets them (`canonical`), so an edit to one body moves no other's
+-- digest.
+export
+bodyDigests : UnitRows -> List (String, String)
+bodyDigests rows =
+  let byOrdinal =
+    fold
+      (acc (row : BinderRow) => match row.brId
+        BinderId _ n => BM.insert n row acc)
+      BM.empty
+      rows.urBinders
+  let digest binds entries =
+    sha256Hex
+      (encodeUnitRows
+        (canonical UnitRows {
+          urBindings = [],
+          urInstances = [],
+          urUnfoldings = [],
+          urBinds = binds,
+          urEntries = entries,
+          urBinders =
+            filterMap
+              ((BinderId _ n) => BM.get n byOrdinal)
+              (bodyBinderIds binds entries),
+        }))
+  let named =
+    fold
+      (acc bind =>
+        let name = bindName bind
+        omInsert name (optionOr [] (omLookup name acc) ++ [bind]) acc)
+      omEmpty
+      rows.urBinds
+  let groups =
+    fold
+      (acc ent =>
+        let key = entryArityKey (entryMethod ent) (entryKey ent)
+        omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
+      omEmpty
+      rows.urEntries
+  map
+      (name =>
+        (functionRead name, digest (optionOr [] (omLookup name named)) []))
+      (omKeys named)
+    ++ map
+      (key => (entryRead key, digest [] (optionOr [] (omLookup key groups))))
+      (omKeys groups)
+
+-- The ids [identity] gives the types module [mid] declares and its file.
+export
+identityRows : PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  List String
+identityRows = identityRowsBut omEmpty
+
+-- `identityRows` without the types [left] holds.
+identityRowsBut : OrdMap Unit ->
+  PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  List String
+identityRowsBut left identity files mid decls =
+  let numbered =
+    table name => "\{name}=\{debug (optionOr 0 (omLookup name table))}"
+  map
+      (numbered identity.types)
+      (filter
+        (name => not (omHasKey name left))
+        (sort (omKeys (omFromNames (map snd (buildCtorToType decls)) omEmpty))))
+    ++ (match omLookup mid files
+      Some file => [numbered identity.files file]
+      None => [])

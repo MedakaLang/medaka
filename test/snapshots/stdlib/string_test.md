@@ -1,5 +1,5 @@
 # META
-source_lines=2113
+source_lines=2121
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -1328,7 +1328,12 @@ test "a text that is nowhere is placed by the lines it begins with" =
     (replaceOnce
       "  let x = 1\n  let y = 2\n  println y\n"
       ""
-      "main =\n  let x = 1\n  let y = 2\n  println x\n")
+      """
+      main =
+        let x = 1
+        let y = 2
+        println x
+      """)
 
 test "a text whose last line stops short is placed by the lines before it" =
   expectEqual
@@ -1345,7 +1350,10 @@ test "a text whose first line only ends a line of the string is not placed by it
         "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\"",
     ]
     [
-      replaceOnce "= 1\nz" "" "x = 1\ny = 2\n",
+      replaceOnce "= 1\nz" "" """
+        x = 1
+        y = 2
+        """,
       replaceOnce "x = 1\ny = 2" "" "max = 1\nz",
     ]
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1115
+source_lines=1118
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/change_check.mdk — what a change of some files does to the diagnostics
@@ -27,7 +27,10 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.main_shape.{mainShapeWarnings}
-import driver.loader.{idAndDecls, readDeps, stdlibOwnership, targetSearchRoots}
+import driver.load_records.{idAndDecls}
+import driver.project_manifest.{readDeps}
+import driver.module_trust.{stdlibOwnership}
+import driver.search_roots.{targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import frontend.ast.{Decl, Loc(..), Ns(..)}
 import frontend.name_scope.{declaredNames}
@@ -84,7 +87,7 @@ public export data ChangeCheck = ChangeCheck {
 
 -- The project's import graph.  A load looks for the imports of its entry in the entry's
 -- directory, its home, before the project's, and for those of any other file after it
--- (`driver.loader.contextRootOf`), so one file can import different ones in two loads.
+-- (`driver.import_edges.contextRootOf`), so one file can import different ones in two loads.
 data Graph = Graph {
   -- which files may import a file, whatever the entry
   grImporters : HashMap String (List String),
@@ -507,7 +510,7 @@ setOf xs =
 --
 -- An entry is loaded so when it can be imported by its path below the project's
 -- directory, and when every file of its load imports the same files there as under the
--- entry itself (`driver.loader.contextRootOf`).  A check of a program also judges what
+-- entry itself (`driver.import_edges.contextRootOf`).  A check of a program also judges what
 -- its `main` gives, which a load that imports the program does not; a `main` that gives
 -- `Unit` leaves nothing to judge (`types.entry_outcome.mainIsUnitNow`), and a program
 -- with any other is checked on its own too (`ownChecks`).  The load says which they
@@ -1124,7 +1127,10 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ProjectAnalysis" true) (mem "ProjectLoad" true) (mem "analyzeProjectResolved" false) (mem "checkQuery" false) (mem "diagIsError" false) (mem "freshLoad" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "idAndDecls" false) (mem "readDeps" false) (mem "stdlibOwnership" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))
@@ -1256,7 +1262,10 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ProjectAnalysis" true) (mem "ProjectLoad" true) (mem "analyzeProjectResolved" false) (mem "checkQuery" false) (mem "diagIsError" false) (mem "freshLoad" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "idAndDecls" false) (mem "readDeps" false) (mem "stdlibOwnership" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))

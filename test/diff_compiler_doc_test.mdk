@@ -238,7 +238,13 @@ ownProfileRun base order = do
       "[package]\nname = \"\{name}\"\n\n[target]\nprofile = \"\{profile}\"\n"
     writeFile
       "\{base}/\{name}/\{name}.mdk"
-      "act : Int -> <IO> Unit\nact _ = println \"x\"\n\nexport\nnarrow f = act 1\n"
+      """
+      act : Int -> <IO> Unit
+      act _ = println "x"
+
+      export
+      narrow f = act 1
+      """
   _ <- project ("native", "llvm/native-posix")
   _ <- project ("browser", "wasmgc/browser-worker")
   res <- boundedVerb

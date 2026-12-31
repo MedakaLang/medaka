@@ -360,27 +360,49 @@ selfCheckPairs = [
   BlobPair {
     pairName = "reject-added-sigil",
     pairBefore = Some "x = 1\n",
-    pairAfter = "-- 🔒 keep\nx = 1\n",
+    pairAfter = """
+      -- 🔒 keep
+      x = 1
+      """,
   },
   BlobPair {
     pairName = "reject-rewritten-sigil",
-    pairBefore = Some "-- 🔒 keep\nx = 1\n",
-    pairAfter = "-- 🔒 keep it\nx = 1\n",
+    pairBefore = Some """
+      -- 🔒 keep
+      x = 1
+      """,
+    pairAfter = """
+      -- 🔒 keep it
+      x = 1
+      """,
   },
   BlobPair {
     pairName = "reject-added-caps",
     pairBefore = Some "x = 1\n",
-    pairAfter = "-- DO NOT EDIT\nx = 1\n",
+    pairAfter = """
+      -- DO NOT EDIT
+      x = 1
+      """,
   },
   BlobPair {
     pairName = "reject-new-file-block",
     pairBefore = None,
-    pairAfter = "{- DO NOT EDIT -}\nx = 1\n",
+    pairAfter = """
+      {- DO NOT EDIT -}
+      x = 1
+      """,
   },
   BlobPair {
     pairName = "reject-duplicated",
-    pairBefore = Some "-- 🔒 keep\nx = 1\n",
-    pairAfter = "-- 🔒 keep\n-- 🔒 keep\nx = 1\n",
+    pairBefore = Some """
+      -- 🔒 keep
+      x = 1
+      """,
+    pairAfter = """
+      -- 🔒 keep
+      -- 🔒 keep
+      x = 1
+      """,
   },
   BlobPair {
     pairName = "accept-caps-string",
@@ -389,8 +411,14 @@ selfCheckPairs = [
   },
   BlobPair {
     pairName = "accept-unchanged",
-    pairBefore = Some "-- 🔒 keep\nx = 1\n",
-    pairAfter = "-- 🔒 keep\nx = 2\n",
+    pairBefore = Some """
+      -- 🔒 keep
+      x = 1
+      """,
+    pairAfter = """
+      -- 🔒 keep
+      x = 2
+      """,
   },
   BlobPair {
     pairName = "accept-moved",

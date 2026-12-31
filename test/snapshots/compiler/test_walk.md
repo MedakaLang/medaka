@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=359
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_walk.mdk — a `medaka test` run over a directory: one child
@@ -17,7 +17,8 @@ import support.cli_targets.{lintPathJoin}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import string.{lastIndexOf, replaceAll, split, words}
 import list.{take, uniqueBy, zipWith}
-import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
 import tools.test_gate.{
@@ -370,7 +371,8 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("string") ((mem "lastIndexOf" false) (mem "replaceAll" false) (mem "split" false) (mem "words" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "uniqueBy" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))
@@ -439,7 +441,8 @@ summaryLineFor lead line
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("string") ((mem "lastIndexOf" false) (mem "replaceAll" false) (mem "split" false) (mem "words" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "uniqueBy" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))

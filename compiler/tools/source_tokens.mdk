@@ -10,7 +10,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew
 }
-import list.{drop, reverse, unique, zip}
+import list.{drop, reverse, zip}
 import string.{contains, lines as textLines}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
@@ -219,17 +219,6 @@ followed : HashMap Int Int -> Int -> Int
 followed below line = match hmGet line below
   Some last => followed below last
   None => line
-
--- The lines a token starts on.  A comment is no token.
-export
-tokenLines : String -> List Int
-tokenLines src =
-  let starts = lineStarts (stringToChars src)
-  let (tokens, offsets) = tokenizeWithOffsetPairs src
-  zip tokens offsets
-    |> filter (not << isLayout << fst)
-    |> map ((_, (start, _)) => partitionPoint (<= start) starts)
-    |> unique
 
 isLayout : Token -> Bool
 isLayout (TNewline | TIndent | TDedent | TEof) = True

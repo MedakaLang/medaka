@@ -1,5 +1,5 @@
 # META
-source_lines=379
+source_lines=377
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka gate reach`: the projects whose gates a set of changed paths calls for.
@@ -14,9 +14,7 @@ import json.{
   render,
 }
 import driver.install_root.{installedRoot}
-import driver.loader.{
-  readDeps,
-}
+import driver.project_manifest.{readDeps}
 import args.{
   ArgSpec,
   Trailing(..),
@@ -388,7 +386,7 @@ reachCmdBody argv = emit (do
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Trailing" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withTrailing" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "missingValueMessage" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "parseRegistry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "listLen" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "startsWith" false))))
@@ -448,7 +446,7 @@ reachCmdBody argv = emit (do
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Trailing" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withTrailing" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "missingValueMessage" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "parseRegistry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "listLen" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "startsWith" false))))

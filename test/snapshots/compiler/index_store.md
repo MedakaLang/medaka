@@ -1,5 +1,5 @@
 # META
-source_lines=315
+source_lines=314
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_store.mdk — the symbol index's entries, kept in a directory
@@ -49,7 +49,7 @@ import support.util.{envOr}
 import tools.index_entry.{Extra, decodeEntry, encodeEntry}
 import tools.index_maker.{makerOf}
 import tools.index_wire.{markedBelow}
-import tools.refindex.{Held}
+import tools.refindex_held.{Held}
 import tools.run_cache.{binaryIdentity, modifiedAt}
 
 -- [stDir] holds the entries, and [stScope] is what each of them says it is for;
@@ -66,7 +66,6 @@ export data Store = Store {
 }
 
 -- The files of its own a project has before it gets a store.
-export
 storeFloor : Int
 storeFloor = 32
 
@@ -330,10 +329,10 @@ removeFiles dir gone =
 (DUse false (UseGroup ("tools" "index_entry") ((mem "Extra" false) (mem "decodeEntry" false) (mem "encodeEntry" false))))
 (DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "markedBelow" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "Held" false))))
 (DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false) (mem "modifiedAt" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stTop" (TyCon "String")) (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
-(DTypeSig true "storeFloor" (TyCon "Int"))
+(DTypeSig false "storeFloor" (TyCon "Int"))
 (DFunDef false "storeFloor" () (ELit (LInt 32)))
 (DTypeSig false "entrySuffix" (TyCon "String"))
 (DFunDef false "entrySuffix" () (ELit (LString ".ix")))
@@ -398,10 +397,10 @@ removeFiles dir gone =
 (DUse false (UseGroup ("tools" "index_entry") ((mem "Extra" false) (mem "decodeEntry" false) (mem "encodeEntry" false))))
 (DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "markedBelow" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "Held" false))))
 (DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false) (mem "modifiedAt" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stTop" (TyCon "String")) (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
-(DTypeSig true "storeFloor" (TyCon "Int"))
+(DTypeSig false "storeFloor" (TyCon "Int"))
 (DFunDef false "storeFloor" () (ELit (LInt 32)))
 (DTypeSig false "entrySuffix" (TyCon "String"))
 (DFunDef false "entrySuffix" () (ELit (LString ".ix")))

@@ -514,7 +514,15 @@ illTypedDoctestFiles : String -> <FileWrite> Result String Unit
 illTypedDoctestFiles dir = do
   _ <- writeFile
     "\{dir}/single.mdk"
-    "-- Doc.\n--\n-- > debug []\n-- []\n-- > zero + 1\n-- 1\nexport zero = 0\n"
+    """
+    -- Doc.
+    --
+    -- > debug []
+    -- []
+    -- > zero + 1
+    -- 1
+    export zero = 0
+    """
   _ <- writeFile "\{dir}/lib.mdk" "export one = 1\n"
   writeFile
     "\{dir}/imports.mdk"
@@ -1232,13 +1240,45 @@ test "a doctest that panics in the compiled program is an error of its own" =
 test "a line that looks like an example and is not run is named, and fails the run" =
   withFixtures
     [
-      ("near.mdk", "--  > 1 + 1\n-- 3\nx = 1\n"),
-      ("beside.mdk", "-- > 1 + 1\n-- 2\n--\n--  > 2 + 2\n-- 5\nx = 1\n"),
-      ("fine.mdk", "-- > 1 + 1\n-- 2\n--\n--  > quoted\nx = 1\n"),
-      ("match.mdk", "-- > 2 + 2\n-- 4\nx = 1\n"),
+      ("near.mdk", """
+        --  > 1 + 1
+        -- 3
+        x = 1
+        """),
+      ("beside.mdk", """
+        -- > 1 + 1
+        -- 2
+        --
+        --  > 2 + 2
+        -- 5
+        x = 1
+        """),
+      ("fine.mdk", """
+        -- > 1 + 1
+        -- 2
+        --
+        --  > quoted
+        x = 1
+        """),
+      ("match.mdk", """
+        -- > 2 + 2
+        -- 4
+        x = 1
+        """),
       (
         "later.mdk",
-        "import test.{expectEqual}\n\n-- > 1 + 1\n-- 2\n--\n--  > 3 + 3\n-- 7\nx = 1\n\ntest \"t\" = expectEqual 1 x\n",
+        """
+        import test.{expectEqual}
+
+        -- > 1 + 1
+        -- 2
+        --
+        --  > 3 + 3
+        -- 7
+        x = 1
+
+        test "t" = expectEqual 1 x
+        """,
       ),
     ]
     (dir => expectAll [
@@ -1889,8 +1929,16 @@ one = 1
 writeQualifierProject : String -> <Exec, IO, FileWrite> Result String Unit
 writeQualifierProject dir = do
   _ <- runVerb "mkdir" ["\{dir}/list"]
-  writeFile "\{dir}/list/kern.mdk" "export\nfour : Int -> Int\nfour x = x + 4\n"
-  writeFile "\{dir}/map.mdk" "export\nfive : Int -> Int\nfive x = x + 5\n"
+  writeFile "\{dir}/list/kern.mdk" """
+    export
+    four : Int -> Int
+    four x = x + 4
+    """
+  writeFile "\{dir}/map.mdk" """
+    export
+    five : Int -> Int
+    five x = x + 5
+    """
   writeFile "\{dir}/main.mdk" qualifierProgram
 
 test "an example writes the qualifier an import derives from the module the load found" = withScratchDir
@@ -2135,9 +2183,15 @@ test "run --json of a program that cannot run is check --json's envelope on stde
   withFixtures
     [
       ("parse.mdk", badParseSrc),
-      ("load.mdk", "import nosuch.{x}\nmain = println 1\n"),
+      ("load.mdk", """
+        import nosuch.{x}
+        main = println 1
+        """),
       ("dep.mdk", badParseSrc),
-      ("imports.mdk", "import dep.{x}\nmain = println x\n"),
+      ("imports.mdk", """
+        import dep.{x}
+        main = println x
+        """),
       ("ill.mdk", illTypedSrc),
     ]
     (dir =>
@@ -3000,13 +3054,23 @@ test "a test that rewrites a module gives the tests after it no internal primiti
   withRewritingRun
     [
       ("medaka.toml", "[package]\nname = \"rewritten\"\n"),
-      ("peek.mdk", "export peek : Int -> Int\npeek i = i\n"),
+      ("peek.mdk", """
+        export peek : Int -> Int
+        peek i = i
+        """),
     ]
     (dir =>
       rewritingSrc
         "\{dir}/peek.mdk"
-        "export peek : Int -> Int\npeek i = byteBlockGetUnsafe i (byteBlockFromString \"ab\")\n"
-        "import peek.{peek}\n\ntest \"later\" = expectEqual 98 (peek 1)\n")
+        """
+        export peek : Int -> Int
+        peek i = byteBlockGetUnsafe i (byteBlockFromString "ab")
+        """
+        """
+        import peek.{peek}
+
+        test "later" = expectEqual 98 (peek 1)
+        """)
     ((code, out, _) => expectAll [
       expectEqual 1 code,
       expectTrue
@@ -3452,10 +3516,24 @@ stageSiblingArms dir = do
   _ <- writeFile "\{dir}/medaka.toml" "[project]\nname = \"arms\"\n"
   _ <- writeFile
     "\{dir}/subject.mdk"
-    "secret : Int -> Int\nsecret n = n + 1\n\nexport\nshown : Int -> Int\nshown = secret\n"
+    """
+    secret : Int -> Int
+    secret n = n + 1
+
+    export
+    shown : Int -> Int
+    shown = secret
+    """
   writeFile
     "\{dir}/subject_test.mdk"
-    "import test.{expectEqual}\nimport subject.{secret}\n\ntest \"one\" = expectEqual 2 (secret 1)\n\nprop \"next\" (n : Int) = secret n == n + 1\n"
+    """
+    import test.{expectEqual}
+    import subject.{secret}
+
+    test "one" = expectEqual 2 (secret 1)
+
+    prop "next" (n : Int) = secret n == n + 1
+    """
 
 test "a test sibling's tests and properties share one probe build" = withScratchDir
   (dir =>
@@ -3549,7 +3627,11 @@ test "projects side by side are run together, each without what is nested in it"
       _ <- writeFile "\{dir}/tool/medaka.toml" "[package]\nname = \"tool\"\n"
       writeFile
         "\{dir}/tool/hid_test.mdk"
-        "import test.{expectEqual}\n\ntest \"tool\" = expectEqual 1 1\n"
+        """
+        import test.{expectEqual}
+
+        test "tool" = expectEqual 1 1
+        """
     match staged
       Err e => fail e
       Ok _ => match nestedRun dir ["."]

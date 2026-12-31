@@ -1,5 +1,5 @@
 # META
-source_lines=134
+source_lines=178
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_reply.mdk — a tool's answer, and the result it becomes.
@@ -15,6 +15,8 @@ import tools.mcp_summary.{
   definitionSummary, diagnosticsSummary, implementationsSummary, outlineSummary,
   referencesSummary, searchSummary, testSummary
 }
+import list.{findMap}
+import support.path.{hostTextAt}
 
 -- What a tool found, before the session decides how it is sent.
 public export data ReplyBody =
@@ -136,9 +138,53 @@ withoutMember : String -> Json -> Json
 withoutMember key j = match asObject j
   None => j
   Some members => jObject (filter ((name, _) => name /= key) (toList members))
+
+-- `isError` says that the call could not be done: a bad argument, an unreadable
+-- file, a refusal.  A report is a call that was done, whatever it found, so
+-- diagnostics and failed tests are in its text and do not set it.  A client
+-- shows an error's text cut short, and a model takes one for a broken tool.
+export
+succeeded : ReplyBody -> ToolReply
+succeeded body = ToolReply { body = body, isError = False, notices = [] }
+
+export
+failed : ReplyBody -> ToolReply
+failed body = ToolReply { body = body, isError = True, notices = [] }
+
+-- An argument-validation failure, surfaced as an isError:true tool result (NOT a
+-- crash, NOT a JSON-RPC error — the call was well-formed, its arguments weren't).
+export
+toolArgError : String -> ToolReply
+toolArgError msg = failed (PlainText msg)
+
+-- The isError:true result for a tool whose `file` argument could not be read.
+export
+cannotReadFile : String -> String -> String -> ToolReply
+cannotReadFile tool path e =
+  toolArgError
+    (stringConcat [
+      tool,
+      ": cannot read file '",
+      path,
+      "': ",
+      hostTextAt path e,
+    ])
+
+-- The first of [paths] that is not a readable file. The lint pipeline takes one
+-- for an empty source, which has no findings.
+export
+firstUnreadable : List String -> <FileRead> Option (String, String)
+firstUnreadable paths = findMap readFailure paths
+
+readFailure : String -> <FileRead> Option (String, String)
+readFailure path = match readFile path
+  Err e => Some (path, e)
+  Ok _ => None
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "definitionSummary" false) (mem "diagnosticsSummary" false) (mem "implementationsSummary" false) (mem "outlineSummary" false) (mem "referencesSummary" false) (mem "searchSummary" false) (mem "testSummary" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DData Public "ReplyBody" () ((variant "PlainText" (ConPos (TyCon "String"))) (variant "DiagnosticFiles" (ConPos (TyCon "String"))) (variant "TestReport" (ConPos (TyCon "Json"))) (variant "Outline" (ConPos (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (variant "DefinitionAnswer" (ConPos (TyCon "Json"))) (variant "ReferencesAnswer" (ConPos (TyCon "Json"))) (variant "ImplementationsAnswer" (ConPos (TyCon "Json"))) (variant "SearchAnswer" (ConPos (TyCon "Json"))) (variant "Worded" (ConPos (TyCon "String") (TyCon "Json")))) ())
 (DData Public "ToolReply" () ((variant "ToolReply" (ConNamed (field "body" (TyCon "ReplyBody")) (field "isError" (TyCon "Bool")) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "ReplyStyle" () ((variant "JsonText" (ConPos)) (variant "Text" (ConPos)) (variant "Structured" (ConPos))) ())
@@ -181,9 +227,23 @@ withoutMember key j = match asObject j
 (DFunDef false "summarized" ((PVar "summary") (PVar "doc")) (ETuple (EApp (EVar "summary") (EVar "doc")) (EApp (EVar "Some") (EVar "doc"))))
 (DTypeSig false "withoutMember" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Json"))))
 (DFunDef false "withoutMember" ((PVar "key") (PVar "j")) (EMatch (EApp (EVar "asObject") (EVar "j")) (arm (PCon "None") () (EVar "j")) (arm (PCon "Some" (PVar "members")) () (EApp (EVar "jObject") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (EVar "key")))) (EApp (EVar "toList") (EVar "members")))))))
+(DTypeSig true "succeeded" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
+(DFunDef false "succeeded" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "False")) (fa "notices" (EListLit)))))
+(DTypeSig true "failed" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
+(DFunDef false "failed" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "True")) (fa "notices" (EListLit)))))
+(DTypeSig true "toolArgError" (TyFun (TyCon "String") (TyCon "ToolReply")))
+(DFunDef false "toolArgError" ((PVar "msg")) (EApp (EVar "failed") (EApp (EVar "PlainText") (EVar "msg"))))
+(DTypeSig true "cannotReadFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ToolReply")))))
+(DFunDef false "cannotReadFile" ((PVar "tool") (PVar "path") (PVar "e")) (EApp (EVar "toolArgError") (EApp (EVar "stringConcat") (EListLit (EVar "tool") (ELit (LString ": cannot read file '")) (EVar "path") (ELit (LString "': ")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e"))))))
+(DTypeSig true "firstUnreadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "firstUnreadable" ((PVar "paths")) (EApp (EApp (EVar "findMap") (EVar "readFailure")) (EVar "paths")))
+(DTypeSig false "readFailure" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "readFailure" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "definitionSummary" false) (mem "diagnosticsSummary" false) (mem "implementationsSummary" false) (mem "outlineSummary" false) (mem "referencesSummary" false) (mem "searchSummary" false) (mem "testSummary" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DData Public "ReplyBody" () ((variant "PlainText" (ConPos (TyCon "String"))) (variant "DiagnosticFiles" (ConPos (TyCon "String"))) (variant "TestReport" (ConPos (TyCon "Json"))) (variant "Outline" (ConPos (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (variant "DefinitionAnswer" (ConPos (TyCon "Json"))) (variant "ReferencesAnswer" (ConPos (TyCon "Json"))) (variant "ImplementationsAnswer" (ConPos (TyCon "Json"))) (variant "SearchAnswer" (ConPos (TyCon "Json"))) (variant "Worded" (ConPos (TyCon "String") (TyCon "Json")))) ())
 (DData Public "ToolReply" () ((variant "ToolReply" (ConNamed (field "body" (TyCon "ReplyBody")) (field "isError" (TyCon "Bool")) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "ReplyStyle" () ((variant "JsonText" (ConPos)) (variant "Text" (ConPos)) (variant "Structured" (ConPos))) ())
@@ -226,3 +286,15 @@ withoutMember key j = match asObject j
 (DFunDef false "summarized" ((PVar "summary") (PVar "doc")) (ETuple (EApp (EVar "summary") (EVar "doc")) (EApp (EVar "Some") (EVar "doc"))))
 (DTypeSig false "withoutMember" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Json"))))
 (DFunDef false "withoutMember" ((PVar "key") (PVar "j")) (EMatch (EApp (EVar "asObject") (EVar "j")) (arm (PCon "None") () (EVar "j")) (arm (PCon "Some" (PVar "members")) () (EApp (EVar "jObject") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (EVar "key")))) (EApp (EMethodRef "toList") (EVar "members")))))))
+(DTypeSig true "succeeded" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
+(DFunDef false "succeeded" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "False")) (fa "notices" (EListLit)))))
+(DTypeSig true "failed" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
+(DFunDef false "failed" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "True")) (fa "notices" (EListLit)))))
+(DTypeSig true "toolArgError" (TyFun (TyCon "String") (TyCon "ToolReply")))
+(DFunDef false "toolArgError" ((PVar "msg")) (EApp (EVar "failed") (EApp (EVar "PlainText") (EVar "msg"))))
+(DTypeSig true "cannotReadFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ToolReply")))))
+(DFunDef false "cannotReadFile" ((PVar "tool") (PVar "path") (PVar "e")) (EApp (EVar "toolArgError") (EApp (EVar "stringConcat") (EListLit (EVar "tool") (ELit (LString ": cannot read file '")) (EVar "path") (ELit (LString "': ")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e"))))))
+(DTypeSig true "firstUnreadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "firstUnreadable" ((PVar "paths")) (EApp (EApp (EVar "findMap") (EVar "readFailure")) (EVar "paths")))
+(DTypeSig false "readFailure" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "readFailure" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))

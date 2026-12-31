@@ -1,5 +1,5 @@
 # META
-source_lines=316
+source_lines=313
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -47,7 +47,7 @@ import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.emit_child.{standInText}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{
   probeNameNonce, runtimeAlias, runtimeDependencyName, runtimeShimModule
@@ -125,7 +125,6 @@ public export data Group = Group {
 -- with the arguments after it, and does nothing for any other argument, which
 -- leaves a transcript no member's reader accepts.  A member with no entry is
 -- imported, so that the build loads it, and has no arm.
-export
 dispatcherSource : String -> List GroupMember -> String
 dispatcherSource nonce members =
   joinNl
@@ -193,7 +192,6 @@ groupBuildArgs group = match group.ggMembers
   first :: _ => [groupBuildFlag, group.ggDir, group.ggNonce, first.gmTarget]
   [] => [groupBuildFlag, group.ggDir, group.ggNonce]
 
-export
 groupBuildFlag : String
 groupBuildFlag = "--group-probe"
 
@@ -291,7 +289,6 @@ memberOffer label target = do
   if fileExists offer.goBuilt then Some offer else None
 
 -- The offer the offer file [text] holds for the real path [target].
-export
 offerIn : String -> String -> String -> Option GroupOffer
 offerIn label target text =
   find
@@ -329,7 +326,7 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
 (DTypeSig true "groupEntryPrefix" (TyCon "String"))
@@ -354,7 +351,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "standInFile" () (ELit (LString "standins")))
 (DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
-(DTypeSig true "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
+(DTypeSig false "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
 (DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EVar "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "gmEntered"))) (EVar "members")))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
 (DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget")))) (DoExpr (EIf (EFieldAccess (EVar "m") "gmEntered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))) (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))))
@@ -373,7 +370,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "writeNamed" ((PVar "path") (PVar "text")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig true "groupBuildArgs" (TyFun (TyCon "Group") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "groupBuildArgs" ((PVar "group")) (EMatch (EFieldAccess (EVar "group") "ggMembers") (arm (PCons (PVar "first") PWild) () (EListLit (EVar "groupBuildFlag") (EFieldAccess (EVar "group") "ggDir") (EFieldAccess (EVar "group") "ggNonce") (EFieldAccess (EVar "first") "gmTarget"))) (arm (PList) () (EListLit (EVar "groupBuildFlag") (EFieldAccess (EVar "group") "ggDir") (EFieldAccess (EVar "group") "ggNonce")))))
-(DTypeSig true "groupBuildFlag" (TyCon "String"))
+(DTypeSig false "groupBuildFlag" (TyCon "String"))
 (DFunDef false "groupBuildFlag" () (ELit (LString "--group-probe")))
 (DTypeSig true "runGroupBuildCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runGroupBuildCmd" ((PList (PVar "dir") (PVar "nonce") (PVar "target"))) (EMatch (EApp (EApp (EApp (EVar "buildGroup") (EVar "dir")) (EVar "nonce")) (EVar "target")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
@@ -389,7 +386,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "groupOffers" ((PVar "group")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "joinWith") (ELit (LString "\t"))) (EListLit (EApp (EVar "probeLabel") (EVar "NativeProbe")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "m") "gmTarget")) (EFieldAccess (EVar "group") "ggDir") (EApp (EVar "intToString") (EFieldAccess (EVar "m") "gmNumber")) (EFieldAccess (EVar "group") "ggNonce"))))) (EFieldAccess (EVar "group") "ggMembers")))
 (DTypeSig true "memberOffer" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "memberOffer" ((PVar "label") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (EVar "offersEnv"))) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "None")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "offerIn") (EVar "label")) (EApp (EVar "canonicalOrSelf") (EVar "target"))) (EVar "text"))) (ELam ((PVar "offer")) (EIf (EApp (EVar "fileExists") (EFieldAccess (EVar "offer") "goBuilt")) (EApp (EVar "Some") (EVar "offer")) (EVar "None")))))))))
-(DTypeSig true "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
+(DTypeSig false "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EVar "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EVar "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
 (DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))
@@ -406,7 +403,7 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
 (DTypeSig true "groupEntryPrefix" (TyCon "String"))
@@ -431,7 +428,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "standInFile" () (ELit (LString "standins")))
 (DData Public "GroupMember" () ((variant "GroupMember" (ConNamed (field "gmNumber" (TyCon "Int")) (field "gmTarget" (TyCon "String")) (field "gmSource" (TyCon "String")) (field "gmEntered" (TyCon "Bool"))))) ())
 (DData Public "Group" () ((variant "Group" (ConNamed (field "ggDir" (TyCon "String")) (field "ggNonce" (TyCon "String")) (field "ggMembers" (TyApp (TyCon "List") (TyCon "GroupMember")))))) ())
-(DTypeSig true "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
+(DTypeSig false "dispatcherSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GroupMember")) (TyCon "String"))))
 (DFunDef false "dispatcherSource" ((PVar "nonce") (PVar "members")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "importLine") (EVar "nonce"))) (EVar "members"))) (EListLit (ELit (LString "")) (ELit (LString "main =")) (EBinOp "++" (EBinOp "++" (ELit (LString "  match ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".args ()"))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dispatchArm") (EVar "nonce"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "gmEntered"))) (EVar "members")))) (EListLit (ELit (LString "    _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "GroupMember") (TyCon "String"))))
 (DFunDef false "importLine" ((PVar "nonce") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "memberModule") (EFieldAccess (EVar "m") "gmNumber")) (EApp (EApp (EVar "endsWith") (EVar "testFileSuffix")) (EFieldAccess (EVar "m") "gmTarget")))) (DoExpr (EIf (EFieldAccess (EVar "m") "gmEntered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "groupEntryName") (EVar "nonce")) (EFieldAccess (EVar "m") "gmNumber")))) (ELit (LString "}"))) (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))))
@@ -450,7 +447,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "writeNamed" ((PVar "path") (PVar "text")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig true "groupBuildArgs" (TyFun (TyCon "Group") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "groupBuildArgs" ((PVar "group")) (EMatch (EFieldAccess (EVar "group") "ggMembers") (arm (PCons (PVar "first") PWild) () (EListLit (EVar "groupBuildFlag") (EFieldAccess (EVar "group") "ggDir") (EFieldAccess (EVar "group") "ggNonce") (EFieldAccess (EVar "first") "gmTarget"))) (arm (PList) () (EListLit (EVar "groupBuildFlag") (EFieldAccess (EVar "group") "ggDir") (EFieldAccess (EVar "group") "ggNonce")))))
-(DTypeSig true "groupBuildFlag" (TyCon "String"))
+(DTypeSig false "groupBuildFlag" (TyCon "String"))
 (DFunDef false "groupBuildFlag" () (ELit (LString "--group-probe")))
 (DTypeSig true "runGroupBuildCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runGroupBuildCmd" ((PList (PVar "dir") (PVar "nonce") (PVar "target"))) (EMatch (EApp (EApp (EApp (EVar "buildGroup") (EVar "dir")) (EVar "nonce")) (EVar "target")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "why"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))
@@ -466,7 +463,7 @@ offerHolds offer member = match readFile offer.goSource
 (DFunDef false "groupOffers" ((PVar "group")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "joinWith") (ELit (LString "\t"))) (EListLit (EApp (EVar "probeLabel") (EVar "NativeProbe")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "m") "gmTarget")) (EFieldAccess (EVar "group") "ggDir") (EApp (EVar "intToString") (EFieldAccess (EVar "m") "gmNumber")) (EFieldAccess (EVar "group") "ggNonce"))))) (EFieldAccess (EVar "group") "ggMembers")))
 (DTypeSig true "memberOffer" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "memberOffer" ((PVar "label") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "getEnv") (EVar "offersEnv"))) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "None")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "offerIn") (EVar "label")) (EApp (EVar "canonicalOrSelf") (EVar "target"))) (EVar "text"))) (ELam ((PVar "offer")) (EIf (EApp (EVar "fileExists") (EFieldAccess (EVar "offer") "goBuilt")) (EApp (EVar "Some") (EVar "offer")) (EVar "None")))))))))
-(DTypeSig true "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
+(DTypeSig false "offerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer"))))))
 (DFunDef false "offerIn" ((PVar "label") (PVar "target") (PVar "text")) (EApp (EApp (EDictApp "find") (ELam ((PVar "offer")) (EBinOp "==" (EFieldAccess (EVar "offer") "goLabel") (EVar "label")))) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "offerOf") (EVar "target"))) (EApp (EVar "splitNl") (EVar "text")))))
 (DTypeSig false "offerOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GroupOffer")))))
 (DFunDef false "offerOf" ((PVar "target") (PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "label") (PVar "real") (PVar "dir") (PVar "number") (PVar "nonce")) ((GBool (EBinOp "==" (EVar "real") (EVar "target")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EVar "number"))) (ELam ((PVar "member")) (EApp (EVar "Some") (ERecordCreate "GroupOffer" ((fa "goLabel" (EVar "label")) (fa "goMember" (EVar "member")) (fa "goNonce" (EVar "nonce")) (fa "goSource" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EApp (EVar "memberFile") (EVar "member")) (EVar "target")))) (fa "goBinary" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "binaryFile"))) (fa "goBuilt" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "builtMarker"))))))))) (arm PWild () (EVar "None"))))

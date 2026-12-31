@@ -14,9 +14,8 @@ import support.path.{baseOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
 import tools.change_check_test.{toolchain}
-import tools.mcp.{
-  ProgramChecks(..), checkedPrograms, runCheckTool, startsProgram
-}
+import tools.mcp_programs.{ProgramChecks(..), checkedPrograms, startsProgram}
+import tools.mcp_check.{runCheckTool}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
   checkWithDependents, importersAmong, manifestsByPlace, reachedLines, sourcesIn
@@ -29,11 +28,30 @@ import tools.mcp_reply.{ReplyStyle(..), toolResult}
 files : List (String, String)
 files = [
   ("medaka.toml", "[project]\nname = \"homes\"\n"),
-  ("a/util.mdk", "export u : String\nu = \"\"\n"),
-  ("b/util.mdk", "export u : Char\nu = 'b'\n"),
-  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u\n"),
-  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
-  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("a/util.mdk", """
+    export u : String
+    u = ""
+    """),
+  ("b/util.mdk", """
+    export u : Char
+    u = 'b'
+    """),
+  ("shared.mdk", """
+    import util.{u}
+
+    export v : Int
+    v = u
+    """),
+  ("a/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
+  ("b/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
 ]
 
 -- `file: message` for each diagnostic of a check of [paths], each alone, sorted.
@@ -99,11 +117,28 @@ dependentFiles = [
   ("medaka.toml", "[project]\nname = \"dependents\"\n"),
   (
     "lib.mdk",
-    "export size : String\nsize = \"\"\n\nunused x = match x\n  True => 1\n",
+    """
+    export size : String
+    size = ""
+
+    unused x = match x
+      True => 1
+    """,
   ),
-  ("main.mdk", "import lib.{size}\n\nmain = println (size + 1)\n"),
-  ("lib_test.mdk", "import lib.{size}\n\ntest \"a size\" = size == 2\n"),
-  ("other.mdk", "export other x = match x\n  True => 1\n"),
+  ("main.mdk", """
+    import lib.{size}
+
+    main = println (size + 1)
+    """),
+  ("lib_test.mdk", """
+    import lib.{size}
+
+    test "a size" = size == 2
+    """),
+  ("other.mdk", """
+    export other x = match x
+      True => 1
+    """),
 ]
 
 test "a project's file is checked with the files that depend on it, unless `dependents` says not" =
@@ -184,10 +219,26 @@ test "a file that is gone is a change to the files that import it" =
     (dir =>
       let files = [
         ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
-        ("util.mdk", "export\nu : Int\nu = 1\n"),
-        ("deep/part.mdk", "export\np : Int\np = 2\n"),
-        ("main.mdk", "import util.{u}\n\nmain = println u\n"),
-        ("other.mdk", "import deep.part.{p}\n\nmain = println p\n"),
+        ("util.mdk", """
+          export
+          u : Int
+          u = 1
+          """),
+        ("deep/part.mdk", """
+          export
+          p : Int
+          p = 2
+          """),
+        ("main.mdk", """
+          import util.{u}
+
+          main = println u
+          """),
+        ("other.mdk", """
+          import deep.part.{p}
+
+          main = println p
+          """),
         ("apart.mdk", "main = println 3\n"),
       ]
       if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
@@ -456,7 +507,11 @@ test "a module deleted from a dependency is a change to the project that imports
       ("app/main.mdk", usesShout "dep.util"),
       ("dep/medaka.toml", package "dep"),
       ("dep/util.mdk", shoutOf "String"),
-      ("dep/keep.mdk", "export\nkept : Int\nkept = 1\n"),
+      ("dep/keep.mdk", """
+        export
+        kept : Int
+        kept = 1
+        """),
     ]
     nothing
     (dir => ran ["-C", dir, "rm", "-q", "dep/util.mdk"])
@@ -467,7 +522,11 @@ test "with no manifest, the program above a gone module is checked alone" =
     [
       ("main.mdk", usesShout "deep.util"),
       ("deep/util.mdk", shoutOf "String"),
-      ("deep/other.mdk", "export\nkept : Int\nkept = 1\n"),
+      ("deep/other.mdk", """
+        export
+        kept : Int
+        kept = 1
+        """),
     ]
     nothing
     (dir => ran ["-C", dir, "rm", "-q", "deep/util.mdk"])
@@ -476,10 +535,23 @@ test "with no manifest, the program above a gone module is checked alone" =
 test "with no manifest, a changed module's readers are checked alone, and what reads them" =
   afterEdit
     [
-      ("main.mdk", "import mid.{loud}\n\nmain = println (loud \"x\")\n"),
-      ("mid.mdk", "import deep.util.{shout}\n\nexport\nloud = shout\n"),
+      ("main.mdk", """
+        import mid.{loud}
+
+        main = println (loud "x")
+        """),
+      ("mid.mdk", """
+        import deep.util.{shout}
+
+        export
+        loud = shout
+        """),
       ("deep/util.mdk", shoutOf "String"),
-      ("deep/other.mdk", "export\nkept : Int\nkept = 1\n"),
+      ("deep/other.mdk", """
+        export
+        kept : Int
+        kept = 1
+        """),
       ("apart/main.mdk", usesShout "util"),
       ("apart/util.mdk", shoutOf "String"),
     ]
@@ -691,14 +763,30 @@ test "an importer is found however its import is written, and whatever git says 
       ("plain.mdk", usesShout "util"),
       (
         "spaced.mdk",
-        "import a . util.{shout}\n\nmain = println (shout \"x\")\n",
+        """
+        import a . util.{shout}
+
+        main = println (shout "x")
+        """,
       ),
       (
         "after.mdk",
-        "{- a\n   comment -} import util.{shout}\n\nmain = println (shout \"x\")\n",
+        """
+        {- a
+           comment -} import util.{shout}
+
+        main = println (shout "x")
+        """,
       ),
-      ("named.mdk", "import a.{util}\n\nmain = println 1\n"),
-      ("other.mdk", "-- import util\nmain = println \"import util\"\n"),
+      ("named.mdk", """
+        import a.{util}
+
+        main = println 1
+        """),
+      ("other.mdk", """
+        -- import util
+        main = println "import util"
+        """),
       (".gitattributes", "*.mdk binary\n"),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
@@ -719,11 +807,19 @@ test "a change to a manifest alone is a change to every file of its project" =
       ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
       (
         "util.mdk",
-        "export\nsay : a -> <Stdout> Unit\nsay _ = println \"said\"\n",
+        """
+        export
+        say : a -> <Stdout> Unit
+        say _ = println "said"
+        """,
       ),
       (
         "main.mdk",
-        "import util.{say}\n\nmain = say (runCommand \"echo\" [\"x\"])\n",
+        """
+        import util.{say}
+
+        main = say (runCommand "echo" ["x"])
+        """,
       ),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
@@ -790,7 +886,11 @@ dependentsOf dir change =
 
 startsTrue : String
 startsTrue =
-  "main = match runCommand \"true\" []\n  Ok _ => println \"ran\"\n  Err _ => println \"no\"\n"
+  """
+  main = match runCommand "true" []
+    Ok _ => println "ran"
+    Err _ => println "no"
+  """
 
 nodeManifest : String
 nodeManifest =
@@ -800,16 +900,28 @@ test "a change in a project is checked in the projects under the directory that 
   editedRepository
     [
       ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
-      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("lib/util.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
       (
         "app/medaka.toml",
         "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
       ),
-      ("app/main.mdk", "import lib.util.{size}\n\nmain = println (size + 1)\n"),
+      ("app/main.mdk", """
+        import lib.util.{size}
+
+        main = println (size + 1)
+        """),
       ("other/medaka.toml", "[package]\nname = \"other\"\n"),
       ("other/main.mdk", "main = println 1\n"),
     ]
-    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    [("lib/util.mdk", """
+      export
+      size : String
+      size = "x"
+      """)]
     (dir =>
       let edited = change ["\{dir}/lib/util.mdk"] [] []
       let found = dependentsOf dir edited
@@ -843,7 +955,11 @@ test "a manifest git ignores is taken as changed, under the directory and above 
     [
       (".gitignore", "medaka.toml\n"),
       ("main.mdk", startsTrue),
-      ("sub/part.mdk", "export\np : Int\np = 1\n"),
+      ("sub/part.mdk", """
+        export
+        p : Int
+        p = 1
+        """),
     ]
     [("medaka.toml", nodeManifest)]
     (dir =>
@@ -947,7 +1063,11 @@ test "a manifest git ignores is a changed one to the manifests that depend on it
     [
       (".gitignore", "lib/medaka.toml\n"),
       ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
-      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("lib/util.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
       (
         "app/medaka.toml",
         "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
@@ -979,22 +1099,40 @@ test "an error in a file two projects read is told once, under its own project" 
   editedRepository
     [
       ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
-      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("lib/util.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
       (
         "mid/medaka.toml",
         "[package]\nname = \"mid\"\n\n[dependencies]\nlib = \"../lib\"\n",
       ),
       (
         "mid/m.mdk",
-        "import lib.util.{size}\n\nexport\nmore : Int\nmore = size + 1\n",
+        """
+        import lib.util.{size}
+
+        export
+        more : Int
+        more = size + 1
+        """,
       ),
       (
         "app/medaka.toml",
         "[package]\nname = \"app\"\n\n[dependencies]\nmid = \"../mid\"\n",
       ),
-      ("app/main.mdk", "import mid.m.{more}\n\nmain = println more\n"),
+      ("app/main.mdk", """
+        import mid.m.{more}
+
+        main = println more
+        """),
     ]
-    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    [("lib/util.mdk", """
+      export
+      size : String
+      size = "x"
+      """)]
     (dir =>
       let found = dependentsOf dir (change ["\{dir}/lib/util.mdk"] [] [])
       [
@@ -1016,13 +1154,33 @@ test "a program in a dot directory that imports what a change reaches is checked
   editedRepository
     [
       ("medaka.toml", "[package]\nname = \"job\"\n"),
-      ("util.mdk", "export\nsize : Int\nsize = 1\n"),
-      ("main.mdk", "import util.{size}\n\nmain = println (debug size)\n"),
-      (".s/t.mdk", "import util.{size}\n\nmain = println (size + 1)\n"),
-      (".s/via.mdk", "import t\n\nmain = println 1\n"),
+      ("util.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
+      ("main.mdk", """
+        import util.{size}
+
+        main = println (debug size)
+        """),
+      (".s/t.mdk", """
+        import util.{size}
+
+        main = println (size + 1)
+        """),
+      (".s/via.mdk", """
+        import t
+
+        main = println 1
+        """),
       (".s/far.mdk", "main = println 1\n"),
     ]
-    [("util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    [("util.mdk", """
+      export
+      size : String
+      size = "x"
+      """)]
     (dir =>
       let found = dependentsOf dir (change ["\{dir}/util.mdk"] [] [])
       [
@@ -1048,7 +1206,11 @@ test "a program in a dot directory that imports a package a change reaches is ch
   editedRepository
     [
       ("lib/medaka.toml", "[package]\nname = \"lib\"\n"),
-      ("lib/util.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("lib/util.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
       (
         "app/medaka.toml",
         "[package]\nname = \"app\"\n\n[dependencies]\nlib = \"../lib\"\n",
@@ -1056,15 +1218,27 @@ test "a program in a dot directory that imports a package a change reaches is ch
       ("app/main.mdk", "main = println 1\n"),
       (
         "app/.scripts/t.mdk",
-        "import lib.util.{size}\n\nmain = println (size + 1)\n",
+        """
+        import lib.util.{size}
+
+        main = println (size + 1)
+        """,
       ),
       ("app/.scripts/far.mdk", "main = println 1\n"),
       (
         "lib/.scripts/own.mdk",
-        "import util.{size}\n\nmain = println (size + 1)\n",
+        """
+        import util.{size}
+
+        main = println (size + 1)
+        """,
       ),
     ]
-    [("lib/util.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    [("lib/util.mdk", """
+      export
+      size : String
+      size = "x"
+      """)]
     (dir =>
       let found = dependentsOf dir (change ["\{dir}/lib/util.mdk"] [] [])
       [
@@ -1081,12 +1255,32 @@ test "a changed file in a dot directory leads to the dot-directory files that im
     [
       ("medaka.toml", "[package]\nname = \"job\"\n"),
       ("main.mdk", "main = println 1\n"),
-      (".s/helper.mdk", "export\nsize : Int\nsize = 1\n"),
-      (".s/t.mdk", "import helper.{size}\n\nmain = println (size + 1)\n"),
-      ("bare/.s/helper.mdk", "export\nsize : Int\nsize = 1\n"),
-      ("bare/.s/t.mdk", "import helper.{size}\n\nmain = println (size + 1)\n"),
+      (".s/helper.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
+      (".s/t.mdk", """
+        import helper.{size}
+
+        main = println (size + 1)
+        """),
+      ("bare/.s/helper.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
+      ("bare/.s/t.mdk", """
+        import helper.{size}
+
+        main = println (size + 1)
+        """),
     ]
-    [(".s/helper.mdk", "export\nsize : String\nsize = \"x\"\n")]
+    [(".s/helper.mdk", """
+      export
+      size : String
+      size = "x"
+      """)]
     (dir =>
       let found = dependentsOf dir (change ["\{dir}/.s/helper.mdk"] [] [])
       [
@@ -1107,13 +1301,29 @@ test "a path that is gone names the dot-directory files that import through it, 
     [
       ("proj/medaka.toml", "[package]\nname = \"job\"\n"),
       ("proj/main.mdk", "main = println 1\n"),
-      ("proj/vendor/x.mdk", "export\nsize : Int\nsize = 1\n"),
+      ("proj/vendor/x.mdk", """
+        export
+        size : Int
+        size = 1
+        """),
       (
         "proj/.s/t.mdk",
-        "import vendor.x.{size}\n\nmain = println (size + 1)\n",
+        """
+        import vendor.x.{size}
+
+        main = println (size + 1)
+        """,
       ),
-      ("proj/.s/via.mdk", "import t\n\nmain = println 1\n"),
-      ("bare/.s/t.mdk", "import x.{size}\n\nmain = println (size + 1)\n"),
+      ("proj/.s/via.mdk", """
+        import t
+
+        main = println 1
+        """),
+      ("bare/.s/t.mdk", """
+        import x.{size}
+
+        main = println (size + 1)
+        """),
       ("bare/.s/far.mdk", "main = println 1\n"),
     ]
     []
@@ -1369,10 +1579,19 @@ edgeFiles = [
     "medaka.toml",
     "[package]\nname = \"edge\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
   ),
-  ("lib.mdk", "export two : Int\ntwo = 2\n"),
+  ("lib.mdk", """
+    export two : Int
+    two = 2
+    """),
   (
     "main.mdk",
-    "import lib.{two}\n\nmain = match readFile \"x\"\n  Ok text => println text\n  Err e => println (debug two)\n",
+    """
+    import lib.{two}
+
+    main = match readFile "x"
+      Ok text => println text
+      Err e => println (debug two)
+    """,
   ),
 ]
 
@@ -1411,11 +1630,23 @@ projectMember key result =
 valueFiles : List (String, String)
 valueFiles = [
   ("medaka.toml", "[project]\nname = \"values\"\n"),
-  ("lib.mdk", "export size : String\nsize = \"\"\n"),
-  ("main.mdk", "import lib.{size}\n\nmain = size\n"),
+  ("lib.mdk", """
+    export size : String
+    size = ""
+    """),
+  ("main.mdk", """
+    import lib.{size}
+
+    main = size
+    """),
   (
     "lib_test.mdk",
-    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"a size\" = expectEqual \"\" size\n",
+    """
+    import lib.{size}
+    import test.{expectEqual}
+
+    test "a size" = expectEqual "" size
+    """,
   ),
 ]
 
@@ -1558,7 +1789,13 @@ test "a call out of time makes the checks its file needs, counts the others, and
 
 test "a name mistyped on three lines is counted once and has a line for each place" =
   let source =
-    "f : Int -> Int\nf rate = rato\n\ng : Int -> Int\ng rate = rato + rato\n"
+    """
+    f : Int -> Int
+    f rate = rato
+
+    g : Int -> Int
+    g rate = rato + rato
+    """
   let result = checked [("source", JString source)]
   let text = textOf result
   let places =
@@ -1591,13 +1828,25 @@ vendoredFiles = [
   ("vendor/d/medaka.toml", "[package]\nname = \"d\"\n"),
   (
     "vendor/d/m.mdk",
-    "export get () = match readFile \"other/a.txt\"\n  Ok text => text\n  Err _ => \"none\"\n",
+    """
+    export get () = match readFile "other/a.txt"
+      Ok text => text
+      Err _ => "none"
+    """,
   ),
   (
     "main.mdk",
-    "import d.m.{get}\n\nmain : <FileRead \"cfg/*\", Stdout> Unit\nmain = println (get ())\n",
+    """
+    import d.m.{get}
+
+    main : <FileRead "cfg/*", Stdout> Unit
+    main = println (get ())
+    """,
   ),
-  ("apart.mdk", "export one : Int\none = 1\n"),
+  ("apart.mdk", """
+    export one : Int
+    one = 1
+    """),
 ]
 
 -- A program that reads `d` through two dependencies that depend on each other.
@@ -1618,13 +1867,30 @@ cyclicFiles = [
   ("vendor/d/medaka.toml", "[package]\nname = \"d\"\n"),
   (
     "vendor/d/m.mdk",
-    "export get () = match readFile \"other/a.txt\"\n  Ok text => text\n  Err _ => \"none\"\n",
+    """
+    export get () = match readFile "other/a.txt"
+      Ok text => text
+      Err _ => "none"
+    """,
   ),
-  ("vendor/a/m.mdk", "import d.m.{get}\n\nexport fromA () = get ()\n"),
-  ("vendor/b/m.mdk", "import a.m.{fromA}\n\nexport load () = fromA ()\n"),
+  ("vendor/a/m.mdk", """
+    import d.m.{get}
+
+    export fromA () = get ()
+    """),
+  ("vendor/b/m.mdk", """
+    import a.m.{fromA}
+
+    export load () = fromA ()
+    """),
   (
     "main.mdk",
-    "import b.m.{load}\n\nmain : <FileRead \"cfg/*\", Stdout> Unit\nmain = println (load ())\n",
+    """
+    import b.m.{load}
+
+    main : <FileRead "cfg/*", Stdout> Unit
+    main = println (load ())
+    """,
   ),
 ]
 
@@ -1818,9 +2084,23 @@ test "a program that is a link into a directory with a dot is an importer, and s
 test "an error a file has only alone is told apart when a program reads the file" =
   let result = withTempDir "medaka-alone-" (dir =>
     let files = [
-      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
-      ("sub/a.mdk", "import b.{f}\n\nexport\ng : Int\ng = f\n"),
-      ("b.mdk", "export\nf : Int\nf = 2\n"),
+      ("main.mdk", """
+        import sub.a.{g}
+
+        main = println g
+        """),
+      ("sub/a.mdk", """
+        import b.{f}
+
+        export
+        g : Int
+        g = f
+        """),
+      ("b.mdk", """
+        export
+        f : Int
+        f = 2
+        """),
     ]
     let at name = "\{dir}/\{name}"
     let alone = checkedPrograms (toolchain ()) startsProgram [at "b.mdk"]
@@ -1910,9 +2190,19 @@ stringOf name = "export\n\{name} : String\n\{name} = \"s\"\n"
 test "a file at a second place is checked there when no program read it there" =
   afterEdit
     [
-      ("shared/lib.mdk", "import util.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("shared/lib.mdk", """
+        import util.{f}
+
+        export
+        g : Int
+        g = f
+        """),
       ("shared/util.mdk", intOf "f"),
-      ("shared/main.mdk", "import lib.{g}\n\nmain = println g\n"),
+      ("shared/main.mdk", """
+        import lib.{g}
+
+        main = println g
+        """),
       ("tools/util.mdk", intOf "f"),
     ]
     (dir => isOk (createSymlink "../shared/lib.mdk" "\{dir}/tools/lib.mdk"))
@@ -1936,8 +2226,18 @@ brokenApart file dir found = match programsOf found
 test "a file that fails only alone, against a changed file its program does not read, is told apart" =
   afterEdit
     [
-      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
-      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("main.mdk", """
+        import sub.a.{g}
+
+        main = println g
+        """),
+      ("sub/a.mdk", """
+        import c.{f}
+
+        export
+        g : Int
+        g = f
+        """),
       ("c.mdk", intOf "f"),
       ("sub/c.mdk", intOf "f"),
     ]
@@ -1953,14 +2253,29 @@ test "a file is not checked against a changed file its program reads for itself"
     [
       (
         "main.mdk",
-        "import sub.a.{g}\nimport sub.c.{f}\n\nmain = println (g + f)\n",
+        """
+        import sub.a.{g}
+        import sub.c.{f}
+
+        main = println (g + f)
+        """,
       ),
-      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("sub/a.mdk", """
+        import c.{f}
+
+        export
+        g : Int
+        g = f
+        """),
       ("c.mdk", intOf "f"),
       ("sub/c.mdk", intOf "f"),
     ]
     nothing
-    (dir => isOk (writeIn dir ("sub/c.mdk", "export\nf : Int\nf = 2\n")))
+    (dir => isOk (writeIn dir ("sub/c.mdk", """
+      export
+      f : Int
+      f = 2
+      """)))
     (dir found => match programsOf found
       Some made => expectAll [
         expectSatisfies
@@ -1977,8 +2292,18 @@ test "a file is not checked against a changed file its program reads for itself"
 test "a check whose errors are told apart vouches for no file it read" =
   afterEdit
     [
-      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
-      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
+      ("main.mdk", """
+        import sub.a.{g}
+
+        main = println g
+        """),
+      ("sub/a.mdk", """
+        import c.{f}
+
+        export
+        g : Int
+        g = f
+        """),
       ("c.mdk", intOf "f"),
       ("sub/c.mdk", intOf "f"),
     ]
@@ -1986,9 +2311,20 @@ test "a check whose errors are told apart vouches for no file it read" =
     (dir => all isOk [
       writeIn dir (
         "sub/a.mdk",
-        "-- a\nimport c.{f}\n\nexport\ng : Int\ng = f\n",
+        """
+        -- a
+        import c.{f}
+
+        export
+        g : Int
+        g = f
+        """,
       ),
-      writeIn dir ("sub/c.mdk", "export\nf : Int\nf = \"s\"\n"),
+      writeIn dir ("sub/c.mdk", """
+        export
+        f : Int
+        f = "s"
+        """),
     ])
     (brokenAlone "sub/c.mdk")
 
@@ -1997,11 +2333,19 @@ test "a check whose errors are told apart vouches for no file it read" =
 test "an error the program has as well is counted, and not told apart" =
   afterEdit
     [
-      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
+      ("main.mdk", """
+        import sub.a.{g}
+
+        main = println g
+        """),
       ("sub/a.mdk", intOf "g"),
     ]
     nothing
-    (dir => isOk (writeIn dir ("sub/a.mdk", "export\ng : Int\ng = \"s\"\n")))
+    (dir => isOk (writeIn dir ("sub/a.mdk", """
+      export
+      g : Int
+      g = "s"
+      """)))
     (dir found => match programsOf found
       Some made => expectAll [
         expectEqual [] made.pcApart,
@@ -2036,14 +2380,34 @@ test "a dependency that is gone is the same directory under a path through a lin
 test "an error counted in its own file is not told apart for a file that reads it" =
   afterEdit
     [
-      ("main.mdk", "import sub.a.{g}\n\nmain = println g\n"),
-      ("sub/a.mdk", "import c.{f}\n\nexport\ng : Int\ng = f\n"),
-      ("sub/z.mdk", "import c.{f}\n\nexport\nh : Int\nh = f\n"),
+      ("main.mdk", """
+        import sub.a.{g}
+
+        main = println g
+        """),
+      ("sub/a.mdk", """
+        import c.{f}
+
+        export
+        g : Int
+        g = f
+        """),
+      ("sub/z.mdk", """
+        import c.{f}
+
+        export
+        h : Int
+        h = f
+        """),
       ("c.mdk", intOf "f"),
       ("sub/c.mdk", intOf "f"),
     ]
     nothing
-    (dir => isOk (writeIn dir ("sub/c.mdk", "export\nf : Int\nf = \"s\"\n")))
+    (dir => isOk (writeIn dir ("sub/c.mdk", """
+      export
+      f : Int
+      f = "s"
+      """)))
     (dir found => match programsOf found
       Some made => expectAll [
         expectEqual [] made.pcApart,
@@ -2117,19 +2481,39 @@ test "a manifest's dependency is read as the loader reads it, whatever else it q
 overlapFiles : List (String, String)
 overlapFiles = [
   ("medaka.toml", package "job"),
-  ("iface.mdk", "export interface Conv a b where\n  conv : a -> b -> String\n"),
+  ("iface.mdk", """
+    export interface Conv a b where
+      conv : a -> b -> String
+    """),
   (
     "amod.mdk",
-    "import iface.{Conv}\n\npublic export data A = A\n\nimpl Conv A b where\n  conv _ _ = \"a\"\n",
+    """
+    import iface.{Conv}
+
+    public export data A = A
+
+    impl Conv A b where
+      conv _ _ = "a"
+    """,
   ),
   ("bmod.mdk", "public export data B = B\n"),
   (
     "main.mdk",
-    "import amod.{A(..)}\nimport bmod.{B(..)}\n\nmain = println \"m\"\n",
+    """
+    import amod.{A(..)}
+    import bmod.{B(..)}
+
+    main = println "m"
+    """,
   ),
   (
     "bmod_test.mdk",
-    "import bmod.{B(..)}\nimport test.{expectTrue}\n\ntest \"t\" = expectTrue True\n",
+    """
+    import bmod.{B(..)}
+    import test.{expectTrue}
+
+    test "t" = expectTrue True
+    """,
   ),
 ]
 
@@ -2139,7 +2523,14 @@ test "impls that come to overlap in one of several programs are an error of the 
       let before = checkOf dir
       let edited = writeIn dir (
         "bmod.mdk",
-        "import iface.{Conv}\n\npublic export data B = B\n\nimpl Conv a B where\n  conv _ _ = \"b\"\n",
+        """
+        import iface.{Conv}
+
+        public export data B = B
+
+        impl Conv a B where
+          conv _ _ = "b"
+        """,
       )
       let found = checkOf dir
       [
@@ -2163,15 +2554,25 @@ test "a changed file beside a test that does not import it is checked for itself
   let result = withTempDir "medaka-changed-" (dir =>
     let files = [
       ("medaka.toml", package "job"),
-      ("foo.mdk", "helper : Int -> Int\nhelper x = x + 1\n"),
+      ("foo.mdk", """
+        helper : Int -> Int
+        helper x = x + 1
+        """),
       (
         "foo_test.mdk",
-        "import test.{expectTrue}\n\ntest \"t\" = expectTrue True\n",
+        """
+        import test.{expectTrue}
+
+        test "t" = expectTrue True
+        """,
       ),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
       let edited =
-        writeIn dir ("foo.mdk", "helper : Int -> Int\nhelper x = \"boom\"\n")
+        writeIn dir ("foo.mdk", """
+          helper : Int -> Int
+          helper x = "boom"
+          """)
       let found = checkOf dir
       [
         ("setup", expectTrue (isOk edited)),
@@ -2197,10 +2598,24 @@ test "a file that is gone is a change to the files of the project above that imp
   let result = withTempDir "medaka-changed-" (dir =>
     let files = [
       ("medaka.toml", package "job"),
-      ("main.mdk", "import sub.util.{u}\n\nmain = println u\n"),
+      ("main.mdk", """
+        import sub.util.{u}
+
+        main = println u
+        """),
       ("apart.mdk", "main = println 3\n"),
-      ("sub/util.mdk", "export\nu : Int\nu = 1\n"),
-      ("sub/near.mdk", "import sub.util.{u}\n\nexport\nn : Int\nn = u\n"),
+      ("sub/util.mdk", """
+        export
+        u : Int
+        u = 1
+        """),
+      ("sub/near.mdk", """
+        import sub.util.{u}
+
+        export
+        n : Int
+        n = u
+        """),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
       let removed = ran ["-C", dir, "rm", "-q", "sub/util.mdk"]
@@ -2247,8 +2662,16 @@ test "with the manifest above gone, the files under the directory are programs o
   let result = withTempDir "medaka-changed-" (dir =>
     let files = [
       ("medaka.toml", package "job"),
-      ("util.mdk", "export\nu : Int\nu = 1\n"),
-      ("sub/main.mdk", "import util.{u}\n\nmain = println u\n"),
+      ("util.mdk", """
+        export
+        u : Int
+        u = 1
+        """),
+      ("sub/main.mdk", """
+        import util.{u}
+
+        main = println u
+        """),
       ("sub/kept/medaka.toml", package "kept"),
       ("sub/kept/other.mdk", "main = println 2\n"),
     ]
@@ -2289,10 +2712,22 @@ test "a module that is gone from a package is a change to the project that reads
   let result = withTempDir "medaka-changed-" (dir =>
     let files = [
       ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
-      ("main.mdk", "import lib.sub.util.{u}\n\nmain = println u\n"),
+      ("main.mdk", """
+        import lib.sub.util.{u}
+
+        main = println u
+        """),
       ("lib/medaka.toml", package "lib"),
-      ("lib/sub/util.mdk", "export\nu : Int\nu = 1\n"),
-      ("lib/sub/keep.mdk", "export\nk : Int\nk = 2\n"),
+      ("lib/sub/util.mdk", """
+        export
+        u : Int
+        u = 1
+        """),
+      ("lib/sub/keep.mdk", """
+        export
+        k : Int
+        k = 2
+        """),
     ]
     if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
       let removed = ran ["-C", dir, "rm", "-q", "lib/sub/util.mdk"]
@@ -2323,23 +2758,55 @@ test "a module that is gone from a package is a change to the project that reads
 symbolFiles : List (String, String)
 symbolFiles = [
   ("medaka.toml", package "job"),
-  ("base.mdk", "export\nbase : Int\nbase = 1\n"),
+  ("base.mdk", """
+    export
+    base : Int
+    base = 1
+    """),
   (
     "ma.mdk",
-    "import base.{base}\n\nexport extern cfn : Int -> <FFI \"c\"> Int\n\nexport\na : Int\na = base\n",
+    """
+    import base.{base}
+
+    export extern cfn : Int -> <FFI "c"> Int
+
+    export
+    a : Int
+    a = base
+    """,
   ),
   (
     "mb.mdk",
-    "import base.{base}\n\nexport extern cfn : String -> <FFI \"c\"> Int\n\nexport\nb : Int\nb = base\n",
+    """
+    import base.{base}
+
+    export extern cfn : String -> <FFI "c"> Int
+
+    export
+    b : Int
+    b = base
+    """,
   ),
-  ("pa.mdk", "import ma.{a}\n\nmain = println a\n"),
-  ("pb.mdk", "import mb.{b}\n\nmain = println b\n"),
+  ("pa.mdk", """
+    import ma.{a}
+
+    main = println a
+    """),
+  ("pb.mdk", """
+    import mb.{b}
+
+    main = println b
+    """),
 ]
 
 test "an error that only a load of unrelated programs together has is no error of the change" =
   let result = withTempDir "medaka-changed-" (dir =>
     if all isOk (map (writeIn dir) symbolFiles) && all ran (gitSteps dir) then
-      let edited = writeIn dir ("base.mdk", "export\nbase : Int\nbase = 2\n")
+      let edited = writeIn dir ("base.mdk", """
+        export
+        base : Int
+        base = 2
+        """)
       let found = checkOf dir
       [
         ("setup", expectTrue (isOk edited)),
@@ -2367,11 +2834,23 @@ test "a link that stands for another directory of a package is a change to the p
       ("medaka.toml", "\{package "app"}\n[dependencies]\nlib = \"lib\"\n"),
       (
         "main.mdk",
-        "import lib.sub.util.{u}\n\nmain = println (intToString u)\n",
+        """
+        import lib.sub.util.{u}
+
+        main = println (intToString u)
+        """,
       ),
       ("lib/medaka.toml", package "lib"),
-      ("lib/v1/util.mdk", "export\nu : Int\nu = 1\n"),
-      ("lib/v2/util.mdk", "export\nu : String\nu = \"s\"\n"),
+      ("lib/v1/util.mdk", """
+        export
+        u : Int
+        u = 1
+        """),
+      ("lib/v2/util.mdk", """
+        export
+        u : String
+        u = "s"
+        """),
     ]
     if all isOk (map (writeIn dir) files)
       && isOk (createSymlink "v1" "\{dir}/lib/sub")

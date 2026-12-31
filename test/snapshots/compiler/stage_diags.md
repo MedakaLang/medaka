@@ -21,7 +21,8 @@ import frontend.resolve_error_text.{
 }
 import types.publish.{Behind(..)}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{OverrideNote(..), moduleNameOf}
+import driver.override_notes.{OverrideNote(..)}
+import driver.load_records.{moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
 import frontend.exhaust.{ExhaustWarning(..)}
 import frontend.marker.{ShadowedMethod(..)}
@@ -43,7 +44,6 @@ didYouMeanFix e bad sug (Loc f sl sc el ec) =
 -- (`resErrorHelp`, the one place the suggestion is written); `fix` replaces the misspelled identifier's OWN
 -- span (its loc start, end = start + name length) with the suggested name — an
 -- exact, single-span, agent-applicable edit.
-export
 resErrorHelpFix : ResError -> (Option String, Option Fix)
 resErrorHelpFix e = match resErrorDidYouMean e
   Some (bad, sug) =>
@@ -231,13 +231,14 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "ppResError" false) (mem "resErrorCode" false) (mem "otherPlaces" false) (mem "repeatsOf" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "spellImports" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "OverrideNote" true) (mem "moduleNameOf" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "moduleNameOf" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "ExhaustWarning" true))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "ShadowedMethod" true))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
-(DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
+(DTypeSig false "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resDiagText" ((PVar "e")) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e"))))
@@ -288,13 +289,14 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "ppResError" false) (mem "resErrorCode" false) (mem "otherPlaces" false) (mem "repeatsOf" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "spellImports" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "OverrideNote" true) (mem "moduleNameOf" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "moduleNameOf" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "ExhaustWarning" true))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "ShadowedMethod" true))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
-(DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
+(DTypeSig false "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resDiagText" ((PVar "e")) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e"))))

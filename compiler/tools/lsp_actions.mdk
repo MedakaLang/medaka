@@ -6,7 +6,7 @@
 -- rule in its title and refers to no diagnostic.
 
 import driver.diagnostic_value.{Diag(..), Fix(..), eachPlace}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 import frontend.ast.{Loc(..)}
 import frontend.syntax_source.{SourceSpan(..)}

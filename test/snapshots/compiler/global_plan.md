@@ -1,5 +1,5 @@
 # META
-source_lines=473
+source_lines=474
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Lit(..)}
@@ -409,7 +409,8 @@ reachFrom successors (n :: todo) adj seen =
     reachFrom successors (out ++ todo) (omInsert n out adj) (n :: seen)
 
 -- A bare reference to a prelude function synthesized after mangling names its
--- `core`-mangled definition, as `wasm_reach.canonKey` resolves it.
+-- `core`-mangled definition, as both emitters resolve it (`llvm_emit_sigs.canonFnName`,
+-- `wasm_emit_prog.canonFn`).
 mentionTarget : OrdMap a -> OrdMap (List String) -> Mention -> Option String
 mentionTarget bindSet _ (MentionName x) =
   if omHasKey x bindSet then

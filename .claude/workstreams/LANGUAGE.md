@@ -28,7 +28,7 @@ after a codegen change — run it TWICE**) and `test/selfcompile_fixpoint.sh`.
 - **`desugar.mdk` runs FIRST**, before resolve/typecheck. Surface-sugar nodes (`EGuards`, `ESection`,
   `EStringInterp`, `EDo`) are **already lowered to core** by the time typecheck/exhaust/eval see the
   tree. A check that needs the sugar shape (e.g. guard *coverage* on `EGuards`) **cannot live in
-  typecheck/exhaust** — it must run pre-desugar (see `checkGuardExhaustiveness` in
+  typecheck/exhaust** — it must run pre-desugar (see `checkGuardExhaustivenessWith` in
   `compiler/frontend/exhaust.mdk`, a standalone pass on the raw AST).
 - **`exhaust.mdk` is not a standalone later stage** — `checkMatchExhaustive` is *called from inside*
   `compiler/types/tc_infer.mdk` (once per `EMatch`, with the scrutinee type known). It only ever sees

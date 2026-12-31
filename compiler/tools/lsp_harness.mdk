@@ -125,7 +125,6 @@ exitMsg = jObject [("jsonrpc", JString "2.0"), ("method", JString "exit")]
 -- utf8Len / utf8CharWidth live in `compiler/support/util.mdk` (imported above).
 
 -- One Content-Length-framed packet.
-export
 frame : Json -> String
 frame j =
   let body = render j
@@ -428,7 +427,6 @@ jDiagLen j = match get "params" j
 
 -- ── assertion accumulator ───────────────────────────────────────────────────
 
-export
 failCount : Ref Int
 failCount = Ref 0
 

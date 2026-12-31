@@ -3,7 +3,7 @@ import frontend.visibility.{useModuleIds}
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
   ReplInput, ReplSession, inputOwner, inputCodeUnits, prepareInput,
-  acceptExpression, prepareExpression
+  acceptExpression, prepareExpression, PromptExpr(..)
 }
 import backend.bc_emit.{NativeSiteEncoding(..), emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -80,17 +80,29 @@ runInputs : Unit -> <IO> Result String (String, List Int, Option String)
 runInputs _ = do
   let walk = keyedWalk [] [] (85671, 85672)
   s0 <- openSession walk []
-  p <- unit s0 "x = 41\nmain = 1 / 0\n"
+  p <- unit s0 """
+    x = 41
+    main = 1 / 0
+    """
   (o1, n1, names1, _) <- phrase p (sessionRows s0)
-  other <- unit s0 "x = 0\nmain = ()\n"
+  other <- unit s0 """
+    x = 0
+    main = ()
+    """
   _ <- match acceptDeclarations other o1 names1
     Err "compiled object belongs to a different REPL input" => Ok ()
     _ => Err "a different input accepted the object"
   s1 <- acceptDeclarations p o1 names1
-  q <- unit s1 "old = let bias = x in (n => bias+n)\nmain = ()\n"
+  q <- unit s1 """
+    old = let bias = x in (n => bias+n)
+    main = ()
+    """
   (o2, n2, names2, _) <- phrase q (sessionRows s1)
   s2 <- acceptDeclarations q o2 names2
-  r <- unit s2 "x = 100\nmain = ()\n"
+  r <- unit s2 """
+    x = 100
+    main = ()
+    """
   (o3, n3, names3, _) <- phrase r (sessionRows s2)
   s3 <- acceptDeclarations r o3 names3
   _ <- match unit s3 "main = missingName\n"
@@ -117,7 +129,10 @@ test "later inputs shadow values while earlier closures retain their defining en
 
 checkPublication : String -> <IO> Result String String
 checkPublication src = do
-  let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
+  let rt = parseLocated """
+    export
+    extern Ref : a -> Ref a
+    """
   let walk = keyedWalk rt [] (85673, 85674)
   s0 <- openSession walk []
   pending <- unit s0 src
@@ -130,15 +145,25 @@ checkPublication src = do
 test "a saved mutable cell needs a type that survives the input boundary" =
   expectEqual
     (Err "add a type annotation for 'saved' before saving it")
-    (checkPublication "saved = Ref []\nmain = ()\n")
+    (checkPublication """
+      saved = Ref []
+      main = ()
+      """)
 
 test "a saved cell with a concrete element type retains its scheme" =
   expectEqual
     (Ok "Ref (List Int)")
-    (checkPublication "saved : Ref (List Int)\nsaved = Ref []\nmain = ()\n")
+    (checkPublication """
+      saved : Ref (List Int)
+      saved = Ref []
+      main = ()
+      """)
 
 test "saving a polymorphic identity function preserves its quantified type" =
-  expectEqual (Ok "a -> a") (checkPublication "saved x = x\nmain = ()\n")
+  expectEqual (Ok "a -> a") (checkPublication """
+    saved x = x
+    main = ()
+    """)
 
 evaluate : ReplSession ->
   String ->
@@ -148,7 +173,11 @@ evaluate scope source = do
     [DFunDef _ "main" [] body site _] =>
       mapErr
         (errors => join "\n" (map ppResError errors))
-        (prepareExpression scope source site body)
+        (prepareExpression scope PromptExpr {
+          text = source,
+          site = site,
+          body = body,
+        })
     _ => Err "expected expression"
   (code, served, _, checked) <- phrase input (sessionRows scope)
   (next, value) <- acceptExpression input code checked
@@ -160,16 +189,27 @@ savedExpressions _ = do
   let rt =
     desugar
       (parseLocated
-        "export\nextern Ref : a -> Ref a\nextern __setRef__ : Ref a -> a -> Unit\n")
+        """
+        export
+        extern Ref : a -> Ref a
+        extern __setRef__ : Ref a -> a -> Unit
+        """)
   s0 <- openSession (keyedWalk rt [] (85675, 85676)) []
-  start <- unit s0 "counter = Ref 0\nmain = ()\n"
+  start <- unit s0 """
+    counter = Ref 0
+    main = ()
+    """
   (obj, _, names, _) <- phrase start (sessionRows s0)
   s1 <- acceptDeclarations start obj names
   let run scope source = do
     (next, value, served) <- evaluate scope source
     text <- vmValueScalar value 0
     Ok (next, text, served)
-  (s2, x, n2) <- run s1 "main =\n  counter := !counter + 1\n  !counter + 40\n"
+  (s2, x, n2) <- run s1 """
+    main =
+      counter := !counter + 1
+      !counter + 40
+    """
   (s3, y, n3) <- run s2 "main = it + !counter\n"
   (s4, z, n4) <- run s3 "main = it + it\n"
   Ok ([x, y, z], [n2, n3, n4], map ppPubScheme (bindingScheme "it" s4))
@@ -180,7 +220,10 @@ test "reading an effectful expression result uses its saved value exactly once" 
     (savedExpressions ())
 
 test "an expression yielding a mutable cell cannot publish a weak element type" =
-  let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
+  let rt = parseLocated """
+    export
+    extern Ref : a -> Ref a
+    """
   let observed = do
     s0 <- openSession (keyedWalk rt [] (85677, 85678)) []
     (next, _, _) <- evaluate s0 "main = Ref []\n"
@@ -190,7 +233,10 @@ test "an expression yielding a mutable cell cannot publish a weak element type" 
     observed
 
 test "saving a function retains the effect on calling it" =
-  let rt = parseLocated "export\nextern putStrLn : String -> <Stdout> Unit\n"
+  let rt = parseLocated """
+    export
+    extern putStrLn : String -> <Stdout> Unit
+    """
   let observed = do
     s0 <- openSession (keyedWalk rt [] (85679, 85680)) []
     (s1, _, _) <- evaluate s0 "main = (s => putStrLn s)\n"
@@ -202,7 +248,10 @@ test "a declaration retains its captured result as later expressions replace it"
     s0 <- openSession (keyedWalk [] [] (85681, 85682)) []
     (s1, _, _) <- evaluate s0 "main = 41\n"
     (s2, _, _) <- evaluate s1 "main = let x = it in (n => n + x)\n"
-    keep <- unit s2 "remember n = it n\nmain = ()\n"
+    keep <- unit s2 """
+      remember n = it n
+      main = ()
+      """
     (obj, _, names, _) <- phrase keep (sessionRows s2)
     s3 <- acceptDeclarations keep obj names
     (s4, x, _) <- evaluate s3 "main = it 1\n"
@@ -241,7 +290,11 @@ test "compiled value modules shed their private imports while type declarations 
     (plain, s2) <- declare s1 "add n = n + offset\n"
     (mixed, s3) <- declare
       s2
-      "type Count = Int\nanswer : Count\nanswer = add 1\n"
+      """
+      type Count = Int
+      answer : Count
+      answer = add 1
+      """
     final <- unit s3 "main = answer\n"
     let units = inputCodeUnits final []
     let imports mid = map useModuleIds (lookup mid units)
@@ -260,7 +313,10 @@ test "a runtime error in an expression is its result and the session goes on" =
       Err reason => Ok (contains code reason)
       Ok _ => Err "\{source} returned a value"
     divided <- failed "main = it / 0\n" "E-DIV-ZERO"
-    unmatched <- failed "main = match it\n  0 => 1\n" "E-NONEXHAUSTIVE-MATCH"
+    unmatched <- failed """
+      main = match it
+        0 => 1
+      """ "E-NONEXHAUSTIVE-MATCH"
     (_, value, _) <- evaluate s1 "main = it + 1\n"
     text <- vmValueScalar value 0
     Ok (divided, unmatched, text)
@@ -284,7 +340,15 @@ test "a declaration whose initializer fails binds nothing and the session goes o
 
 test "a constrained session function is linked with its dictionary parameters" =
   let source =
-    "interface Size a where\n  size : a -> Int\n\nimpl Size Int where\n  size n = n\n\nmeasure x = size x + 1\n"
+    """
+    interface Size a where
+      size : a -> Int
+
+    impl Size Int where
+      size n = n
+
+    measure x = size x + 1
+    """
   let observed = do
     s0 <- openSession (keyedWalk [] [] (85691, 85692)) []
     input <- unit s0 source

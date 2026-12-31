@@ -1,5 +1,5 @@
 # META
-source_lines=320
+source_lines=302
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -20,33 +20,17 @@ import frontend.parser.{Positions(..)}
 import string.{endsWith, stripPrefix}
 import support.util.{joinWith}
 export import support.util.{lastSegment}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_core.{
-  Ctx(..),
-  FileFacts(..),
-  Finding,
-  StdlibIndex,
-  Visitor(..),
-  factScopes,
-  projectIndexOf,
+  Ctx(..), FileFacts(..), Finding, StdlibIndex, Visitor(..), factScopes,
+  projectIndexOf
 }
 import tools.lint_index.{
-  IndexRow(..),
-  Ns(..),
-  ProjectIndex,
-  RowKind(..),
-  rowHasSig,
-  rowSig,
-  indexKnowsModule,
-  projectRowsNamed,
-  rowsIn,
+  IndexRow(..), Ns(..), ProjectIndex, RowKind(..), rowHasSig, rowSig,
+  indexKnowsModule, projectRowsNamed, rowsIn
 }
 import tools.lint_scope.{
-  Binder(..),
-  BinderKind(..),
-  FileScopes,
-  binderOf,
-  wildImports,
+  Binder(..), BinderKind(..), FileScopes, binderOf, wildImports
 }
 import tools.lint_shared.{factFilePath, unwrapLoc, varSite}
 
@@ -117,7 +101,6 @@ headName (TyTuple []) = "Unit"
 headName _ = ""
 
 -- The kind of block a node is, with its statements; `None` for any other node.
-export
 blockOf : Expr -> Option (BlockKind, List DoStmt)
 blockOf e = match unwrapLoc e
   EBlock stmts => Some (PlainBlock, stmts)
@@ -159,7 +142,6 @@ plainBlockAt stmtFindings ix scopes path _ e = match blockOf e
 -- The verdict for one statement of a block.  `file` is the path of the file the
 -- block is in, so a top-level head reads that file's own rows and not those of
 -- another file that declares the same name.
-export
 discardVerdict : ProjectIndex -> FileScopes -> String -> DoStmt -> Verdict
 discardVerdict ix scopes file (DoLet _ _ PWild rhs _) =
   callVerdict ix scopes file rhs
@@ -330,7 +312,7 @@ resultAfter n t
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse true (UseGroup ("support" "util") ((mem "lastSegment" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
@@ -354,13 +336,13 @@ resultAfter n t
 (DFunDef false "headName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "headName") (EVar "f")))
 (DFunDef false "headName" ((PCon "TyTuple" (PList))) (ELit (LString "Unit")))
 (DFunDef false "headName" (PWild) (ELit (LString "")))
-(DTypeSig true "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
+(DTypeSig false "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))
 (DFunDef false "plainBlockVisitors" ((PVar "stmtFindings") (PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KBlock"))) (EApp (EApp (EApp (EApp (EVar "plainBlockAt") (EVar "stmtFindings")) (EApp (EVar "projectIndexOf") (EVar "idx"))) (EApp (EVar "factScopes") (EVar "facts"))) (EApp (EApp (EVar "factFilePath") (EVar "facts")) (EVar "path"))))))
 (DTypeSig false "plainBlockAt" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "plainBlockAt" ((PVar "stmtFindings") (PVar "ix") (PVar "scopes") (PVar "path") PWild (PVar "e")) (EMatch (EApp (EVar "blockOf") (EVar "e")) (arm (PCon "Some" (PTuple (PCon "PlainBlock") (PVar "stmts"))) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "stmtFindings") (EVar "ix")) (EVar "scopes")) (EVar "path"))) (EVar "stmts"))) (arm PWild () (EListLit))))
-(DTypeSig true "discardVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyCon "Verdict"))))))
+(DTypeSig false "discardVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyCon "Verdict"))))))
 (DFunDef false "discardVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") PWild)) (EApp (EApp (EApp (EApp (EVar "callVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "rhs")))
 (DFunDef false "discardVerdict" (PWild PWild PWild PWild) (EApp (EVar "Abstain") (EVar "NotADiscard")))
 (DTypeSig true "discardOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Expr") (TyCon "DiscardClass"))))))))
@@ -418,7 +400,7 @@ resultAfter n t
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse true (UseGroup ("support" "util") ((mem "lastSegment" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
@@ -442,13 +424,13 @@ resultAfter n t
 (DFunDef false "headName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "headName") (EVar "f")))
 (DFunDef false "headName" ((PCon "TyTuple" (PList))) (ELit (LString "Unit")))
 (DFunDef false "headName" (PWild) (ELit (LString "")))
-(DTypeSig true "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
+(DTypeSig false "blockOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "BlockKind") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))
 (DFunDef false "plainBlockVisitors" ((PVar "stmtFindings") (PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KBlock"))) (EApp (EApp (EApp (EApp (EVar "plainBlockAt") (EVar "stmtFindings")) (EApp (EVar "projectIndexOf") (EVar "idx"))) (EApp (EVar "factScopes") (EVar "facts"))) (EApp (EApp (EVar "factFilePath") (EVar "facts")) (EVar "path"))))))
 (DTypeSig false "plainBlockAt" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "plainBlockAt" ((PVar "stmtFindings") (PVar "ix") (PVar "scopes") (PVar "path") PWild (PVar "e")) (EMatch (EApp (EVar "blockOf") (EVar "e")) (arm (PCon "Some" (PTuple (PCon "PlainBlock") (PVar "stmts"))) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "stmtFindings") (EVar "ix")) (EVar "scopes")) (EVar "path"))) (EVar "stmts"))) (arm PWild () (EListLit))))
-(DTypeSig true "discardVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyCon "Verdict"))))))
+(DTypeSig false "discardVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyCon "Verdict"))))))
 (DFunDef false "discardVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") PWild)) (EApp (EApp (EApp (EApp (EVar "callVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "rhs")))
 (DFunDef false "discardVerdict" (PWild PWild PWild PWild) (EApp (EVar "Abstain") (EVar "NotADiscard")))
 (DTypeSig true "discardOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Expr") (TyCon "DiscardClass"))))))))

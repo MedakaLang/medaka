@@ -405,9 +405,9 @@ aliasMethodNames decls names =
 --
 -- That is also precisely why the METHOD-side predicate carrier and its qualified
 -- scoped projection need no alias re-keying the
--- way funConstraintsRef did: by the time they are built, no aliased method name survives.
+-- way funPredicateSlotsRef does: by the time they are built, no aliased method name survives.
 -- The standalone `=>`-constrained functions are the opposite case — they ARE per-module
--- bindings that keep their local name, which is why they needed the re-keying.
+-- bindings that keep their local name, which is why they need the re-keying.
 --
 -- What this pass does rewrite is a module alias's `DUse`: it keeps its own non-method
 -- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
@@ -1514,7 +1514,6 @@ declCtorNamed n (DData { dataCtors = vs }) = variantNamed n vs
 declCtorNamed n (DNewtype { newtypeCtor = cn }) = cn == n
 declCtorNamed _ _ = False
 
-export
 importedIfaceRows : OrdMap (List (String, List String)) ->
   List Decl ->
   List (String, List String)

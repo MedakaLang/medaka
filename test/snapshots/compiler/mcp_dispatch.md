@@ -1,5 +1,5 @@
 # META
-source_lines=1181
+source_lines=1182
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
@@ -33,7 +33,8 @@ import tools.agent_explain.{
   Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
   explainAll, explainAt
 }
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
 import tools.mcp_schema.{objectSchema, property}
 import tools.target_gate.{entryTargetRefusal}
@@ -1201,7 +1202,8 @@ implJson sources facts =
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAll" false) (mem "explainAt" false))))
-(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_message") ((mem "fieldStr" false))))
+(DUse false (UseGroup ("tools" "lsp_placement") ((mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "entryTargetRefusal" false))))
@@ -1435,7 +1437,8 @@ implJson sources facts =
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAll" false) (mem "explainAt" false))))
-(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_message") ((mem "fieldStr" false))))
+(DUse false (UseGroup ("tools" "lsp_placement") ((mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "entryTargetRefusal" false))))

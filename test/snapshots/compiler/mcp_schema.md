@@ -1,9 +1,11 @@
 # META
-source_lines=67
+source_lines=86
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_schema.mdk — the JSON Schema of an MCP tool's arguments.
-import json.{Json(..), asObject, asString, get, jArray, jObject, render}
+import json.{
+  Json(..), asObject, asString, get, jArray, jObject, render, asArray
+}
 import list.{findMap}
 
 {- | An argument: its name, JSON type and description. -}
@@ -69,9 +71,26 @@ kindText declared "array" = match itemKind declared
 kindText _ "integer" = "an integer"
 kindText _ "object" = "an object"
 kindText _ kind = "a \{kind}"
+
+-- `paths` -> `List String`, or `None` if missing, not a JSON array, or
+-- containing any non-string element — a malformed `paths` is reported as an
+-- argument error, never silently dropped/skipped element-by-element.
+export
+pathsArg : Json -> Option (List String)
+pathsArg args = do
+  v <- get "paths" args
+  do
+    arr <- asArray v
+    allJsonStrings (toList arr)
+
+allJsonStrings : List Json -> Option (List String)
+allJsonStrings [] = Some []
+allJsonStrings (j :: rest) = match (asString j, allJsonStrings rest)
+  (Some s, Some ss) => Some (s :: ss)
+  _ => None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "render" false) (mem "asArray" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DTypeSig true "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
@@ -93,9 +112,14 @@ kindText _ kind = "a \{kind}"
 (DFunDef false "kindText" (PWild (PLit (LString "integer"))) (ELit (LString "an integer")))
 (DFunDef false "kindText" (PWild (PLit (LString "object"))) (ELit (LString "an object")))
 (DFunDef false "kindText" (PWild (PVar "kind")) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString ""))))
+(DTypeSig true "pathsArg" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "pathsArg" ((PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args"))) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asArray") (EVar "v"))) (ELam ((PVar "arr")) (EApp (EVar "allJsonStrings") (EApp (EVar "toList") (EVar "arr"))))))))
+(DTypeSig false "allJsonStrings" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "allJsonStrings" ((PList)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "allJsonStrings" ((PCons (PVar "j") (PVar "rest"))) (EMatch (ETuple (EApp (EVar "asString") (EVar "j")) (EApp (EVar "allJsonStrings") (EVar "rest"))) (arm (PTuple (PCon "Some" (PVar "s")) (PCon "Some" (PVar "ss"))) () (EApp (EVar "Some") (EBinOp "::" (EVar "s") (EVar "ss")))) (arm PWild () (EVar "None"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "asString" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "render" false) (mem "asArray" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DTypeSig true "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
@@ -117,3 +141,8 @@ kindText _ kind = "a \{kind}"
 (DFunDef false "kindText" (PWild (PLit (LString "integer"))) (ELit (LString "an integer")))
 (DFunDef false "kindText" (PWild (PLit (LString "object"))) (ELit (LString "an object")))
 (DFunDef false "kindText" (PWild (PVar "kind")) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString ""))))
+(DTypeSig true "pathsArg" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "pathsArg" ((PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args"))) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asArray") (EVar "v"))) (ELam ((PVar "arr")) (EApp (EVar "allJsonStrings") (EApp (EMethodRef "toList") (EVar "arr"))))))))
+(DTypeSig false "allJsonStrings" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "allJsonStrings" ((PList)) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "allJsonStrings" ((PCons (PVar "j") (PVar "rest"))) (EMatch (ETuple (EApp (EVar "asString") (EVar "j")) (EApp (EVar "allJsonStrings") (EVar "rest"))) (arm (PTuple (PCon "Some" (PVar "s")) (PCon "Some" (PVar "ss"))) () (EApp (EVar "Some") (EBinOp "::" (EVar "s") (EVar "ss")))) (arm PWild () (EVar "None"))))

@@ -1,40 +1,37 @@
 ---
 name: add-lsp-capability
-description: Add or extend an LSP feature in compiler/tools/lsp.mdk (hover, completion, code actions, references, rename, …).
+description: Add or extend an LSP feature in compiler/tools/lsp*.mdk (hover, completion, code actions, references, rename, …).
 ---
 
 # Add an LSP capability
 
-The server is `compiler/tools/lsp.mdk` (stdio JSON-RPC): it holds the state, the
-handlers and the dispatch. What a capability computes goes into a module of its own
-that a test can call without a server (`lsp_folding.mdk`, `signature_site.mdk`,
-`lsp_symbols.mdk`); `compiler/tools/ARCHITECTURE.md` lists them. Use the nearest
-existing handler as a template.
+The server is `compiler/tools/lsp.mdk` (stdio JSON-RPC): the capabilities, the dispatch
+and the session loop. Its state is in `lsp_documents.mdk`, its messages in
+`lsp_message.mdk`, and each family of requests has a module (`lsp_hover.mdk`,
+`lsp_completion.mdk`, `lsp_navigation.mdk`). What a capability computes goes into a
+module that a test can call without a server (`lsp_folding.mdk`, `signature_site.mdk`);
+`compiler/tools/ARCHITECTURE.md` lists them. Use the nearest existing handler as a
+template.
 
 When examples involve **Medaka** code, use `x y => body`, never curried form.
 
 ## Wiring (three places)
 
-All three are in `compiler/tools/lsp.mdk`. Line numbers are as of 2026-10-13 —
-grep the name, not the number.
-
-1. **Advertise the capability** — `initializeResultFor` (`:1597`). It is a plain
+1. **Advertise the capability** — `initializeResultFor` in `lsp.mdk`. It is a plain
    top-level **function** of the server version, not a record type:
    `initializeResultFor : String -> Json` (the argument is `serverVersion`,
    threaded from the driver), built with `jObject`. Its `"capabilities"` object
-   (`:1600`) lists every provider. Add yours there once it works, so clients know the
+   lists every provider. Add yours there once it works, so clients know the
    feature exists. What the client can do is read by `clientOf` in
    `compiler/tools/lsp_client.mdk`.
-2. **Implement the handler** — add a `handle<Feature>` function next to the
-   existing ones. Real templates: `handleHover` (`:993`), `handleCompletion`
-   (`:1119`), `handleInlayHint` (`:1231`) — all with the shape
-   `String -> String -> Json -> Json -> Docs -> <IO> Unit`
-   (`runtimeSrc`, `coreSrc`, the request id, the params `Json`, and the open-document
-   table). They write the response themselves rather than returning a value.
-3. **Dispatch** — `dispatch` (`:2047`),
-   `dispatch : String -> String -> String -> Json -> Docs -> <IO> Step` (the third
-   argument is `serverVersion`). It matches on `methodOf msg` (`:2040`) — add an
-   arm for your request's method string and call your handler.
+2. **Implement the handler** — a `handle<Feature>` function in the module of its
+   family, or in a new `lsp_<feature>.mdk`. Real templates: `handleCompletion`,
+   `handleInlayHint`, `handleDefinition` — all with the shape
+   `PreludeInputs -> Json -> Json -> Docs -> <IO> Unit`
+   (the prelude's sources, the request id, the params and the session's state). They
+   write the response themselves rather than returning a value.
+3. **Dispatch** — `handleRequest` in `lsp.mdk` for a request, `handleNotification` for
+   a notification. Add an arm for the method string and call your handler.
 
 ## Extending `references` or `rename`
 
@@ -49,15 +46,15 @@ index, shadow-aware and alias/re-export-collapsing. Read its header first.
 
 ## Get analysis results
 
-- Open documents live in the `Docs` table (`data Docs`, `:95`), threaded through
-  every handler as the `docs` parameter; read/write with `docsGet` (`:209`) /
-  `docsPut` (`:105`). Resolve by URI.
+- Open documents live in the `Docs` record of `lsp_documents.mdk`, threaded through
+  every handler as the `docs` parameter; read/write with `docsGet` / `docsPut`.
+  Resolve by URI.
 - Run the compiler front end through the **loader** (multi-file aware) the same
   way the existing handlers do — reuse the shared analysis helper rather than
   re-invoking stages directly.
 - **Resilience:** mid-edit buffers often don't parse. The server keeps a
   session-lived last-good-source cache — **`projectCache : Ref (List (String,
-  String))`** (`:1645`), a module-level `Ref` mapping file path → last source that
+  String))`** in `lsp_documents.mdk`, a module-level `Ref` mapping file path → last source that
   parsed, **not** a table type. Features degrade gracefully instead of going blank
   on a transient parse error; fall back to last-good like neighboring handlers do.
 
@@ -66,8 +63,8 @@ index, shadow-aware and alias/re-export-collapsing. Read its header first.
 `main` is PROTECTED — branch, then land via PR. Before committing:
 
 ```sh
-medaka fmt --write compiler/tools/lsp.mdk   # the pre-commit hook REJECTS unformatted .mdk
-medaka lint compiler/tools/lsp.mdk          # the hook is a MAX RATCHET: any new finding fails
+medaka fmt --write <each file you touched>   # the pre-commit hook REJECTS unformatted .mdk
+medaka lint <each file you touched>          # the hook is a MAX RATCHET: any new finding fails
 make preflight
 ```
 

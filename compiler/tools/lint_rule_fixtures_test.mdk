@@ -164,6 +164,7 @@ fixtureNames = [
   "test-bool-literal-equal",
   "test-equal-in-true",
   "test-equal-none",
+  "escaped-program",
   "threaded-invariant",
   "tuple-result",
   "unused-import",
@@ -539,6 +540,8 @@ test "rule-test-equal-in-true fixture" = fixtureHolds "test-equal-in-true"
 
 test "rule-test-equal-none fixture" = fixtureHolds "test-equal-none"
 
+test "rule-escaped-program fixture" = fixtureHolds "escaped-program"
+
 test "rule-test-equal-none is silent in a file that declares its own `None`" =
   match indexForRules ["rule-test-equal-none"]
     Err e => fail e
@@ -629,7 +632,11 @@ isSome o = True
         (Ok [])
         (preludeShadowAt
           "core.mdk"
-          "@must_use\ndata Option a = Some a | None\nisSome o = True\n")),
+          """
+          @must_use
+          data Option a = Some a | None
+          isSome o = True
+          """)),
     labelFail
       "owner under a stdlib path"
       (expectEqual (Ok []) (preludeShadowAt "stdlib/core.mdk" owner)),
@@ -814,7 +821,11 @@ main = other
   (
     "the fix leaves the line, whose attribute would fall to the next declaration",
     expectEqual
-      (Ok "@deprecated \"x\"\nimport other.{Other}\nmain = 1\n")
+      (Ok """
+        @deprecated "x"
+        import other.{Other}
+        main = 1
+        """)
       (map
         (run => fst (runParts run))
         (fixSource
@@ -824,7 +835,11 @@ main = other
           []
           noPlace
           "user.mdk"
-          "@deprecated \"x\"\nimport other.{Other}\nmain = 1\n")),
+          """
+          @deprecated "x"
+          import other.{Other}
+          main = 1
+          """)),
   ),
 ]
 
@@ -834,7 +849,10 @@ keptBesideSibling : String -> Result String String
 keptBesideSibling siblingImport =
   let place =
     { noPlace | fpSiblingReads = siblingReadsOf "/p/sub.mdk" siblingImport }
-  let src = "import helper.{twice, thrice}\nmain = 1\n"
+  let src = """
+    import helper.{twice, thrice}
+    main = 1
+    """
   map
     (run => fst (runParts run))
     (fixSource
@@ -851,20 +869,35 @@ test "--fix keeps an unused import that the test sibling reads through the file"
     (
       "the sibling names one of them",
       expectEqual
-        (Ok "import helper.{twice}\nmain = 1\n")
-        (keptBesideSibling "import p.sub.{twice}\nmain = 1\n"),
+        (Ok """
+          import helper.{twice}
+          main = 1
+          """)
+        (keptBesideSibling """
+          import p.sub.{twice}
+          main = 1
+          """),
     ),
     (
       "the sibling imports the whole file",
       expectEqual
-        (Ok "import helper.{twice, thrice}\nmain = 1\n")
-        (keptBesideSibling "import sub.*\nmain = 1\n"),
+        (Ok """
+          import helper.{twice, thrice}
+          main = 1
+          """)
+        (keptBesideSibling """
+          import sub.*
+          main = 1
+          """),
     ),
     (
       "the sibling imports the name from its own module",
       expectEqual
         (Ok "main = 1\n")
-        (keptBesideSibling "import helper.{twice}\nimport sub.{main}\n"),
+        (keptBesideSibling """
+          import helper.{twice}
+          import sub.{main}
+          """),
     ),
     ("no sibling", expectEqual (Ok "main = 1\n") (keptBesideSibling "")),
   ]
@@ -970,7 +1003,11 @@ ev n = isEven n
   ),
   (
     "rule-option-eliminators",
-    "get o = match o\n  Some x => x\n  None => panic \"no value\"\n",
+    """
+    get o = match o
+      Some x => x
+      None => panic "no value"
+    """,
     "get o = optionOrPanic \"no value\" o\n",
   ),
   (

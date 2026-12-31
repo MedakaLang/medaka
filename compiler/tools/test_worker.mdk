@@ -10,7 +10,7 @@ import frontend.ast.{Decl}
 import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
-import driver.loader.{readSource}
+import driver.source_read.{readSource}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
@@ -234,7 +234,6 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
 -- worker's stderr, and without one the first non-empty line (`abortLine`).  In a
 -- checked program the only name the interpreter finds no value for is an extern it
 -- does not implement, which a compiled engine may.
-export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
@@ -414,7 +413,6 @@ parseWorkerField role text = match parseJson text
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
 -- `test` requests, or a list of examples (`runExampleRequests`).
-export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()

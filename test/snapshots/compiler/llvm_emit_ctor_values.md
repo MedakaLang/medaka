@@ -1,5 +1,5 @@
 # META
-source_lines=103
+source_lines=102
 stages=DESUGAR,MARK
 # SOURCE
 -- A constructor applied to words, partially applied, or used as a function value.
@@ -52,8 +52,7 @@ emitCtorApp e name argOps arity
     (emitApplyAny e cw (drop arity argOps), LTInt)
   | otherwise = emitCtorAlloc e name argOps
 
--- the residual PAP closure for an UNDER-applied constructor.  Exactly the E22
--- method-PAP shape (emitMethodPap) with the dict captures dropped: the closure cell
+-- the residual PAP closure for an UNDER-applied constructor.  The closure cell
 -- captures the k supplied arg words, its recorded arity is the RESIDUAL (arity − k)
 -- so a later over-application of the PAP still splits correctly, and the lifted
 -- forwarder reloads the captures and allocates the cell from (supplied ++ fresh).

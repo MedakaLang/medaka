@@ -1,0 +1,227 @@
+-- What one lowering read, under the names its key holds (`readsOf`), and the check
+-- that it read nothing else (`readCheck`, under `MEDAKA_UNIT_READ_CHECK=1`).
+
+import backend.bc_native_exports.{clausesRefs}
+import backend.emit_plan.{EmitPlan, buildEmitPlanWithIdentity}
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.package_identity.{
+  IdentityPlan, PackageIdentity, planNamedIdentity, sitePackable
+}
+import backend.package_interface.{linkedInstancesOf}
+import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+import driver.emit_child.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
+import path.{dirname}
+import driver.load_records.{loadedSourceOf}
+import support.replace_file.{writeAllAtomically}
+import frontend.ast.{Decl(..)}
+import frontend.marker.{declRefs}
+import frontend.observed_decls.{typeAloneNames}
+import frontend.desugar.{freshBinderId}
+import frontend.visibility.{directIn, nsValues, useModuleIds}
+import ir.core_ir.{LinkedBinding(..), LinkedUnfolding(..), UnfoldTarget(..)}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerUnit}
+import ir.lower_passes.{noInlineFnNames}
+import ir.core_opt_num_sites.{numTestClash}
+import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
+import ir.core_opt_inline.{inlineBudget}
+import ir.core_opt_unfold.{tableHeadNames}
+import ir.core_codec.{Reader, Writer, decodeStream, encodeStream, rStr, wStr}
+import ir.core_walk.{bindName, foldExpr, nodeCount}
+import ir.unit_rows.{encodeUnitRows}
+import backend.llvm_emit_unit_facts.{
+  encodeUnitFacts,
+  unitFactsAmong,
+}
+import backend.llvm_emit_units.{emitUnit}
+import backend.llvm_emit_input.{
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
+}
+import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
+import list.{findMap, range, reverse, sort, sortOn, take, zip}
+import string.{contains, endsWith, join, lines, split, splitOnce, startsWith}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omKeys,
+  omLookup,
+}
+import support.stage_count.{stageExit}
+import support.timer.{perfEnabled}
+import support.symbol_encoding.{encodePair}
+import tools.source_tokens.{Tok, identifierTokens}
+import support.util.{joinNl, listLen}
+import types.dispatch_keys.{buildCtorToType}
+import types.extern_source.{ExternSource}
+import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
+import types.program_facts.{ProgramFacts}
+import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
+import types.target_profile.{targetProfileEnv}
+import driver.confine_profile.{confineEmitEnv}
+import frontend.decl_heads.{hasHeadBody}
+
+import tools.unit_lowering.{Lowering(..), lowering}
+import tools.unit_out.{UnitOut(..), canonical}
+import tools.unit_read_keys.{
+  functionRead, entryRead, rowRead, symbolRead, signatureRead, typeRead,
+  heldRead, headRead, keptRead, toldByName, bareName, capital
+}
+import tools.unit_run.{UnitRun(..), UnitState(..)}
+
+-- The names the lowering [made] of the unit [mid] read (`functionRead` and the
+-- reads beside it).  A signature is read by the name a module declares, and
+-- the unit's check reads the signature of every name its source writes
+-- (`writtenIn`) and of the names its program holds, which lowering may write
+-- where the source does not.  The constructors of a type are read by each
+-- constructor's and each field's name: under `typeRead` of those its source
+-- writes (`typesWritten`), which its check resolved, and under `heldRead` of
+-- those its programs hold (`Lowering.lwTypes`), which it was lowered
+-- against.  Beside
+-- them are the reads [mentioned] of the bodies its interface digest holds
+-- (`restDigest`).
+export
+readsOf : UnitRun -> String -> Lowering -> List String -> List String
+readsOf run mid made mentioned =
+  let tokens = writtenIn run mid
+  let written =
+    filter
+      (name => not (capital name))
+      (map ((token : Tok) => token.tkText) tokens)
+  map functionRead made.lwFunctions
+    ++ map entryRead made.lwEntries
+    ++ map rowRead made.lwNames
+    ++ map symbolRead made.lwSymbols
+    ++ omKeys
+      (omFromNames
+        (map signatureRead (written ++ map bareName made.lwNames)
+          ++ map typeRead (typesRead tokens)
+          ++ map heldRead made.lwTypes
+          ++ mentioned)
+        omEmpty)
+    ++ map headRead made.lwBinders
+    ++ map keptRead (optionOr [] (omLookup mid run.runPrivy))
+
+-- The identifiers the source of module [mid] writes; none where the run has
+-- no store, and so no source.
+writtenIn : UnitRun -> String -> List Tok
+writtenIn run mid = match run.runStore
+  Some store => match omLookup mid store.storePaths
+    Some path => match loadedSourceOf path
+      Some text => identifierTokens text
+      None => []
+    None => []
+  None => []
+
+-- The names a unit whose source is [tokens] reads the constructors of a type
+-- under, for its check.  A name is told as `bareName` gives it, so a written
+-- name is read under that too.
+typesRead : List Tok -> List String
+typesRead tokens = flatMap (name => [name, bareName name]) (typesWritten tokens)
+
+-- The names among [tokens] that a source can write a constructor or a field
+-- by: a constructor starts with a capital, and a field is written after a `.`
+-- or inside braces, in a record, an update or a pattern.
+typesWritten : List Tok -> List String
+typesWritten tokens =
+  filterMap
+    ((token : Tok) =>
+      if capital token.tkText || token.tkAfterDot || token.tkInBrace then
+        Some token.tkText
+      else
+        None)
+    tokens
+
+-- [visible] with, of the type declarations of every module but [mid] and
+-- `core`, those a constructor or a field of which is among [named].
+namedTypes : String ->
+  OrdMap Unit ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+namedTypes mid named visible =
+  map
+    ((other, decls) =>
+      if other == mid || other == "core" then
+        (other, decls)
+      else
+        (
+          other,
+          filter
+            (decl => match typeAloneNames decl
+              Some names => any (name => omHasKey name named) names
+              None => True)
+            decls,
+        ))
+    visible
+
+-- [out], which the unit of module [owner] hands on, with only what a unit
+-- that read the names [names], declared the symbols [symbols] and asked about
+-- the binders [binders] read of what it tells by name.
+readAlone : OrdMap Unit ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  (String, UnitOut) ->
+  UnitOut
+readAlone names symbols binders (owner, out) =
+  let owned = toldByName owner
+  let read = name => not (owned name) || omHasKey name names
+  let rows = out.outRows
+  UnitOut {
+    outRows = { rows |
+      urBindings =
+        filter ((row : LinkedBinding) => read row.lbName) rows.urBindings,
+      urUnfoldings =
+        filter
+          ((row : LinkedUnfolding) =>
+            any
+                (head => omHasKey head binders)
+                (tableHeadNames (Some row.luUnfolding))
+              || (match row.luTarget
+                TopLevel name => read name
+                ImplEntry _ _ => True))
+          rows.urUnfoldings,
+    },
+    outFacts = unitFactsAmong owned names symbols out.outFacts,
+  }
+
+-- Under `MEDAKA_UNIT_READ_CHECK=1`, whether the unit [mid] lowers to what
+-- [made] holds against only what it read by name: the rows and facts no read
+-- of [made] names are taken from what the units it sees hand on, the type
+-- declarations none of whose constructors and fields it reads are taken from
+-- the modules it sees (`namedTypes`), and the unit is lowered again.  A unit
+-- that comes out otherwise read something its key does not hold.
+export
+readCheck : UnitRun ->
+  String ->
+  List Decl ->
+  List (String, List Decl) ->
+  UnitState ->
+  List (String, UnitOut) ->
+  Lowering ->
+  <IO> Result String Unit
+readCheck run mid decls visible state imported made =
+  if getEnv "MEDAKA_UNIT_READ_CHECK" /= Some "1" then
+    Ok ()
+  else
+    let alone =
+      map
+        (readAlone
+          (omFromNames made.lwNames omEmpty)
+          (omFromNames made.lwSymbols omEmpty)
+          (omFromNames made.lwBinders omEmpty))
+        imported
+    let named = omFromNames made.lwTypes omEmpty
+    match lowering run mid decls (namedTypes mid named visible) state alone
+      Err _ => Err "it does not lower against what it read by name alone"
+      Ok again =>
+        if again.lwText /= made.lwText then
+          Err "its IR is another against what it read by name alone"
+        else if encodeUnitRows (canonical again.lwRows)
+          /= encodeUnitRows (canonical made.lwRows) then
+          Err "its rows are others against what it read by name alone"
+        else if encodeUnitFacts again.lwTold /= encodeUnitFacts made.lwTold then
+          Err "its facts are others against what it read by name alone"
+        else
+          Ok ()

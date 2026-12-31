@@ -267,7 +267,16 @@ test "a span's location is the same read off the token line indexes as searched"
       [
         "",
         "x = 1\n",
-        "f x =\n  let y = x\n  y + 1\n\n\n-- note\ng = [1, 2,\n  3]\n",
+        """
+        f x =
+          let y = x
+          y + 1
+
+
+        -- note
+        g = [1, 2,
+          3]
+        """,
         "main =\r\n  println \"é\\{1}😀\"\r\n",
         "a = 1\rb = 2\r",
         "x = 1\ny = \"never\n  closed\n",

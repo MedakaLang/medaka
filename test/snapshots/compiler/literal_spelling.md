@@ -1,5 +1,5 @@
 # META
-source_lines=216
+source_lines=217
 stages=DESUGAR,MARK
 # SOURCE
 -- How a literal was written, kept across a rewrite of the code around it.  The AST
@@ -15,7 +15,7 @@ import list.{zip}
 import string.{contains}
 
 -- The formatter re-renders every string literal in the canonical
--- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
+-- double-quoted spelling (`printLit`, tools/printer_literals.mdk) — the AST's `Lit`
 -- type has no room to remember that a literal was written `"""..."""`.  This
 -- restores the original spelling as a pure TEXT patch applied AFTER
 -- formatting: a literal's span starts at its opening quote (at the `r` for a raw
@@ -172,7 +172,8 @@ literalAt placed (from, to) = Literal {
 
 -- `new`, the text that replaces the source `old`, with each literal of `old` that is
 -- kept as written spelled so where `new` still has it.  `None` when `new` holds such a
--- literal's text only inside another literal, where its spelling is lost.
+-- literal's text only inside another literal, where its spelling is lost.  A `"""`
+-- block of `new` is a spelling the fix chose, and stands.
 export
 respell : String -> String -> Option String
 respell old new
@@ -187,12 +188,12 @@ respell old new
     else
       Some
         (applyTripleSubs
-          (filterMap
-            (lit =>
+          (after
+            |> filter (lit => not (isTripleStringAt new lit.from))
+            |> filterMap (lit =>
               map
                 ((_, raw) => (lit.from, lit.to, raw))
-                (find ((value, _) => value == lit.value) kept))
-            after)
+                (find ((value, _) => value == lit.value) kept)))
           new)
 
 keptSpelling : (Literal, (Bool, String)) -> Option (List Token, String)
@@ -268,7 +269,7 @@ literalText _ = []
 (DTypeSig false "literalAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Literal"))))
 (DFunDef false "literalAt" ((PVar "placed") (PTuple (PVar "from") (PVar "to"))) (ERecordCreate "Literal" ((fa "value" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PTuple (PVar "s") (PVar "e")))) (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (EVar "from") (EVar "s")) (EBinOp "<" (EVar "s") (EVar "e"))) (EBinOp "<=" (EVar "e") (EVar "to"))))) (EVar "placed")))) (fa "from" (EVar "from")) (fa "to" (EVar "to")))))
 (DTypeSig true "respell" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "respell" ((PVar "old") (PVar "new")) (EIf (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "old"))) (EApp (EVar "Some") (EVar "new")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "before") (EApp (EVar "literalsOf") (EVar "old"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "verbatimLitInfo") (EVar "old")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "from") (EFieldAccess (EVar "l") "to")))) (EVar "before")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterMap") (EVar "keptSpelling")) (EApp (EApp (EVar "zip") (EVar "before")) (EVar "spelled")))) (DoLet false false (PVar "after") (EApp (EVar "literalsOf") (EVar "new"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "value") PWild)) (EApp (EApp (EVar "swallowed") (EVar "after")) (EVar "value")))) (EVar "kept")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EVar "filterMap") (ELam ((PVar "lit")) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "raw"))) (ETuple (EFieldAccess (EVar "lit") "from") (EFieldAccess (EVar "lit") "to") (EVar "raw")))) (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "value") PWild)) (EBinOp "==" (EVar "value") (EFieldAccess (EVar "lit") "value")))) (EVar "kept"))))) (EVar "after"))) (EVar "new")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "respell" ((PVar "old") (PVar "new")) (EIf (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "old"))) (EApp (EVar "Some") (EVar "new")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "before") (EApp (EVar "literalsOf") (EVar "old"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "verbatimLitInfo") (EVar "old")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "from") (EFieldAccess (EVar "l") "to")))) (EVar "before")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterMap") (EVar "keptSpelling")) (EApp (EApp (EVar "zip") (EVar "before")) (EVar "spelled")))) (DoLet false false (PVar "after") (EApp (EVar "literalsOf") (EVar "new"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "value") PWild)) (EApp (EApp (EVar "swallowed") (EVar "after")) (EVar "value")))) (EVar "kept")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "applyTripleSubs") (EBinOp "|>" (EBinOp "|>" (EVar "after") (EApp (EVar "filter") (ELam ((PVar "lit")) (EApp (EVar "not") (EApp (EApp (EVar "isTripleStringAt") (EVar "new")) (EFieldAccess (EVar "lit") "from")))))) (EApp (EVar "filterMap") (ELam ((PVar "lit")) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "raw"))) (ETuple (EFieldAccess (EVar "lit") "from") (EFieldAccess (EVar "lit") "to") (EVar "raw")))) (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "value") PWild)) (EBinOp "==" (EVar "value") (EFieldAccess (EVar "lit") "value")))) (EVar "kept"))))))) (EVar "new")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "keptSpelling" (TyFun (TyTuple (TyCon "Literal") (TyTuple (TyCon "Bool") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyCon "String")))))
 (DFunDef false "keptSpelling" ((PTuple (PVar "lit") (PTuple (PCon "True") (PVar "raw")))) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "lit") "value") (EVar "raw"))))
 (DFunDef false "keptSpelling" (PWild) (EVar "None"))
@@ -333,7 +334,7 @@ literalText _ = []
 (DTypeSig false "literalAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Literal"))))
 (DFunDef false "literalAt" ((PVar "placed") (PTuple (PVar "from") (PVar "to"))) (ERecordCreate "Literal" ((fa "value" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PTuple (PVar "s") (PVar "e")))) (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (EVar "from") (EVar "s")) (EBinOp "<" (EVar "s") (EVar "e"))) (EBinOp "<=" (EVar "e") (EVar "to"))))) (EVar "placed")))) (fa "from" (EVar "from")) (fa "to" (EVar "to")))))
 (DTypeSig true "respell" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "respell" ((PVar "old") (PVar "new")) (EIf (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "old"))) (EApp (EVar "Some") (EVar "new")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "before") (EApp (EVar "literalsOf") (EVar "old"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "verbatimLitInfo") (EVar "old")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "from") (EFieldAccess (EVar "l") "to")))) (EVar "before")))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filterMap") (EVar "keptSpelling")) (EApp (EApp (EVar "zip") (EVar "before")) (EVar "spelled")))) (DoLet false false (PVar "after") (EApp (EVar "literalsOf") (EVar "new"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "value") PWild)) (EApp (EApp (EVar "swallowed") (EVar "after")) (EVar "value")))) (EVar "kept")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "lit")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "raw"))) (ETuple (EFieldAccess (EVar "lit") "from") (EFieldAccess (EVar "lit") "to") (EVar "raw")))) (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "value") PWild)) (EBinOp "==" (EVar "value") (EFieldAccess (EVar "lit") "value")))) (EVar "kept"))))) (EVar "after"))) (EVar "new")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "respell" ((PVar "old") (PVar "new")) (EIf (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "old"))) (EApp (EVar "Some") (EVar "new")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "before") (EApp (EVar "literalsOf") (EVar "old"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "verbatimLitInfo") (EVar "old")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "from") (EFieldAccess (EVar "l") "to")))) (EVar "before")))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filterMap") (EVar "keptSpelling")) (EApp (EApp (EVar "zip") (EVar "before")) (EVar "spelled")))) (DoLet false false (PVar "after") (EApp (EVar "literalsOf") (EVar "new"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "value") PWild)) (EApp (EApp (EVar "swallowed") (EVar "after")) (EVar "value")))) (EVar "kept")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "applyTripleSubs") (EBinOp "|>" (EBinOp "|>" (EVar "after") (EApp (EMethodRef "filter") (ELam ((PVar "lit")) (EApp (EVar "not") (EApp (EApp (EVar "isTripleStringAt") (EVar "new")) (EFieldAccess (EVar "lit") "from")))))) (EApp (EMethodRef "filterMap") (ELam ((PVar "lit")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "raw"))) (ETuple (EFieldAccess (EVar "lit") "from") (EFieldAccess (EVar "lit") "to") (EVar "raw")))) (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "value") PWild)) (EBinOp "==" (EVar "value") (EFieldAccess (EVar "lit") "value")))) (EVar "kept"))))))) (EVar "new")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "keptSpelling" (TyFun (TyTuple (TyCon "Literal") (TyTuple (TyCon "Bool") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyCon "String")))))
 (DFunDef false "keptSpelling" ((PTuple (PVar "lit") (PTuple (PCon "True") (PVar "raw")))) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "lit") "value") (EVar "raw"))))
 (DFunDef false "keptSpelling" (PWild) (EVar "None"))

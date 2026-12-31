@@ -51,12 +51,12 @@ import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DynCtx(..), DeclEnvs(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
-  dynFor
+  GoalBoundary(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
+  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
+  UObligation(..), dynFor
 }
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,
@@ -1499,11 +1499,17 @@ liveGoalsOf mctx members numGoals heldWritten =
         rigidIds
         ids
   filterMap
-      ((rigidIds, window, o) =>
-        held (HeldUndetermined (withoutLive (openIds o) rigidIds) window) o)
+      ((boundary, o) =>
+        let rigidIds = withoutLive (openIds o) boundary.gbRigidIds
+        let stillRigid = { boundary | gbRigidIds = rigidIds }
+        held (HeldUndetermined stillRigid) o)
       (reverseL mctx.mcCells.heldLiveGoalsRef.value)
     ++ filterMap
-      (held (HeldUndetermined omEmpty (goalWindowOf mctx.mcGraph [])))
+      (held
+        (HeldUndetermined GoalBoundary {
+          gbRigidIds = omEmpty,
+          gbWindow = goalWindowOf mctx.mcGraph [],
+        }))
       numGoals
     ++ filterMap ((ctx, o) => held (HeldWritten ctx) o) heldWritten
 
@@ -1532,10 +1538,10 @@ judgeQuiescentGoals mctx _ =
   let goals = reverseL mctx.mcCells.quiescentGoalsRef.value
   mctx.mcCells.quiescentGoalsRef := []
   each
-    ((rigidIds, window, o) =>
+    ((boundary, o) =>
       each
-        (undeterminedVectorVerdict mctx rigidIds omEmpty window)
-        (o :: nestedRequireGoals mctx rigidIds omEmpty [o]))
+        (undeterminedVectorVerdict mctx boundary omEmpty)
+        (o :: nestedRequireGoals mctx boundary.gbRigidIds omEmpty [o]))
     goals
 
 -- Keeps the types [monos] of a closed group's members that hold a variable no scheme
@@ -2787,7 +2793,7 @@ checkModuleFull prev seedVars prog =
 -- earlier module, newest first.  It also infers THIS module's parametric impl
 -- bodies, so their
 -- ARG-position ELEMENT dispatch (`eq`/`compare`/… on the impl head tyvar) reaches
--- inferMethodAt and lands in pendingArgStamps, which elabModuleStamp's
+-- inferMethodAt and is recorded as a goal, which elabModuleStamp's
 -- resolveArgStamps then stamps RDict (via the requires dict registered by
 -- registerImplRequires).  The stage-K ClassEnv gives body inference the interface
 -- declarations.
@@ -3167,7 +3173,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
       |> spelledFor gctx mid (moduleAliases prog)
   -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id so this module's constrained fns are
-  -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` under their OWN source module —
   -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  Under
   -- any other id qualConstraintFor (which keys by the import's
   -- real source module via currentImportDefinersRef) misses for a user-module

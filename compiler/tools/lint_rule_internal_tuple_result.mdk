@@ -5,20 +5,10 @@ import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import list.{groupBy, head, sortOn, take, unique}
 import support.util.{endsWith, joinWith}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_core.{
-  Category(..),
-  FileFacts(..),
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  Rule,
-  RuleMeta(..),
-  Scope(..),
-  StdlibIndex,
-  factDeclLocs,
-  mkRule,
-  noFix,
+  Category(..), FileFacts(..), Finding(..), Fixability(..), Ratchet(..), Rule,
+  RuleMeta(..), Scope(..), StdlibIndex, factDeclLocs, mkRule, noFix
 }
 import tools.lint_shared.{ruleNameTupleResult}
 

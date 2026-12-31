@@ -8,10 +8,8 @@ import tools.gate_explain.{
 }
 import tools.gate_reach.{isScopingPath}
 import support.path.{dirOf, joinPath}
-import driver.loader.{
-  entrySearchRoots,
-  moduleFileOf,
-}
+import driver.search_roots.{entrySearchRoots}
+import driver.import_spelling.{moduleFileOf}
 import io.{runCommandOk}
 import tools.gate_registry.{
   Gate,

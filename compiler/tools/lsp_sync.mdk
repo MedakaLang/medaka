@@ -1,0 +1,333 @@
+-- compiler/tools/lsp_sync.mdk — a document opened, changed or closed in the editor, or a
+-- file changed on disk: the documents analysed again and the diagnostics published.
+
+import driver.diagnostics.{Diag(..), DiagId(..), diagIdIsSyntax, eachPlace}
+import driver.interface_files.{PreludeInputs}
+import driver.parse_failures.{parseFailures}
+import frontend.ast.{Loc(..)}
+import frontend.parse_diagnostic.{
+  ParseDiagnostic, diagnosticCode, diagnosticLoc
+}
+import frontend.parser.{parseLocatedResult}
+import json.{Json(..), jObject, jArray, asInt, asArray}
+import list.{head, unique, findMap, lookup}
+import string.{endsWith}
+import support.manifest.{manifestThere}
+import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
+import tools.lsp_analysis.{Analysis(..), analyzeDocument}
+import tools.lsp_diagnostics.{
+  diagnosticWithRange, parseDiagnosticJson, wholeDocRange, diagsToJson
+}
+import tools.lsp_documents.{
+  Docs(..), docsPut, docsKeep, docsSetVersion, docsSnapshot, docsGet,
+  docsRemove, openNamesOf
+}
+import tools.lsp_message.{
+  writeMessage, notificationMsg, lastChangeText, fieldOr, fieldStr
+}
+import tools.lsp_placement.{
+  pathOfUri, placementOf, selectProfileOf, ledgerKey, documentKey, openTable,
+  ownFirst
+}
+import tools.lsp_publish.{
+  notUnder, Owner(..), Ledger, withOwned, homing, closing, publications,
+  readersOf, projectOwners
+}
+import tools.syntax_queries.{jRange}
+
+-- Analyze a freshly-edited buffer under its project's profile and publish
+-- what changed.
+publishFor : PreludeInputs ->
+  List (String, String) ->
+  String ->
+  String ->
+  Docs ->
+  <IO> Docs
+publishFor prelude table uri text docs =
+  let placement = placementOf prelude.pnStdlibDir uri
+  selectProfileOf placement
+  let opens = ownFirst uri table
+  let (Analysis judged sources kept) =
+    analyzeDocument prelude placement uri text opens docs
+  publishJudged (docsKeep uri kept docs) opens uri sources judged
+
+-- The project directory a judgement is the project owner's of.
+projectDirOfJudgement : (Owner, List (String, List Diag)) -> Option String
+projectDirOfJudgement (OwnerProject dir, _) = Some dir
+projectDirOfJudgement _ = None
+
+-- The project the open document [uri] is in now is the one [judged] states.
+-- When it is not the one the document was in, the project it left states
+-- nothing more once its directory holds no manifest: each of its owners is
+-- taken back, ahead of the new judgements.  Asked once per move, of the
+-- directory left.
+leftProject : String ->
+  Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  <IO> (List (Owner, List (String, List Diag)), Ledger)
+leftProject uri ledger judged = match filterMap projectDirOfJudgement judged
+  [] => ([], ledger)
+  dir :: _ =>
+    let (left, homed) = homing uri dir ledger
+    match left
+      Some prev =>
+        if manifestThere prev then
+          ([], homed)
+        else
+          (map (owner => (owner, [])) (projectOwners prev), homed)
+      None => ([], homed)
+
+-- Record each owner's judgement at the real paths of its files and publish
+-- what the ledger says changed.  [sources] are the texts the load read, by the
+-- path it named each file at; [uri] is the document analysed, whose own
+-- diagnostics are stated under its URI when it names no file.
+publishJudged : Docs ->
+  List (String, String) ->
+  String ->
+  OrdMap String ->
+  List (Owner, List (String, List Diag)) ->
+  <IO> Docs
+publishJudged docs opens uri sources judged =
+  let (gone, before) = leftProject uri docs.dcLedger judged
+  let keyOf = path => if path == uri then documentKey uri else ledgerKey path
+  let located =
+    map
+      ((owner, files) =>
+        (owner, map ((path, ds) => (path, keyOf path, ds)) files))
+      (gone ++ judged)
+  let texts =
+    fold
+      (acc (_, files) =>
+        fold
+          (m (path, real, _) => match omLookup path sources
+            Some text => omInsert real text m
+            None => m)
+          acc
+          files)
+      omEmpty
+      located
+  let after =
+    fold
+      (ledger (owner, files) =>
+        withOwned owner (map ((_, real, ds) => (real, ds)) files) ledger)
+      before
+      located
+  let (shown, published) = publications before after opens
+  publishShown docs texts shown
+  { docs | dcLedger = published }
+
+-- Forget the document open under [uri], and publish each other URI of a file
+-- it stated whose diagnostics the remaining analyses change.  When its buffer
+-- is not its file's text on disk, or the readers of the file read another text
+-- once it is gone, each other open document whose last analysis read the file
+-- is then analysed again as an edit analyses it, the most recently edited
+-- first, so what it states is read from the file's newest remaining open
+-- buffer, else from disk.
+export
+handleDidClose : PreludeInputs -> String -> Docs -> <IO> Docs
+handleDidClose prelude uri docs =
+  let readers = closeReaders uri docs
+  let closed = closedDocs uri docs
+  analyseReaders prelude (openTable closed.dcTexts) readers closed
+
+-- What another program did to files: each open document that read one of them is
+-- analysed again, and all of them when a file came or went or a manifest changed, since
+-- what an import finds is then another matter.  A file open in the editor is read from
+-- its buffer whatever is on disk.
+export
+handleWatchedFiles : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleWatchedFiles prelude params docs =
+  let table = openTable docs.dcTexts
+  let changes =
+    option [] toList (asArray (fieldOr "changes" params))
+      |> filterMap (change => do
+        uri <- fieldStr "uri" change
+        kind <- asInt (fieldOr "type" change)
+        Some (uri, documentKey uri, kind))
+      |> filter ((_, key, _) => isNone (lookup key table))
+  let moves (uri, _, kind) = kind /= 2 || endsWith "/medaka.toml" uri
+  let open = map fst docs.dcTexts
+  let readers =
+    if any moves changes then
+      open
+    else
+      unique
+        (flatMap
+          ((uri, key, _) => readersOf uri key open docs.dcLedger)
+          changes)
+  analyseReaders prelude table readers docs
+
+-- Each of [readers] still open in [docs], analysed again as an edit analyses
+-- it, in order.
+analyseReaders : PreludeInputs ->
+  List (String, String) ->
+  List String ->
+  Docs ->
+  <IO> Docs
+analyseReaders prelude table readers docs =
+  fold
+    (acc reader => match docsGet reader acc
+      Some text => publishFor prelude table reader text acc
+      None => acc)
+    docs
+    readers
+
+-- The open documents other than [uri] whose last analysis read the file of
+-- the document open under [uri], without the other URIs of that file: those
+-- read their own buffer first, so analysing them again states nothing new.
+readersOfFile : String -> Docs -> <FileRead> List String
+readersOfFile uri docs =
+  let key = documentKey uri
+  filter
+    (r => documentKey r /= key)
+    (readersOf uri key (map fst docs.dcTexts) docs.dcLedger)
+
+-- The open documents whose last analysis read the file of the document open
+-- under [uri], when its buffer is not that file's text on disk (or the file
+-- is not on disk) or what they read moves with the close; none when neither,
+-- as what they read does not change, and none when no document is open under
+-- [uri].
+closeReaders : String -> Docs -> <IO> List String
+closeReaders uri docs = match docsGet uri docs
+  None => []
+  buffer =>
+    let xs = docs.dcTexts
+    let unchanged =
+      diskText uri == buffer
+        && readersText uri xs == readersText uri (notUnder uri xs)
+    if unchanged then
+      []
+    else
+      readersOf uri (documentKey uri) (map fst xs) docs.dcLedger
+
+-- The text of the file of the document open under [uri] on disk.
+diskText : String -> <IO> Option String
+diskText uri = do
+  path <- pathOfUri uri
+  toOption (readFile path)
+
+-- The text the open readers of the file of [uri] read among the open
+-- documents [xs]: the newest open buffer of that file, else its text on disk.
+readersText : String -> List (String, String) -> <IO> Option String
+readersText uri xs =
+  let key = documentKey uri
+  let buffer =
+    findMap ((u, text) => if documentKey u == key then Some text else None) xs
+  match buffer
+    Some text => Some text
+    None => diskText uri
+
+-- Open or change the document under [uri] to [text] and publish it; when
+-- [text] is not what the readers of its file read before, each open reader is
+-- then analysed again after it.
+publishEdit : PreludeInputs ->
+  String ->
+  String ->
+  Option Int ->
+  Docs ->
+  <IO> Docs
+publishEdit prelude uri text version docs =
+  let docs2 = docsSetVersion uri version (docsPut uri text docs)
+  let table = openTable docs2.dcTexts
+  let docs3 = publishFor prelude table uri text docs2
+  match readersOfFile uri docs3
+    [] => docs3
+    readers =>
+      if readersText uri docs.dcTexts == Some text then
+        docs3
+      else
+        analyseReaders prelude table readers docs3
+
+-- [docs] without the document open under [uri], each URI the close changes
+-- published.
+closedDocs : String -> Docs -> <IO> Docs
+closedDocs uri docs =
+  let rest = docsRemove uri docs
+  let (shown, closed) = closing uri (openNamesOf uri rest) docs.dcLedger
+  let left = { rest | dcLedger = closed }
+  publishShown left omEmpty shown
+  left
+
+-- Publish each URI's diagnostics, measured against the text it shows: its open
+-- buffer, else the text the load read, else the file on disk.
+publishShown : Docs -> OrdMap String -> List (String, List Diag) -> <IO> Unit
+publishShown docs texts xs0 = go xs0
+  where
+    go [] = ()
+    go ((uri, ds) :: rest) =
+      let diagnostics = match shownText docs texts uri ds
+        Some text => shownJson docs uri text ds
+        None =>
+          map (diagnosticWithRange (jRange 0 0 0 0)) (flatMap eachPlace ds)
+      let params =
+        jObject [("uri", JString uri), ("diagnostics", jArray diagnostics)]
+      writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
+      go rest
+
+-- Disk reads must only run when neither in-memory source is available, and an
+-- empty set needs no text.
+shownText : Docs -> OrdMap String -> String -> List Diag -> <IO> Option String
+shownText docs texts uri ds = match docsGet uri docs
+  Some text => Some text
+  None =>
+    if isEmpty ds then
+      None
+    else do
+      path <- pathOfUri uri
+      match omLookup path texts
+        Some text => Some text
+        None => toOption (readFile path)
+
+-- A syntax diagnostic on an open buffer that does not parse carries the
+-- snapshot its code actions answer from.
+shownJson : Docs -> String -> String -> List Diag -> List Json
+shownJson docs uri text ds = match docsSnapshot uri docs
+  Some snapshot if any isSyntaxDiag ds => match parseLocatedResult text
+    Err e =>
+      let failures = parseFailures text e
+      flatMap
+        (d => match head (filter (saidBy d) failures)
+          Some failure =>
+            [parseDiagnosticJson snapshot (wholeDocRange text) d failure]
+          None => diagsToJson text [d])
+        ds
+    Ok _ => diagsToJson text ds
+  _ => diagsToJson text ds
+
+-- Whether [d] is the diagnostic of [failure].
+saidBy : Diag -> ParseDiagnostic -> Bool
+saidBy (Diag _ code _ at _ _ _) failure =
+  code == Coded (diagnosticCode failure)
+    && map startOf at == Some (startOf (diagnosticLoc failure))
+
+startOf : Loc -> (Int, Int)
+startOf (Loc _ line col _ _) = (line, col)
+
+isSyntaxDiag : Diag -> Bool
+isSyntaxDiag (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
+
+-- Extract a textDocument/{didOpen,didChange} uri + text and publish.
+-- didOpen:   params.textDocument.{uri,text}
+-- didChange: params.textDocument.uri + params.contentChanges[last].text
+--            (Full sync: the last change replaces the whole document).
+export
+handleDidOpen : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleDidOpen prelude params docs =
+  match fieldStr "uri" (fieldOr "textDocument" params)
+    None => docs
+    Some uri => match fieldStr "text" (fieldOr "textDocument" params)
+      None => docs
+      Some text =>
+        let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
+        publishEdit prelude uri text version docs
+
+export
+handleDidChange : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleDidChange prelude params docs =
+  match fieldStr "uri" (fieldOr "textDocument" params)
+    None => docs
+    Some uri => match lastChangeText (fieldOr "contentChanges" params)
+      None => docs
+      Some text =>
+        let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
+        publishEdit prelude uri text version docs

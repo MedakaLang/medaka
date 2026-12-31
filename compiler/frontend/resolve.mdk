@@ -281,7 +281,6 @@ resolveProgram runtimeDecls preludeDecls prog =
 -- Like resolveProgram but flags references to internal-only externs listed in
 -- `internalGuard` (empty ⇒ unrestricted).  The single-file `medaka check` error
 -- path passes `internalGuardFor allowInternal cls`.
-export
 resolveProgramG2 : InternalGuard ->
   List Decl ->
   List Decl ->
@@ -555,7 +554,6 @@ data ModuleResolution = ModuleResolution ModuleExports (List ResError) NameScope
 -- sibling (`importerSubject`).  The sibling's imports are judged against the
 -- subject's full view; its own exports are built from the exported views, so
 -- they never carry a name the subject withholds.
-export
 resolveModuleG : InternalGuard ->
   Option (String, List Decl) ->
   Option (Int, Int) ->

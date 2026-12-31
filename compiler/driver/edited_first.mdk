@@ -4,7 +4,7 @@
 -- A module before the entry that the store holds no heads of has been edited
 -- since it was checked.  Whether its importers are served is known only once it
 -- is checked, and a load chooses between a module's heads and its source before
--- any check runs, so `medaka_cli.storePlan` reads each importer whole, however
+-- any check runs, so `check_plan.storePlan` reads each importer whole, however
 -- far up it is.  `checkEditedFirst` starts a second `medaka check` of the
 -- edited modules alone, which is an ordinary check and keeps what it finds as
 -- one does (`driver.module_store`): the plan then finds the edited modules
@@ -18,7 +18,7 @@
 -- entry's text replaced by imports of the edited modules.  It says nothing of
 -- the entry, so it prints no report and never exits 0 (`endEditedFirst`): a
 -- variable left set in a shell cannot pass for a check.
-import driver.loader.{LoadedDecls(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.interface_files.{PartLoad, partialPaths}
 import frontend.visibility.{useModuleIds}
 import list.{zipWith}

@@ -30,7 +30,7 @@ decisions" §1 (code scheme) and §5 (warning-range regression).
   so it must never stand in for "no location" — this mirrors the human path's
   `<unknown location>`. A diagnostic that genuinely sits at 0,0 carries a
   `Some (Loc … 0 0 …)` and still renders a real `{0,0}` range; only `None` becomes
-  `null`. Renderer: `cjRangeOfLoc`'s `None` arm (`compiler/driver/diag_json.mdk`).
+  `null`. Renderer: `cjRangeOfLocIn`'s `None` arm (`compiler/driver/diag_json.mdk`).
   The `{0,0}` was OCaml-oracle byte-compat; the oracle was removed 2026-06-26, so
   the rationale is retired.
 
@@ -636,7 +636,7 @@ kebab-case; never renumber (append only).
 | `R-MODULE-LOAD` | Not a `ResError` constructor — a driver/loader-level failure (missing/cyclic import, unreadable module) surfaced by `medaka check`/`run`/`build`'s multi-module load step, bucketed under `R-*` like the rest of this table since it has no lex/parse/type home. Span-less (`loc = None`) unless the failing import's own `import` line could be recovered. |
 | `R-PACKAGE-MANIFEST` | Not a `ResError` constructor — a loader-level refusal of the load's packages (`driver/package_graph.mdk`): one dependency name at two directories, a name that is also a module or directory it would shadow, a declared directory that does not exist, a key that is not the `[package] name` of the package it names (`KeyNotName`; the fault stands alone at its line, with no shadowing fault beside it), a directory that holds no package (`NamesNoPackage`: no `medaka.toml`, a manifest with no `[package] name`, or the stdlib's own directory). Both new causes depend on the entry that judged the graph (the entry manifest's line for the key replaces the line, and a replaced line is not judged). Located at the manifest line (`file` is the manifest, not the checked target; with several faults, the first one's line, and the message carries them all). Separate from `R-MODULE-LOAD` so that a caller keying off `code` can tell a manifest to edit from an `import` to edit; the undeclared package and the package without the module stay `R-MODULE-LOAD`, located at the import. Carried as `LoadPackages`. |
 | `R-FILE-NOT-FOUND` | Not a `ResError` constructor — the CLI target path itself could not be read (`check --json`/`build --json`'s `readFile` on the entry fails before any loading starts). Span-less. Exists so a caller keying off `code` can tell "the file doesn't exist" apart from `R-MODULE-LOAD` ("an *import* doesn't resolve") — see `cjSourceReadJson`, `compiler/driver/cli_diagnostics.mdk`. |
-| `R-FILE-NOT-UTF8` | Not a `ResError` constructor — the CLI target path exists and is readable, but its bytes are not valid UTF-8, so it is not Medaka source (`check --json`/`build --json`'s entry read, through `readSourceE` in `compiler/driver/loader.mdk`). Span-less. Separate from `R-FILE-NOT-FOUND` because the remedy differs: re-encoding the file, not fixing the path. The plain CLI and an imported module report the same message (`sourceNotUtf8Message`); an import still surfaces as `R-MODULE-LOAD`. See `cjSourceReadJson`, `compiler/driver/cli_diagnostics.mdk`. |
+| `R-FILE-NOT-UTF8` | Not a `ResError` constructor — the CLI target path exists and is readable, but its bytes are not valid UTF-8, so it is not Medaka source (`check --json`/`build --json`'s entry read, through `readSourceE` in `compiler/driver/source_read.mdk`). Span-less. Separate from `R-FILE-NOT-FOUND` because the remedy differs: re-encoding the file, not fixing the path. The plain CLI and an imported module report the same message (`sourceNotUtf8Message`); an import still surfaces as `R-MODULE-LOAD`. See `cjSourceReadJson`, `compiler/driver/cli_diagnostics.mdk`. |
 | `R-TEST-MODULE-IMPORT` | Not a `ResError` constructor — a loader-level refusal: a module whose file name does not end in `_test.mdk` imports one whose resolved file name does (entry, dependency or `<stdin>` as importer). `_test` files may import `_test` files. Located at the offending `import`, carried as `LoadTestImport` like `LoadCycle`. The check reads the resolved file name, never the module id text. |
 | `R-BUILD-FAILED` | Not a `ResError` constructor — `medaka build --json`'s (#1078) envelope for a failure at the EMIT/CLANG stage, i.e. AFTER the front-end gate (the emitter child's, writing the envelope `check --json` prints) has already reported clean. Carries the emitter/linker's own message verbatim as `message`; span-less. A note of the same build (`W-KEEP-IR-FAILED`) is a diagnostic after it, not part of its message. Distinguishes "the emitted program is fine, the backend choked" from every front-end `R-*`/`T-*`/`P-*`/`L-*` code the same envelope can also carry on that command. See `cjBuildFailedJson`, `compiler/tools/build_verb.mdk`. |
 
@@ -854,7 +854,7 @@ code from the per-stage helper below — not 20 ad-hoc literals.
   bullet — are the pattern set; the TL;DR's grep enumerates them. The bullet said
   "the 4 lexer messages … (4 patterns)" long after there were more.
 
-- **Guard warning (exhaust).** `checkGuardExhaustiveness : … -> List String`.
+- **Guard warning (exhaust).** `checkGuardExhaustivenessWith : … -> List ExhaustWarning`.
   Map its output to `W-GUARD-INEXHAUSTIVE` at the two conversion sites in
   `diagnostics.mdk` (`:176`, `:441`).
 
@@ -882,13 +882,13 @@ cjDiagnostic path src (Diag SevWarning msg (Some (Loc _ sl sc _ _))) = jObject
 ```
 This is a deliberate oracle-compat artifact. The fix:
 1. **Renderer:** collapse the special warning arm into the general arm so a
-   `SevWarning` with a `Some loc` emits `("range", cjRangeOfLoc src loc)` and a
+   `SevWarning` with a `Some loc` emits `("range", cjRangeOfLocIn index loc)` and a
    bare `message` (no `path:L:C: Warning:` prefix).
 2. **Multi-module path:** `checkModulesDiags` currently returns `List String` for
    warns (drops the loc) and `foldModuleTc` (`:439`) wraps them with `None`.
    Widen the warn payload to `(String, Option Loc)` so multi-module warnings keep
    their span too.
-3. **Guard warnings** (`checkGuardExhaustiveness : … -> List String`) have no loc
+3. **Guard warnings** (`checkGuardExhaustivenessWith : … -> List ExhaustWarning`) have no loc
    today (`None` at `:176`/`:441`). To give them a real span, thread the guard
    node's `Loc` out of exhaust — a larger change; acceptable to leave guard
    warnings positionless in Stage 1 (they still get `W-GUARD-INEXHAUSTIVE` + the

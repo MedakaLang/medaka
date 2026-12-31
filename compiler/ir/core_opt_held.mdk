@@ -120,7 +120,6 @@ withHeld st body run =
     whole
 
 -- Whether the pass holds terms of the body it is at.
-export
 holds : Store -> Bool
 holds st = !st.least > 0
 
@@ -133,7 +132,6 @@ expanded st e = match heldAt st e
   None => mapChildren (expanded st) e
 
 -- The term set aside that [e] stands for.
-export
 asideAt : Store -> CExpr -> Option Held
 asideAt st (CUnOp op term _ _)
   | op == asideOp = heldAt st term
@@ -159,7 +157,6 @@ opened st e = match heldAt st e
 -- ── holding ───────────────────────────────────────────────────────────────
 
 -- [e] held, when it is large enough and assigns nothing.
-export
 hold : Store -> CExpr -> CExpr
 hold _ (e@(CVar _ _)) = e
 hold _ (e@(CLit _)) = e

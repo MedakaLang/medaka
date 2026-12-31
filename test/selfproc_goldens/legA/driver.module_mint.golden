@@ -1,0 +1,27 @@
+canonicalPathId : List (String, String) -> List String -> String -> <IO> String
+dependencyDecls : List (String, String) -> <IO> List (String, String)
+entryHome : MintScope -> List String -> String -> <IO> ModuleHome
+fileHome : MintScope -> String -> Option (ModuleHome, String)
+firstNamePerRoot : List (String, String) -> List (String, String)
+holdsOtherFile : String -> String -> String -> <IO> Bool
+homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
+innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
+mintEntry : MintScope -> List String -> String -> String -> String -> <IO> ModuleId
+mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
+mintScopeIn : RealPaths -> List (String, String) -> List String -> <IO> MintScope
+mintScopeOf : List (String, String) -> List String -> <IO> MintScope
+mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)
+namesDependency : List String -> List String -> Bool
+notPlainName : ModuleHome -> Bool
+noteStandIn : String -> String -> String -> <IO> Unit
+otherPackageHas : String -> String -> String -> String -> (String, String) -> <IO> Bool
+otherRootHas : String -> String -> String -> String -> <IO> Bool
+outerOf : String -> Option String -> String -> Option String
+packageWins : String -> Option String -> Bool
+projectName : MintScope -> ModuleId -> <IO> String
+rootHome : String -> (ModuleHome, String)
+spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
+spellingShared : MintScope -> String -> ModuleId -> <IO> Bool
+spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
+stdlibHas : Option String -> String -> <IO> Bool

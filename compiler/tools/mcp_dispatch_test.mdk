@@ -961,7 +961,20 @@ test "a name's signature and clauses are one declaration wherever they stand, an
     (map
       (d => (d.dcName, d.dcParts, d.dcSigned))
       (declarationsOf
-        "f : Int -> Int\nf 0 = 1\nf 1 = 2\nimpl A Int where\n  a _ = 1\nimpl A Bool where\n  a _ = 2\ng 0 = 0\ng n = n\nh : Int\nh = 1\nf n = n\n"))
+        """
+        f : Int -> Int
+        f 0 = 1
+        f 1 = 2
+        impl A Int where
+          a _ = 1
+        impl A Bool where
+          a _ = 2
+        g 0 = 0
+        g n = n
+        h : Int
+        h = 1
+        f n = n
+        """))
 
 -- The check accepts a signature that stands apart from its clauses.  The
 -- error of the clause is the declaration's, and not that of the one between.
@@ -1011,7 +1024,10 @@ test "an error over the place itself is said once, as the error here" = withScra
 
 test "each place of a name that is on the line more than once has its own error and its own list" = withScratchDir
   (dir =>
-    let source = "f : Int -> Int -> Int\nf n m = (n + \"s\") + n + m\n"
+    let source = """
+      f : Int -> Int -> Int
+      f n m = (n + "s") + n + m
+      """
     match writeFile (Path.join dir "two.mdk") source
       Err e => fail (debug e)
       Ok _ => match ask dir "two.mdk" 1 (Some "n") None
@@ -1038,10 +1054,21 @@ test "an error of a file the program imports is given with that file" = withScra
     let written = do
       _ <- writeFile
         (Path.join dir "dep.mdk")
-        "-- a\n-- b\n-- c\nimport nosuchmod\nexport one = 1\n"
+        """
+        -- a
+        -- b
+        -- c
+        import nosuchmod
+        export one = 1
+        """
       writeFile
         (Path.join dir "user.mdk")
-        "import dep.{one}\n\n\nuse n = n + one\n"
+        """
+        import dep.{one}
+
+
+        use n = n + one
+        """
     match written
       Err e => fail (debug e)
       Ok _ => match ask dir "user.mdk" 3 (Some "use") None
@@ -1076,7 +1103,11 @@ test "an answer about a place of a file that does not load carries the start of 
     let written =
       writeFile
         (Path.join dir "unloaded.mdk")
-        "import nosuch.{a}\n\nexport inferred () = println \"x\"\n"
+        """
+        import nosuch.{a}
+
+        export inferred () = println "x"
+        """
     match written
       Err e => fail (debug e)
       Ok _ => match ask dir "unloaded.mdk" 2 (Some "inferred") None

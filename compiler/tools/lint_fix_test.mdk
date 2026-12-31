@@ -131,7 +131,11 @@ test "two overlapping edits converge over two passes" =
       "main = f (g x)\n")
 
 test "a comment inside the edit span demotes the fix" =
-  let src = "main = f (g\n  -- keep me\n  x)\n"
+  let src = """
+    main = f (g
+      -- keep me
+      x)
+    """
   expectEqual
     (Ok (src, 0))
     (runProbes [safe "f (g\n  -- keep me\n  x)" "f g x"] Safe src)
@@ -140,7 +144,11 @@ test "a comment inside the edit span demotes the fix" =
 -- comment is a suggestion in both, so a consumer never applies what `--fix`
 -- withholds.
 test "a reported fix over a comment is a suggestion" =
-  let src = "main = f (g\n  -- keep me\n  x)\n"
+  let src = """
+    main = f (g
+      -- keep me
+      x)
+    """
   let over = probeFinding Safe (Loc "probe.mdk" 1 7 3 4) "f g x"
   let clear = probeFinding Safe (Loc "probe.mdk" 1 0 1 4) "name"
   let reported = demoteOverComments "probe.mdk" src [over, clear]
@@ -175,11 +183,17 @@ test "a run that still has fixes after the pass limit is reported capped" =
 
 test "a comment outside the edit span does not block it" =
   expectEqual
-    (Ok ("-- head\nmain = f g x -- tail\n", 1))
+    (Ok ("""
+      -- head
+      main = f g x -- tail
+      """, 1))
     (runProbes
       [safe "f (g x)" "f g x"]
       Safe
-      "-- head\nmain = f (g x) -- tail\n")
+      """
+      -- head
+      main = f (g x) -- tail
+      """)
 
 test "an edit touching a comment's boundary is not blocked" =
   expectEqual

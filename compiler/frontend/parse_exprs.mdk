@@ -42,7 +42,6 @@ import frontend.parse_patterns.{
 }
 import frontend.parse_types.{annotTail, parseTy}
 
-export
 located : Parser Expr -> Parser Expr
 located p = defer
   s <- getPos

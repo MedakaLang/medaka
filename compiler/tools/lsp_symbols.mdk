@@ -2,8 +2,8 @@
 -- whose name an editor's query may mean, from the symbol index.
 
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
-import json.{Json(..), jObject}
-import list.{sortOn, take}
+import json.{Json(..), jObject, jArray}
+import list.{sortOn, take, head, uniqueOn}
 import string.{chars, startsWith, contains, toLower}
 import support.source_index.{indexSource}
 import tools.agent_symbols.{
@@ -11,6 +11,14 @@ import tools.agent_symbols.{
   definitionSite, sourceText
 }
 import tools.lsp_positions.{locToLspRange}
+import support.manifest.{manifestThere}
+import support.path.{canonicalOrSelf}
+import tools.lsp_asked.{projectDocument}
+import tools.lsp_documents.{Docs, docsRevision, docsPrepareResult}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldStr}
+import tools.lsp_names.{ProjectDocument(..), snapshotOfDocument}
+import tools.lsp_placement.{pathOfUri, nameOfPath}
+import tools.syntax_queries.{symbolsFromRecovered}
 
 -- The most symbols one answer has.  An editor asks again as the query grows.
 mostSymbols : Int
@@ -22,7 +30,6 @@ mostSymbols = 256
 
    > map (closeness "lso") ["LsO", "lsof", "allSome", "lineStartsOf", "slot"]
    [Some 0, Some 1, Some 2, Some 3, None] -}
-export
 closeness : String -> String -> Option Int
 closeness query name =
   let lower = toLower name
@@ -44,7 +51,6 @@ inOrder (q :: qs) (c :: cs) = inOrder (if q == c then qs else q :: qs) cs
 
 {- | The project's declarations [query] may mean, the closest first, as the
    `SymbolInformation[]` of the protocol.  [uriOf] names a file. -}
-export
 workspaceSymbols : Snapshot ->
   (String -> <IO> String) ->
   String ->
@@ -98,3 +104,54 @@ kindOf KindConstructor = 22
 kindOf KindField = 8
 kindOf KindMethod = 6
 kindOf KindEffect = 24
+
+-- workspace/symbol → SymbolInformation[], of the projects of the open documents and of
+-- the folders the client has open.
+export
+handleWorkspaceSymbol : String -> Json -> Json -> Docs -> <IO> Unit
+handleWorkspaceSymbol stdlibDir idJson params docs =
+  let query = optionOr "" (fieldStr "query" params)
+  let opened =
+    map ((uri, src) => projectDocument stdlibDir uri src docs) docs.dcTexts
+  let blank = ProjectDocument {
+    prStdlib = stdlibDir,
+    prRoot = "",
+    prFile = "",
+    prText = "",
+    prBuffers = [],
+  }
+  let (anyDocument, names) = optionOr (blank, []) (head opened)
+  let folders =
+    filterMap
+      (folder => match pathOfUri folder
+        Some dir if manifestThere dir =>
+          Some ({ anyDocument | prRoot = canonicalOrSelf dir })
+        _ => None)
+      docs.dcClient.clFolders
+  let projects = uniqueOn (d => d.prRoot) (map fst opened ++ folders)
+  let found =
+    flatMap
+      (project =>
+        workspaceSymbols
+          (snapshotOfDocument docs.dcSymbols project)
+          (nameOfPath names)
+          query)
+      projects
+  writeMessage (responseMsg idJson (jArray found))
+
+-- textDocument/documentSymbol → DocumentSymbol[].  The syntax is taken as prepared: a
+-- document over the cache's limits has symbols too.
+export
+handleDocumentSymbol : Json -> Json -> Docs -> <IO> Docs
+handleDocumentSymbol idJson params docs =
+  let (result, updated) = match requestUri params
+    None => (JNull, docs)
+    Some uri =>
+      let (held, syntax) = docsPrepareResult uri docs
+      let symbols = do
+        revision <- docsRevision uri docs
+        prepared <- syntax
+        toOption (symbolsFromRecovered revision prepared)
+      (option JNull jArray symbols, held)
+  writeMessage (responseMsg idJson result)
+  updated

@@ -1137,7 +1137,14 @@ cell18Modules w =
       (_ => graded
         (writeFile
           "\{w}/ffi_half_use.mdk"
-          "import ffi_half_a as A\nimport ffi_half_b as B\n\nmain =\n  println (A.stub_half 1)\n  println (B.stub_half 2)\n")
+          """
+          import ffi_half_a as A
+          import ffi_half_b as B
+
+          main =
+            println (A.stub_half 1)
+            println (B.stub_half 2)
+          """)
         (_ =>
           let main = "\{w}/ffi_half_use"
           match medakaEnv [] ["build", "\{main}.mdk", "-o", "\{main}.bin"]
@@ -1190,12 +1197,21 @@ cell19Imported : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell19Imported w obj = graded
   (writeFile
     "\{w}/ffi_prelude_lib.mdk"
-    "export\nextern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n")
+    """
+    export
+    extern maximum : Int -> Int -> <FFI "c"> Int
+      bind c "stub_add"
+    """)
   (_ => graded
     (bindBuildIr
       w
       "ffi_prelude_import"
-      "import ffi_prelude_lib.{maximum}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
+      """
+      import ffi_prelude_lib.{maximum}
+
+      main : <IO, FFI "c*"> Unit
+      main = println (maximum 40 2)
+      """
       obj)
     (_ => graded
       (okOutput

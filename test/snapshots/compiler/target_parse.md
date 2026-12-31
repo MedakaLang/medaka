@@ -23,9 +23,9 @@ import frontend.ast.{Decl(..), Loc(..), bareDecl}
 import frontend.parser.{parse, parseLocatedResult, ParseError}
 import frontend.desugar.{desugarStamped}
 import frontend.lexer.{collectComments}
-import driver.loader.{
-  targetSearchRoots, canonicalPathId, findProjectRootOrSelf, readDeps
-}
+import driver.search_roots.{targetSearchRoots, findProjectRootOrSelf}
+import driver.module_mint.{canonicalPathId}
+import driver.project_manifest.{readDeps}
 import driver.package_graph.{entryDirOfRoots}
 import tools.doctest.{Example, NotRun, extractExamples, notRunExamples}
 
@@ -156,7 +156,9 @@ targetNotRun src = snd (commentExamples src)
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "NotRun" false) (mem "extractExamples" false) (mem "notRunExamples" false))))
 (DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleId" (TyCon "String"))))) ())
@@ -195,7 +197,9 @@ targetNotRun src = snd (commentExamples src)
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "NotRun" false) (mem "extractExamples" false) (mem "notRunExamples" false))))
 (DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String"))) (field "moduleId" (TyCon "String"))))) ())

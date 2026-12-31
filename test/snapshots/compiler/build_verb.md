@@ -1,5 +1,5 @@
 # META
-source_lines=585
+source_lines=586
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka build`: its flags, the target profile it builds for, and its report as text
@@ -39,7 +39,8 @@ import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, lastValue,
   withStrictDash
 }
-import driver.loader.{readOnceFault, readTargetE, typedFile}
+import driver.source_read.{readOnceFault, readTargetE}
+import driver.entry_file.{typedFile}
 import driver.front_gate.{GateAsk(..), envelopeWithNotes}
 import driver.diagnostic_value.{
   FileDiags(..), Diag(..), Places(..), DiagId(..), Severity(..)
@@ -610,7 +611,8 @@ withPreludeFields notices envelope = match parseJson envelope
 (DUse false (UseGroup ("driver" "profile_select") ((mem "selectProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readOnceFault" false) (mem "readTargetE" false) (mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readOnceFault" false) (mem "readTargetE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "typedFile" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "envelopeWithNotes" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
@@ -689,7 +691,8 @@ withPreludeFields notices envelope = match parseJson envelope
 (DUse false (UseGroup ("driver" "profile_select") ((mem "selectProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readOnceFault" false) (mem "readTargetE" false) (mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readOnceFault" false) (mem "readTargetE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "typedFile" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "envelopeWithNotes" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))

@@ -3,7 +3,7 @@ source_lines=81
 stages=DESUGAR,MARK
 # SOURCE
 -- What the closures of a `where`/`let` group hold on the Wasm backend, decided for the
--- whole group before any of it is emitted (`wasm_emit.bindLgFunctions`).
+-- whole group before any of it is emitted (`wasm_emit_expr.bindLgFunctions`).
 
 import ir.core_ir.{CBind(..)}
 import ir.core_walk.{bindName}

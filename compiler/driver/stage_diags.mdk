@@ -17,7 +17,8 @@ import frontend.resolve_error_text.{
 }
 import types.publish.{Behind(..)}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{OverrideNote(..), moduleNameOf}
+import driver.override_notes.{OverrideNote(..)}
+import driver.load_records.{moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
 import frontend.exhaust.{ExhaustWarning(..)}
 import frontend.marker.{ShadowedMethod(..)}
@@ -39,7 +40,6 @@ didYouMeanFix e bad sug (Loc f sl sc el ec) =
 -- (`resErrorHelp`, the one place the suggestion is written); `fix` replaces the misspelled identifier's OWN
 -- span (its loc start, end = start + name length) with the suggested name — an
 -- exact, single-span, agent-applicable edit.
-export
 resErrorHelpFix : ResError -> (Option String, Option Fix)
 resErrorHelpFix e = match resErrorDidYouMean e
   Some (bad, sug) =>

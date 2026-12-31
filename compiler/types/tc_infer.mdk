@@ -189,6 +189,7 @@ import types.tc_occurrence.{
   instantiateVarTrackedDeclared,
   instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
+  OperatorSite(..),
   markNumlitOpTaint,
   maybeStandaloneValueMono,
   methodOmittedVars,
@@ -377,19 +378,18 @@ import types.scopes as Scopes
 import map as IdMap
 
 -- ── expression inference ──────────────────────────────────────────────────
-export
 infer : TcEnv -> Expr -> Mono
 infer _env (ELit l) = litType l
 -- PLAN.md #11: a source integer literal is `Num a` for a fresh `a`.  With the
 -- prelude loaded (Num registered + `fromInt` in scope), model the literal exactly
 -- as `fromInt n`.  inferMethodAt
--- "fromInt" records the Num impl obligation AND a pendingSite keyed on [dref] (the
+-- "fromInt" records the Num impl obligation AND a goal keyed on [dref] (the
 -- node's route cell), so resolveSites later stamps [dref]: RKey when the literal's
 -- type grounds to a concrete Num head, RDictFwd onto the enclosing `Num a` dict when
 -- it stays polymorphic (the soundness case, `1` in `inc x = x + 1` — exactly the
 -- route `fromInt 0` in `sum` gets).  Apply the `Int -> a` method type to an Int arg
 -- (mirror OCaml's `unify from_int_ty (TFun t_int … a)`) to recover the result var
--- [a], and stash (a, fref, n, dref) in numlitRefs so the post-HM setNumlitFloats can
+-- [a], and stash (a, fref, n, dref) in numlitRefs so the post-HM `setNumlitFloatsGo` can
 -- decide concrete-Float / concrete-Int / still-poly.  Recording the obligation here
 -- AND (when under `+`) in numArithOp is harmless: both unify the same var, both
 -- demand `Num`.  Without the prelude (bare-HM oracle, `builtinClassPresent BNum` False)
@@ -947,18 +947,8 @@ unifyFieldAssignsIdx env rname ri subst xs0 = go xs0
   where
     go [] = ()
     go ((FieldAssign fn val) :: rest) =
-      unifyFieldAssignIdx env rname ri subst fn val
+      flowFieldAssign env rname ri subst fn val None
       go rest
-
-unifyFieldAssignIdx : TcEnv ->
-  String ->
-  RecordInfo ->
-  RecordSubst ->
-  String ->
-  Expr ->
-  Unit
-unifyFieldAssignIdx env rname ri subst fn val =
-  flowFieldAssign env rname ri subst fn val None
 
 -- One supplied field into its slot.  The value's type is inferred here unless
 -- it was inferred before the record was picked (`holdRecordUpdate`).
@@ -1249,7 +1239,12 @@ binopOf env ev op l r dref lt rt =
   let span = binopSpanLoc l r
   noteChainedOp env.teDyn.dcModule span l
   let at = envAtIfSome span env
-  recordBinopGoals at.teDyn.dcModule ev op dref lt
+  recordBinopGoals at.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = lt,
+  }
   if op == "|>" then
     pipeOp at l r lt rt
   else
@@ -1354,7 +1349,12 @@ inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferUnopE env ev op e =
   let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
   let t = infer env e
-  recordUnopSite env.teDyn.dcModule ev op dref t
+  recordUnopSite env.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = t,
+  }
   if op == "-" then recordNegatedLitRange env.teDyn.dcModule t e
   inferUnop env.teDyn op t
 
@@ -1382,7 +1382,7 @@ inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
 -- operand type — a verbatim mirror of `eqCompareOp`/`recordIfaceObligation` for `==`,
 -- and the reason `"x" ++ Box 1` is a located `No impl of Semigroup for Box`
 -- reject at CHECK time rather than an eval-time `E-PANIC`.  Reuses the same
--- pendingImplObligations / checkImplObligations path: a synthetic Semigroup
+-- `implObls` / `checkCallObligationsU` path: a synthetic Semigroup
 -- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
 -- dispatchMonosOf recovers exactly the operand mono.  `Monoid a requires Semigroup
 -- a`, so a declared `Monoid a =>` constraint superclass-closes to satisfy it (this
@@ -1407,7 +1407,7 @@ appendOp dyn lt rt =
 -- type — a `No impl of Num for <T>` reject.
 -- `++` (append) is NOT Num — it carries a `Semigroup` obligation instead (appendOp
 -- above).  We reuse the
--- existing pendingImplObligations / checkImplObligations path: a synthetic Num
+-- existing `implObls` / `checkCallObligationsU` path: a synthetic Num
 -- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
 -- dispatchMonosOf recovers exactly the operand mono.  When it grounds to a concrete
 -- non-Num head (String/Bool) with no `impl Num`, the post-inference check rejects;
@@ -1571,8 +1571,8 @@ checkFixedWidthLiterals mctx literals =
 
 -- Stage-1 Eq dispatch (EQ-DISPATCH-DESIGN.md §2.1): `==`/`/=` carry an `Eq`
 -- obligation on their (unified) operand type — a verbatim mirror of
--- `recordIfaceObligation` for `+`.  We reuse the existing pendingImplObligations /
--- checkImplObligations path: a synthetic Eq obligation with a bare iface-param
+-- `recordIfaceObligation` for `+`.  We reuse the existing `implObls` /
+-- `checkCallObligationsU` path: a synthetic Eq obligation with a bare iface-param
 -- declared type (`TyVar "a"`, typaram ["a"]) so dispatchMonosOf recovers exactly
 -- the operand mono.  When it grounds to a concrete non-Eq head (a function, an
 -- un-derived ADT) with no `impl Eq`, the post-inference check rejects; while still
@@ -1594,7 +1594,7 @@ eqCompareOp dyn lt rt =
 -- Stage-1 Ord dispatch (EQ-DISPATCH-DESIGN.md §"sibling Ord follow-up"): the four
 -- ordering comparisons `<`/`>`/`<=`/`>=` carry an `Ord` obligation on their
 -- (unified) operand type — a verbatim mirror of `eqCompareOp` for `==`.  Reuses the
--- same pendingImplObligations / checkImplObligations path.  `Ord` supersets `Eq`
+-- same `implObls` / `checkCallObligationsU` path.  `Ord` supersets `Eq`
 -- (`interface Ord a requires Eq a`), so a declared `Ord a =>` constraint already
 -- superclass-closes to satisfy BOTH the `<`→Ord and a sibling `==`→Eq obligation;
 -- an `Eq a =>` declaration does NOT close upward, so a bare `<` under `Eq a =>` is
@@ -3820,8 +3820,8 @@ declareRigidVars mctx keys =
   mctx.mcCells.declaredSigVarIds :=
     omFromNames keys mctx.mcCells.declaredSigVarIds.value
 
--- Extended Pass A: same as preunifySigs but also returns the tyvar maps (for
--- the signature-too-general check after body inference).  Returns a pair:
+-- Pass A: unifies each signed member's signature into its placeholder and returns the
+-- constraint registrations with the tyvar maps (for the signature-too-general check after body inference).  Returns a pair:
 -- (constraintRegs, sigTvMaps) where sigTvMaps is [(name, sig_ast, tvs)] for
 -- each signed member.
 -- #1161: each reg is a TRIPLE — (name, slot-parallel (iface, mono) pairs,

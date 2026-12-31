@@ -88,27 +88,46 @@ test "a lambda parameter that shadows the name is not matched" =
   expectEqual (Some []) (rolesOf "f" "f a = map (f => f a) [a]\n")
 
 test "a let binding that shadows the name is not matched" =
-  expectEqual (Some []) (rolesOf "f" "f a =\n  let f = x => x\n  f a\n")
+  expectEqual (Some []) (rolesOf "f" """
+    f a =
+      let f = x => x
+      f a
+    """)
 
 test "a block let that rebinds a parameter name is not that parameter" =
   expectEqual
     (Some [[Fresh, Unchanged 1]])
-    (rolesOf "f" "f a b =\n  let a = a + 1\n  f a b\n")
+    (rolesOf "f" """
+      f a b =
+        let a = a + 1
+        f a b
+      """)
 
 test "a do bind that rebinds a parameter name is not that parameter" =
   expectEqual
     (Some [[Fresh, Unchanged 1]])
-    (rolesOf "f" "f a b = do\n  a <- Some (a + 1)\n  f a b\n")
+    (rolesOf "f" """
+      f a b = do
+        a <- Some (a + 1)
+        f a b
+      """)
 
 test "a let pattern that rebinds a parameter name is not that parameter" =
   expectEqual
     (Some [[Fresh, Unchanged 1]])
-    (rolesOf "f" "f a b =\n  let (a, c) = (a + 1, 0)\n  f a b\n")
+    (rolesOf "f" """
+      f a b =
+        let (a, c) = (a + 1, 0)
+        f a b
+      """)
 
 test "a pattern guard that rebinds a parameter name is not that parameter" =
   expectEqual
     (Some [[Fresh, Unchanged 1, Fresh]])
-    (rolesOf "f" "f a b xs\n  | (a :: rest) <- xs = f a b rest\n")
+    (rolesOf "f" """
+      f a b xs
+        | (a :: rest) <- xs = f a b rest
+      """)
 
 test "a where-local loop is an owner of its own self-calls" =
   expectEqual
@@ -144,7 +163,11 @@ test "an arm over a parameter binds parts of that parameter" =
     (Some [[Advanced 0, AppendedTo 1]])
     (rolesOf
       "f"
-      "f xs acc = match xs\n  [] => acc\n  x :: rest => f rest (acc ++ [x])\n")
+      """
+      f xs acc = match xs
+        [] => acc
+        x :: rest => f rest (acc ++ [x])
+      """)
 
 test "acc ++ e is an append onto the accumulator" =
   expectEqual

@@ -367,7 +367,11 @@ goneScript =
 -- `yes` ends when `head` leaves and says nothing on standard error.
 pipelineSource : String
 pipelineSource =
-  "main = match runCommand \"sh\" [\"-c\", \"yes | head -1\"]\n  Ok (code, out, err) => putStr \"code=\\{code} out=\\{out}err=[\\{err}]\\n\"\n  Err e => putStr \"failed: \\{e}\\n\"\n"
+  """
+  main = match runCommand "sh" ["-c", "yes | head -1"]
+    Ok (code, out, err) => putStr "code=\\{code} out=\\{out}err=[\\{err}]\\n"
+    Err e => putStr "failed: \\{e}\\n"
+  """
 
 pipelineScript : String
 pipelineScript = "\"$3\"; echo \"bin=$?\" >&2"
@@ -433,7 +437,10 @@ streamExpectations dir =
       (
         "empty input",
         expectEqual
-          (Ok ("[||]\n[||]\n", "run=0\nbin=0\n"))
+          (Ok ("[||]\n[||]\n", """
+            run=0
+            bin=0
+            """))
           (streamRun
             dir
             "empty_input"

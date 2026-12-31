@@ -1,5 +1,5 @@
 # META
-source_lines=169
+source_lines=168
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_report.mdk — what a project's report shows of its files' diagnostics:
@@ -16,7 +16,7 @@ import frontend.ast.{Decl(..), Loc(..)}
 import list.{last, partition}
 import support.ordmap.{OrdMap, omHasKey}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{LoadedDecls(..), loadedSourceOf}
+import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -116,7 +116,6 @@ residualOrGeneric pathMap target residual = match renderTcDiags pathMap residual
 -- The warnings about how a program's modules compose, which the program's author can
 -- act on even when the module named is a library's: two instances neither of which
 -- outranks the other, and a method that hides a prelude function.
-export
 compositionWarnCodes : List DiagCode
 compositionWarnCodes = [WIncomparableImpls, WPreludeMethodShadow]
 
@@ -180,7 +179,7 @@ relFileDiags root file = { file | path = relDiagPath root file.path }
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "FileDiags"))))
@@ -201,7 +200,7 @@ relFileDiags root file = { file | path = relDiagPath root file.path }
 (DFunDef false "renderFileWarnings" ((PVar "file")) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "ws")))))))
 (DTypeSig true "residualOrGeneric" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "residualOrGeneric" ((PVar "pathMap") (PVar "target") (PVar "residual")) (EMatch (EApp (EApp (EVar "renderTcDiags") (EVar "pathMap")) (EVar "residual")) (arm (PList) () (EBinOp "++" (EBinOp "++" (ELit (LString "error: type error in ")) (EVar "target")) (ELit (LString " detected during elaboration; no located diagnostic is available for it")))) (arm (PVar "rendered") () (EApp (EVar "joinNl") (EVar "rendered")))))
-(DTypeSig true "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
+(DTypeSig false "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
 (DFunDef false "compositionWarnCodes" () (EListLit (EVar "WIncomparableImpls") (EVar "WPreludeMethodShadow")))
 (DTypeSig false "isCompositionWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCompositionWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "elem") (EVar "c")) (EVar "compositionWarnCodes")))
@@ -223,7 +222,7 @@ relFileDiags root file = { file | path = relDiagPath root file.path }
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "FileDiags"))))
@@ -244,7 +243,7 @@ relFileDiags root file = { file | path = relDiagPath root file.path }
 (DFunDef false "renderFileWarnings" ((PVar "file")) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "ws")))))))
 (DTypeSig true "residualOrGeneric" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "residualOrGeneric" ((PVar "pathMap") (PVar "target") (PVar "residual")) (EMatch (EApp (EApp (EVar "renderTcDiags") (EVar "pathMap")) (EVar "residual")) (arm (PList) () (EBinOp "++" (EBinOp "++" (ELit (LString "error: type error in ")) (EVar "target")) (ELit (LString " detected during elaboration; no located diagnostic is available for it")))) (arm (PVar "rendered") () (EApp (EVar "joinNl") (EVar "rendered")))))
-(DTypeSig true "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
+(DTypeSig false "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
 (DFunDef false "compositionWarnCodes" () (EListLit (EVar "WIncomparableImpls") (EVar "WPreludeMethodShadow")))
 (DTypeSig false "isCompositionWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCompositionWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild PWild)) (EApp (EApp (EDictApp "elem") (EVar "c")) (EVar "compositionWarnCodes")))

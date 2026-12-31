@@ -1,0 +1,272 @@
+-- Whether a run can emit a program from its record and the few units whose source
+-- changed (`PartPlan`), and why not when it cannot.
+--
+-- A run of the modules a record names (`tools.program_record`), of which a few have
+-- another source, need not see the program to know what it would emit.  When each of
+-- those few still declares what it did but for the signatures and the constructors that
+-- stand alone (its surface, `surfaceDigest`), the run lowers them against the record
+-- (`tools.part_emit`), each from a front end run over that module's import closure alone.
+
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import frontend.observed_decls.{broughtNames}
+import ir.core_pass.{PassConfig}
+import list.{range, zip}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omInsert,
+  omLookup,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+
+import tools.emit_again.{headsEnv}
+import tools.program_record.{
+  UnitRecord(..), ProgramRecord(..), recordFiles, lastPath, recordAt,
+  baseRecord, surfaceDigest, importsDigest, seesDigest, someOf
+}
+import tools.unit_bodies.{declaresInterface}
+import tools.unit_run.{importClosures, KeyConfig(..), configOf, isRoundTrip}
+import tools.unit_store.{UnitStore(..), unitStoreOfEnv, fileLines, storedFiles}
+
+-- What a run can emit from the record of an earlier emission of its modules:
+-- the store, the record, the entry's recorded IR, the configuration the record
+-- is filed under and the units whose source is not the recorded one.
+public export data PartPlan = PartPlan {
+  ppStore : UnitStore,
+  ppRecord : ProgramRecord,
+  ppEntryText : String,
+  ppKeyConfig : KeyConfig,
+  ppSource : String,
+  ppChanged : List String,
+  -- When a changed module imports other modules than recorded, each changed
+  -- module with its `importsDigest` and `seesDigest` now: one that imports
+  -- what it did may see other modules through one that does not.
+  ppLinks : List (String, String, String),
+  -- The modules each module of the program sees (`importClosures`), worked
+  -- out when a unit tells something otherwise and its readers are looked for.
+  ppSees : Unit -> OrdMap (OrdMap Unit),
+}
+
+-- Whether no unit of the program of [plan] changed since its record.
+export
+nothingChanged : PartPlan -> Bool
+nothingChanged plan = isEmpty plan.ppChanged
+
+-- The most changed units a part may hold.  Each one's front end runs over its
+-- import closure, and past a few the closures together are most of the program.
+partLimit : Int
+partLimit = 6
+
+-- The modules of [mods] an attempt on [plan] need not hold the bodies of: it
+-- lowers the changed units alone, so every other module but one that declares
+-- an interface (`declaresInterface`).  None under `MEDAKA_UNIT_HEADS=0`.
+export
+partWithout : PartPlan -> List LoadedDecls -> <IO> OrdMap Unit
+partWithout plan mods =
+  if getEnv headsEnv == Some "0" then
+    omEmpty
+  else
+    let lowered = omFromNames plan.ppChanged omEmpty
+    omFromNames
+      (filterMap
+        (m =>
+          if omHasKey m.modId lowered || any declaresInterface m.decls then
+            None
+          else
+            Some m.modId)
+        mods)
+      omEmpty
+
+-- Say that the program is emitted whole though a record of it is in the
+-- store, and [why].
+export
+wholeSaid : String -> <IO> Unit
+wholeSaid why = ePutStrLn "units: the whole program is emitted: \{why}"
+
+-- The plan for the modules [mods] the loader handed over, entry last, under
+-- [config] and the prelude texts [prelude], for the entry path [srcName] and
+-- the trap-site [files] an emission of them is given: none unless the store
+-- holds a record of these modules whose entry and prelude are the ones loaded,
+-- the entry's IR beside it and every recorded unit whose source did not
+-- change.  `MEDAKA_UNIT_PART=0` turns the shortcut off.
+export
+partPlanOf : PassConfig ->
+  Option (String, String) ->
+  String ->
+  List (String, String) ->
+  List LoadedDecls ->
+  <IO> Option PartPlan
+partPlanOf config prelude srcName files mods =
+  if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
+    || getEnv "MEDAKA_UNIT_PART" == Some "0"
+    || isRoundTrip () then
+    None
+  else do
+    store <- unitStoreOfEnv prelude mods
+    planIn store (configOf config) srcName files mods
+
+-- `partPlanOf` over the store [store], for the configuration text [keyConfig].
+planIn : UnitStore ->
+  KeyConfig ->
+  String ->
+  List (String, String) ->
+  List LoadedDecls ->
+  <IO> Option PartPlan
+planIn store keyConfig srcName files mods =
+  let mids = "core" :: map (m => m.modId) mods
+  let found =
+    match recordAt (recordFiles store keyConfig srcName files mids) files
+      Some own => Some own
+      None => baseRecord store keyConfig files mids
+  match found
+    Some (record, entryText) =>
+      planAgainst store keyConfig srcName mods mids record entryText
+    None =>
+      match readFile (lastPath store keyConfig srcName)
+        Ok text => wholeSaid (otherModules (fileLines text) mids)
+        Err _ => ()
+      None
+
+-- How the modules [now] differ from [last], those of the last emission of the
+-- same entry, when no record is of them.
+otherModules : List String -> List String -> String
+otherModules last now =
+  let before = omFromNames last omEmpty
+  let after = omFromNames now omEmpty
+  let new = filter (mid => not (omHasKey mid before)) now
+  let gone = filter (mid => not (omHasKey mid after)) last
+  if isEmpty new && isEmpty gone then
+    if last == now then
+      "the record of the last emission cannot be read, or is of other files"
+    else
+      "its modules are not in the order of the last emission"
+  else
+    "its modules are not those of the last emission; new: \{someOf new}; gone: \{someOf gone}"
+
+planAgainst : UnitStore ->
+  KeyConfig ->
+  String ->
+  List LoadedDecls ->
+  List String ->
+  ProgramRecord ->
+  String ->
+  <IO> Option PartPlan
+planAgainst store keyConfig srcName mods mids record entryText =
+  let recorded = map (u => (u : UnitRecord).recMid) record.prUnits
+  let changed =
+    filterMap
+      ((u : UnitRecord) =>
+        if omLookup u.recMid store.storeSources == Some u.recSource then
+          None
+        else
+          Some u.recMid)
+      record.prUnits
+  let kept =
+    filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
+  let among = omFromNames mids omEmpty
+  let brought = broughtNames (map idAndDecls mods)
+  let sameSurface =
+    (u : UnitRecord) =>
+      not (any (== u.recMid) changed)
+        || any
+          (m =>
+            m.modId == u.recMid
+              && surfaceDigest brought among m.modId m.decls == u.recSurface)
+          mods
+  let written = fold (acc m => omInsert m.modId m.decls acc) omEmpty mods
+  let relinked =
+    filter
+      ((u : UnitRecord) =>
+        any (== u.recMid) changed
+          && map importsDigest (omLookup u.recMid written) /= Some u.recImports)
+      record.prUnits
+  -- A module that imports another module than it did is seen by units that
+  -- may now see that module too, and each such unit's key holds the modules
+  -- it sees.
+  let closures =
+    if isEmpty relinked then
+      omEmpty
+    else
+      importClosures record.prEntry (map idAndDecls mods)
+  let seeingMore =
+    if isEmpty relinked then
+      []
+    else
+      filterMap
+        ((u : UnitRecord) =>
+          if any (== u.recMid) changed
+            || seesDigest closures u.recMid == u.recSees then
+            None
+          else
+            Some u.recMid)
+        record.prUnits
+  let unmet =
+    if recorded ++ [record.prEntry] /= mids then
+      Some "its modules are not those of the last emission"
+    else if omLookup record.prEntry store.storeSources
+      /= Some record.prEntrySource then
+      Some "the entry \{record.prEntry} changed"
+    else if any (== "core") changed then
+      Some "the prelude changed"
+    else if length changed > partLimit then
+      Some
+        "\{debug (length changed)} modules changed, and a part starts from at most \{debug partLimit}"
+    else if not (all sameSurface record.prUnits) then
+      Some
+        "\{someOf (map (u => (u : UnitRecord).recMid) (filter (u => not (sameSurface u)) record.prUnits))} changed in more than function bodies, signatures and constructors"
+    else if not (isEmpty seeingMore) then
+      Some
+        "\{someOf (map (u => (u : UnitRecord).recMid) relinked)} imports other modules, and \{someOf seeingMore} see other modules for it"
+    else if sha256Hex entryText /= record.prEntryIr
+      || not
+        (all
+          ((u : UnitRecord) =>
+            let (ll, _, _, _) = storedFiles store u.recKey
+            fileExists ll)
+          kept) then
+      Some "the store no longer holds every unit of the last emission"
+    else
+      None
+  match unmet
+    Some why =>
+      wholeSaid why
+      None
+    None => Some PartPlan {
+      ppStore = store,
+      ppRecord = record,
+      ppEntryText = entryText,
+      ppKeyConfig = keyConfig,
+      ppSource = srcName,
+      ppChanged = changed,
+      ppLinks =
+        if isEmpty relinked then
+          []
+        else
+          filterMap
+            ((u : UnitRecord) =>
+              if any (== u.recMid) changed then
+                Some (
+                  u.recMid,
+                  importsDigest (optionOr [] (omLookup u.recMid written)),
+                  seesDigest closures u.recMid,
+                )
+              else
+                None)
+            record.prUnits,
+      ppSees = _ => importClosures record.prEntry (map idAndDecls mods),
+    }
+
+-- The text of an entry whose import closure is that of the units of [plan]
+-- that changed, and which does nothing: the program `emitPart` is handed is
+-- loaded from it.
+export
+partEntryText : PartPlan -> String
+partEntryText plan =
+  joinNl
+      (map
+        ((n, mid) => "import \{mid} as Part\{debug n}")
+        (zip (range 0 (length plan.ppChanged)) plan.ppChanged))
+    ++ "\n\nmain = ()\n"

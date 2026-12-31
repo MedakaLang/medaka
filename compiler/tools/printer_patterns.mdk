@@ -1,0 +1,112 @@
+-- compiler/tools/printer_patterns.mdk — a pattern as source, with the parentheses its place
+-- asks for.
+
+import frontend.ast.{guardMissName, Lit(..), Pat(..), RecPatField(..)}
+import tools.printer_doc.{Doc(..), text, sepBy, concatD}
+import tools.printer_literals.{printLit}
+import tools.printer_types.{printType}
+
+export
+printPat : Pat -> Doc
+printPat (PVar x _ _) = text (if x == guardMissName then "_" else x)
+printPat PWild = text "_"
+printPat (PLoc _ p) = printPat p
+printPat (PLit l) = printLit l
+printPat (PCon c _ []) = text c
+printPat (PCon c _ pats) =
+  Cat
+    (text "(")
+    (Cat
+      (text c)
+      (Cat
+        (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))
+        (text ")")))
+printPat (PCons a b) =
+  Cat (printPatAtom a) (Cat (text " :: ") (printPatNoBareOr b))
+printPat (PTuple ps) =
+  Cat (text "(") (Cat (sepBy (text ", ") (map printPatArm ps)) (text ")"))
+printPat (PList ps) =
+  Cat (text "[") (Cat (sepBy (text ", ") (map printPatListElem ps)) (text "]"))
+printPat (POr ps) = sepBy (text " | ") (map printPatArm ps)
+printPat (PAs x _ _ inner) = Cat (text x) (Cat (text "@") (printPatAtom inner))
+printPat (PRec name _ [] False) = text (name ++ " {}")
+printPat (PRec name _ fields rest) =
+  let fieldDocs = map recPatFieldDoc fields
+  let all = if rest then fieldDocs ++ [text "..."] else fieldDocs
+  Cat (text name) (Cat (text " { ") (Cat (sepBy (text ", ") all) (text " }")))
+printPat (PRng lo hi incl) =
+  Cat (printLit lo) (Cat (text (if incl then "..=" else "..")) (printLit hi))
+-- Always parenthesized: the parser reads an annotation only inside parentheses
+-- in a binding position.
+printPat (PAnn p t) =
+  Cat
+    (text "(")
+    (Cat (printPatListElem p) (Cat (text " : ") (Cat (printType t) (text ")"))))
+
+recPatFieldDoc : RecPatField -> Doc
+recPatFieldDoc (RecPatField k _ _ None) = text k
+recPatFieldDoc (RecPatField k _ _ (Some q)) =
+  Cat (text k) (Cat (text " = ") (printPatNoBareOr q))
+
+-- PCon with args already self-parenthesizes in printPat, so it is atom-safe.
+-- A PRec with fields is NOT self-delimiting, so in atom position it must be
+-- parenthesized.
+export
+printPatAtom : Pat -> Doc
+printPatAtom (PVar x l bid) = printPat (PVar x l bid)
+printPatAtom PWild = printPat PWild
+printPatAtom (PLoc _ p) = printPatAtom p
+printPatAtom (PLit l) = printPat (PLit l)
+printPatAtom (PCon c org ps) = printPat (PCon c org ps)
+printPatAtom (PTuple ps) = printPat (PTuple ps)
+printPatAtom (PList ps) = printPat (PList ps)
+printPatAtom (PRec n org fs r) =
+  Cat (text "(") (Cat (printPat (PRec n org fs r)) (text ")"))
+printPatAtom (PRng lo hi incl) = printPat (PRng lo hi incl)
+printPatAtom (PAnn p t) = printPat (PAnn p t)
+printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
+
+-- The parameters of a lambda.  A constructor name in front takes the atoms after it as
+-- its arguments, so a first parameter that is only a name keeps its parentheses when
+-- others follow.
+export
+lamParamsDoc : List Pat -> Doc
+lamParamsDoc (p :: rest@(_ :: _)) =
+  let first =
+    if isBareCtorPat p then
+      Cat (text "(") (Cat (printPat p) (text ")"))
+    else
+      printPatAtom p
+  sepBy (text " ") (first :: map printPatAtom rest)
+lamParamsDoc pats = sepBy (text " ") (map printPatAtom pats)
+
+isBareCtorPat : Pat -> Bool
+isBareCtorPat (PLoc _ p) = isBareCtorPat p
+isBareCtorPat (PCon _ _ []) = True
+isBareCtorPat (PLit (LBool _)) = True
+isBareCtorPat _ = False
+
+-- An or-pattern in a cons tail or a do-bind or guard-bind pattern needs its
+-- parentheses.  In a list or a record field it may stand bare, and is printed in
+-- parentheses all the same, so that `|` never competes with `,`.
+export
+printPatNoBareOr : Pat -> Doc
+printPatNoBareOr (POr ps) = Cat (text "(") (Cat (printPat (POr ps)) (text ")"))
+printPatNoBareOr (PLoc _ p) = printPatNoBareOr p
+printPatNoBareOr p = printPat p
+
+-- A pattern between brackets, or after `if let`.
+export
+printPatListElem : Pat -> Doc
+printPatListElem (POr ps) = printPatNoBareOr (POr ps)
+printPatListElem (PLoc _ p) = printPatListElem p
+printPatListElem p = printPatArm p
+
+-- Top-of-a-match-arm pattern: an outer constructor application stands alone, so
+-- `Some i =>` needs no parens; nested args still route through printPatAtom.
+export
+printPatArm : Pat -> Doc
+printPatArm (PCon c _ (p :: ps)) =
+  Cat (text c) (concatD (map (q => Cat (text " ") (printPatAtom q)) (p :: ps)))
+printPatArm (PLoc _ p) = printPatArm p
+printPatArm p = printPat p

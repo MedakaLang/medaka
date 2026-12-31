@@ -11,7 +11,7 @@ import frontend.resolve.{ResolvedModule}
 import frontend.visibility.{ModuleExports, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
 import types.tc_types.{DriveOutputs(..)}
-import driver.loader.{LoadedDecls(..), loadedSourceOf}
+import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, anyList, allList, filterList, lenKey}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -220,7 +220,7 @@ ifaceRowsText mid rows =
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "lenKey" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())
@@ -267,7 +267,7 @@ ifaceRowsText mid rows =
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "lenKey" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DData Private "PassKey" () ((variant "PassKey" (ConNamed (field "pkGraph" (TyCon "String")) (field "pkPath" (TyCon "String")) (field "pkSource" (TyCon "String")) (field "pkImports" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))) ())

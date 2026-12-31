@@ -72,7 +72,7 @@ rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
-file = "compiler/driver/loader.mdk"
+file = "compiler/driver/module_trust.mdk"
 rule = "rule-param-clump"
 count = 1
 
@@ -84,11 +84,6 @@ count = 1
 [[entry]]
 file = "compiler/entries/fuzz_gen_main.mdk"
 rule = "rule-list-recursion"
-count = 1
-
-[[entry]]
-file = "compiler/entries/playground_main.mdk"
-rule = "rule-param-clump"
 count = 1
 
 [[entry]]
@@ -162,7 +157,7 @@ rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
-file = "compiler/tools/lsp.mdk"
+file = "compiler/tools/lsp_document_env.mdk"
 rule = "rule-param-clump"
 count = 1
 
@@ -172,28 +167,23 @@ rule = "rule-param-clump"
 count = 2
 
 [[entry]]
-file = "compiler/tools/probe_backend.mdk"
-rule = "rule-tuple-result"
+file = "compiler/tools/refindex_defs.mdk"
+rule = "rule-param-clump"
 count = 1
 
 [[entry]]
-file = "compiler/tools/prop_runner.mdk"
+file = "compiler/tools/refindex_exports.mdk"
 rule = "rule-param-clump"
-count = 2
+count = 1
 
 [[entry]]
-file = "compiler/tools/refindex.mdk"
+file = "compiler/tools/refindex_record.mdk"
 rule = "rule-param-clump"
 count = 1
 
 [[entry]]
 file = "compiler/tools/repl.mdk"
 rule = "rule-stdlib-reimpl"
-count = 1
-
-[[entry]]
-file = "compiler/tools/repl_vm.mdk"
-rule = "rule-param-clump"
 count = 1
 
 [[entry]]
@@ -222,32 +212,7 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
-file = "compiler/types/tc_elab.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_global.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_infer.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_occurrence.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
 file = "compiler/types/tc_scope.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_solve_check.mdk"
 rule = "rule-param-clump"
 count = 1
 

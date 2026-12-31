@@ -417,7 +417,10 @@ test "--fix past the pass limit says so and exits non-zero" = withScratchDir
         (
           "the file is settled",
           expectEqual
-            (Ok "deep : Bool -> Bool\ndeep x = x\n")
+            (Ok """
+              deep : Bool -> Bool
+              deep x = x
+              """)
             (readFile "\{dir}/p5/deep.mdk"),
         ),
       ])
@@ -882,7 +885,12 @@ outside = ["loose"]
 
 -- `rule-comment-shout`, a baselined rule.
 shoutSrc : String
-shoutSrc = "-- THIS LINE SHOUTS.\nexport\nn : Int\nn = 1\n"
+shoutSrc = """
+  -- THIS LINE SHOUTS.
+  export
+  n : Int
+  n = 1
+  """
 
 -- The tree under [dir]: a settings file over `kept` (a module of its own project,
 -- where `medaka.toml` says nothing of lint), `loose` and `spared`, each with a file

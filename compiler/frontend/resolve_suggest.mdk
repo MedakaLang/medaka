@@ -39,7 +39,6 @@ suggestName env scope n =
       Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
-export
 suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestNameFuzzy env scope n
   | stringLength n < 3 = None
@@ -87,7 +86,6 @@ suggestType env n =
     Some sug => Some sug
     None => suggestTypeFuzzy env n
 
-export
 suggestTypeFuzzy : Env -> String -> Option String
 suggestTypeFuzzy env n
   | stringLength n < 3 = None

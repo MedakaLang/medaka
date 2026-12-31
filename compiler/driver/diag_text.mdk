@@ -11,7 +11,8 @@ import frontend.ast.{Decl(..), Loc(..)}
 import support.display_text.{displaySource, displayText}
 import types.publish.{ModDiags(..), TcReport(..)}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{loadedSourceOf, stdinEntry}
+import driver.load_records.{loadedSourceOf}
+import driver.entry_file.{stdinEntry}
 import support.util.{joinNl, lookupAssoc, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -25,23 +26,6 @@ export
 ppDiag : Diag -> String
 ppDiag (d@(Diag sev _ _ _ _ _ _)) =
   "\{ppSeverity sev}: \{displayText (messageText d)}"
-
--- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
--- line is 1-based; col is 0-based.
--- With a loc the source line and a caret follow:
---
---     file:line:col: message
---       |
---     N | <source line>
---       | <col spaces>^
---
--- None loc → loc-free "severity: message" (resolve errors with no node span,
--- whole-doc range).  `src` is the target file's source text (to echo the
--- offending line); when the source line can't be read the carat block is
--- omitted (mirrors the oracle's `None -> ()` arm), leaving just the header.
-export
-ppDiagCli : String -> Diag -> String
-ppDiagCli file diag = ppDiagCliSrc "" file diag
 
 -- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
@@ -69,10 +53,8 @@ ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
 -- An unlocated diagnostic keeps `<unknown location>` in the POSITION
 -- a `file:L:C:` would occupy, but takes the severity prefix like every other
 -- human diagnostic — so `grep -E '^(error|warning):'` over stderr finds ALL of
--- them, not just the located ones.  This does NOT invent a location: a resolve
--- duplicate-definition error genuinely has none (`resolve.dupErr` hard-codes
--- `None` because `dataRecordNames`/`ctorNames` return bare `List String` and the
--- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
+-- them, not just the located ones.  This does NOT invent a location: `--json` reports
+-- `"range":null` for the same diagnostic.
 ppShownDiag _ _ (d@(Diag sev _ _ None help _ _)) =
   "\{ppSeverity sev}: <unknown location>: \{messageText d}\{helpLine help}"
 
@@ -197,7 +179,7 @@ spaces n
 -- Line/index contract, preserved EXACTLY from the retired `nthLine`: lines are
 -- 1-based, and the trailing fragment after the last `\n` always counts as a
 -- line (so `""` has one line, `"a\n"` has two: "a" and ""), which is what makes
--- `ppDiagCli`'s empty-`src` path render as it always did.
+-- `ppDiagCliSrc` of an empty source print the header alone.
 --
 -- The last line cut out is kept by its characters: a file's diagnostics come in the
 -- order of their lines, and one very long line can hold thousands.

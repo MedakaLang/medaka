@@ -1,5 +1,5 @@
 # META
-source_lines=3952
+source_lines=3951
 stages=DESUGAR,MARK
 # SOURCE
 -- The expression emitter. One Core node is lowered at a time, and nearly every
@@ -2588,8 +2588,7 @@ emitDecisionAs e env k scrut arms tree =
   e.clauseReturn := if isRawWord k then JoinValue else JoinRaw k
   -- "" = a miss in an expression-position match is a genuine non-exhaustive abort,
   -- NOT the enclosing clause chain's fallthrough (the clause's pattern already
-  -- matched to get here).  Passing it as an argument replaces the old
-  -- save+null+restore of fallthroughLabelRef (issue #354).
+  -- matched to get here). (issue #354).
   emitTreeShared e env [sv] arms [sv] slot endL "" rty tree
   e.trmcCtx := savedTrmc
   e.gDispCtx := savedGDisp

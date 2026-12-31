@@ -3026,7 +3026,10 @@ table = [
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "total=3.75\ntotal=7\n",
+    pinned = """
+      total=3.75
+      total=7
+      """,
     codes = [],
   },
   Row {
@@ -3037,7 +3040,10 @@ table = [
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "total=3.75\ntotal=7\n",
+    pinned = """
+      total=3.75
+      total=7
+      """,
     codes = [],
   },
   Row {

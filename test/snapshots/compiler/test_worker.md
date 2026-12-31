@@ -1,5 +1,5 @@
 # META
-source_lines=722
+source_lines=720
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
@@ -14,7 +14,7 @@ import frontend.ast.{Decl}
 import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
-import driver.loader.{readSource}
+import driver.source_read.{readSource}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
@@ -238,7 +238,6 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
 -- worker's stderr, and without one the first non-empty line (`abortLine`).  In a
 -- checked program the only name the interpreter finds no value for is an extern it
 -- does not implement, which a compiled engine may.
-export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
@@ -418,7 +417,6 @@ parseWorkerField role text = match parseJson text
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
 -- `test` requests, or a list of examples (`runExampleRequests`).
-export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
@@ -728,7 +726,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
@@ -777,7 +775,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "attributeEvalAbort" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "EvalWorkerRows")) (TyTuple (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "None")) (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit)))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EVar "length") (EVar "props")) (EApp (EVar "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this "))) (EApp (EVar "$core.display") (EApp (EVar "requestNoun") (EVar "culprit")))) (ELit (LString " was running"))))) (EVar "later")))))
-(DTypeSig true "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DTypeSig false "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "[E-PANIC]: unbound identifier: "))) (EVar "quoted")) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter does not provide the extern `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which the run reached; `medaka test --engines native` compiles it")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))))
 (DTypeSig false "requestNoun" (TyFun (TyCon "EvalWorkerRequest") (TyCon "String")))
 (DFunDef false "requestNoun" ((PCon "EvalExampleRequest" PWild PWild PWild)) (ELit (LString "example")))
@@ -827,7 +825,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
-(DTypeSig true "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DTypeSig false "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
@@ -872,7 +870,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
@@ -921,7 +919,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "attributeEvalAbort" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "EvalWorkerRows")) (TyTuple (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "None")) (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit)))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EMethodRef "length") (EVar "props")) (EApp (EMethodRef "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this "))) (EApp (EVar "$core.display") (EApp (EVar "requestNoun") (EVar "culprit")))) (ELit (LString " was running"))))) (EVar "later")))))
-(DTypeSig true "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DTypeSig false "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "[E-PANIC]: unbound identifier: "))) (EVar "quoted")) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter does not provide the extern `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which the run reached; `medaka test --engines native` compiles it")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))))
 (DTypeSig false "requestNoun" (TyFun (TyCon "EvalWorkerRequest") (TyCon "String")))
 (DFunDef false "requestNoun" ((PCon "EvalExampleRequest" PWild PWild PWild)) (ELit (LString "example")))
@@ -971,7 +969,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
-(DTypeSig true "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DTypeSig false "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))

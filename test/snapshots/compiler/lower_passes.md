@@ -110,7 +110,7 @@ passesUpTo name (pass :: rest) before =
 -- instance's `requires` count, and the super count of each of their interfaces,
 -- the linked library's instances among them (`withLinkedRows`).
 -- Without a published table an interface has no supers, as the emitters lay a
--- dictionary out (`llvm_emit.superCountOf`).
+-- dictionary out (`llvm_emit_slots.superCountOf`).
 emitDeclFacts : ProgramFacts ->
   List Decl ->
   Option CoreSymbolOrigins ->

@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka doc`: one file rendered to stdout, or a library written as pages, an index and
@@ -18,7 +18,8 @@ import list.{sortOn}
 import driver.profile_select.{carryVerbProfile}
 import args.{Args(..), flagValue}
 import frontend.parser.{parseResult}
-import driver.loader.{readKeptTarget, targetSearchRoots}
+import driver.source_read.{readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
 import driver.front_gate.{entryParseErrorText}
 import tools.doc.{
   runDoc, docArgSpec, ModuleDoc, computeModuleDoc, docParseError, mdName,
@@ -189,7 +190,8 @@ writeLibraryOutputs outDir mds =
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false))))
 (DUse false (UseGroup ("args") ((mem "Args" true) (mem "flagValue" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readKeptTarget" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DTypeSig true "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -227,7 +229,8 @@ writeLibraryOutputs outDir mds =
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false))))
 (DUse false (UseGroup ("args") ((mem "Args" true) (mem "flagValue" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readKeptTarget" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DTypeSig true "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))

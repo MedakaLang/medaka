@@ -1,5 +1,5 @@
 # META
-source_lines=229
+source_lines=228
 stages=DESUGAR,MARK
 # SOURCE
 -- The whole-graph per-method disposition table (#1403's future
@@ -161,7 +161,6 @@ insertInheritors (_ :: rest) acc = insertInheritors rest acc
 --
 -- > slotKey "core::Ord" "lt"
 -- "core::Ord#lt"
-export
 slotKey : String -> String -> String
 slotKey ifaceWord method = "\{ifaceWord}#\{method}"
 
@@ -269,7 +268,7 @@ validateDispositionTable expected table =
 (DFunDef false "insertInheritors" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "insertInheritors" ((PCons (PCon "DispositionRow" (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
 (DFunDef false "insertInheritors" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EVar "acc")))
-(DTypeSig true "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "slotKey" ((PVar "ifaceWord") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DTypeSig true "inheritorsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
 (DFunDef false "inheritorsOf" ((PVar "ifaceWord") (PVar "method") (PVar "table")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "method"))) (EFieldAccess (EVar "table") "dtInheritors"))))
@@ -324,7 +323,7 @@ validateDispositionTable expected table =
 (DFunDef false "insertInheritors" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "insertInheritors" ((PCons (PCon "DispositionRow" (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
 (DFunDef false "insertInheritors" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EVar "acc")))
-(DTypeSig true "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "slotKey" ((PVar "ifaceWord") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DTypeSig true "inheritorsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
 (DFunDef false "inheritorsOf" ((PVar "ifaceWord") (PVar "method") (PVar "table")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "method"))) (EFieldAccess (EVar "table") "dtInheritors"))))

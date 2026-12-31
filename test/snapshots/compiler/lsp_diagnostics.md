@@ -1,12 +1,14 @@
 # META
-source_lines=185
+source_lines=203
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diag_json.{fixEditsJson}
 import driver.diagnostic_value.{
   Diag(..), Places(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }
-import support.source_index.{SourceIndex, sourcePositionToOffset}
+import support.source_index.{
+  SourceIndex, sourcePositionToOffset, indexSource, offsetToUtf16Position
+}
 import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
 import tools.source_snapshot.{SourceSnapshot(..), SnapshotId(..), snapshotId}
 import tools.source_edits.{SourceEdit(..), validateSourceEdits}
@@ -18,6 +20,8 @@ import frontend.parse_diagnostic.{
 }
 import json.{Json(..), jObject, jArray}
 import string.{contains}
+import driver.diagnostics.{Diag, eachPlace}
+import tools.syntax_queries.{jRange}
 
 severityCode : Severity -> Int
 severityCode SevError = 1
@@ -187,11 +191,25 @@ parseDiagnosticActions snapshot diagnostics =
   flatMap
     (d => flatMap (actionForEdit snapshot) (diagnosticEdits d))
     diagnostics
+
+-- The range of a diagnostic with no place: from the start of the text to its last line.
+export
+wholeDocRange : String -> Json
+wholeDocRange src =
+  match offsetToUtf16Position (indexSource src) (stringLength src)
+    Some (line, _) => jRange 0 0 line 0
+    None => JNull
+
+export
+diagsToJson : String -> List Diag -> List Json
+diagsToJson src diags =
+  let index = indexSource src
+  map (diagnosticJsonOr index (wholeDocRange src)) (flatMap eachPlace diags)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true) (mem "shownDiag" false))))
-(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" true) (mem "snapshotId" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "SourceEdit" true) (mem "validateSourceEdits" false))))
@@ -200,6 +218,8 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "eachPlace" false))))
+(DUse false (UseGroup ("tools" "syntax_queries") ((mem "jRange" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
@@ -238,11 +258,15 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "sourceEditOf" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PTuple (PVar "loc") (PVar "expected") (PVar "replacement"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "locSpan") (EVar "index")) (EVar "loc"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "SourceSpan" (PVar "start") (PVar "end")) () (ELet false (PVar "old") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "text")))) (EVar "expected")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "old")) (EVar "replacement")))))))))
 (DTypeSig true "parseDiagnosticActions" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "ParseDiagnostic")) (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))
+(DTypeSig true "wholeDocRange" (TyFun (TyCon "String") (TyCon "Json")))
+(DFunDef false "wholeDocRange" ((PVar "src")) (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EApp (EVar "indexSource") (EVar "src"))) (EApp (EVar "stringLength") (EVar "src"))) (arm (PCon "Some" (PTuple (PVar "line") PWild)) () (EApp (EApp (EApp (EApp (EVar "jRange") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))) (arm (PCon "None") () (EVar "JNull"))))
+(DTypeSig true "diagsToJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "diagsToJson" ((PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EApp (EVar "wholeDocRange") (EVar "src")))) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EVar "diags"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true) (mem "shownDiag" false))))
-(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" true) (mem "snapshotId" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "SourceEdit" true) (mem "validateSourceEdits" false))))
@@ -251,6 +275,8 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseEdit" true) (mem "EditApplicability" true) (mem "diagnosticCode" false) (mem "diagnosticLoc" false) (mem "diagnosticEdits" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "eachPlace" false))))
+(DUse false (UseGroup ("tools" "syntax_queries") ((mem "jRange" false))))
 (DTypeSig false "severityCode" (TyFun (TyCon "Severity") (TyCon "Int")))
 (DFunDef false "severityCode" ((PCon "SevError")) (ELit (LInt 1)))
 (DFunDef false "severityCode" ((PCon "SevWarning")) (ELit (LInt 2)))
@@ -289,3 +315,7 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "sourceEditOf" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PTuple (PVar "loc") (PVar "expected") (PVar "replacement"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "locSpan") (EMethodRef "index")) (EVar "loc"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "SourceSpan" (PVar "start") (PVar "end")) () (ELet false (PVar "old") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "text")))) (EVar "expected")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "old")) (EVar "replacement")))))))))
 (DTypeSig true "parseDiagnosticActions" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "ParseDiagnostic")) (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))
+(DTypeSig true "wholeDocRange" (TyFun (TyCon "String") (TyCon "Json")))
+(DFunDef false "wholeDocRange" ((PVar "src")) (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EApp (EVar "indexSource") (EVar "src"))) (EApp (EVar "stringLength") (EVar "src"))) (arm (PCon "Some" (PTuple (PVar "line") PWild)) () (EApp (EApp (EApp (EApp (EVar "jRange") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))) (arm (PCon "None") () (EVar "JNull"))))
+(DTypeSig true "diagsToJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "diagsToJson" ((PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EApp (EVar "wholeDocRange") (EVar "src")))) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EVar "diags"))))))

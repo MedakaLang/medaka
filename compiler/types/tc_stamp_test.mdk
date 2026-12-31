@@ -99,7 +99,12 @@ test "enqueueing a module's stamping context queues exactly one, which the drain
 -- empty, so its cell is told from the module's by a write.
 test "a queued stamping context holds neither its module's hover locals nor its import seed" =
   let (m, decls) =
-    prepared [("m", "f : Int -> Int\nf x =\n  let twice = x + x\n  twice\n")]
+    prepared [("m", """
+      f : Int -> Int
+      f x =
+        let twice = x + x
+        twice
+      """)]
   let ctx = bodyChecked m decls
   enqueueStampCtx ctx "m" None
   match map (c => c.scModuleCtx.mcCells) ctx.mcGraph.graphRun.stampCtxs.value

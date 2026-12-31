@@ -1,0 +1,5 @@
+siblingPairFor : List String -> List (String, String) -> String -> String -> <IO> List SiblingPair
+siblingPairsAmong : List String -> List (String, String) -> <IO> List SiblingPair
+siblingPairsOf : List String -> List LoadedDecls -> <IO> List SiblingPair
+siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String
+siblingSubjectName : String -> Option String

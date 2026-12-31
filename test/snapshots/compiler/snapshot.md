@@ -1,15 +1,24 @@
 # META
-source_lines=1488
+source_lines=1450
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
 import types.tc_types.{Driven(..)}
-import types.program_facts.{withSymbolOrigins}
+import types.program_facts.{
+  withSymbolOrigins, emptyFacts, factsOfElab, factsOfElabSources,
+  factsWithEvidence
+}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import backend.emit_plan.{prepareWasmPlan}
-import backend.wasm_emit.{inputCtorFloatFieldsW}
-import types.typecheck.{checkedFfiExternTypeNamesModules}
+import backend.emit_plan.{prepareWasmPlan, buildEmitPlan}
+import backend.wasm_emit.{
+  inputCtorFloatFieldsW, emitProgramRecord as wasmRecord, makeWasmEmitInput
+}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, checkOneDiags,
+  checkOneToLinesWithRuntime, elaborateModules, elaborateModulesWithReport,
+  hadTypeErrors, hadMatchWarnings
+}
 -- compiler/tools/snapshot.mdk — `medaka snapshot`: renders every stage of the
 -- pipeline for a fixture in one process, and compares or writes its snapshot
 -- (docs/ops/TESTING-DESIGN.md §4.3).
@@ -95,27 +104,13 @@ import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
-  tokenize,
-  tokenToString,
-  collectComments,
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
+  tokenize, tokenToString, collectComments, Comment, commentLine, commentCol,
+  commentText
 }
 import frontend.parser.{
-  parseResult,
-  parseErrorLine,
-  parseErrorCol,
-  parseErrorMessage,
-  parseWithPositions,
-  Positions,
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  positionsLastContentLine,
-  declPosLine,
-  declPosEndLine,
+  parseResult, parseErrorLine, parseErrorCol, parseErrorMessage,
+  parseWithPositions, Positions, DeclPos, positionsDecls, positionsVariantLines,
+  positionsLastContentLine, declPosLine, declPosEndLine
 }
 import support.replace_file.{writeWhole}
 import tools.printer.{programToString}
@@ -129,57 +124,27 @@ import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
 import types.publish.{tcMsg}
-import types.typecheck.{
-  driveInputsFor,
-  checkOneDiags,
-  checkOneToLinesWithRuntime,
-  elaborateModules,
-  elaborateModulesWithReport,
-  hadTypeErrors,
-  hadMatchWarnings,
-}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
-import types.program_facts.{
-  emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
-}
 import eval.eval.{evalOneOutputFacts, noMainMsg}
 import eval.top_groups.{funNamesOf}
-import backend.emit_plan.{buildEmitPlan}
 
 import ir.extern_lower.{externHeadRows}
 import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
 -- A member alias gives the Wasm emitter a distinct local name, so BOTH backends are driven from ONE process
 -- over ONE lowered CProgram.  (This is what retired `tools/snap_wasm.mdk`, a re-export
 -- shim that existed solely because Medaka had no import aliasing.)
-import backend.wasm_emit.{
-  emitProgramRecord as wasmRecord,
-  makeWasmEmitInput,
-}
 import backend.wasm_symbols.{defectCode, defectMessage}
 import backend.llvm_symbols as LlvmSymbols
 import support.util.{
-  joinNl,
-  preludeModuleId,
-  joinWith,
-  splitNl,
-  startsWith,
-  anyList,
-  reverseL,
-  filterList,
+  joinNl, preludeModuleId, joinWith, splitNl, startsWith, anyList, reverseL,
+  filterList
 }
 import driver.profile_select.{carryManifestProfile}
-import driver.loader.{isPreludeFile, loadErrorMessage}
+import driver.module_trust.{isPreludeFile}
+import driver.load_error.{loadErrorMessage}
 import regex.{Regex, compileOrPanic, isFullMatch}
-import string.{
-  split,
-  replaceAll,
-  trim,
-  trimRight,
-  take,
-  drop,
-  toUpperAscii,
-}
+import string.{split, replaceAll, trim, trimRight, take, drop, toUpperAscii}
 import int as Int
 import list.{sortOn}
 
@@ -187,7 +152,6 @@ import list.{sortOn}
 
 -- Canonical FILE order.  (The worker renders in a different order — OFF-mode stages
 -- before ON-mode ones — and the supervisor reorders into this.)
-export
 snapSections : List String
 snapSections = [
   "META",
@@ -209,7 +173,6 @@ snapSections = [
 ]
 
 -- The ONE enforcement point for the header grammar: `^# <NAME>$`, anchored, exact.
-export
 isHeaderLine : String -> Bool
 isHeaderLine l = anyList (n => l == "# \{n}") snapSections
 
@@ -1276,7 +1239,6 @@ metaDiagsIn (l :: rest) =
 
 -- Read a snapshot back.  SOURCE is taken by exact line count from META; every other
 -- section is delimited by the header grammar.
-export
 parseSnapshot : String -> List (String, String)
 parseSnapshot text =
   let ls = splitNl text
@@ -1494,12 +1456,12 @@ crashedOf (_, _, c) = c
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false) (mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "prepareWasmPlan" false))))
-(DUse false (UseGroup ("backend" "wasm_emit") ((mem "inputCtorFloatFieldsW" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "prepareWasmPlan" false) (mem "buildEmitPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_emit") ((mem "inputCtorFloatFieldsW" false) (mem "emitProgramRecord" false "wasmRecord") (mem "makeWasmEmitInput" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
@@ -1517,28 +1479,25 @@ crashedOf (_, _, c) = c
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexp" false))))
 (DUse false (UseGroup ("types" "annotate") ((mem "annotateProgram" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false) (mem "MangledUnits" true))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalOneOutputFacts" false) (mem "noMainMsg" false))))
 (DUse false (UseGroup ("eval" "top_groups") ((mem "funNamesOf" false))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externHeadRows" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramRecord" false) (mem "makeEmitInput" false))))
-(DUse false (UseGroup ("backend" "wasm_emit") ((mem "emitProgramRecord" false "wasmRecord") (mem "makeWasmEmitInput" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "defectCode" false) (mem "defectMessage" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "preludeModuleId" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "isPreludeFile" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toUpperAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig false "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
-(DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isHeaderLine" ((PVar "l")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EBinOp "==" (EVar "l") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))))) (EVar "snapSections")))
 (DTypeSig false "sectionCollides" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "sectionCollides" ((PVar "content")) (EApp (EApp (EVar "anyList") (EVar "isHeaderLine")) (EApp (EVar "splitNl") (EVar "content"))))
@@ -1777,7 +1736,7 @@ crashedOf (_, _, c) = c
 (DTypeSig false "metaDiagsIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "metaDiagsIn" ((PList)) (EListLit))
 (DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EVar "commaNames") (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
-(DTypeSig true "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DTypeSig false "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "parseSnapshot" ((PVar "text")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EApp (EApp (EVar "collectSections") (EVar "ls")) (EApp (EVar "metaSourceLines") (EVar "ls"))))))
 (DTypeSig false "metaSourceLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "metaSourceLines" ((PList)) (ELit (LInt 0)))
@@ -1835,12 +1794,12 @@ crashedOf (_, _, c) = c
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false) (mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "prepareWasmPlan" false))))
-(DUse false (UseGroup ("backend" "wasm_emit") ((mem "inputCtorFloatFieldsW" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "prepareWasmPlan" false) (mem "buildEmitPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_emit") ((mem "inputCtorFloatFieldsW" false) (mem "emitProgramRecord" false "wasmRecord") (mem "makeWasmEmitInput" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
@@ -1858,28 +1817,25 @@ crashedOf (_, _, c) = c
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexp" false))))
 (DUse false (UseGroup ("types" "annotate") ((mem "annotateProgram" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false) (mem "MangledUnits" true))))
-(DUse false (UseGroup ("types" "program_facts") ((mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalOneOutputFacts" false) (mem "noMainMsg" false))))
 (DUse false (UseGroup ("eval" "top_groups") ((mem "funNamesOf" false))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externHeadRows" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramRecord" false) (mem "makeEmitInput" false))))
-(DUse false (UseGroup ("backend" "wasm_emit") ((mem "emitProgramRecord" false "wasmRecord") (mem "makeWasmEmitInput" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "defectCode" false) (mem "defectMessage" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "preludeModuleId" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "isPreludeFile" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toUpperAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig false "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
-(DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isHeaderLine" ((PVar "l")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EBinOp "==" (EVar "l") (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))))) (EVar "snapSections")))
 (DTypeSig false "sectionCollides" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "sectionCollides" ((PVar "content")) (EApp (EApp (EVar "anyList") (EVar "isHeaderLine")) (EApp (EVar "splitNl") (EVar "content"))))
@@ -2118,7 +2074,7 @@ crashedOf (_, _, c) = c
 (DTypeSig false "metaDiagsIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "metaDiagsIn" ((PList)) (EListLit))
 (DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EVar "commaNames") (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
-(DTypeSig true "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DTypeSig false "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "parseSnapshot" ((PVar "text")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EApp (EApp (EVar "collectSections") (EVar "ls")) (EApp (EVar "metaSourceLines") (EVar "ls"))))))
 (DTypeSig false "metaSourceLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "metaSourceLines" ((PList)) (ELit (LInt 0)))

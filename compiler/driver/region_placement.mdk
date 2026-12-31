@@ -145,7 +145,6 @@ placementKey key = match split "." key
 -- `[[site]]`, a `[[site]]` with no `function`, and a key that is none of a
 -- placement's are refused: a misspelt one would otherwise be a placement
 -- with a site fewer than its writer meant, and no word of it.
-export
 readPlacement : String -> String -> Result String Placement
 readPlacement path text = do
   doc <- mapErr (why => "\{path}: not valid TOML: \{why}") (parse text)
@@ -230,7 +229,6 @@ placedSite path (before, entry) =
 
 -- What `MEDAKA_REGION_FUNCTIONS` is for a build with the placement [p]: its
 -- functions, each as the optimising passes left it.
-export
 regionFunctionsOf : Placement -> String
 regionFunctionsOf p =
   join "," (map ((s : PlacedSite) => everyFunction ++ s.psFunction) p.plSites)

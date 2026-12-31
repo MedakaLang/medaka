@@ -1,5 +1,5 @@
 # META
-source_lines=1248
+source_lines=1242
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText, hostTextAt}
@@ -910,7 +910,6 @@ linkedObject digest pkg stdlibRoot modules plan identity emitted = do
 -- under the root the program was lowered against (the path `medaka build`
 -- prints; the package names a file by `packageFileMark` and its path below
 -- the root), then each file the program adds to the package's.
-export
 linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
 linkedSiteFiles stdlibRoot pkg plan =
   map
@@ -1010,7 +1009,6 @@ runPreparedReporting (Some spec) arguments prepared =
 -- initialisation order of every library module, so an unplaced module that
 -- precedes a placed one in it may be one the placed module reads: the whole
 -- list then takes the package's order.
-export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
@@ -1031,7 +1029,6 @@ public export data VmLinkPolicy =
   | LinkClosed
   deriving (Eq, Debug)
 
-export
 parseVmLinkPolicy : String -> Result String VmLinkPolicy
 parseVmLinkPolicy "" = Ok LinkAuto
 parseVmLinkPolicy "auto" = Ok LinkAuto
@@ -1040,14 +1037,12 @@ parseVmLinkPolicy "closed" = Ok LinkClosed
 parseVmLinkPolicy other =
   Err "MEDAKA_VM_LINK=\{other}: expected auto, require or closed"
 
-export
 vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
 vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
 
 -- Whether the package in this binary applies to the program: it was built from
 -- the stdlib sources the program is lowered from ([fingerprint]). `Err` names
 -- the reason it does not apply.
-export
 packageApplies : Option PackageInterface -> String -> Result String Unit
 packageApplies None _ = Err "this binary carries no package"
 packageApplies (Some pkg) fingerprint = refuseOtherSources pkg fingerprint
@@ -1088,7 +1083,6 @@ public export data LinkReport =
 -- The one line `MEDAKA_VM_LINK_REPORT` receives. A linked line ends with how
 -- the program was lowered: `lowered=user`, or `lowered=whole:<class>`, and
 -- then `drives=2` when the program was driven a second time.
-export
 linkReportLine : LinkReport -> String
 linkReportLine (ReportLinked counts) =
   linkReportCounts "linked" counts.linked counts.instances counts.libraryFrames
@@ -1391,7 +1385,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "finishLinked" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "unit") (PVar "plan") (PVar "identity") (PVar "program") (PVar "emitted")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkedObject") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "unit") "unitModules"))) (EVar "plan")) (EVar "identity")) (EVar "emitted"))) (ELam ((PVar "object")) (ELet false (PCon "CProgram" PWild PWild PWild PWild PWild (PVar "declared")) (EVar "program") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EFieldAccess (EVar "unit") "unitOwner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EVar "Ok") (EApp (EApp (EVar "PreparedVm") (EVar "entry")) (EVar "bytes")))))))))))
 (DTypeSig false "linkedObject" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitPlan") (TyFun (TyCon "IdentityPlan") (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "BytecodeObject"))))))))))
 (DFunDef false "linkedObject" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "modules") (PVar "plan") (PVar "identity") (PVar "emitted")) (ELet false (PVar "object") (ERecordUpdate (EVar "emitted") ((fa "package" (EApp (EVar "Some") (EVar "digest"))) (fa "needs" (EApp (EApp (EApp (EVar "needsInProgramOrder") (EFieldAccess (EVar "pkg") "modules")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EFieldAccess (EFieldAccess (EVar "plan") "globalInit") "moduleOrder"))) (EBinOp "::" (ELit (LString "core")) (EVar "modules")))) (fa "siteFiles" (EApp (EApp (EApp (EVar "linkedSiteFiles") (EVar "stdlibRoot")) (EFieldAccess (EVar "pkg") "identity")) (EVar "identity"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "validateObject") (EVar "object")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "object"))))))
-(DTypeSig true "linkedSiteFiles" (TyFun (TyCon "String") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "SiteFile"))))))
+(DTypeSig false "linkedSiteFiles" (TyFun (TyCon "String") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "SiteFile"))))))
 (DFunDef false "linkedSiteFiles" ((PVar "stdlibRoot") (PVar "pkg") (PVar "plan")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "id"))) (EApp (EApp (EVar "SiteFile") (EVar "id")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "belowPrefix") (EVar "name")))) (ELit (LString "")))))) (EApp (EVar "M.entries") (EFieldAccess (EVar "pkg") "files"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "id"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "pkg") "files")) (EListLit) (EListLit (EApp (EApp (EVar "SiteFile") (EVar "id")) (EVar "name")))))) (EApp (EVar "M.entries") (EFieldAccess (EVar "plan") "files")))))
 (DTypeSig false "belowPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "belowPrefix" ((PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "name"))))
@@ -1404,20 +1398,20 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "runPreparedReporting" (TyFun (TyApp (TyCon "Option") (TyCon "VmReportSpec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "runPreparedReporting" ((PCon "None") (PVar "arguments") (PVar "prepared")) (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")))
 (DFunDef false "runPreparedReporting" ((PCon "Some" (PVar "spec")) (PVar "arguments") (PVar "prepared")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "prepareVmReport") (EVar "spec"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EFieldAccess (EVar "prepared") "bytes"))) (EVar "arguments")) (EFieldAccess (EVar "prepared") "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))
-(DTypeSig true "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "unique") (EApp (EVar "wanted") (EVar "programOrder")))) (DoLet false true (PVar "isPlaced") (ELam ((PVar "m")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "placed")))) (DoLet false false (PVar "packaged") (EApp (EVar "wanted") (EVar "libs"))) (DoLet false false (PVar "throughLastPlaced") (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (DoExpr (EIf (EApp (EApp (EVar "all") (EVar "isPlaced")) (EVar "throughLastPlaced")) (EBinOp "++" (EVar "placed") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (EVar "packaged")))))
 (DData Public "VmLinkPolicy" () ((variant "LinkAuto" (ConPos)) (variant "LinkRequire" (ConPos)) (variant "LinkClosed" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "VmLinkPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkAuto") (PCon "LinkAuto")) () (EVar "True")) (arm (PTuple (PCon "LinkRequire") (PCon "LinkRequire")) () (EVar "True")) (arm (PTuple (PCon "LinkClosed") (PCon "LinkClosed")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "VmLinkPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkAuto") () (ELit (LString "LinkAuto"))) (arm (PCon "LinkRequire") () (ELit (LString "LinkRequire"))) (arm (PCon "LinkClosed") () (ELit (LString "LinkClosed")))))))
-(DTypeSig true "parseVmLinkPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy"))))
+(DTypeSig false "parseVmLinkPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy"))))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString ""))) (EApp (EVar "Ok") (EVar "LinkAuto")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "auto"))) (EApp (EVar "Ok") (EVar "LinkAuto")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "require"))) (EApp (EVar "Ok") (EVar "LinkRequire")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "closed"))) (EApp (EVar "Ok") (EVar "LinkClosed")))
 (DFunDef false "parseVmLinkPolicy" ((PVar "other")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK=")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString ": expected auto, require or closed")))))
-(DTypeSig true "vmLinkPolicy" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy")))))
+(DTypeSig false "vmLinkPolicy" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy")))))
 (DFunDef false "vmLinkPolicy" (PWild) (EApp (EVar "parseVmLinkPolicy") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LINK"))))))
-(DTypeSig true "packageApplies" (TyFun (TyApp (TyCon "Option") (TyCon "PackageInterface")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "packageApplies" (TyFun (TyApp (TyCon "Option") (TyCon "PackageInterface")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "packageApplies" ((PCon "None") PWild) (EApp (EVar "Err") (ELit (LString "this binary carries no package"))))
 (DFunDef false "packageApplies" ((PCon "Some" (PVar "pkg")) (PVar "fingerprint")) (EApp (EApp (EVar "refuseOtherSources") (EVar "pkg")) (EVar "fingerprint")))
 (DData Public "VmPath" () ((variant "ViaPackage" (ConPos)) (variant "ViaClosed" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String")))) ())
@@ -1426,7 +1420,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "vmPathFor" (TyFun (TyCon "Bool") (TyFun (TyCon "LinkVerdict") (TyCon "VmPath"))))
 (DFunDef false "vmPathFor" ((PVar "reporting") (PVar "verdict")) (EBlock (DoLet false false (PVar "applies") (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "verdict") "linkApplicable")) (ELam (PWild) (EMatch (EFieldAccess (EVar "verdict") "linkPackage") (arm (PCon "Some" (PTuple PWild (PVar "pkg"))) ((GBool (EBinOp "&&" (EVar "reporting") (EApp (EVar "not") (EFieldAccess (EVar "pkg") "nativeRanges"))))) (EApp (EVar "Err") (ELit (LString "the native package has no full source ranges for --json")))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit))))))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "verdict") "linkPolicy") (EVar "applies")) (arm (PTuple (PCon "LinkClosed") PWild) () (EApp (EVar "ViaClosed") (ELit (LString "MEDAKA_VM_LINK=closed")))) (arm (PTuple PWild (PCon "Ok" PWild)) () (EVar "ViaPackage")) (arm (PTuple (PCon "LinkRequire") (PCon "Err" (PVar "reason"))) () (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK=require: the package does not apply: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PTuple (PCon "LinkAuto") (PCon "Err" (PVar "reason"))) () (EApp (EVar "ViaClosed") (EVar "reason")))))))
 (DData Public "LinkReport" () ((variant "ReportLinked" (ConPos (TyCon "LinkCounts"))) (variant "ReportClosed" (ConPos (TyCon "String"))) (variant "ReportRefused" (ConPos (TyCon "String")))) ())
-(DTypeSig true "linkReportLine" (TyFun (TyCon "LinkReport") (TyCon "String")))
+(DTypeSig false "linkReportLine" (TyFun (TyCon "LinkReport") (TyCon "String")))
 (DFunDef false "linkReportLine" ((PCon "ReportLinked" (PVar "counts"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "linked"))) (EFieldAccess (EVar "counts") "linked")) (EFieldAccess (EVar "counts") "instances")) (EFieldAccess (EVar "counts") "libraryFrames")) (EBinOp "++" (EBinOp "++" (ELit (LString " lowered=")) (EApp (EVar "$core.display") (EApp (EVar "display") (EFieldAccess (EVar "counts") "lowering")))) (ELit (LString "")))) (EIf (EBinOp ">" (EFieldAccess (EVar "counts") "drives") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (ELit (LString " drives=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "counts") "drives"))) (ELit (LString ""))) (ELit (LString "")))))
 (DFunDef false "linkReportLine" ((PCon "ReportClosed" (PVar "reason"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "closed"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "linkReportReason") (EVar "reason"))))
 (DFunDef false "linkReportLine" ((PCon "ReportRefused" (PVar "reason"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "refused"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "linkReportReason") (EVar "reason"))))
@@ -1600,7 +1594,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "finishLinked" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "unit") (PVar "plan") (PVar "identity") (PVar "program") (PVar "emitted")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkedObject") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "unit") "unitModules"))) (EVar "plan")) (EVar "identity")) (EVar "emitted"))) (ELam ((PVar "object")) (ELet false (PCon "CProgram" PWild PWild PWild PWild PWild (PVar "declared")) (EVar "program") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EFieldAccess (EVar "unit") "unitOwner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EVar "Ok") (EApp (EApp (EVar "PreparedVm") (EVar "entry")) (EVar "bytes")))))))))))
 (DTypeSig false "linkedObject" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitPlan") (TyFun (TyCon "IdentityPlan") (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "BytecodeObject"))))))))))
 (DFunDef false "linkedObject" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "modules") (PVar "plan") (PVar "identity") (PVar "emitted")) (ELet false (PVar "object") (ERecordUpdate (EVar "emitted") ((fa "package" (EApp (EVar "Some") (EVar "digest"))) (fa "needs" (EApp (EApp (EApp (EVar "needsInProgramOrder") (EFieldAccess (EVar "pkg") "modules")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EFieldAccess (EFieldAccess (EVar "plan") "globalInit") "moduleOrder"))) (EBinOp "::" (ELit (LString "core")) (EVar "modules")))) (fa "siteFiles" (EApp (EApp (EApp (EVar "linkedSiteFiles") (EVar "stdlibRoot")) (EFieldAccess (EVar "pkg") "identity")) (EVar "identity"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "validateObject") (EVar "object")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "object"))))))
-(DTypeSig true "linkedSiteFiles" (TyFun (TyCon "String") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "SiteFile"))))))
+(DTypeSig false "linkedSiteFiles" (TyFun (TyCon "String") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "SiteFile"))))))
 (DFunDef false "linkedSiteFiles" ((PVar "stdlibRoot") (PVar "pkg") (PVar "plan")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "id"))) (EApp (EApp (EVar "SiteFile") (EVar "id")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibRoot"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "belowPrefix") (EVar "name")))) (ELit (LString "")))))) (EApp (EVar "M.entries") (EFieldAccess (EVar "pkg") "files"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "id"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "pkg") "files")) (EListLit) (EListLit (EApp (EApp (EVar "SiteFile") (EVar "id")) (EVar "name")))))) (EApp (EVar "M.entries") (EFieldAccess (EVar "plan") "files")))))
 (DTypeSig false "belowPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "belowPrefix" ((PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (EVar "packageFileMark")) (EVar "name"))))
@@ -1613,20 +1607,20 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "runPreparedReporting" (TyFun (TyApp (TyCon "Option") (TyCon "VmReportSpec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PreparedVm") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "runPreparedReporting" ((PCon "None") (PVar "arguments") (PVar "prepared")) (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")))
 (DFunDef false "runPreparedReporting" ((PCon "Some" (PVar "spec")) (PVar "arguments") (PVar "prepared")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "prepareVmReport") (EVar "spec"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EFieldAccess (EVar "prepared") "bytes"))) (EVar "arguments")) (EFieldAccess (EVar "prepared") "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))
-(DTypeSig true "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "unique") (EApp (EVar "wanted") (EVar "programOrder")))) (DoLet false true (PVar "isPlaced") (ELam ((PVar "m")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "placed")))) (DoLet false false (PVar "packaged") (EApp (EVar "wanted") (EVar "libs"))) (DoLet false false (PVar "throughLastPlaced") (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EVar "isPlaced")) (EVar "throughLastPlaced")) (EBinOp "++" (EVar "placed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (EVar "packaged")))))
 (DData Public "VmLinkPolicy" () ((variant "LinkAuto" (ConPos)) (variant "LinkRequire" (ConPos)) (variant "LinkClosed" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "VmLinkPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkAuto") (PCon "LinkAuto")) () (EVar "True")) (arm (PTuple (PCon "LinkRequire") (PCon "LinkRequire")) () (EVar "True")) (arm (PTuple (PCon "LinkClosed") (PCon "LinkClosed")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "VmLinkPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkAuto") () (ELit (LString "LinkAuto"))) (arm (PCon "LinkRequire") () (ELit (LString "LinkRequire"))) (arm (PCon "LinkClosed") () (ELit (LString "LinkClosed")))))))
-(DTypeSig true "parseVmLinkPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy"))))
+(DTypeSig false "parseVmLinkPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy"))))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString ""))) (EApp (EVar "Ok") (EVar "LinkAuto")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "auto"))) (EApp (EVar "Ok") (EVar "LinkAuto")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "require"))) (EApp (EVar "Ok") (EVar "LinkRequire")))
 (DFunDef false "parseVmLinkPolicy" ((PLit (LString "closed"))) (EApp (EVar "Ok") (EVar "LinkClosed")))
 (DFunDef false "parseVmLinkPolicy" ((PVar "other")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK=")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString ": expected auto, require or closed")))))
-(DTypeSig true "vmLinkPolicy" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy")))))
+(DTypeSig false "vmLinkPolicy" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmLinkPolicy")))))
 (DFunDef false "vmLinkPolicy" (PWild) (EApp (EVar "parseVmLinkPolicy") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_VM_LINK"))))))
-(DTypeSig true "packageApplies" (TyFun (TyApp (TyCon "Option") (TyCon "PackageInterface")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "packageApplies" (TyFun (TyApp (TyCon "Option") (TyCon "PackageInterface")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "packageApplies" ((PCon "None") PWild) (EApp (EVar "Err") (ELit (LString "this binary carries no package"))))
 (DFunDef false "packageApplies" ((PCon "Some" (PVar "pkg")) (PVar "fingerprint")) (EApp (EApp (EVar "refuseOtherSources") (EVar "pkg")) (EVar "fingerprint")))
 (DData Public "VmPath" () ((variant "ViaPackage" (ConPos)) (variant "ViaClosed" (ConPos (TyCon "String"))) (variant "Refused" (ConPos (TyCon "String")))) ())
@@ -1635,7 +1629,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig true "vmPathFor" (TyFun (TyCon "Bool") (TyFun (TyCon "LinkVerdict") (TyCon "VmPath"))))
 (DFunDef false "vmPathFor" ((PVar "reporting") (PVar "verdict")) (EBlock (DoLet false false (PVar "applies") (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "verdict") "linkApplicable")) (ELam (PWild) (EMatch (EFieldAccess (EVar "verdict") "linkPackage") (arm (PCon "Some" (PTuple PWild (PVar "pkg"))) ((GBool (EBinOp "&&" (EVar "reporting") (EApp (EVar "not") (EFieldAccess (EVar "pkg") "nativeRanges"))))) (EApp (EVar "Err") (ELit (LString "the native package has no full source ranges for --json")))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit))))))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "verdict") "linkPolicy") (EVar "applies")) (arm (PTuple (PCon "LinkClosed") PWild) () (EApp (EVar "ViaClosed") (ELit (LString "MEDAKA_VM_LINK=closed")))) (arm (PTuple PWild (PCon "Ok" PWild)) () (EVar "ViaPackage")) (arm (PTuple (PCon "LinkRequire") (PCon "Err" (PVar "reason"))) () (EApp (EVar "Refused") (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_VM_LINK=require: the package does not apply: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PTuple (PCon "LinkAuto") (PCon "Err" (PVar "reason"))) () (EApp (EVar "ViaClosed") (EVar "reason")))))))
 (DData Public "LinkReport" () ((variant "ReportLinked" (ConPos (TyCon "LinkCounts"))) (variant "ReportClosed" (ConPos (TyCon "String"))) (variant "ReportRefused" (ConPos (TyCon "String")))) ())
-(DTypeSig true "linkReportLine" (TyFun (TyCon "LinkReport") (TyCon "String")))
+(DTypeSig false "linkReportLine" (TyFun (TyCon "LinkReport") (TyCon "String")))
 (DFunDef false "linkReportLine" ((PCon "ReportLinked" (PVar "counts"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "linked"))) (EFieldAccess (EVar "counts") "linked")) (EFieldAccess (EVar "counts") "instances")) (EFieldAccess (EVar "counts") "libraryFrames")) (EBinOp "++" (EBinOp "++" (ELit (LString " lowered=")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EFieldAccess (EVar "counts") "lowering")))) (ELit (LString "")))) (EIf (EBinOp ">" (EFieldAccess (EVar "counts") "drives") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (ELit (LString " drives=")) (EApp (EVar "$core.display") (EFieldAccess (EVar "counts") "drives"))) (ELit (LString ""))) (ELit (LString "")))))
 (DFunDef false "linkReportLine" ((PCon "ReportClosed" (PVar "reason"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "closed"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "linkReportReason") (EVar "reason"))))
 (DFunDef false "linkReportLine" ((PCon "ReportRefused" (PVar "reason"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "linkReportCounts") (ELit (LString "refused"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "linkReportReason") (EVar "reason"))))

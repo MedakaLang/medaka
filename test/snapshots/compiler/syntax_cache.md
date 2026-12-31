@@ -1,5 +1,5 @@
 # META
-source_lines=97
+source_lines=92
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert, omDelete, omSize}
@@ -52,11 +52,6 @@ invalidateSyntax uri (cache@(SyntaxCache limits entries order source tokens)) =
         (filter (/= uri) order)
         (source - s)
         (tokens - t)
-
-export
-syntaxCacheEntryLimit : SyntaxCache -> Int
-syntaxCacheEntryLimit (SyntaxCache (SyntaxCacheLimits count _ _ _) _ _ _ _) =
-  count
 
 syntaxCacheSize : SyntaxCache -> Int
 syntaxCacheSize (SyntaxCache _ entries _ _ _) = omSize entries
@@ -116,8 +111,6 @@ insertSyntax options prepared cache =
 (DFunDef false "lookupSyntax" ((PCon "SnapshotId" (PVar "uri") (PVar "generation")) (PVar "version") (PVar "options") (PCon "SyntaxCache" PWild (PVar "entries") PWild PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "uri")) (EVar "entries"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "CacheEntry" (PVar "stored") (PVar "prepared") PWild PWild) () (ELet false (PCon "SnapshotId" PWild (PVar "current")) (EApp (EVar "snapshotSyntaxId") (EVar "prepared")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "generation") (EVar "current")) (EBinOp "==" (EVar "version") (EApp (EVar "snapshotSyntaxVersion") (EVar "prepared")))) (EBinOp "==" (EVar "options") (EVar "stored"))) (EApp (EVar "Some") (EVar "prepared")) (EVar "None"))))))))
 (DTypeSig true "invalidateSyntax" (TyFun (TyCon "String") (TyFun (TyCon "SyntaxCache") (TyCon "SyntaxCache"))))
 (DFunDef false "invalidateSyntax" ((PVar "uri") (PAs "cache" (PCon "SyntaxCache" (PVar "limits") (PVar "entries") (PVar "order") (PVar "source") (PVar "tokens")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "uri")) (EVar "entries")) (arm (PCon "None") () (EVar "cache")) (arm (PCon "Some" (PCon "CacheEntry" PWild PWild (PVar "s") (PVar "t"))) () (EApp (EApp (EApp (EApp (EApp (EVar "SyntaxCache") (EVar "limits")) (EApp (EApp (EVar "omDelete") (EVar "uri")) (EVar "entries"))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "uri")))) (EVar "order"))) (EBinOp "-" (EVar "source") (EVar "s"))) (EBinOp "-" (EVar "tokens") (EVar "t"))))))
-(DTypeSig true "syntaxCacheEntryLimit" (TyFun (TyCon "SyntaxCache") (TyCon "Int")))
-(DFunDef false "syntaxCacheEntryLimit" ((PCon "SyntaxCache" (PCon "SyntaxCacheLimits" (PVar "count") PWild PWild PWild) PWild PWild PWild PWild)) (EVar "count"))
 (DTypeSig false "syntaxCacheSize" (TyFun (TyCon "SyntaxCache") (TyCon "Int")))
 (DFunDef false "syntaxCacheSize" ((PCon "SyntaxCache" PWild (PVar "entries") PWild PWild PWild)) (EApp (EVar "omSize") (EVar "entries")))
 (DTypeSig false "trimCache" (TyFun (TyCon "SyntaxCache") (TyCon "SyntaxCache")))
@@ -141,8 +134,6 @@ insertSyntax options prepared cache =
 (DFunDef false "lookupSyntax" ((PCon "SnapshotId" (PVar "uri") (PVar "generation")) (PVar "version") (PVar "options") (PCon "SyntaxCache" PWild (PVar "entries") PWild PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "uri")) (EVar "entries"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "CacheEntry" (PVar "stored") (PVar "prepared") PWild PWild) () (ELet false (PCon "SnapshotId" PWild (PVar "current")) (EApp (EVar "snapshotSyntaxId") (EVar "prepared")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "generation") (EVar "current")) (EBinOp "==" (EVar "version") (EApp (EVar "snapshotSyntaxVersion") (EVar "prepared")))) (EBinOp "==" (EVar "options") (EVar "stored"))) (EApp (EVar "Some") (EVar "prepared")) (EVar "None"))))))))
 (DTypeSig true "invalidateSyntax" (TyFun (TyCon "String") (TyFun (TyCon "SyntaxCache") (TyCon "SyntaxCache"))))
 (DFunDef false "invalidateSyntax" ((PVar "uri") (PAs "cache" (PCon "SyntaxCache" (PVar "limits") (PVar "entries") (PVar "order") (PVar "source") (PVar "tokens")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "uri")) (EVar "entries")) (arm (PCon "None") () (EVar "cache")) (arm (PCon "Some" (PCon "CacheEntry" PWild PWild (PVar "s") (PVar "t"))) () (EApp (EApp (EApp (EApp (EApp (EVar "SyntaxCache") (EVar "limits")) (EApp (EApp (EVar "omDelete") (EVar "uri")) (EVar "entries"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "uri")))) (EVar "order"))) (EBinOp "-" (EVar "source") (EVar "s"))) (EBinOp "-" (EVar "tokens") (EVar "t"))))))
-(DTypeSig true "syntaxCacheEntryLimit" (TyFun (TyCon "SyntaxCache") (TyCon "Int")))
-(DFunDef false "syntaxCacheEntryLimit" ((PCon "SyntaxCache" (PCon "SyntaxCacheLimits" (PVar "count") PWild PWild PWild) PWild PWild PWild PWild)) (EDictApp "count"))
 (DTypeSig false "syntaxCacheSize" (TyFun (TyCon "SyntaxCache") (TyCon "Int")))
 (DFunDef false "syntaxCacheSize" ((PCon "SyntaxCache" PWild (PVar "entries") PWild PWild PWild)) (EApp (EVar "omSize") (EVar "entries")))
 (DTypeSig false "trimCache" (TyFun (TyCon "SyntaxCache") (TyCon "SyntaxCache")))

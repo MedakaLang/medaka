@@ -52,13 +52,21 @@ import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
-import driver.loader.{
-  loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  typedFile, targetEntryRoots, idAndDecls, idAndPath, projectTrust, heldTrust,
-  foreignFiles, heldEntryTrust, moduleNameOf, stdlibOwnership, scratchOwnership,
-  LoadedDecls(..), loadedSourceOf, loadedSourceDigest, noteStandIn, readTargetE,
-  stdinPath
+import driver.loader.{loadProgramFilesUsing}
+import driver.entry_file.{
+  stdinEntry, readStdinProgram, stdinReadOverride, typedFile
 }
+import driver.search_roots.{targetEntryRoots}
+import driver.load_records.{
+  idAndDecls, idAndPath, moduleNameOf, LoadedDecls(..), loadedSourceOf,
+  loadedSourceDigest
+}
+import driver.module_trust.{
+  projectTrust, heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership,
+  scratchOwnership
+}
+import driver.module_mint.{noteStandIn}
+import driver.source_read.{readTargetE, stdinPath}
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{
@@ -185,15 +193,7 @@ runTargetGate terms jsonMode rel target pathMap mods analysis =
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
-    if startable then
-      runRefusal
-        terms
-        (runProfile !selectedProfile)
-        target
-        pathMap
-        analysis.eaTarget
-    else
-      []
+    if startable then runRefusal terms target pathMap analysis.eaTarget else []
   match refusal
     [] => ()
     ds =>
@@ -601,6 +601,7 @@ prepareInvocation invocation sourcesMatch argv =
               (mapErr (reason => "error: \{reason}") (runPolicyFlag argv)))
         ProbeBuild { heldTo } => heldTo
       let terms = RunTerms {
+        profile = runProfile !selectedProfile,
         policy =
           map
             (source =>

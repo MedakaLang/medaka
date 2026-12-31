@@ -1,5 +1,5 @@
 # META
-source_lines=133
+source_lines=132
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/name_places.mdk — what kind of name each place of a source calls for,
@@ -48,7 +48,6 @@ placeAt at tokens offsets =
     |> optionOr PlaceValue
 
 -- The place of each of [tokens].
-export
 namePlaces : List Token -> List NamePlace
 namePlaces tokens = go statement [] TNewline [] tokens
   where
@@ -146,7 +145,7 @@ bracedPlace now = now
 (DData Private "Frame" () ((variant "Frame" (ConNamed (field "frStart" (TyCon "NamePlace")) (field "frNow" (TyCon "NamePlace")) (field "frEqual" (TyCon "NamePlace")) (field "frBrace" (TyCon "Bool"))))) ())
 (DTypeSig true "placeAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "NamePlace")))))
 (DFunDef false "placeAt" ((PVar "at") (PVar "tokens") (PVar "offsets")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EVar "offsets")) (EApp (EVar "namePlaces") (EVar "tokens"))) (EApp (EVar "findMap") (ELam ((PTuple (PTuple (PVar "start") (PVar "end")) (PVar "place"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "start") (EVar "at")) (EBinOp ">" (EVar "end") (EVar "start"))) (EApp (EVar "Some") (EVar "place")) (EVar "None"))))) (EApp (EVar "optionOr") (EVar "PlaceValue"))))
-(DTypeSig true "namePlaces" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "NamePlace"))))
+(DTypeSig false "namePlaces" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "NamePlace"))))
 (DFunDef false "namePlaces" ((PVar "tokens")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PVar "places") (PList)) (EApp (EVar "reverse") (EVar "places"))) (clause ((PVar "frame") (PVar "outer") (PVar "before") (PVar "places") (PCons (PVar "t") (PVar "ts"))) (EBlock (DoLet false false (PVar "place") (EIf (EBinOp "&&" (EFieldAccess (EVar "frame") "frBrace") (EApp (EApp (EVar "isLabel") (EVar "before")) (EVar "ts"))) (EVar "PlaceField") (EFieldAccess (EVar "frame") "frNow"))) (DoLet false false (PTuple (PVar "frame2") (PVar "outer2")) (EApp (EApp (EApp (EVar "after") (EVar "t")) (EVar "frame")) (EVar "outer"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "frame2")) (EVar "outer2")) (EVar "t")) (EBinOp "::" (EVar "place") (EVar "places"))) (EVar "ts"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "statement")) (EListLit)) (EVar "TNewline")) (EListLit)) (EVar "tokens"))))
 (DTypeSig false "isLabel" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyCon "Bool"))))
 (DFunDef false "isLabel" ((POr (PCon "TLBrace") (PCon "TDotLBrace") (PCon "TComma") (PCon "TPipe")) (PCons (PCon "TEqual") PWild)) (EVar "True"))
@@ -178,7 +177,7 @@ bracedPlace now = now
 (DData Private "Frame" () ((variant "Frame" (ConNamed (field "frStart" (TyCon "NamePlace")) (field "frNow" (TyCon "NamePlace")) (field "frEqual" (TyCon "NamePlace")) (field "frBrace" (TyCon "Bool"))))) ())
 (DTypeSig true "placeAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "NamePlace")))))
 (DFunDef false "placeAt" ((PVar "at") (PVar "tokens") (PVar "offsets")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EVar "offsets")) (EApp (EVar "namePlaces") (EVar "tokens"))) (EApp (EVar "findMap") (ELam ((PTuple (PTuple (PVar "start") (PVar "end")) (PVar "place"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "start") (EVar "at")) (EBinOp ">" (EVar "end") (EVar "start"))) (EApp (EVar "Some") (EVar "place")) (EVar "None"))))) (EApp (EVar "optionOr") (EVar "PlaceValue"))))
-(DTypeSig true "namePlaces" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "NamePlace"))))
+(DTypeSig false "namePlaces" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "NamePlace"))))
 (DFunDef false "namePlaces" ((PVar "tokens")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PVar "places") (PList)) (EApp (EVar "reverse") (EVar "places"))) (clause ((PVar "frame") (PVar "outer") (PVar "before") (PVar "places") (PCons (PVar "t") (PVar "ts"))) (EBlock (DoLet false false (PVar "place") (EIf (EBinOp "&&" (EFieldAccess (EVar "frame") "frBrace") (EApp (EApp (EVar "isLabel") (EVar "before")) (EVar "ts"))) (EVar "PlaceField") (EFieldAccess (EVar "frame") "frNow"))) (DoLet false false (PTuple (PVar "frame2") (PVar "outer2")) (EApp (EApp (EApp (EVar "after") (EVar "t")) (EVar "frame")) (EVar "outer"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "frame2")) (EVar "outer2")) (EVar "t")) (EBinOp "::" (EVar "place") (EVar "places"))) (EVar "ts"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "statement")) (EListLit)) (EVar "TNewline")) (EListLit)) (EVar "tokens"))))
 (DTypeSig false "isLabel" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyCon "Bool"))))
 (DFunDef false "isLabel" ((POr (PCon "TLBrace") (PCon "TDotLBrace") (PCon "TComma") (PCon "TPipe")) (PCons (PCon "TEqual") PWild)) (EVar "True"))

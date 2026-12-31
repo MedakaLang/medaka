@@ -39,7 +39,7 @@ import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
-import driver.loader.{LoadedDecls(..), idAndDecls}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -58,23 +58,14 @@ import support.util.{filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
-import tools.emit_units.{
-  PartPlan,
-  againUnserved,
-  attemptPart,
-  bodiesWanted,
-  emitPart,
-  emitRecorded,
-  emitUnits,
-  loadedDigests,
-  nothingChanged,
-  partEntryText,
-  partUnserved,
-  partWithout,
-  partPlanOf,
-  standsIn,
-  unitStoreOfEnv,
+import tools.part_plan.{
+  PartPlan, nothingChanged, partEntryText, partWithout, partPlanOf
 }
+import tools.emit_again.{againUnserved}
+import tools.part_emit.{attemptPart, emitPart, emitRecorded, partUnserved}
+import tools.unit_bodies.{bodiesWanted}
+import tools.emit_units.{emitUnits}
+import tools.unit_store.{loadedDigests, standsIn, unitStoreOfEnv}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts(..)}
 import driver.confine_profile.{confineEmitEnv, programProfile}
@@ -111,7 +102,7 @@ emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
   -- A scratch program of `medaka test` leaves no record: its own modules have
   -- no key.  So it has no part to emit from, and is forecast from the record
-  -- the tree was handed (`tools.emit_units.handedRecord`).
+  -- the tree was handed (`tools.program_record.handedRecord`).
   let plan =
     if standsIn () then
       None
@@ -148,7 +139,7 @@ emitFirst texts mods part =
     }
 
 -- The modules of [mods] the drive of the whole program need not hold the
--- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
+-- bodies of (`tools.unit_bodies.bodiesWanted`), said on standard error when
 -- there are any.  The emission of a test's probe says so only under
 -- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
 withoutBodiesOf : (String, String) -> List LoadedDecls -> <IO> OrdMap Unit

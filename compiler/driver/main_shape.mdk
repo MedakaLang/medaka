@@ -26,7 +26,6 @@ import backend.llvm_symbols as LlvmSymbols
 -- Find a top-level `main` DFunDef among a module's raw decls (skipping @attr
 -- wrappers).  Returns its param list + body so callers can inspect arity and
 -- locate the body's first ELoc span.
-export
 findMainFunDef : List Decl -> Option (List Pat, Expr, Loc)
 -- This is the canonical copy; the twin is entries/playground_main.mdk's, which
 -- keeps its own so the playground entry's module graph stays small enough to
@@ -46,7 +45,6 @@ findMainFunDef (_ :: rest) = findMainFunDef rest
 -- though the wrapped leaf operand carries a real span two hops down — descend
 -- through the same "binop/app/unary/postfix levels stay unwrapped" shapes the
 -- parser documents (`parseAtom`'s comment, compiler/frontend/parser.mdk).
-export
 mainBodyLoc : Expr -> Option Loc
 mainBodyLoc (ELoc l _) = Some l
 mainBodyLoc (EApp f _) = mainBodyLoc f
@@ -62,12 +60,10 @@ mainBodyLoc _ = None
 mainLoc : Expr -> Loc -> Loc
 mainLoc body site = optionOr site (mainBodyLoc body)
 
-export
 mainArityMsg : String
 mainArityMsg =
   "`main` must be a value, not a function; write `main = ...`, not `main () = ...`"
 
-export
 mainMissingMsg : String
 mainMissingMsg = "no `main` in this file; add `main = ...`"
 

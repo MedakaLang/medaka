@@ -21,9 +21,8 @@ import frontend.ast.{
   ifaceIdentity, defaultReceiverDict, patHasOr, orCandidates, paramCandidates,
   armHasOr
 }
--- B-2.2-e: the ONE route-word mint.  There is no `eval.eval.implKeyOf` mirror:
--- both sides of the dict-word seam call `route_key.implRouteKeyWord` with the
--- impl's own `implOrigin`.
+-- The one route-word mint: both sides of the dict-word seam call
+-- `route_key.implRouteKeyWord` with the impl's own `implOrigin`.
 import types.route_key.{
   implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, evSiteHeadIn,
   evSiteScalarIn, MethodAnswer(..)
@@ -480,7 +479,7 @@ lowerStmt _ _ = panic "core_ir lower: unsupported block statement"
 
 -- ── programs ───────────────────────────────────────────────────────────────
 -- Coalesce top-level multi-clause `DFunDef`s into one CBind per name (preserving
--- first-appearance order, exactly as eval.mdk's funGroupNames), gather the ctor
+-- first-appearance order), gather the ctor
 -- arity + ctor→type tables.
 --
 -- This form lowers WITHOUT the typechecker's disposition table, for the untyped
@@ -839,7 +838,7 @@ groupToBind _ = panic "symbol origin: empty clause group"
 clauseOf : OriginClause -> CClause
 clauseOf (OriginClause _ _ clause _ _) = clause
 
--- lowerImpls against a PRE-BUILT dispatch table — the multi-module driver builds
+-- Lowers impls against a PRE-BUILT dispatch table — the multi-module driver builds
 -- one `disp` from all modules' decls jointly (an impl in module B for an interface
 -- in the prelude needs the prelude's dispatch positions), then lowers each
 -- module's impls against it.
@@ -959,7 +958,7 @@ lowerDeclImpl facts dt decl0 = go decl0
     -- an attribute does not change which impls exist.
     go (DAttrib _ d) = go d
     -- `implOrigin` is part of the entry's key, which a call site states too;
-    -- `eval.declImplEntries` reads it the same way.
+    -- `eval.impls.declImplEntries` reads it the same way.
     go (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, methods, ... }) =
       flatMap (lowerImplMethod facts o ifaceName typeArgs) methods
     -- An interface lowers one entry for each default per instance the table says
@@ -980,7 +979,7 @@ lowerImplMethod : ImplFacts ->
 lowerImplMethod facts o ifaceName typeArgs (ImplMethod mname pats body) =
   let tag = optionOr noneHeadTag (headTyconHead typeArgs)
   let key = implRouteKeyWord o ifaceName typeArgs None
-  -- `eval.implMethodEntry` asks for the same positions; the two must agree.
+  -- `eval.impls.implMethodEntry` asks for the same positions; the two must agree.
   let positions =
     positionsOf facts.implPositions (ifaceIdentity o ifaceName) ifaceName mname
   map

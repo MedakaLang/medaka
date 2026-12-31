@@ -19,7 +19,6 @@ checkGroup : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
 checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
 checkGroupCoverage : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
 checkGroupCovered : Oracle -> List (List Pat, Expr) -> List ExhaustWarning
-checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustivenessWith : (Unit -> Bool) -> (String -> Bool) -> List Decl -> List Decl -> List ExhaustWarning
 checkLetBind : Oracle -> LetBind -> List ExhaustWarning
 checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List ExhaustWarning

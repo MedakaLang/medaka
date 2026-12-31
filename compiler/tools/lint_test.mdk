@@ -36,11 +36,7 @@ import test.{
 }
 import tools.lint_index.{Answer(..)}
 import tools.lint_cache.{
-  LintEntry(..),
-  entryFindings,
-  ShardLoad(..),
-  decodeEntry,
-  encodeEntry,
+  LintEntry(..), entryFindings, ShardLoad(..), decodeEntry, encodeEntry
 }
 import string.{replaceFirst, lines, concat as concatStr}
 import list.{take}
@@ -49,74 +45,32 @@ import driver.diagnostics.{FileDiags(..), Diag(..), Severity(..), diagIdText}
 import frontend.ast.{Loc(..)}
 import test_process.{underRoot}
 import tools.lint.{
-  StdlibIndex,
-  Applicability(..),
-  FixRun(..),
-  allProjectRules,
-  allRuleNames,
-  applyFixes,
-  applySuppressions,
-  buildStdlibIndexResult,
-  projectRuleMetaProblems,
-  emptyStdlibIndex,
-  fixSource,
-  FixPlace(..),
-  noPlace,
-  lintParseSource,
-  lintProgram,
-  lintProgramFacts,
-  mergeProjectIntoTriples,
-  mkFileFacts,
-  projectWildMods,
-  selectRules,
+  StdlibIndex, Applicability(..), FixRun(..), allProjectRules, allRuleNames,
+  applyFixes, applySuppressions, buildStdlibIndexResult,
+  projectRuleMetaProblems, emptyStdlibIndex, fixSource, FixPlace(..), noPlace,
+  lintParseSource, lintProgram, lintProgramFacts, mergeProjectIntoTriples,
+  mkFileFacts, projectWildMods, selectRules
 }
 import tools.lint_walk.{
-  runProjectRulesOver,
-  runVisitors,
-  sourceHasWildImport,
-  stdlibIndexNeeded,
-  wildIndexNeeded,
+  runProjectRulesOver, runVisitors, sourceHasWildImport, stdlibIndexNeeded,
+  wildIndexNeeded
 }
 import tools.lint_shared.{declLocList, replaceSpan}
 import tools.lint_fix.{Binding(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import tools.lint_core.{
-  Category(..),
-  Ctx(..),
-  DirScope(..),
-  Directive(..),
-  ProjectRule,
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  RuleMeta(..),
-  Scope(..),
-  Summary(..),
-  Visitor(..),
-  mkProjectRule,
-  noFix,
+  Category(..), Ctx(..), DirScope(..), Directive(..), ProjectRule, Finding(..),
+  Fixability(..), Ratchet(..), RuleMeta(..), Scope(..), Summary(..),
+  Visitor(..), mkProjectRule, noFix
 }
 import tools.lint_cmd.{
-  allRuleRows,
-  dropQuadParse,
-  lintCacheCtx,
-  explainRule,
-  dropInactiveInternalProject,
-  inactiveInternalRuleUse,
-  internalActiveFor,
-  internalDisabledFor,
-  internalRuleNames,
-  lintFilesToDiagTriples,
-  RuleRow,
-  renderRuleRowsNames,
-  rulesPageMarkdown,
-  selectRuleRows,
-  LintRun(..),
-  lintFilesToDiagQuads,
-  lintRunOf,
-  projectJsonFindings,
+  allRuleRows, dropQuadParse, lintCacheCtx, explainRule,
+  dropInactiveInternalProject, inactiveInternalRuleUse, internalActiveFor,
+  internalDisabledFor, internalRuleNames, lintFilesToDiagTriples, RuleRow,
+  renderRuleRowsNames, rulesPageMarkdown, selectRuleRows, LintRun(..),
+  lintFilesToDiagQuads, lintRunOf, projectJsonFindings
 }
-import tools.mcp.{lintPathsToDiagQuads, projectMcpFindings}
+import tools.mcp_lint.{lintPathsToDiagQuads, projectMcpFindings}
 
 -- The two-file duplicate pair the multi-clause blind spot (#2651) fixed —
 -- stepA/stepB are each one function split across two clauses, so neither
@@ -1342,7 +1296,10 @@ test "a directive above the signature stops at the first clause line" = expectEa
         (eagerIn [
           headerDirective,
           headerSig,
-          "f k xs =\n  optionOr (fresh k) (lookup k xs)\n",
+          """
+          f k xs =
+            optionOr (fresh k) (lookup k xs)
+          """,
         ]),
     ),
     (
@@ -1402,25 +1359,41 @@ test "a directive with no reason does not silence rule-directive-reason" = expec
       expectEqual
         [(1, 0), (4, 0)]
         (directiveFindings
-          "-- lint-disable-file rule-directive-reason\nexport\nfoo : Int -> Int\n-- lint-disable-next-line rule-clone-type\nfoo x = x + 1\n"),
+          """
+          -- lint-disable-file rule-directive-reason
+          export
+          foo : Int -> Int
+          -- lint-disable-next-line rule-clone-type
+          foo x = x + 1
+          """),
     ),
     (
       "file scope, naming no rule",
-      expectEqual [(1, 0)] (directiveFindings "-- lint-disable-file\nfoo = 1\n"),
+      expectEqual [(1, 0)] (directiveFindings """
+        -- lint-disable-file
+        foo = 1
+        """),
     ),
     (
       "next line",
       expectEqual
         [(1, 0), (2, 0)]
         (directiveFindings
-          "-- lint-disable-next-line rule-directive-reason\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n"),
+          """
+          -- lint-disable-next-line rule-directive-reason
+          -- lint-disable-next-line rule-clone-type
+          foo = 1
+          """),
     ),
     (
       "own line",
       expectEqual
         [(1, 0)]
         (directiveFindings
-          "-- lint-disable-line rule-directive-reason\nfoo = 1\n"),
+          """
+          -- lint-disable-line rule-directive-reason
+          foo = 1
+          """),
     ),
   ]
 
@@ -1428,7 +1401,13 @@ test "a directive that states its reason silences rule-directive-reason" =
   expectEqual
     []
     (directiveFindings
-      "-- Generated file: the generator writes the directives below.\n-- lint-disable-file rule-directive-reason\n\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n")
+      """
+      -- Generated file: the generator writes the directives below.
+      -- lint-disable-file rule-directive-reason
+
+      -- lint-disable-next-line rule-clone-type
+      foo = 1
+      """)
 
 test "a directive with no reason still silences the other rules it names" =
   expectEqual

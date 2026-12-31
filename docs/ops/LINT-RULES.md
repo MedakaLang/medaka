@@ -53,6 +53,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
 | [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable-unsafe | file |
 | [`rule-test-equal-none`](#rule-test-equal-none) | internal | style | baselined | fixable | file |
+| [`rule-escaped-program`](#rule-escaped-program) | internal | style | gated | fixable | file |
 | [`rule-prelude-shadow`](#rule-prelude-shadow) | universal | suspicious | gated | not-fixable | file |
 | [`rule-accumulator-append`](#rule-accumulator-append) | universal | perf | gated | not-fixable | file |
 | [`rule-reslice-in-loop`](#rule-reslice-in-loop) | universal | perf | gated | not-fixable | file |
@@ -759,6 +760,25 @@ Before:
   expectEqual None (find even [1, 3])
 After:
   expectNone (find even [1, 3])
+```
+
+## rule-escaped-program
+
+a program of several lines that a test file writes as one line with `\n` escapes. Prefer a `"""` block
+
+A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\n` escapes neither its lines nor their indentation can be seen. A `"""` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.
+
+The rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.
+
+```
+Before:
+  check "f x = x\n\nmain = f 1\n"
+After:
+  check """
+    f x = x
+
+    main = f 1
+    """
 ```
 
 ## rule-prelude-shadow

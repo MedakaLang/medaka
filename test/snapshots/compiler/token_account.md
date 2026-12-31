@@ -1,10 +1,10 @@
 # META
-source_lines=345
+source_lines=344
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/token_account.mdk — which identifiers of a file the index accounts for.
 --
--- `tools/refindex.mdk` walks a parse, and a name the walk does not record is a use no
+-- `tools/refindex_walk.mdk` walks a parse, and a name the walk does not record is a use no
 -- answer mentions.  So every identifier token of a file is matched to what the walk
 -- recorded: an occurrence at its place, or, for a name the parse gives no place, one of
 -- as many recorded uses as its declaration has such tokens.  What is left over is
@@ -20,9 +20,8 @@ import hash_map.{
 }
 import list.{partition, reverse, unique}
 import string.{split}
-import tools.refindex.{
-  Declared(..), LooseUse(..), RefIndex(..), nsField, nsInert
-}
+import tools.refindex_data.{Declared(..), LooseUse(..), RefIndex(..)}
+import tools.refindex_keys.{nsField, nsInert}
 import tools.source_tokens.{Tok(..)}
 
 -- # Places
@@ -353,7 +352,8 @@ applyMoves accounts index =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew") (mem "values" false "hmValues"))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Declared" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "nsField" false) (mem "nsInert" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "Declared" true) (mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsField" false) (mem "nsInert" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DTypeSig true "placeKey" (TyFun (TyCon "Loc") (TyCon "Int")))
 (DFunDef false "placeKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 16777216))) (EVar "col")))
@@ -414,7 +414,8 @@ applyMoves accounts index =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew") (mem "values" false "hmValues"))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Declared" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "nsField" false) (mem "nsInert" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "Declared" true) (mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsField" false) (mem "nsInert" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DTypeSig true "placeKey" (TyFun (TyCon "Loc") (TyCon "Int")))
 (DFunDef false "placeKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 16777216))) (EVar "col")))

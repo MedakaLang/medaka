@@ -15,7 +15,28 @@ them). It turns argv and a root file into a dependency-ordered module list, runs
 | `cli_args.mdk` | The flag floor every verb shares: argv read by the verb's `ArgSpec`, or the rejection printed and the process ended | `requireArgs` |
 | `staleness_guard.mdk` | Whether this binary was built from the compiler and library sources it would serve, and what it says when it was not | `buildSources`, `checkSourceStaleness` |
 | `medaka_cli.mdk` | The native `medaka` dispatcher: one arm per verb, each calling the verb's module in `tools/` (`<name>_verb.mdk` or `<name>_cmd.mdk`), and the start of the three verbs that serve until end of input (`repl`, `lsp`, `mcp`); installs the stage-count dump | `main` |
-| `loader.mdk` | The module walk: an import to the file the package graph resolves it to, the `ModuleId` minted for that file, topological order, cycle detection, project-root discovery from `medaka.toml`; the word of every load fault, and the override notes the walk carries; `LoadedDecls`, the module it hands on | `loadProgramE`, `findProjectRoot`, `canonicalPathId`, `moduleFileOf` |
+| `loader.mdk` | The module walk: an entry's imports followed to the files they read, topological order, cycle detection, and one function per kind of load | `loadProgram`, `loadProgramFilesE`, `loadProgramFilesLocatedCachedSourcesJudgedE` |
+| `entry_file.mdk` | The entry of a load: the entries that are no file, their text, and the file an entry path names under the roots | `entryFileOf`, `stdinEntry`, `textEntry` |
+| `source_read.mdk` | The text of a source file, read for a load, a verb's target, or a file a verb writes back | `readSourceE`, `readTargetE` |
+| `search_roots.mdk` | The project a file belongs to, and the roots its imports resolve against | `findProjectRoot`, `targetSearchRoots`, `deriveProject` |
+| `project_manifest.mdk` | What the `medaka.toml` at a project's root says to a verb: its dependencies as pairs, and its `allow-internal`, `site-root` and `[lint] internal` keys | `readDeps`, `manifestAllowsInternal` |
+| `module_path.mdk` | How a module id and a file's path spell each other below a root | `moduleIdOfPath`, `fileOfModuleId` |
+| `module_mint.mdk` | The `ModuleId` minted for a file, from its realpath and the scope of the load | `mintImported`, `mintEntry`, `canonicalPathId` |
+| `import_edges.mdk` | The imports of one module as the walk follows them, and their rewrite to the keys of the modules they read | `ImportEdge`, `importEdges`, `rewriteDecls` |
+| `import_spelling.mdk` | The file an import reads, and the import that reaches a file, for a caller outside a load | `moduleFileOf`, `importSpellingOf` |
+| `parse_memo.mdk` | The memo of parsed sources a session keeps, narrowed to the latest graph | `parseCachedWith`, `retainParsed` |
+| `load_records.mdk` | `LoadedDecls`, the module a load hands on, and the one cell of what the latest loads recorded: each file's text, each module's file, home and name | `LoadedDecls`, `loadedSourceOf`, `settleLoad` |
+| `load_error.mdk` | Why a load failed, as a value, its text and the diagnostic it stands for | `LoadError`, `loadErrorMessage`, `loadErrorSite` |
+| `load_graph.mdk` | The package graph of a load judged from its entry | `judgeGraphOfTyped`, `packageFaultsOf` |
+| `import_faults.mdk` | The faults the walk raises at an import, and what their words read from the disk | `missingImport`, `testImportViolation` |
+| `import_fault_text.mdk` | The words of those faults, a pure function of the fault and its notes | `importErrorText` |
+| `missing_module.mdk` | What to say of an import that names no module: the module it likely means, and the modules there are | `missingModuleHelp` |
+| `package_faults.mdk` | What the words of a load's package faults read from the disk | `packageNotes` |
+| `package_fault_text.mdk` | The words of a package fault, a pure function of the fault and its notes | `packageErrorText` |
+| `package_names.mdk` | A package's directory and name, and why a name is no key a manifest may declare it under | `packageNameIn`, `whyNotKey` |
+| `override_notes.mdk` | The requirements the root manifest replaced, as the notes every surface prints | `overrideNotesOf` |
+| `module_trust.mdk` | Which modules may name an internal extern, and which the stdlib owns, by file and never by name | `projectTrust`, `heldTrust`, `stdlibOwnership` |
+| `test_siblings.mdk` | Which module a `*_test.mdk` file tests | `siblingSubjectId`, `siblingPairsOf` |
 | `package_graph.mdk` | The packages of one load: the one interpreter of `[dependencies]`, over the lines `support.manifest` reads (a path or a `git+<url>#<commit>` source, whose directory is its cache entry), which root each dependency name means, what each package may import, the requirements the root manifest replaced, every manifest fault as data (no message text), the walk from a directory up to its project's `medaka.toml` (through `..` when the directory is relative), and the one writer of a `[dependencies]` line, beside the interpreter whose section rule it follows | `packageGraphOf`, `contextOf`, `resolveImport`, `gitCacheEntry`, `packageCacheRoot`, `findManifestDir`, `setDependencyLine` |
 | `link_libraries.mdk` | The foreign libraries one native link carries: every package of the build's graph contributes the names of its `[foreign-libraries]` lines, the root manifest alone gives search directories, and a dependency's unsearched directory draws a note; a value that cannot name a directory is a fault naming its manifest | `linkPlanOf` |
 | `region_placement.mdk` | A program's region placement, the file `<entry>.regions.toml` that `medaka regions` writes: its layout, what a build hands its emitter as `MEDAKA_REGION_FUNCTIONS` from it, a flag or the environment, and the names in it that are no function of the program | `readPlacement`, `renderPlacement`, `regionFunctionsFor`, `unknownSites` |

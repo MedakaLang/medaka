@@ -1,5 +1,5 @@
 # META
-source_lines=366
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -125,15 +125,7 @@ heldTo name options =
 
 -- Run the probe built to `paths.bpOut` with the run's seed, the environment the
 -- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
-export
-runProbe : ProbeBackend ->
-  BuildPaths ->
-  List String ->
-  <IO> Result String (Int, String, String)
-runProbe backend paths extra = runProbeWith backend paths extra []
-
--- [runProbe] with [arguments] for the probe program itself: the `args` its
--- `main` reads.
+-- [arguments] are for the probe program itself: the `args` its `main` reads.
 export
 runProbeWith : ProbeBackend ->
   BuildPaths ->
@@ -408,8 +400,6 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DFunDef false "builtTokens" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
-(DTypeSig true "runProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "runProbe" ((PVar "backend") (PVar "paths") (PVar "extra")) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EVar "extra")) (EListLit)))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -495,8 +485,6 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DFunDef false "builtTokens" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
-(DTypeSig true "runProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "runProbe" ((PVar "backend") (PVar "paths") (PVar "extra")) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EVar "extra")) (EListLit)))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))

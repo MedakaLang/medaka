@@ -1,0 +1,45 @@
+-- The digest of a loaded source follows its text.
+
+import test.{expectEqual}
+import test_process.{withScratchDir}
+import driver.load_records.{loadedSourceOf, loadedSourceDigest}
+import driver.loader.{loadProgramFilesE}
+import driver.load_error.{loadErrorMessage}
+import support.content_digest.{sha256Hex}
+
+test "a digest follows the bytes in the load, including unsaved edits at the same path" = withScratchDir
+  (dir =>
+    let path = "\{dir}/main.mdk"
+    let disk = "main = 1\n"
+    let edit = "main = 2\n"
+    let load =
+      text =>
+        mapErr
+          loadErrorMessage
+          (loadProgramFilesE
+            (p => if p == path then Some text else None)
+            path
+            [dir])
+    let actual = do
+      _ <- writeFile path disk
+      _ <- load disk
+      let first = loadedSourceDigest path disk
+      _ <- load edit
+      let changed = loadedSourceDigest path edit
+      let old = loadedSourceDigest path disk
+      Ok (
+        first,
+        changed,
+        old,
+        loadedSourceDigest path edit,
+        loadedSourceOf path,
+      )
+    expectEqual
+      (Ok (
+        sha256Hex disk,
+        sha256Hex edit,
+        sha256Hex disk,
+        sha256Hex edit,
+        Some edit,
+      ))
+      actual)

@@ -33,7 +33,7 @@ installSigMap : Emit -> List (String, FnSig) -> OrdMap FnSig -> Unit
 installSigMap e t foreign = e.sigMap := Some (omFromPairs (reverseL t) foreign)
 
 -- The defined arity of a callee reached outside an application (a value-position
--- occurrence, a dictionary-routed call), read from the program as `core_ir_lower.stampCallModes`
+-- occurrence, a dictionary-routed call), read from the program as `call_modes.stampCallModes`
 -- reads it for an application.
 export
 definedArity : Emit -> CExpr -> Option Int
@@ -58,7 +58,7 @@ isKnownFn e name = match !e.knownFnMap
 -- synthesized bare reference is renamed with everything else and is a known fn by the
 -- time it reaches here.  Accommodation 12 of the census in
 -- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20 (`dce.canonRef`,
--- `wasm_emit.canonFn` and `wasm_reach` carry the mirrored copies); it retires with
+-- `wasm_emit_prog.canonFn` and `global_plan.mentionTarget` carry mirrored copies); it retires with
 -- that census, on a measurement of which callers still reach it.
 export
 canonFnName : Emit -> String -> String

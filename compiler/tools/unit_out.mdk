@@ -1,0 +1,184 @@
+-- What a lowered unit hands on to the units that see it (`UnitOut`), and what it
+-- keeps to itself (`Kept`), which its module's test sibling alone is lowered against.
+
+import map as BM
+import frontend.ast.{BinderId(..), Decl(..), noBinderId, unminted}
+import frontend.observed_decls.{observedDecls}
+import frontend.desugar.{freshBinderId}
+import ir.core_ir.{
+  exposeBodies, LinkedBinding(..), LinkedRows(..), linkedRowsOf
+}
+import ir.core_codec.{Reader, Writer, decodeStream, encodeStream, rStr, wStr}
+import ir.unit_rows.{
+  UnitRows(..),
+  bodyBinderIds,
+  decodeUnitRows,
+  encodeUnitRows,
+  renumberUnitRows,
+}
+import backend.llvm_emit_unit_facts.{
+  UnitFacts,
+  mergedUnitFacts,
+  decodeUnitFacts,
+  encodeUnitFacts,
+}
+import support.ordmap.{
+  omEmpty,
+  omFromNames,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
+import types.runtime_types.{BinderRow}
+
+-- What a unit hands on to the units that see it: its rows and exposed bodies,
+-- and what the emitter learned of it.
+public export data UnitOut = UnitOut {
+  outRows : UnitRows,
+  outFacts : UnitFacts,
+}
+
+-- The rows a unit that sees the units of [outs], in order, is lowered against.
+export
+rowsOver : List UnitOut -> LinkedRows
+rowsOver outs =
+  let rows = map (out => (out : UnitOut).outRows) outs
+  exposeBodies
+    (linkedRowsOf
+      (flatMap (r => (r : UnitRows).urBindings) rows)
+      (flatMap (r => (r : UnitRows).urInstances) rows)
+      (flatMap (r => (r : UnitRows).urUnfoldings) rows))
+    (flatMap (r => (r : UnitRows).urBinds) rows)
+    (flatMap (r => (r : UnitRows).urEntries) rows)
+
+-- [rows] as a later process reads them back: every binder takes an id this
+-- process has not given out, since the ordinals a stored body carries are
+-- those of the process that wrote it.
+export
+freshened : UnitRows -> UnitRows
+freshened rows =
+  let ids =
+    map (r => (r : BinderRow).brId) rows.urBinders
+      ++ bodyBinderIds rows.urBinds rows.urEntries
+  let table =
+    fold
+      (acc (BinderId m n) =>
+        if n < 0 || isSome (BM.get n acc) then
+          acc
+        else
+          BM.insert n (freshBinderId m) acc)
+      BM.empty
+      ids
+  renumberUnitRows
+    (bid => match bid
+      BinderId _ n => optionOr bid (BM.get n table))
+    rows
+
+-- [rows] as the store holds them: binder n of the unit, counted as the rows
+-- and bodies meet them, has the ordinal n.  The ordinals a lowered unit carries
+-- are those of the process that lowered it, and a stored unit's text has to be
+-- the same whichever process wrote it (`restDigest`).
+export
+canonical : UnitRows -> UnitRows
+canonical rows =
+  let ids =
+    map (r => (r : BinderRow).brId) rows.urBinders
+      ++ bodyBinderIds rows.urBinds rows.urEntries
+  let (table, _) =
+    fold
+      ((acc, next) (BinderId _ n) =>
+        if n < 0 || isSome (BM.get n acc) then
+          (acc, next)
+        else
+          (BM.insert n next acc, next + 1))
+      (BM.empty, 0)
+      ids
+  renumberUnitRows
+    (bid => match bid
+      BinderId m n => match BM.get n table
+        Some ordinal => BinderId m ordinal
+        None => bid)
+    rows
+
+-- [rows] with no body.
+export
+bodilessRows : UnitRows -> UnitRows
+bodilessRows rows = { rows | urBinds = [], urEntries = [], urBinders = [] }
+
+export
+noRows : UnitRows
+noRows = UnitRows {
+  urBindings = [],
+  urInstances = [],
+  urUnfoldings = [],
+  urBinds = [],
+  urEntries = [],
+  urBinders = [],
+}
+
+-- What the unit of a module holds of the bindings it hides (`hiddenOf`): the
+-- row and the emitter facts of each.  A unit that sees the module can name
+-- none of them, with two exceptions.  The module's test sibling names every
+-- one (`foo_test.mdk` beside `foo.mdk`), and a unit that sees the sibling may
+-- take a body from it that does.  Each of those is lowered against this
+-- beside what the unit hands on (`privyTo`), and is keyed on all of it
+-- (`keptRead`).  So a module has one unit, whether the program holds its
+-- sibling or not, and a test of a module is linked from the units its build
+-- made.
+public export data Kept = Kept {
+  keptRows : List LinkedBinding,
+  keptFacts : UnitFacts,
+}
+
+export
+keptText : Kept -> String
+keptText kept =
+  encodeStream
+    "mdkkept1"
+    (wKept
+      (encodeUnitRows { noRows |
+        urBindings = kept.keptRows,
+      })
+      (encodeUnitFacts kept.keptFacts))
+
+wKept : String -> String -> Writer -> Unit
+wKept rowsText factsText w =
+  wStr w rowsText
+  wStr w factsText
+
+rKept : Reader -> (String, String)
+rKept r =
+  let rowsText = rStr r
+  let factsText = rStr r
+  (rowsText, factsText)
+
+export
+keptOf : String -> Result String Kept
+keptOf text = do
+  (rowsText, factsText) <- decodeStream "mdkkept1" rKept text
+  rows <- decodeUnitRows rowsText
+  facts <- decodeUnitFacts factsText
+  Ok Kept { keptRows = rows.urBindings, keptFacts = facts }
+
+-- The digest a unit is keyed on for what the unit of module [mid] keeps,
+-- [text], and for the declarations [decls] of the module as its sibling reads
+-- them: every one, exported or not.
+export
+keptDigest : String -> List Decl -> String -> String
+keptDigest mid decls text =
+  let whole =
+    observedDecls
+      (omFromNames ["\{mid}_test"] omEmpty)
+      mid
+      (mapTreeIds (_ => noBinderId) (_ => unminted) decls)
+  sha256Hex (joinNl [sha256Hex whole, sha256Hex text])
+
+-- [out], which a unit hands on, with what it keeps.
+export
+withKept : Kept -> UnitOut -> UnitOut
+withKept kept out =
+  let rows = out.outRows
+  UnitOut {
+    outRows = { rows | urBindings = rows.urBindings ++ kept.keptRows },
+    outFacts = mergedUnitFacts [out.outFacts, kept.keptFacts],
+  }

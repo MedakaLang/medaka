@@ -1,0 +1,5 @@
+manifestAllowsInternal : String -> <IO> Bool
+manifestLinesAt : String -> <IO> List ManifestLine
+manifestLintInternal : String -> <IO> Bool
+manifestSiteRoot : String -> <IO> Result String (Option String)
+readDeps : String -> <IO> List (String, String)

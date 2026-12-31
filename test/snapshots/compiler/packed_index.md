@@ -1,5 +1,5 @@
 # META
-source_lines=621
+source_lines=611
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/packed_index.mdk — a `RefIndex` as a few flat arrays, to be kept
@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 -- An index of a large project is millions of small cells, and what outlives the build
 -- among them holds on to the memory of everything built beside them.  Here a binder
 -- key and a file are numbers, a site is three integers, and the texts of the keys are
--- joined in chunks.  The queries answer as `tools/refindex.mdk`'s of the same names do,
+-- joined in chunks.  The queries answer as `tools/refindex_data.mdk`'s of the same names do,
 -- except that a `Loc` leaves its file empty: the path beside it says it.
 
 import array.{get as arrayAt}
@@ -18,20 +18,10 @@ import hash_map as H
 import list.{reverse, unique}
 import string.{join, split}
 import tools.index_wire.{
-  Reader,
-  Writer,
-  failed,
-  getCount,
-  getInt,
-  getInts,
-  getNatural,
-  getTexts,
-  putInt,
-  putInts,
-  putNatural,
-  putTexts,
+  Reader, Writer, failed, getCount, getInt, getInts, getNatural, getTexts,
+  putInt, putInts, putNatural, putTexts
 }
-import tools.refindex.{LooseUse(..), RefIndex(..)}
+import tools.refindex_data.{LooseUse(..), RefIndex(..)}
 
 -- [pxTexts] are the binder keys and the names of loose uses, each a number.  [pxSites]
 -- holds the definitions, uses and import members of key `k` from row `pxSiteStart[k]`;
@@ -632,7 +622,7 @@ allLooseUses px = looseWhere px (_ _ _ => True)
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "getCount" false) (mem "getInt" false) (mem "getInts" false) (mem "getNatural" false) (mem "getTexts" false) (mem "putInt" false) (mem "putInts" false) (mem "putNatural" false) (mem "putTexts" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "LooseUse" true) (mem "RefIndex" true))))
 (DData Abstract "PackedIndex" () ((variant "PackedIndex" (ConNamed (field "pxTexts" (TyCon "Texts")) (field "pxPaths" (TyApp (TyCon "Array") (TyCon "String"))) (field "pxFiles" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "pxSites" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxSiteStart" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxTokens" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxTokenStart" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxLoose" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
 (DData Private "Texts" () ((variant "Texts" (ConNamed (field "txChunks" (TyApp (TyCon "Array") (TyCon "String"))) (field "txHashes" (TyApp (TyCon "Array") (TyCon "Int"))) (field "txSlots" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
 (DTypeSig false "chunkSize" (TyCon "Int"))
@@ -750,7 +740,7 @@ allLooseUses px = looseWhere px (_ _ _ => True)
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "getCount" false) (mem "getInt" false) (mem "getInts" false) (mem "getNatural" false) (mem "getTexts" false) (mem "putInt" false) (mem "putInts" false) (mem "putNatural" false) (mem "putTexts" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "LooseUse" true) (mem "RefIndex" true))))
 (DData Abstract "PackedIndex" () ((variant "PackedIndex" (ConNamed (field "pxTexts" (TyCon "Texts")) (field "pxPaths" (TyApp (TyCon "Array") (TyCon "String"))) (field "pxFiles" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "pxSites" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxSiteStart" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxTokens" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxTokenStart" (TyApp (TyCon "Array") (TyCon "Int"))) (field "pxLoose" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
 (DData Private "Texts" () ((variant "Texts" (ConNamed (field "txChunks" (TyApp (TyCon "Array") (TyCon "String"))) (field "txHashes" (TyApp (TyCon "Array") (TyCon "Int"))) (field "txSlots" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
 (DTypeSig false "chunkSize" (TyCon "Int"))

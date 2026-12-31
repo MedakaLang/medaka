@@ -1,0 +1,16 @@
+canonRootFor : RealPaths -> List String -> String -> <IO> Option String
+canonRoundTrips : RealPaths -> PackageCtx -> String -> String -> <IO> Bool
+contextRootOf : PackageGraph -> List String -> String -> String -> String -> <IO> String
+directImports : List Decl -> List ImportSpelling
+firstNaming : RealPaths -> String -> List String -> <IO> String
+importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
+importKeyChanged : ImportEdge -> Bool
+importSpelling : String -> UsePath -> ImportSpelling
+importSpellings : List Decl -> List (List String)
+namesPrelude : UsePath -> Bool
+rekeyImports : (String -> <IO> Option String) -> List Decl -> <IO> List Decl
+rewriteDecls : List ImportEdge -> List Decl -> List Decl
+rewriteImports : List ImportEdge -> List Decl -> List Decl
+rewriteUsePath : String -> UsePath -> UsePath
+rewrittenPath : ImportEdge -> UsePath -> UsePath
+writtenRoot : RealPaths -> String -> List String -> String -> <IO> String

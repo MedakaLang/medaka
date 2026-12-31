@@ -23,7 +23,6 @@ public export data Fold = Fold {
 
    > map (f => (f.foFirst, f.foLast)) (foldsOf "f x =\n  let y = [\n    1,\n  ]\n  y\n\na = 1\n")
    [(0, 4), (1, 3)] -}
-export
 foldsOf : String -> List Fold
 foldsOf src =
   let (tokens, offsets) = tokenizeWithOffsetPairs src

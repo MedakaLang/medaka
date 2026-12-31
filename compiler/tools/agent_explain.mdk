@@ -84,7 +84,6 @@ judged observed site =
    The typechecker commits a route even to a goal it reports an error for, and an error
    anywhere may have shaped any other answer, so a rejected program shows its unmet goals
    and none of its evidence. -}
-export
 verdictOn : Bool -> Option Goal -> Evidence -> Verdict
 verdictOn False goal (NoEvidence why) = NotDecided [Failure goal why]
 verdictOn False _ evidence = Decided evidence

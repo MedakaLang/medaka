@@ -1,5 +1,5 @@
 # META
-source_lines=194
+source_lines=196
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages and foreign libraries of a build, judged before its emitter runs.
@@ -9,7 +9,9 @@ import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{couldNotWrite}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith}
-import driver.loader.{loadErrorMessage, packageGraphOfTyped, targetSearchRoots}
+import driver.load_error.{loadErrorMessage}
+import driver.load_graph.{packageGraphOfTyped}
+import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{PackageGraph, graphPackages}
 import driver.link_libraries.{
   ForeignLib(..), LinkPlan(..), OtherLine(..), Remedy(..), emptyLinkPlan,
@@ -203,7 +205,9 @@ alsoClause o =
 (DUse false (UseGroup ("driver" "build_output") ((mem "couldNotWrite" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageGraphOfTyped" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "OtherLine" true) (mem "Remedy" true) (mem "emptyLinkPlan" false) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
@@ -241,7 +245,9 @@ alsoClause o =
 (DUse false (UseGroup ("driver" "build_output") ((mem "couldNotWrite" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageGraphOfTyped" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "OtherLine" true) (mem "Remedy" true) (mem "emptyLinkPlan" false) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))

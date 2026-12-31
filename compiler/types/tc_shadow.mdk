@@ -142,9 +142,9 @@ declaredConstraintFor mctx name = match qualConstraintDecl mctx name
   -- #739: source-exact fallback.  An EXPLICITLY-imported name (present in
   -- currentImportDefinersRef) whose (import-source, name) qual entry is ABSENT is
   -- genuinely UNCONSTRAINED in its source module — every module's constrained fns ARE
-  -- attributed into crossModuleFunConstraintsQualRef when it is processed, so a MISS for a
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` when it is processed, so a MISS for a
   -- known import means "no constraint", not "look elsewhere".  Do NOT fall back to the
-  -- bare-name funConstraintsRef here: on the emit path that table is JOINTLY seeded across
+  -- bare-name funPredicateSlotsRef here: on the emit path that table is JOINTLY seeded across
   -- every module (aliasConstraintEntries), so a DIFFERENT module's same-named CONSTRAINED
   -- fn (`p.f : Display a => …`) would be misattributed to this unconstrained callee
   -- (`q.f`), and per-module tyvarCounter reset makes its constraint id collide with a fresh

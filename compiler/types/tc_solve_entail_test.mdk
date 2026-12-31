@@ -349,7 +349,6 @@ test "ground builtin comparisons preserve solved scalar representations" =
                 (stampOpRouteVal
                   site
                   True
-                  "probe"
                   (ScopeId 0)
                   method
                   (tconBuiltin head)
@@ -378,7 +377,6 @@ test "noncomparison builtin routes retain their existing lowering" =
         (stampOpRouteVal
           site
           True
-          "probe"
           (ScopeId 0)
           "append"
           (tconBuiltin "String")
@@ -389,7 +387,6 @@ test "noncomparison builtin routes retain their existing lowering" =
         (stampOpRouteVal
           site
           False
-          "probe"
           (ScopeId 0)
           "negate"
           (tconBuiltin "Float")
@@ -411,7 +408,6 @@ test "a recorded walk gives a second destination the routes and the note of the 
       let routes =
         routeWalkMemoized
           { siteFor (fresh ()) | sxInner = Some noted }
-          ""
           (ScopeId 0)
           [boxOf intM]
           row
@@ -444,7 +440,6 @@ test "goals that differ only in a row the walk minted share their routes, and no
   let builds = Ref 0
   let walked row = routeWalkMemoized
     (siteFor mctx)
-    ""
     (ScopeId 0)
     (arrowAt row)
     (rowOf 0 "Sz" "x : Box a")

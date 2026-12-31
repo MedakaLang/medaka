@@ -24,7 +24,10 @@ shapes : List Shape
 shapes = [
   Shape {
     shName = "instances of one head",
-    shHead = "interface P a where\n  m : a -> Int\n",
+    shHead = """
+      interface P a where
+        m : a -> Int
+      """,
     shDeclaration = i _ => "impl P Int where\n  m _ = \{i}\n",
     shReports = 1,
   },
@@ -36,7 +39,10 @@ shapes = [
   },
   Shape {
     shName = "interfaces each over the one before",
-    shHead = "interface P0 a where\n  m0 : a -> Int\n",
+    shHead = """
+      interface P0 a where
+        m0 : a -> Int
+      """,
     shDeclaration =
       i before =>
         "interface P\{i} a requires P\{before} a where\n  m\{i} : a -> Int\n",

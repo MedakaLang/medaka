@@ -7,7 +7,8 @@ import driver.build_output.{firstWriteError}
 import driver.link_inputs.{targetGraph, PlanSite(..), judgedPlanOf}
 import fs.{makeDirAll}
 import support.util.{joinNl}
-import driver.loader.{findProjectRootOrSelf, readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
+import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
 import driver.link_libraries.{ForeignLib(..)}
 import support.manifest.{keyValueLine}
@@ -145,7 +146,6 @@ public export data ScratchProbe = ScratchProbe {
 
 -- The scratch project's manifest: its [project] name, its `[dependencies]`
 -- as (name, path) and its `[foreign-libraries]` as (name, directory).
-export
 scratchManifestText : String ->
   List (String, String) ->
   List (String, String) ->

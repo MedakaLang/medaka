@@ -2862,7 +2862,10 @@ test "an unsigned function's callback takes the row its uses bound it by" =
       []
       (errorsFor
         (group "Bool -> (Unit -> Unit) -> Unit"
-          ++ "quiet : Unit -> Unit\nquiet _ = plain True (_ => ())\n")),
+          ++ """
+            quiet : Unit -> Unit
+            quiet _ = plain True (_ => ())
+            """)),
   ]
 
 test "a callback's bound refuses a louder callback wherever it arrives" = expectAll
@@ -3060,7 +3063,10 @@ test "an inner function does not generalize an authority the enclosing scope's r
     ]
 
 test "a clause's effects are held to the row on its last parameter's arrow" =
-  let clocked = "effect Tick\nextern tick : Unit -> <Tick> Unit\n"
+  let clocked = """
+    effect Tick
+    extern tick : Unit -> <Tick> Unit
+    """
   let signed = "\{clocked}f : Unit -> <Tick> Unit -> <Audit> Unit\n"
   expectAll
     [
@@ -3085,11 +3091,17 @@ test "a clause's effects are held to the row on its last parameter's arrow" =
       expectEqual
         ["performs <Audit> where only <> is allowed"]
         (messagesFor
-          "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+          """
+          f : Unit -> <Audit> Unit -> Unit
+          f _ _ = emitAudit ()
+          """),
       -- The signature declares the label, on another arrow.
       expectEqual
         [None]
-        (helpsFor "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+        (helpsFor """
+          f : Unit -> <Audit> Unit -> Unit
+          f _ _ = emitAudit ()
+          """),
       -- An alias on the result spine is read through.
       expectEqual
         []

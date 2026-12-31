@@ -10,7 +10,10 @@ import frontend.parser.{parse}
 test "a constructor's field order is its first declaration's" =
   installCtorFieldOrders
     (parse
-      "data A = Point { x : Int, y : Int } | Plain Int\ndata B = Point { y : Int, x : Int }\n")
+      """
+      data A = Point { x : Int, y : Int } | Plain Int
+      data B = Point { y : Int, x : Int }
+      """)
   let build name =
     ppValue (recordCreateValue name [("y", VInt 2), ("x", VInt 1)])
   expectAll [

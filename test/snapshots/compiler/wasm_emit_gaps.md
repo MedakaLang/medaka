@@ -1,5 +1,5 @@
 # META
-source_lines=110
+source_lines=109
 stages=DESUGAR,MARK
 # SOURCE
 -- What the emitter does at a node it cannot lower: stop, or in record mode log the
@@ -109,7 +109,6 @@ ptag (PRng _ _ _) = "PRng"
 ptag _ = "?"
 
 -- a stop at a construct this emitter has no lowering for
-export
 gap : String -> a
 gap msg = panic ("wasm_emit gap — " ++ msg)
 # DESUGAR
@@ -169,7 +168,7 @@ gap msg = panic ("wasm_emit gap — " ++ msg)
 (DFunDef false "ptag" ((PCon "PAs" PWild PWild PWild PWild)) (ELit (LString "PAs")))
 (DFunDef false "ptag" ((PCon "PRng" PWild PWild PWild)) (ELit (LString "PRng")))
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
-(DTypeSig true "gap" (TyFun (TyCon "String") (TyVar "a")))
+(DTypeSig false "gap" (TyFun (TyCon "String") (TyVar "a")))
 (DFunDef false "gap" ((PVar "msg")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm_emit gap — ")) (EVar "msg"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -228,5 +227,5 @@ gap msg = panic ("wasm_emit gap — " ++ msg)
 (DFunDef false "ptag" ((PCon "PAs" PWild PWild PWild PWild)) (ELit (LString "PAs")))
 (DFunDef false "ptag" ((PCon "PRng" PWild PWild PWild)) (ELit (LString "PRng")))
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
-(DTypeSig true "gap" (TyFun (TyCon "String") (TyVar "a")))
+(DTypeSig false "gap" (TyFun (TyCon "String") (TyVar "a")))
 (DFunDef false "gap" ((PVar "msg")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm_emit gap — ")) (EVar "msg"))))

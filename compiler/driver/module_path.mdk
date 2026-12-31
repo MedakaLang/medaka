@@ -1,0 +1,76 @@
+-- How a module id and a file's path spell each other below a root: `a.b` is
+-- `a/b.mdk`.  These are the spellings alone; which file an import reads is
+-- `driver.import_spelling`'s answer, and which id a file has `driver.module_mint`'s.
+
+import support.path.{stripMdk}
+import frontend.ast.{Decl(..), UsePath(..)}
+import frontend.parser.{
+  parseResult,
+}
+import string as Str
+import support.util.{
+  startsWith,
+  joinDot,
+}
+
+export
+joinSlash : List String -> String
+joinSlash xs = Str.join "/" xs
+
+export
+slashToDot : String -> String
+slashToDot s = joinDot (Str.split "/" s)
+
+-- The file of the module [modId] under [root], whether or not it is there: a
+-- dotted id is a nested path.  Another module asks `moduleFileOf` instead.
+export
+fileOfModuleId : String -> String -> String
+fileOfModuleId root modId =
+  stringConcat [root, "/", joinSlash (Str.split "." modId), ".mdk"]
+
+-- [path] below the first of the roots that holds it, or [path] itself.
+export
+relUnderRoots : List String -> String -> String
+relUnderRoots [] path = path
+relUnderRoots (r :: rs) path =
+  let pre = stringConcat [r, "/"]
+  if startsWith pre path then
+    Str.drop (stringLength pre) path
+  else
+    relUnderRoots rs path
+
+-- The dotted spelling of `path` below the first root containing it: the
+-- entry's spelling when it must be resolved like an import (`walkFromEntry`).
+-- Lossy, so it is never a module's key; another module asks `canonicalPathId`.
+export
+moduleIdOfPath : List String -> String -> String
+moduleIdOfPath roots path =
+  let rel = relUnderRoots roots path
+  slashToDot (optionOr rel (Str.stripSuffix ".mdk" rel))
+
+export
+splitDot : String -> List String
+splitDot s = Str.split "." s
+
+-- `cPath` below the canonical root `cRoot` as segments, `.mdk` dropped: the
+-- segments `moduleIdOfPath [cRoot] cPath` joins with dots.
+export
+segmentsUnder : String -> String -> List String
+segmentsUnder cRoot cPath = segmentsBelow [cRoot] cPath
+
+-- `path` below the first of `roots` containing it as segments, `.mdk` dropped.
+export
+segmentsBelow : List String -> String -> List String
+segmentsBelow roots path = relUnderRoots roots path |> stripMdk |> Str.split "/"
+
+-- `seg` written alone as an import's module path parses back as that one
+-- segment.
+export
+isImportSegment : String -> Bool
+isImportSegment seg = match parseResult "import \{seg} as M"
+  Ok [DUse _ (UseAlias [written] _) _] => written == seg
+  _ => False
+
+export
+underDir : String -> String -> Bool
+underDir dir path = startsWith "\{dir}/" path

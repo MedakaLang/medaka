@@ -68,6 +68,7 @@ isFixedIntHead : String -> Bool
 isFixedWidthHead : String -> Bool
 isI32Head : String -> Bool
 isI64Head : String -> Bool
+isImport : Decl -> Bool
 isPathThrough : Expr -> FieldAssign -> Bool
 isPreludeSpelling : String -> String -> Bool
 isTaggedFixedHead : String -> Bool
