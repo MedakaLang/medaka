@@ -3,13 +3,13 @@ collectComments : String -> List Comment
 commentCol : Comment -> Int
 commentLine : Comment -> Int
 commentText : Comment -> String
-fillLexed : Array Token -> Array Int -> Array (Int, Int) -> List (Token, Int, Int) -> Unit
+fillLexed : Array Token -> Array Int -> Array (Int, Int) -> List PlacedToken -> Unit
 isLineBreakAt : Array Char -> Int -> Bool
-keptCount : List (Token, Int, Int) -> Int -> Int
-layoutWithOffsetPairs : Array Char -> Int -> List (Token, Int, Int)
+keptCount : List PlacedToken -> Int -> Int
+layoutWithOffsetPairs : Array Char -> Int -> List PlacedToken
 layoutWithOffsets : Array Char -> Int -> List (Token, Int)
 lexSource : String -> LexedSource
-newlineJoined : Token -> List (Token, Int, Int) -> Bool
+newlineJoined : Token -> List PlacedToken -> Bool
 offsetToLineCol : String -> Int -> (Int, Int)
 offsetsToLines : Array Char -> List Int -> List Int
 offsetsToLinesGo : Array Char -> List Int -> Int -> Int -> List Int

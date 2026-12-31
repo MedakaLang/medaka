@@ -1,5 +1,5 @@
 # META
-source_lines=184
+source_lines=186
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/instance_symbols.mdk - the symbol tag of each impl entry, unique among
@@ -7,7 +7,9 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Decl(..), ifaceIdentity}
 import types.route_key.{implRouteKeyWord}
-import ir.core_ir.{CImplEntry(..), CImplBody(..), ImplSym(..), CProgram(..)}
+import ir.core_ir.{
+  CImplEntry(..), CImplBody(..), ImplPin(..), ImplSym(..), CProgram(..)
+}
 import types.dispatch_keys.{headTyconHead}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
@@ -73,23 +75,20 @@ ifaceImplHeadEntries _ = []
 -- joint prelude+module list duplicates each prelude impl, and a multi-clause impl
 -- contributes several entries sharing one key).
 --
--- [pins] are (method, key, symTag) rows fixed by an earlier lowering whose object is
--- being linked against: the standalone prelude object (`llvm_emit_modules_main`'s
+-- [pins] are the names fixed by an earlier lowering whose object is being linked
+-- against: the standalone prelude object (`llvm_emit_modules_main`'s
 -- program half).  An entry named by a pin takes the pinned tag instead of the
 -- whole-program answer, because a program impl that joins a prelude (method, head)
 -- must not rename a symbol `prelude.o` already exports.
 export
-stampImplSymbols : List (String, String, String) -> CProgram -> CProgram
+stampImplSymbols : List ImplPin -> CProgram -> CProgram
 stampImplSymbols pins program = stampImplSymbolsWith False pins program
 
 -- `stampImplSymbols`, or with [byKey] every entry named by its canonical key:
 -- a unit cannot count the keys the other units hold at a head, so it takes the
 -- name that needs no count.
 export
-stampImplSymbolsWith : Bool ->
-  List (String, String, String) ->
-  CProgram ->
-  CProgram
+stampImplSymbolsWith : Bool -> List ImplPin -> CProgram -> CProgram
 stampImplSymbolsWith byKey pins (CProgram groups ctorArs ctorTypes impls mctx facts) =
   let rows = map implEntryRow impls
   let collide =
@@ -111,9 +110,12 @@ implEntryRow : CImplEntry -> (String, String, String)
 implEntryRow (CImplEntry m _ _ (CImplTagged tag key _ _ _ _ _)) = (m, tag, key)
 implEntryRow (CImplEntry m _ _ (CImplDefault _ tag key _ _ _ _)) = (m, tag, key)
 
-pinTable : List (String, String, String) -> OrdMap String -> OrdMap String
+pinTable : List ImplPin -> OrdMap String -> OrdMap String
 pinTable rows table =
-  fold (acc (m, key, tag) => omInsert (implHeadKey m key) tag acc) table rows
+  fold
+    (acc pin => omInsert (implHeadKey pin.method pin.key) pin.symTag acc)
+    table
+    rows
 
 stampEntry : OrdMap Unit -> OrdMap String -> CImplEntry -> CImplEntry
 stampEntry collide pinned (CImplEntry m s d (CImplTagged tag key iface _ pos pats body)) =
@@ -190,7 +192,7 @@ implHeadKey m tag = "\{m}\n\{tag}"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ifaceIdentity" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CProgram" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "CProgram" true))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "headTyconHead" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "injectiveIdent" false))))
@@ -202,15 +204,15 @@ implHeadKey m tag = "\{m}\n\{tag}"
 (DFunDef false "ifaceImplHeadEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceImplHeadEntries") (EVar "d")))
 (DFunDef false "ifaceImplHeadEntries" ((PRec "DImpl" ((rf "iface" (PVar "ifaceName")) (rf "implOrigin" (PVar "o")) (rf "tys" (PVar "typeArgs"))) true)) (EListLit (ERecordCreate "ImplHead" ((fa "headIfaceId" (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (fa "headIface" (EVar "ifaceName")) (fa "headTag" (EApp (EApp (EVar "optionOr") (EVar "noneHeadTag")) (EApp (EVar "headTyconHead") (EVar "typeArgs")))) (fa "headKey" (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "o")) (EVar "ifaceName")) (EVar "typeArgs")) (EVar "None")))))))
 (DFunDef false "ifaceImplHeadEntries" (PWild) (EListLit))
-(DTypeSig true "stampImplSymbols" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DTypeSig true "stampImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "stampImplSymbols" ((PVar "pins") (PVar "program")) (EApp (EApp (EApp (EVar "stampImplSymbolsWith") (EVar "False")) (EVar "pins")) (EVar "program")))
-(DTypeSig true "stampImplSymbolsWith" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DTypeSig true "stampImplSymbolsWith" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "stampImplSymbolsWith" ((PVar "byKey") (PVar "pins") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EVar "implEntryRow")) (EVar "impls"))) (DoLet false false (PVar "collide") (EIf (EVar "byKey") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "tag") PWild)) (EApp (EApp (EVar "implHeadKey") (EVar "m")) (EVar "tag")))) (EVar "rows"))) (EVar "omEmpty")) (EApp (EApp (EApp (EVar "collidingHeads") (EVar "rows")) (EVar "omEmpty")) (EVar "omEmpty")))) (DoLet false false (PVar "pinned") (EApp (EApp (EVar "pinTable") (EVar "pins")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "stampEntry") (EVar "collide")) (EVar "pinned"))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "implEntryRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))
 (DFunDef false "implEntryRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild PWild PWild PWild))) (ETuple (EVar "m") (EVar "tag") (EVar "key")))
 (DFunDef false "implEntryRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (ETuple (EVar "m") (EVar "tag") (EVar "key")))
-(DTypeSig false "pinTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
-(DFunDef false "pinTable" ((PVar "rows") (PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "key") (PVar "tag"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "implHeadKey") (EVar "m")) (EVar "key"))) (EVar "tag")) (EVar "acc")))) (EVar "table")) (EVar "rows")))
+(DTypeSig false "pinTable" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "pinTable" ((PVar "rows") (PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "pin")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "implHeadKey") (EFieldAccess (EVar "pin") "method")) (EFieldAccess (EVar "pin") "key"))) (EFieldAccess (EVar "pin") "symTag")) (EVar "acc")))) (EVar "table")) (EVar "rows")))
 (DTypeSig false "stampEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))))
 (DFunDef false "stampEntry" ((PVar "collide") (PVar "pinned") (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "d") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "d")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EApp (EApp (EApp (EVar "ImplSym") (EApp (EApp (EApp (EApp (EApp (EVar "implSymTagFor") (EVar "collide")) (EVar "pinned")) (EVar "m")) (EVar "tag")) (EVar "key"))) (ELit (LString ""))) (ELit (LString "")))) (EVar "pos")) (EVar "pats")) (EVar "body"))))
 (DFunDef false "stampEntry" ((PVar "collide") (PVar "pinned") (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "d") (PCon "CImplDefault" (PVar "w") (PVar "tag") (PVar "key") PWild (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "d")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "w")) (EVar "tag")) (EVar "key")) (EApp (EApp (EApp (EVar "ImplSym") (EApp (EApp (EApp (EApp (EApp (EVar "implSymTagFor") (EVar "collide")) (EVar "pinned")) (EVar "m")) (EVar "tag")) (EVar "key"))) (EApp (EVar "injectiveIdent") (EVar "w"))) (EApp (EVar "injectiveIdent") (EVar "key")))) (EVar "pos")) (EVar "pats")) (EVar "body"))))
@@ -227,7 +229,7 @@ implHeadKey m tag = "\{m}\n\{tag}"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ifaceIdentity" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CProgram" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "CProgram" true))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "headTyconHead" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "injectiveIdent" false))))
@@ -239,15 +241,15 @@ implHeadKey m tag = "\{m}\n\{tag}"
 (DFunDef false "ifaceImplHeadEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceImplHeadEntries") (EVar "d")))
 (DFunDef false "ifaceImplHeadEntries" ((PRec "DImpl" ((rf "iface" (PVar "ifaceName")) (rf "implOrigin" (PVar "o")) (rf "tys" (PVar "typeArgs"))) true)) (EListLit (ERecordCreate "ImplHead" ((fa "headIfaceId" (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (fa "headIface" (EVar "ifaceName")) (fa "headTag" (EApp (EApp (EVar "optionOr") (EVar "noneHeadTag")) (EApp (EVar "headTyconHead") (EVar "typeArgs")))) (fa "headKey" (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "o")) (EVar "ifaceName")) (EVar "typeArgs")) (EVar "None")))))))
 (DFunDef false "ifaceImplHeadEntries" (PWild) (EListLit))
-(DTypeSig true "stampImplSymbols" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DTypeSig true "stampImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "stampImplSymbols" ((PVar "pins") (PVar "program")) (EApp (EApp (EApp (EVar "stampImplSymbolsWith") (EVar "False")) (EVar "pins")) (EVar "program")))
-(DTypeSig true "stampImplSymbolsWith" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DTypeSig true "stampImplSymbolsWith" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "stampImplSymbolsWith" ((PVar "byKey") (PVar "pins") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EVar "implEntryRow")) (EVar "impls"))) (DoLet false false (PVar "collide") (EIf (EVar "byKey") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "tag") PWild)) (EApp (EApp (EVar "implHeadKey") (EVar "m")) (EVar "tag")))) (EVar "rows"))) (EVar "omEmpty")) (EApp (EApp (EApp (EVar "collidingHeads") (EVar "rows")) (EVar "omEmpty")) (EVar "omEmpty")))) (DoLet false false (PVar "pinned") (EApp (EApp (EVar "pinTable") (EVar "pins")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "stampEntry") (EVar "collide")) (EVar "pinned"))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "implEntryRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))
 (DFunDef false "implEntryRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild PWild PWild PWild))) (ETuple (EVar "m") (EVar "tag") (EVar "key")))
 (DFunDef false "implEntryRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (ETuple (EVar "m") (EVar "tag") (EVar "key")))
-(DTypeSig false "pinTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
-(DFunDef false "pinTable" ((PVar "rows") (PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "key") (PVar "tag"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "implHeadKey") (EVar "m")) (EVar "key"))) (EVar "tag")) (EVar "acc")))) (EVar "table")) (EVar "rows")))
+(DTypeSig false "pinTable" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "pinTable" ((PVar "rows") (PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "pin")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "implHeadKey") (EFieldAccess (EVar "pin") "method")) (EFieldAccess (EVar "pin") "key"))) (EFieldAccess (EVar "pin") "symTag")) (EVar "acc")))) (EVar "table")) (EVar "rows")))
 (DTypeSig false "stampEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))))
 (DFunDef false "stampEntry" ((PVar "collide") (PVar "pinned") (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "d") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "d")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EApp (EApp (EApp (EVar "ImplSym") (EApp (EApp (EApp (EApp (EApp (EVar "implSymTagFor") (EVar "collide")) (EVar "pinned")) (EVar "m")) (EVar "tag")) (EVar "key"))) (ELit (LString ""))) (ELit (LString "")))) (EVar "pos")) (EVar "pats")) (EVar "body"))))
 (DFunDef false "stampEntry" ((PVar "collide") (PVar "pinned") (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "d") (PCon "CImplDefault" (PVar "w") (PVar "tag") (PVar "key") PWild (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "d")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "w")) (EVar "tag")) (EVar "key")) (EApp (EApp (EApp (EVar "ImplSym") (EApp (EApp (EApp (EApp (EApp (EVar "implSymTagFor") (EVar "collide")) (EVar "pinned")) (EVar "m")) (EVar "tag")) (EVar "key"))) (EApp (EVar "injectiveIdent") (EVar "w"))) (EApp (EVar "injectiveIdent") (EVar "key")))) (EVar "pos")) (EVar "pats")) (EVar "body"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=391
+source_lines=390
 stages=DESUGAR,MARK
 # SOURCE
 -- Destination-passing loops: the locals, globals and cell links that a function whose
@@ -8,8 +8,8 @@ stages=DESUGAR,MARK
 import backend.wasm_symbol_names as WN
 import backend.trmc_analysis.{
   DispGroup(..), SelfRef(..), armBody, clauseBodyOf, ctorTailIsCons,
-  ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts, isCtorTail,
-  lastStmtExpr
+  FnHooks(..), ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts,
+  TrmcSubject(..), isCtorTail, lastStmtExpr
 }
 import frontend.ast.{Pat(..), Route(..)}
 import ir.core_ir.{CClause(..), CExpr(..)}
@@ -239,10 +239,7 @@ wTrmcCtorTailExprs prog self arity ex0 = go ex0
     go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
     go ex =
       if isCtorTail
-        (c => isCtor prog c)
-        (c => ctorArity prog c)
-        self
-        arity
+        (TrmcSubject (c => isCtor prog c) (c => ctorArity prog c) self arity)
         ex then
         [ex]
       else
@@ -311,13 +308,15 @@ wDispSpineParts : Prog ->
   (String -> Bool) ->
   CExpr ->
   Option (List CExpr, String, List Route, List CExpr)
-wDispSpineParts prog ok e =
-  dispSpineParts
-    (n => canonFn prog n)
-    (n => progFnMemberW prog n)
-    (n => fnParamCountW prog n)
-    ok
-    e
+wDispSpineParts prog = dispSpineParts (progFnHooks prog)
+
+export
+progFnHooks : Prog -> FnHooks
+progFnHooks prog = FnHooks {
+  canonical = canonFn prog,
+  isFn = progFnMemberW prog,
+  arityOf = fnParamCountW prog,
+}
 
 export
 wDispIsRoot : DispGroup -> String -> Bool
@@ -396,7 +395,7 @@ wDispResetWrapper prog root name loopName params arity =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true) (mem "SelfRef" true) (mem "armBody" false) (mem "clauseBodyOf" false) (mem "ctorTailIsCons" false) (mem "ctorTailName" false) (mem "ctorTailSelfIdx" false) (mem "dispRootOf" false) (mem "dispSpineParts" false) (mem "isCtorTail" false) (mem "lastStmtExpr" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true) (mem "SelfRef" true) (mem "armBody" false) (mem "clauseBodyOf" false) (mem "ctorTailIsCons" false) (mem "FnHooks" true) (mem "ctorTailName" false) (mem "ctorTailSelfIdx" false) (mem "dispRootOf" false) (mem "dispSpineParts" false) (mem "TrmcSubject" true) (mem "isCtorTail" false) (mem "lastStmtExpr" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CClause" true) (mem "CExpr" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "joinWith" false) (mem "startsWith" false))))
@@ -470,7 +469,7 @@ wDispResetWrapper prog root name loopName params arity =
 (DTypeSig false "wTrmcCtorTailsOf" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "wTrmcCtorTailsOf" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (EApp (EApp (EVar "map") (ELam ((PVar "ex")) (ETuple (EApp (EVar "ctorTailName") (EVar "ex")) (EApp (EVar "ctorTailSelfIdx") (EVar "ex"))))) (EApp (EApp (EApp (EApp (EVar "wTrmcCtorTailExprs") (EVar "prog")) (EVar "self")) (EVar "arity")) (EVar "ex0"))))
 (DTypeSig false "wTrmcCtorTailExprs" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))))
-(DFunDef false "wTrmcCtorTailExprs" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "ex")) (EIf (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (ELam ((PVar "c")) (EApp (EApp (EVar "isCtor") (EVar "prog")) (EVar "c")))) (ELam ((PVar "c")) (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "c")))) (EVar "self")) (EVar "arity")) (EVar "ex")) (EListLit (EVar "ex")) (EListLit))))) (EApp (EVar "go") (EVar "ex0"))))
+(DFunDef false "wTrmcCtorTailExprs" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "ex")) (EIf (EApp (EApp (EVar "isCtorTail") (EApp (EApp (EApp (EApp (EVar "TrmcSubject") (ELam ((PVar "c")) (EApp (EApp (EVar "isCtor") (EVar "prog")) (EVar "c")))) (ELam ((PVar "c")) (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "c")))) (EVar "self")) (EVar "arity"))) (EVar "ex")) (EListLit (EVar "ex")) (EListLit))))) (EApp (EVar "go") (EVar "ex0"))))
 (DTypeSig true "wTrmcBuildsBuiltinList" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool"))))))
 (DFunDef false "wTrmcBuildsBuiltinList" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "clauses")) (EApp (EApp (EVar "anyList") (EVar "ctorTailIsCons")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "wTrmcCtorTailExprs") (EVar "prog")) (EVar "self")) (EVar "arity")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))))
 (DTypeSig true "wDispHeadL" (TyFun (TyCon "String") (TyCon "String")))
@@ -486,7 +485,9 @@ wDispResetWrapper prog root name loopName params arity =
 (DTypeSig true "wDispGlobalLines" (TyFun (TyCon "DispGroup") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "wDispGlobalLines" ((PVar "grp")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "dispRootOf") (EVar "grp"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispHeadL") (EVar "root"))) (ELit (LString " (mut (ref null eq)) (ref.null eq))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispDestL") (EVar "root"))) (ELit (LString " (mut (ref null eq)) (ref.null eq))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispFirstL") (EVar "root"))) (ELit (LString " (mut i32) (i32.const 1))")))))))
 (DTypeSig true "wDispSpineParts" (TyFun (TyCon "Prog") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "wDispSpineParts" ((PVar "prog") (PVar "ok") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (ELam ((PVar "n")) (EApp (EApp (EVar "canonFn") (EVar "prog")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "progFnMemberW") (EVar "prog")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "fnParamCountW") (EVar "prog")) (EVar "n")))) (EVar "ok")) (EVar "e")))
+(DFunDef false "wDispSpineParts" ((PVar "prog")) (EApp (EVar "dispSpineParts") (EApp (EVar "progFnHooks") (EVar "prog"))))
+(DTypeSig true "progFnHooks" (TyFun (TyCon "Prog") (TyCon "FnHooks")))
+(DFunDef false "progFnHooks" ((PVar "prog")) (ERecordCreate "FnHooks" ((fa "canonical" (EApp (EVar "canonFn") (EVar "prog"))) (fa "isFn" (EApp (EVar "progFnMemberW") (EVar "prog"))) (fa "arityOf" (EApp (EVar "fnParamCountW") (EVar "prog"))))))
 (DTypeSig true "wDispIsRoot" (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wDispIsRoot" ((PVar "grp") (PVar "name")) (EBinOp "==" (EApp (EVar "dispRootOf") (EVar "grp")) (EVar "name")))
 (DTypeSig true "wTmcMarker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -496,7 +497,7 @@ wDispResetWrapper prog root name loopName params arity =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true) (mem "SelfRef" true) (mem "armBody" false) (mem "clauseBodyOf" false) (mem "ctorTailIsCons" false) (mem "ctorTailName" false) (mem "ctorTailSelfIdx" false) (mem "dispRootOf" false) (mem "dispSpineParts" false) (mem "isCtorTail" false) (mem "lastStmtExpr" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true) (mem "SelfRef" true) (mem "armBody" false) (mem "clauseBodyOf" false) (mem "ctorTailIsCons" false) (mem "FnHooks" true) (mem "ctorTailName" false) (mem "ctorTailSelfIdx" false) (mem "dispRootOf" false) (mem "dispSpineParts" false) (mem "TrmcSubject" true) (mem "isCtorTail" false) (mem "lastStmtExpr" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CClause" true) (mem "CExpr" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "joinWith" false) (mem "startsWith" false))))
@@ -570,7 +571,7 @@ wDispResetWrapper prog root name loopName params arity =
 (DTypeSig false "wTrmcCtorTailsOf" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))))
 (DFunDef false "wTrmcCtorTailsOf" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ex")) (ETuple (EApp (EVar "ctorTailName") (EVar "ex")) (EApp (EVar "ctorTailSelfIdx") (EVar "ex"))))) (EApp (EApp (EApp (EApp (EVar "wTrmcCtorTailExprs") (EVar "prog")) (EVar "self")) (EVar "arity")) (EVar "ex0"))))
 (DTypeSig false "wTrmcCtorTailExprs" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))))
-(DFunDef false "wTrmcCtorTailExprs" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "ex")) (EIf (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (ELam ((PVar "c")) (EApp (EApp (EVar "isCtor") (EVar "prog")) (EVar "c")))) (ELam ((PVar "c")) (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "c")))) (EVar "self")) (EVar "arity")) (EVar "ex")) (EListLit (EVar "ex")) (EListLit))))) (EApp (EVar "go") (EVar "ex0"))))
+(DFunDef false "wTrmcCtorTailExprs" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "ex")) (EIf (EApp (EApp (EVar "isCtorTail") (EApp (EApp (EApp (EApp (EVar "TrmcSubject") (ELam ((PVar "c")) (EApp (EApp (EVar "isCtor") (EVar "prog")) (EVar "c")))) (ELam ((PVar "c")) (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "c")))) (EVar "self")) (EVar "arity"))) (EVar "ex")) (EListLit (EVar "ex")) (EListLit))))) (EApp (EVar "go") (EVar "ex0"))))
 (DTypeSig true "wTrmcBuildsBuiltinList" (TyFun (TyCon "Prog") (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool"))))))
 (DFunDef false "wTrmcBuildsBuiltinList" ((PVar "prog") (PVar "self") (PVar "arity") (PVar "clauses")) (EApp (EApp (EVar "anyList") (EVar "ctorTailIsCons")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "wTrmcCtorTailExprs") (EVar "prog")) (EVar "self")) (EVar "arity")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))))
 (DTypeSig true "wDispHeadL" (TyFun (TyCon "String") (TyCon "String")))
@@ -586,7 +587,9 @@ wDispResetWrapper prog root name loopName params arity =
 (DTypeSig true "wDispGlobalLines" (TyFun (TyCon "DispGroup") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "wDispGlobalLines" ((PVar "grp")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "dispRootOf") (EVar "grp"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispHeadL") (EVar "root"))) (ELit (LString " (mut (ref null eq)) (ref.null eq))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispDestL") (EVar "root"))) (ELit (LString " (mut (ref null eq)) (ref.null eq))"))) (EBinOp "++" (EBinOp "++" (ELit (LString "  (global ")) (EApp (EVar "wDispFirstL") (EVar "root"))) (ELit (LString " (mut i32) (i32.const 1))")))))))
 (DTypeSig true "wDispSpineParts" (TyFun (TyCon "Prog") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "wDispSpineParts" ((PVar "prog") (PVar "ok") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (ELam ((PVar "n")) (EApp (EApp (EVar "canonFn") (EVar "prog")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "progFnMemberW") (EVar "prog")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "fnParamCountW") (EVar "prog")) (EVar "n")))) (EVar "ok")) (EVar "e")))
+(DFunDef false "wDispSpineParts" ((PVar "prog")) (EApp (EVar "dispSpineParts") (EApp (EVar "progFnHooks") (EVar "prog"))))
+(DTypeSig true "progFnHooks" (TyFun (TyCon "Prog") (TyCon "FnHooks")))
+(DFunDef false "progFnHooks" ((PVar "prog")) (ERecordCreate "FnHooks" ((fa "canonical" (EApp (EVar "canonFn") (EVar "prog"))) (fa "isFn" (EApp (EVar "progFnMemberW") (EVar "prog"))) (fa "arityOf" (EApp (EVar "fnParamCountW") (EVar "prog"))))))
 (DTypeSig true "wDispIsRoot" (TyFun (TyCon "DispGroup") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wDispIsRoot" ((PVar "grp") (PVar "name")) (EBinOp "==" (EApp (EVar "dispRootOf") (EVar "grp")) (EVar "name")))
 (DTypeSig true "wTmcMarker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

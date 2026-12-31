@@ -1,5 +1,5 @@
 # META
-source_lines=90
+source_lines=93
 stages=DESUGAR,MARK
 # SOURCE
 -- The pieces of a destination-passing loop that both its header and its leaves name:
@@ -9,7 +9,7 @@ import backend.llvm_emit_cells.{allocCellOf}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshReg, emit}
-import backend.trmc_analysis.{dispSpineParts}
+import backend.trmc_analysis.{FnHooks(..), dispSpineParts}
 import frontend.ast.{Addr(..), Route}
 import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
@@ -86,19 +86,22 @@ gDispSpine : Emit ->
   CExpr ->
   Option (List CExpr, String, List Route, List CExpr)
 gDispSpine e members ex =
-  dispSpineParts
-    (n => canonFnName e n)
-    (n => gDispIsFn e n)
-    (n => gDispFnArity e n)
-    (f => contains f members)
-    ex
+  dispSpineParts (gDispHooks e) (f => contains f members) ex
+
+export
+gDispHooks : Emit -> FnHooks
+gDispHooks e = FnHooks {
+  canonical = canonFnName e,
+  isFn = gDispIsFn e,
+  arityOf = gDispFnArity e,
+}
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_emit_cells") ((mem "allocCellOf" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_sigs") ((mem "definedArity" false) (mem "isKnownFn" false) (mem "canonFnName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "FnHooks" true) (mem "dispSpineParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
@@ -116,14 +119,16 @@ gDispSpine e members ex =
 (DTypeSig true "gDispLabel" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EApp (EVar "encodeComponent") (EVar "m"))))
 (DTypeSig true "gDispSpine" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "gDispSpine" ((PVar "e") (PVar "members") (PVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (ELam ((PVar "n")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "gDispIsFn") (EVar "e")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "gDispFnArity") (EVar "e")) (EVar "n")))) (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "members")))) (EVar "ex")))
+(DFunDef false "gDispSpine" ((PVar "e") (PVar "members") (PVar "ex")) (EApp (EApp (EApp (EVar "dispSpineParts") (EApp (EVar "gDispHooks") (EVar "e"))) (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "members")))) (EVar "ex")))
+(DTypeSig true "gDispHooks" (TyFun (TyCon "Emit") (TyCon "FnHooks")))
+(DFunDef false "gDispHooks" ((PVar "e")) (ERecordCreate "FnHooks" ((fa "canonical" (EApp (EVar "canonFnName") (EVar "e"))) (fa "isFn" (EApp (EVar "gDispIsFn") (EVar "e"))) (fa "arityOf" (EApp (EVar "gDispFnArity") (EVar "e"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_emit_cells") ((mem "allocCellOf" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_sigs") ((mem "definedArity" false) (mem "isKnownFn" false) (mem "canonFnName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "FnHooks" true) (mem "dispSpineParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
@@ -141,4 +146,6 @@ gDispSpine e members ex =
 (DTypeSig true "gDispLabel" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "gDispLabel" ((PVar "m")) (EBinOp "++" (ELit (LString "gdisp_")) (EApp (EVar "encodeComponent") (EVar "m"))))
 (DTypeSig true "gDispSpine" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "gDispSpine" ((PVar "e") (PVar "members") (PVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (ELam ((PVar "n")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "gDispIsFn") (EVar "e")) (EVar "n")))) (ELam ((PVar "n")) (EApp (EApp (EVar "gDispFnArity") (EVar "e")) (EVar "n")))) (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "members")))) (EVar "ex")))
+(DFunDef false "gDispSpine" ((PVar "e") (PVar "members") (PVar "ex")) (EApp (EApp (EApp (EVar "dispSpineParts") (EApp (EVar "gDispHooks") (EVar "e"))) (ELam ((PVar "f")) (EApp (EApp (EVar "contains") (EVar "f")) (EVar "members")))) (EVar "ex")))
+(DTypeSig true "gDispHooks" (TyFun (TyCon "Emit") (TyCon "FnHooks")))
+(DFunDef false "gDispHooks" ((PVar "e")) (ERecordCreate "FnHooks" ((fa "canonical" (EApp (EVar "canonFnName") (EVar "e"))) (fa "isFn" (EApp (EVar "gDispIsFn") (EVar "e"))) (fa "arityOf" (EApp (EVar "gDispFnArity") (EVar "e"))))))

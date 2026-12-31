@@ -1,5 +1,5 @@
 # META
-source_lines=678
+source_lines=670
 stages=DESUGAR,MARK
 # SOURCE
 {- | Parser combinators over `Bytes`.
@@ -103,28 +103,20 @@ onOk (BOk a pos) k = k a pos
 -- which is what lets the callback's row ride the index.
 
 export impl DeferredMappable ByteParserE where
-  deferMap g p = ByteParserE (input pos end => onOk (runFrom
-    p
-    input
-    pos
-    end) (a p2 =>
-    BOk (g a) p2))
+  deferMap g p = ByteParserE
+    (input pos end => onOk (runFrom p input pos end) (a p2 => BOk (g a) p2))
 
 export impl DeferredApplicative ByteParserE where
   deferPure a = ByteParserE (_ pos _ => BOk a pos)
-  deferAp pf pa = ByteParserE (input pos end => onOk (runFrom
-    pf
-    input
-    pos
-    end) (f p2 => onOk (runFrom pa input p2 end) (a p3 => BOk (f a) p3)))
+  deferAp pf pa = ByteParserE
+    (input pos end => onOk
+      (runFrom pf input pos end)
+      (f p2 => onOk (runFrom pa input p2 end) (a p3 => BOk (f a) p3)))
 
 export impl DeferredThenable ByteParserE where
-  deferThen p k = ByteParserE (input pos end => onOk (runFrom
-    p
-    input
-    pos
-    end) (a p2 =>
-    runFrom (k a) input p2 end))
+  deferThen p k = ByteParserE
+    (input pos end =>
+      onOk (runFrom p input pos end) (a p2 => runFrom (k a) input p2 end))
 
 -- # Alternatives
 

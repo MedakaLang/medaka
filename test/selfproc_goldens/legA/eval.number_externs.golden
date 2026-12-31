@@ -1,0 +1,27 @@
+floatPrim : String -> (Float -> Float) -> Value e -> <e> Value e
+floatPrim2 : String -> (Float -> Float -> Float) -> Value e -> Value e -> <e> Value e
+getByte64 : Int -> Array (Value e) -> Int -> Int
+pBitAnd : Value e -> Value e -> <e> Value e
+pBitNot : Value e -> <e> Value e
+pBitOr : Value e -> Value e -> <e> Value e
+pBitXor : Value e -> Value e -> <e> Value e
+pBytesToFloat64 : Value e -> Value e -> <e> Value e
+pFixedToInt : Value e -> <e> Value e
+pFloatToBytes64 : Value e -> <e> Value e
+pFloatToFixed : Value e -> Value e -> <e> Value e
+pFloatToInt : Value e -> <e> Value e
+pFloatToSignificant : Value e -> Value e -> <e> Value e
+pFloatToString : Value e -> <e> Value e
+pI32Truncate : Value e -> <e> Value e
+pI64FromBits : Value e -> <e> Value e
+pI64ToBits : Value e -> <e> Value e
+pIntBitsToFloat : Value e -> <e> Value e
+pIntToFloat : Value e -> <e> Value e
+pIntToString : Value e -> <e> Value e
+pShiftLeft : Value e -> Value e -> <e> Value e
+pShiftRight : Value e -> Value e -> <e> Value e
+pTruncateBits : Int -> Value e -> <e> Value e
+pU64Bin : ((Int, Int) -> (Int, Int) -> (Int, Int)) -> Value e -> Value e -> <e> Value e
+pU64Shift : ((Int, Int) -> Int -> (Int, Int)) -> Value e -> Value e -> <e> Value e
+pU64Truncate : Value e -> <e> Value e
+pU64TruncateToInt : Value e -> <e> Value e

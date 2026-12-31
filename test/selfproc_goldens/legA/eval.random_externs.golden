@@ -1,0 +1,19 @@
+charFromCodeUnsafe : Int -> Char
+entropyU64 : Unit -> <Rand | e> U64
+pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomFloat : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
+pRandomState : Ref U64 -> Value e -> <e> Value e
+pRestoreRandomState : Ref U64 -> Value e -> <e> Value e
+pSetSeed : Ref U64 -> Value e -> <e> Value e
+rngDraw : Unit -> U64
+rngStep : Ref U64 -> U64
+rngU64Ref : Ref U64
+runRandomState : Value e -> <Env, FileWrite, Rand | e> Value e
+runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
+runRngEnsure : Unit -> <Env, FileWrite, Rand | e> Unit
+runRngRef : Ref U64
+runRngSeeded : Ref Bool
+runSeeds : (Value e -> <e> Value e) -> Value e -> <e> Value e
+seedRunRng : Int -> Unit

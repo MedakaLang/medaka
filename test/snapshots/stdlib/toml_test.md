@@ -1,5 +1,5 @@
 # META
-source_lines=1587
+source_lines=1588
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -10,7 +10,8 @@ import toml.{
 }
 import int.{floorMod}
 import test.{
-  expectAll, expectEach, expectEqual, expectErrContains, expectOkThen
+  expectAll, expectEach, expectEqual, expectNone, expectErrContains,
+  expectOkThen
 }
 
 multi : String
@@ -106,10 +107,10 @@ test "tableEntry of the largest index an Int holds is present" =
       (load "[gate.4611686018427387903]\nname = \"x\""))
 
 test "tableEntry of a negative index is None" =
-  expectEqual None (tableEntry "gate" (0 - 1) (load multi))
+  expectNone (tableEntry "gate" (0 - 1) (load multi))
 
 test "tableEntry one past the last entry is None" =
-  expectEqual None (tableEntry "gate" 3 (load multi))
+  expectNone (tableEntry "gate" 3 (load multi))
 
 test "tableEntry of the last entry is present" =
   expectEqual
@@ -1593,7 +1594,7 @@ test "a form feed, a vertical tab and a stray carriage return are not white spac
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))
 (DTypeSig false "load" (TyFun (TyCon "String") (TyCon "Toml")))
@@ -1611,8 +1612,8 @@ test "a form feed, a vertical tab and a stray carriage return are not white spac
 (DTest false "tableEntries refuses the largest index an Int holds" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "too many [[gate]] entries: index 4611686018427387903 is past the limit of 100000")))) (EApp (EApp (EVar "tableEntries") (ELit (LString "gate"))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
 (DTest false "tableCount of the largest index an Int holds does not overflow" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4611686018427387903))) (EApp (EApp (EVar "tableCount") (ELit (LString "gate"))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
 (DTest false "tableEntry of the largest index an Int holds is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "TString") (ELit (LString "x")))))))) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 4611686018427387903))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
-(DTest false "tableEntry of a negative index is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
-(DTest false "tableEntry one past the last entry is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
+(DTest false "tableEntry of a negative index is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
+(DTest false "tableEntry one past the last entry is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry of the last entry is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "c")))) (EBinOp "|>" (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 2))) (EApp (EVar "load") (EVar "multi"))) (EApp (EVar "flatMap") (EApp (EVar "getString") (ELit (LString "name")))))))
 (DTest false "a key holding a no-break space is no bare key" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "key  = 1\n")))))
 (DTest false "a table header with a no-break space inside the brackets is refused" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))
@@ -1693,7 +1694,7 @@ test "a form feed, a vertical tab and a stray carriage return are not white spac
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "parseKeepingRepeats" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false) (mem "tableNames" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))
 (DTypeSig false "load" (TyFun (TyCon "String") (TyCon "Toml")))
@@ -1711,8 +1712,8 @@ test "a form feed, a vertical tab and a stray carriage return are not white spac
 (DTest false "tableEntries refuses the largest index an Int holds" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "too many [[gate]] entries: index 4611686018427387903 is past the limit of 100000")))) (EApp (EApp (EVar "tableEntries") (ELit (LString "gate"))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
 (DTest false "tableCount of the largest index an Int holds does not overflow" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4611686018427387903))) (EApp (EApp (EVar "tableCount") (ELit (LString "gate"))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
 (DTest false "tableEntry of the largest index an Int holds is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "TString") (ELit (LString "x")))))))) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 4611686018427387903))) (EApp (EVar "load") (ELit (LString "[gate.4611686018427387903]\nname = \"x\""))))))
-(DTest false "tableEntry of a negative index is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
-(DTest false "tableEntry one past the last entry is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
+(DTest false "tableEntry of a negative index is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
+(DTest false "tableEntry one past the last entry is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry of the last entry is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "c")))) (EBinOp "|>" (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 2))) (EApp (EVar "load") (EVar "multi"))) (EApp (EDictApp "flatMap") (EApp (EVar "getString") (ELit (LString "name")))))))
 (DTest false "a key holding a no-break space is no bare key" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "key  = 1\n")))))
 (DTest false "a table header with a no-break space inside the brackets is refused" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))

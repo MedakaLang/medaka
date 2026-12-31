@@ -1,5 +1,5 @@
 # META
-source_lines=2699
+source_lines=2701
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -103,8 +103,10 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position,
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
-import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
-import driver.diag_json.{cjAllToJson, cjTriple}
+import driver.diagnostic_value.{
+  messageText, diagIsError, Diag(..), FileDiags(..)
+}
+import driver.diag_json.{cjAllToJson, cjFileDiags}
 import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
@@ -121,7 +123,7 @@ import tools.lsp.{
   unit,
 }
 import tools.lint_cmd.{
-  internalDisabledFor,
+  lintFilesToDiagQuads,
   lintRunOf,
   projectJsonFindings,
   dropQuadParse,
@@ -141,7 +143,6 @@ import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding,
   LintedSource,
-  lintFileDiagTripleParsed,
   mergeProjectIntoTriples,
   splitLintNames,
   StdlibIndexError(..),
@@ -2062,15 +2063,7 @@ lintPathsToDiagQuads : StdlibIndex ->
   List String ->
   <IO> List LintedSource
 lintPathsToDiagQuads idx disable only deny paths =
-  map
-    (f =>
-      lintFileDiagTripleParsed
-        idx
-        (disable ++ internalDisabledFor False f)
-        only
-        deny
-        f)
-    paths
+  lintFilesToDiagQuads (lintRunOf idx disable only deny) paths
 
 -- The project rules' findings of a request, as `medaka lint --json` makes them.
 export
@@ -2130,14 +2123,17 @@ lintReadable paths args =
         (DiagnosticFiles
           (cjAllToJson
             (map
-              ((StdlibIndexError { path, source, diagnostic }) =>
-                (path, source, [diagnostic]))
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
               faults)))
     Ok idx =>
       let quads = lintPathsToDiagQuads idx disable only deny paths
-      let triples = map dropQuadParse quads
+      let perFile = map dropQuadParse quads
       let cross = projectMcpFindings idx disable only deny quads
-      let merged = mergeProjectIntoTriples cross triples
+      let merged = mergeProjectIntoTriples cross perFile
       succeeded (DiagnosticFiles (cjAllToJson merged))
 
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
@@ -2309,17 +2305,16 @@ testReportOk (Ok graded) =
 typeErrorField : Result TestReportError a -> List (String, Json)
 typeErrorField (Ok _) = []
 typeErrorField (Err (TestSetupError errText)) = [("typeError", JString errText)]
-typeErrorField (Err (TestDiagnosticError triples)) = [
+typeErrorField (Err (TestDiagnosticError files)) = [
   (
     "typeError",
-    JString (joinWith "\n" (flatMap testDiagnosticMessages triples)),
+    JString (joinWith "\n" (flatMap testDiagnosticMessages files)),
   ),
-  ("typeDiagnostics", jArray (map cjTriple triples)),
+  ("typeDiagnostics", jArray (map cjFileDiags files)),
 ]
 
-testDiagnosticMessages : (String, String, List Diag) -> List String
-testDiagnosticMessages (_, _, diags) =
-  map messageText (filter diagIsError diags)
+testDiagnosticMessages : FileDiags -> List String
+testDiagnosticMessages file = map messageText (filter diagIsError file.diags)
 
 -- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
 -- and what a passing comparison compared is not what a caller reads.
@@ -2438,7 +2433,14 @@ testFileReport prelude engines only path tsrc =
   let outcome = match parseResult tsrc
     Err err =>
       let judge = judgeText prelude.pnStdlibDir path
-      Err (TestDiagnosticError [(path, tsrc, errorsBeside judge path tsrc err)])
+      Err
+        (TestDiagnosticError [
+          FileDiags {
+            path = path,
+            source = tsrc,
+            diags = errorsBeside judge path tsrc err,
+          },
+        ])
     Ok decls =>
       let roots = targetSearchRoots prelude.pnStdlibDir path
       let moduleId = singleRootId roots path
@@ -2737,12 +2739,12 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "structuredParts" false) (mem "toolResult" false))))
 (DUse false (UseGroup ("tools" "mcp_telemetry") ((mem "TraceContext" true) (mem "TraceSettings" true) (mem "beginCall" false) (mem "finishCall" false) (mem "recordProtocol" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "clampSourcePositionToOffset" false) (mem "sourceEndUtf16Position" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "messageText" false) (mem "diagIsError" false) (mem "Diag" true))))
-(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false) (mem "cjTriple" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "messageText" false) (mem "diagIsError" false) (mem "Diag" true) (mem "FileDiags" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false) (mem "cjFileDiags" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "checkJsonText" false) (mem "checkJsonFileParts" false) (mem "CheckFiles" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "entryTargetRefusal" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "typeAtPoint" false) (mem "typeAtPointsWithIndex" false) (mem "uriOfPath" false) (mem "responseMsg" false) (mem "errorMsg" false) (mem "fieldOr" false) (mem "fieldStr" false) (mem "methodOf" false) (mem "unit" false))))
-(DUse false (UseGroup ("tools" "lint_cmd") ((mem "internalDisabledFor" false) (mem "lintRunOf" false) (mem "projectJsonFindings" false) (mem "dropQuadParse" false))))
+(DUse false (UseGroup ("tools" "lint_cmd") ((mem "lintFilesToDiagQuads" false) (mem "lintRunOf" false) (mem "projectJsonFindings" false) (mem "dropQuadParse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
@@ -2750,7 +2752,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "LintedSource" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "LintedSource" false) (mem "mergeProjectIntoTriples" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "singleRootId" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
@@ -2988,7 +2990,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "lintNameListArg" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "lintNameListArg" ((PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (EVar "key")) (EVar "args")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PLit (LString ""))) () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "splitLintNames") (EVar "s")))))
 (DTypeSig true "lintPathsToDiagQuads" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "LintedSource")))))))))
-(DFunDef false "lintPathsToDiagQuads" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "paths")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EApp (EApp (EApp (EApp (EVar "lintFileDiagTripleParsed") (EVar "idx")) (EBinOp "++" (EVar "disable") (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "f")))) (EVar "only")) (EVar "deny")) (EVar "f")))) (EVar "paths")))
+(DFunDef false "lintPathsToDiagQuads" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "paths")) (EApp (EApp (EVar "lintFilesToDiagQuads") (EApp (EApp (EApp (EApp (EVar "lintRunOf") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny"))) (EVar "paths")))
 (DTypeSig true "projectMcpFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LintedSource")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "projectMcpFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny")) (EApp (EVar "projectJsonFindings") (EApp (EApp (EApp (EApp (EVar "lintRunOf") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny"))))
 (DTypeSig false "runLintTool" (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))
@@ -2998,7 +3000,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "readFailure" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readFailure" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))
 (DTypeSig false "lintReadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "lintReadable" ((PVar "paths") (PVar "args")) (EBlock (DoLet false false (PVar "disable") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "disable"))) (EVar "args"))) (DoLet false false (PVar "only") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "only"))) (EVar "args"))) (DoLet false false (PVar "deny") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "deny"))) (EVar "args"))) (DoLet false false (PVar "indexResult") (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EVar "only")) (EVar "disable")) (EVar "paths"))) (DoExpr (EMatch (EVar "indexResult") (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "failed") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EApp (EApp (EVar "map") (ELam ((PRec "StdlibIndexError" ((rf "path" None) (rf "source" None) (rf "diagnostic" None)) false)) (ETuple (EVar "path") (EVar "source") (EListLit (EVar "diagnostic"))))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EApp (EApp (EApp (EVar "lintPathsToDiagQuads") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "paths"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (EVar "dropQuadParse")) (EVar "quads"))) (DoLet false false (PVar "cross") (EApp (EApp (EApp (EApp (EApp (EVar "projectMcpFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EVar "triples"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EVar "merged")))))))))))
+(DFunDef false "lintReadable" ((PVar "paths") (PVar "args")) (EBlock (DoLet false false (PVar "disable") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "disable"))) (EVar "args"))) (DoLet false false (PVar "only") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "only"))) (EVar "args"))) (DoLet false false (PVar "deny") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "deny"))) (EVar "args"))) (DoLet false false (PVar "indexResult") (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EVar "only")) (EVar "disable")) (EVar "paths"))) (DoExpr (EMatch (EVar "indexResult") (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "failed") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EApp (EApp (EVar "map") (ELam ((PRec "StdlibIndexError" ((rf "path" None) (rf "source" None) (rf "diagnostic" None)) false)) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "diags" (EListLit (EVar "diagnostic"))))))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EApp (EApp (EApp (EVar "lintPathsToDiagQuads") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "paths"))) (DoLet false false (PVar "perFile") (EApp (EApp (EVar "map") (EVar "dropQuadParse")) (EVar "quads"))) (DoLet false false (PVar "cross") (EApp (EApp (EApp (EApp (EApp (EVar "projectMcpFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EVar "perFile"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EVar "merged")))))))))))
 (DTypeSig false "mcpTestDefaultEngines" (TyApp (TyCon "List") (TyCon "Engine")))
 (DFunDef false "mcpTestDefaultEngines" () (EListLit (EVar "EngNative")))
 (DTypeSig false "mcpTestEngineHasNative" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
@@ -3034,9 +3036,9 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "typeErrorField" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "typeErrorField" ((PCon "Ok" PWild)) (EListLit))
 (DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestSetupError" (PVar "errText")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EVar "errText")))))
-(DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestDiagnosticError" (PVar "triples")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "flatMap") (EVar "testDiagnosticMessages")) (EVar "triples"))))) (ETuple (ELit (LString "typeDiagnostics")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "cjTriple")) (EVar "triples"))))))
-(DTypeSig false "testDiagnosticMessages" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "testDiagnosticMessages" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EVar "map") (EVar "messageText")) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))))
+(DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestDiagnosticError" (PVar "files")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "flatMap") (EVar "testDiagnosticMessages")) (EVar "files"))))) (ETuple (ELit (LString "typeDiagnostics")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "cjFileDiags")) (EVar "files"))))))
+(DTypeSig false "testDiagnosticMessages" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "testDiagnosticMessages" ((PVar "file")) (EApp (EApp (EVar "map") (EVar "messageText")) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EFieldAccess (EVar "file") "diags"))))
 (DTypeSig false "testRowJson" (TyFun (TyCon "GradedTest") (TyCon "Json")))
 (DFunDef false "testRowJson" ((PVar "row")) (EBlock (DoLet false false (PTuple PWild (PVar "name") (PVar "line") (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoLet false false (PVar "operands") (EMatch (EVar "raw") (arm (PCon "Pass" PWild PWild) () (EListLit)) (arm (PCon "Fail" (PVar "detail") (PVar "expected") (PVar "actual")) () (EBinOp "++" (EListLit (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (arm (PCon "Errored" (PVar "detail")) () (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "gradedTestStatus") (EVar "row"))))) (EVar "operands")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (ETuple (ELit (LString "issue")) (EApp (EVar "JInt") (EVar "n")))))) (EApp (EVar "gradedTestIssue") (EVar "row")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "text")))))) (EApp (EVar "gradedTestPinDetail") (EVar "row"))))))))
 (DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
@@ -3046,7 +3048,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
 (DTypeSig false "testFileReport" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))
-(DFunDef false "testFileReport" ((PVar "prelude") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoLet false false (PVar "judge") (EApp (EApp (EVar "judgeText") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EVar "judge")) (EVar "path")) (EVar "tsrc")) (EVar "err"))))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EVar "prelude")) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
+(DFunDef false "testFileReport" ((PVar "prelude") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoLet false false (PVar "judge") (EApp (EApp (EVar "judgeText") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "diags" (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EVar "judge")) (EVar "path")) (EVar "tsrc")) (EVar "err"))))))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EVar "prelude")) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "prelude") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "prelude")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))
@@ -3101,12 +3103,12 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "structuredParts" false) (mem "toolResult" false))))
 (DUse false (UseGroup ("tools" "mcp_telemetry") ((mem "TraceContext" true) (mem "TraceSettings" true) (mem "beginCall" false) (mem "finishCall" false) (mem "recordProtocol" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "clampSourcePositionToOffset" false) (mem "sourceEndUtf16Position" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "messageText" false) (mem "diagIsError" false) (mem "Diag" true))))
-(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false) (mem "cjTriple" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "messageText" false) (mem "diagIsError" false) (mem "Diag" true) (mem "FileDiags" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false) (mem "cjFileDiags" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "checkJsonText" false) (mem "checkJsonFileParts" false) (mem "CheckFiles" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "entryTargetRefusal" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "typeAtPoint" false) (mem "typeAtPointsWithIndex" false) (mem "uriOfPath" false) (mem "responseMsg" false) (mem "errorMsg" false) (mem "fieldOr" false) (mem "fieldStr" false) (mem "methodOf" false) (mem "unit" false))))
-(DUse false (UseGroup ("tools" "lint_cmd") ((mem "internalDisabledFor" false) (mem "lintRunOf" false) (mem "projectJsonFindings" false) (mem "dropQuadParse" false))))
+(DUse false (UseGroup ("tools" "lint_cmd") ((mem "lintFilesToDiagQuads" false) (mem "lintRunOf" false) (mem "projectJsonFindings" false) (mem "dropQuadParse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
@@ -3114,7 +3116,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "LintedSource" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "LintedSource" false) (mem "mergeProjectIntoTriples" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "singleRootId" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
@@ -3352,7 +3354,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "lintNameListArg" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "lintNameListArg" ((PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (EVar "key")) (EVar "args")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PLit (LString ""))) () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "splitLintNames") (EVar "s")))))
 (DTypeSig true "lintPathsToDiagQuads" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "LintedSource")))))))))
-(DFunDef false "lintPathsToDiagQuads" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "paths")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EApp (EApp (EApp (EApp (EVar "lintFileDiagTripleParsed") (EVar "idx")) (EBinOp "++" (EVar "disable") (EApp (EApp (EVar "internalDisabledFor") (EVar "False")) (EVar "f")))) (EVar "only")) (EVar "deny")) (EVar "f")))) (EVar "paths")))
+(DFunDef false "lintPathsToDiagQuads" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "paths")) (EApp (EApp (EVar "lintFilesToDiagQuads") (EApp (EApp (EApp (EApp (EVar "lintRunOf") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny"))) (EVar "paths")))
 (DTypeSig true "projectMcpFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LintedSource")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "projectMcpFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny")) (EApp (EVar "projectJsonFindings") (EApp (EApp (EApp (EApp (EVar "lintRunOf") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny"))))
 (DTypeSig false "runLintTool" (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))
@@ -3362,7 +3364,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "readFailure" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readFailure" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))
 (DTypeSig false "lintReadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "lintReadable" ((PVar "paths") (PVar "args")) (EBlock (DoLet false false (PVar "disable") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "disable"))) (EVar "args"))) (DoLet false false (PVar "only") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "only"))) (EVar "args"))) (DoLet false false (PVar "deny") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "deny"))) (EVar "args"))) (DoLet false false (PVar "indexResult") (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EVar "only")) (EVar "disable")) (EVar "paths"))) (DoExpr (EMatch (EVar "indexResult") (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "failed") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EApp (EApp (EMethodRef "map") (ELam ((PRec "StdlibIndexError" ((rf "path" None) (rf "source" None) (rf "diagnostic" None)) false)) (ETuple (EVar "path") (EVar "source") (EListLit (EVar "diagnostic"))))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EApp (EApp (EApp (EVar "lintPathsToDiagQuads") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "paths"))) (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (EVar "dropQuadParse")) (EVar "quads"))) (DoLet false false (PVar "cross") (EApp (EApp (EApp (EApp (EApp (EVar "projectMcpFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EVar "triples"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EVar "merged")))))))))))
+(DFunDef false "lintReadable" ((PVar "paths") (PVar "args")) (EBlock (DoLet false false (PVar "disable") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "disable"))) (EVar "args"))) (DoLet false false (PVar "only") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "only"))) (EVar "args"))) (DoLet false false (PVar "deny") (EApp (EApp (EVar "lintNameListArg") (ELit (LString "deny"))) (EVar "args"))) (DoLet false false (PVar "indexResult") (EApp (EApp (EApp (EApp (EVar "indexForRun") (EVar "False")) (EVar "only")) (EVar "disable")) (EVar "paths"))) (DoExpr (EMatch (EVar "indexResult") (arm (PCon "Err" (PVar "faults")) () (EApp (EVar "failed") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EApp (EApp (EMethodRef "map") (ELam ((PRec "StdlibIndexError" ((rf "path" None) (rf "source" None) (rf "diagnostic" None)) false)) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "diags" (EListLit (EVar "diagnostic"))))))) (EVar "faults")))))) (arm (PCon "Ok" (PVar "idx")) () (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EApp (EApp (EApp (EVar "lintPathsToDiagQuads") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "paths"))) (DoLet false false (PVar "perFile") (EApp (EApp (EMethodRef "map") (EVar "dropQuadParse")) (EVar "quads"))) (DoLet false false (PVar "cross") (EApp (EApp (EApp (EApp (EApp (EVar "projectMcpFindings") (EVar "idx")) (EVar "disable")) (EVar "only")) (EVar "deny")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EVar "perFile"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "cjAllToJson") (EVar "merged")))))))))))
 (DTypeSig false "mcpTestDefaultEngines" (TyApp (TyCon "List") (TyCon "Engine")))
 (DFunDef false "mcpTestDefaultEngines" () (EListLit (EVar "EngNative")))
 (DTypeSig false "mcpTestEngineHasNative" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
@@ -3398,9 +3400,9 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "typeErrorField" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "typeErrorField" ((PCon "Ok" PWild)) (EListLit))
 (DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestSetupError" (PVar "errText")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EVar "errText")))))
-(DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestDiagnosticError" (PVar "triples")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EDictApp "flatMap") (EVar "testDiagnosticMessages")) (EVar "triples"))))) (ETuple (ELit (LString "typeDiagnostics")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "cjTriple")) (EVar "triples"))))))
-(DTypeSig false "testDiagnosticMessages" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "testDiagnosticMessages" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EMethodRef "map") (EVar "messageText")) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))))
+(DFunDef false "typeErrorField" ((PCon "Err" (PCon "TestDiagnosticError" (PVar "files")))) (EListLit (ETuple (ELit (LString "typeError")) (EApp (EVar "JString") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EDictApp "flatMap") (EVar "testDiagnosticMessages")) (EVar "files"))))) (ETuple (ELit (LString "typeDiagnostics")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "cjFileDiags")) (EVar "files"))))))
+(DTypeSig false "testDiagnosticMessages" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "testDiagnosticMessages" ((PVar "file")) (EApp (EApp (EMethodRef "map") (EVar "messageText")) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EFieldAccess (EVar "file") "diags"))))
 (DTypeSig false "testRowJson" (TyFun (TyCon "GradedTest") (TyCon "Json")))
 (DFunDef false "testRowJson" ((PVar "row")) (EBlock (DoLet false false (PTuple PWild (PVar "name") (PVar "line") (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoLet false false (PVar "operands") (EMatch (EVar "raw") (arm (PCon "Pass" PWild PWild) () (EListLit)) (arm (PCon "Fail" (PVar "detail") (PVar "expected") (PVar "actual")) () (EBinOp "++" (EListLit (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (arm (PCon "Errored" (PVar "detail")) () (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "gradedTestStatus") (EVar "row"))))) (EVar "operands")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (ETuple (ELit (LString "issue")) (EApp (EVar "JInt") (EVar "n")))))) (EApp (EVar "gradedTestIssue") (EVar "row")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "text")))))) (EApp (EVar "gradedTestPinDetail") (EVar "row"))))))))
 (DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
@@ -3410,7 +3412,7 @@ runMcpServer prelude stalenessCheck serverVersion =
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
 (DTypeSig false "testFileReport" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))
-(DFunDef false "testFileReport" ((PVar "prelude") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoLet false false (PVar "judge") (EApp (EApp (EVar "judgeText") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EVar "judge")) (EVar "path")) (EVar "tsrc")) (EVar "err"))))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EVar "prelude")) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
+(DFunDef false "testFileReport" ((PVar "prelude") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoLet false false (PVar "judge") (EApp (EApp (EVar "judgeText") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "diags" (EApp (EApp (EApp (EApp (EVar "errorsBeside") (EVar "judge")) (EVar "path")) (EVar "tsrc")) (EVar "err"))))))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EVar "prelude")) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "prelude") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "prelude")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))

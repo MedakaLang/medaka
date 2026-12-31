@@ -1,5 +1,5 @@
 # META
-source_lines=1484
+source_lines=1488
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -216,6 +216,10 @@ ruleNameRegexLiteral = "rule-regex-literal"
 export
 ruleNameTestBoolLiteralEqual : String
 ruleNameTestBoolLiteralEqual = "rule-test-bool-literal-equal"
+
+export
+ruleNameTestEqualNone : String
+ruleNameTestEqualNone = "rule-test-equal-none"
 
 export
 ruleNameTestBoolHelper : String
@@ -1594,6 +1598,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameRegexLiteral" () (ELit (LString "rule-regex-literal")))
 (DTypeSig true "ruleNameTestBoolLiteralEqual" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolLiteralEqual" () (ELit (LString "rule-test-bool-literal-equal")))
+(DTypeSig true "ruleNameTestEqualNone" (TyCon "String"))
+(DFunDef false "ruleNameTestEqualNone" () (ELit (LString "rule-test-equal-none")))
 (DTypeSig true "ruleNameTestBoolHelper" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolHelper" () (ELit (LString "rule-test-bool-helper")))
 (DTypeSig true "ruleNameTestEqualInTrue" (TyCon "String"))
@@ -2074,6 +2080,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameRegexLiteral" () (ELit (LString "rule-regex-literal")))
 (DTypeSig true "ruleNameTestBoolLiteralEqual" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolLiteralEqual" () (ELit (LString "rule-test-bool-literal-equal")))
+(DTypeSig true "ruleNameTestEqualNone" (TyCon "String"))
+(DFunDef false "ruleNameTestEqualNone" () (ELit (LString "rule-test-equal-none")))
 (DTypeSig true "ruleNameTestBoolHelper" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolHelper" () (ELit (LString "rule-test-bool-helper")))
 (DTypeSig true "ruleNameTestEqualInTrue" (TyCon "String"))

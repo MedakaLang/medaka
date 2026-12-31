@@ -1,5 +1,5 @@
 # META
-source_lines=1804
+source_lines=1807
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -368,10 +368,10 @@ awaitAny waits = Await waits (u => Done ())
    Some 7 -}
 export
 awaitHandOff : (Unit -> Bool) -> List (Wait e) -> (Unit -> <e> a) -> Async e a
-awaitHandOff served waits settle = deferThen (handOffWake
-  served
-  waits) (_ => Then (ctx next => Next (u =>
-  if unserved ctx served then ctx.abort () else next (settle u))))
+awaitHandOff served waits settle = deferThen
+  (handOffWake served waits)
+  (_ => Then (ctx next => Next (u =>
+    if unserved ctx served then ctx.abort () else next (settle u))))
 
 -- The wait of a hand-off: a cancelled task ends at the wake unless it has
 -- been served.
@@ -752,9 +752,10 @@ freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList [])) (Ref 0)
    2 -}
 export
 withPermit : Semaphore -> Async e a -> Async e a
-withPermit sem task = deferThen (acquirePermit sem) (_ => deferThen (undoing
-  (_ => givePermit sem)
-  task) (a => Suspend (u => releasePermit sem a)))
+withPermit sem task = deferThen
+  (acquirePermit sem)
+  (_ => deferThen (undoing (_ => givePermit sem) task) (a => Suspend (u =>
+    releasePermit sem a)))
 
 acquirePermit : Semaphore -> Async e Unit
 acquirePermit sem = unlessCancelled (u => takePermit sem)
@@ -966,10 +967,9 @@ enterRegion trigger task ctx next =
     next = next,
   }
   let inner = Ctx { stop = Some stop, abort = _ => closeRegion region }
-  Fork (Park
-    [trigger, WaitEvent region.over]
-    (u => cancelUnlessOver region)) (u => steps task inner (a => Next (u2 =>
-    endRegion region a)))
+  Fork
+    (Park [trigger, WaitEvent region.over] (u => cancelUnlessOver region))
+    (u => steps task inner (a => Next (u2 => endRegion region a)))
 
 -- A new event that is set when the task of `ctx` is cancelled, or on its own.
 eventUnder : Ctx e -> Event
@@ -1135,10 +1135,11 @@ cancelScope owner = Suspend (u => Done (stopTasks owner))
    It is `Scope.join` of `async.scope`. -}
 export
 joinScope : Scope -> Async e Unit
-joinScope owner = deferThen (attempt (_ =>
-  stillRunning owner)) (waiting => match waiting
-  None => Done ()
-  Some idle => deferThen (awaitAny [waitEvent idle]) (_ => joinScope owner))
+joinScope owner = deferThen
+  (attempt (_ => stillRunning owner))
+  (waiting => match waiting
+    None => Done ()
+    Some idle => deferThen (awaitAny [waitEvent idle]) (_ => joinScope owner))
 
 -- What to wait on while a task of the scope is running.
 stillRunning : Scope -> Option Event
@@ -1173,10 +1174,11 @@ startRace : Scope ->
   Event ->
   List (Async e a) ->
   Async e (Option a)
-startRace owner won first tasks = deferThen (enter
-  tasks) (_ => deferThen (awaitAny [
-  waitEvent first,
-]) (_ => deferThen (cancelScope owner) (_ => Suspend (u => Done !won))))
+startRace owner won first tasks = deferThen
+  (enter tasks)
+  (_ => deferThen
+    (awaitAny [waitEvent first])
+    (_ => deferThen (cancelScope owner) (_ => Suspend (u => Done !won))))
   where
     enter [] = Done ()
     enter (task :: rest) =
@@ -1295,9 +1297,10 @@ export
 run : Async e a -> <e> a
 run prog =
   let cell = Ref None
-  let main = steps (deferThen prog (a => Suspend (u =>
-    storeResult cell a))) (freeCtx ()) (_ =>
-    Stop)
+  let main = steps
+    (deferThen prog (a => Suspend (u => storeResult cell a)))
+    (freeCtx ())
+    (_ => Stop)
   let sched = newScheduler main
   drive sched 1
   endWatching sched

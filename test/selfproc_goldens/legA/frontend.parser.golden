@@ -1,6 +1,6 @@
 afterNoise : ParserE <> Unit
 declThenNoise : Int -> ParserE <> Decl
-declWithSpan : ParserE <> (Decl, Int, Int)
+declWithSpan : ParserE <> DeclTokens
 deepenLeftover : ParseContext -> LexedText -> Int -> ParseError
 firstLexError : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
 inDeclColumn : Int -> ParserE <> Unit
@@ -34,12 +34,12 @@ prescanError : String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> Ar
 prescanErrorPairs : String -> List Token -> List (Int, Int) -> Option ParseError
 prescanErrorPairsWithIndex : String -> List Token -> List (Int, Int) -> (Unit -> SourceIndex) -> Option ParseError
 prescanErrorWithEnds : String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Option ParseError
-programWithSpans : ParserE <> (List (Decl, Int, Int))
-publishSource : ParseContext -> List (Decl, Int, Int) -> ParsedSource
+programWithSpans : ParserE <> (List DeclTokens)
+publishSource : ParseContext -> List DeclTokens -> ParsedSource
 resultDecls : Array Token -> PR (List Decl) -> List Decl
 resultDeclsResult : ParseContext -> LexedText -> PR (List Decl) -> Result ParseError (List Decl)
 skipNoise : ParserE <> Unit
 skipNoiseFor : Token -> ParserE <> Unit
-spanDeclThenNoise : Int -> ParserE <> (Decl, Int, Int)
+spanDeclThenNoise : Int -> ParserE <> DeclTokens
 tokenColumn : ParseContext -> Int -> Int
 unexpectedLeftoverMsg : LexedText -> Int -> String

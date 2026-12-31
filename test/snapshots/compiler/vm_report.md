@@ -1,9 +1,9 @@
 # META
-source_lines=64
+source_lines=59
 stages=DESUGAR,MARK
 # SOURCE
-import driver.diagnostic_value.{Diag, Severity(..), mkDiag}
-import driver.diag_json.{cjFileEntry, cjAllToJsonWith}
+import driver.diagnostic_value.{FileDiags, Severity(..), mkDiag}
+import driver.diag_json.{cjFileDiags, cjFileEntry, cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
 import json.{Json, render}
@@ -11,7 +11,7 @@ import string.{replaceFirst, replaceAll}
 
 public export data VmReportSpec = VmReportSpec {
   target : String,
-  warnings : List (String, String, List Diag),
+  warnings : List FileDiags,
   notices : List (String, Json),
 }
 
@@ -43,12 +43,7 @@ export
 prepareVmReport : VmReportSpec -> VmReport
 prepareVmReport spec =
   let fallback = entryTemplate spec.target None
-  let warnings =
-    stringJoin
-      ","
-      (map
-        ((file, source, diags) => render (cjFileEntry file source diags))
-        spec.warnings)
+  let warnings = stringJoin "," (map (cjFileDiags >> render) spec.warnings)
   let prefix = if warnings == "" then "" else warnings ++ ","
   -- The serializer places the root files field first. Replace only that field;
   -- notices may themselves contain JSON objects with an empty files member.
@@ -67,32 +62,32 @@ prepareVmReport spec =
         cjAllToJsonWith spec.notices spec.warnings,
   }
 # DESUGAR
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
-(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileDiags" false) (mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "replaceFirst" false) (mem "replaceAll" false))))
-(DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
+(DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyCon "FileDiags"))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "VmReport" () ((variant "VmReport" (ConNamed (field "entries" (TyApp (TyCon "Array") (TyCon "String"))) (field "fallback" (TyCon "String")) (field "envelope" (TyCon "String")) (field "clean" (TyCon "String"))))) ())
 (DTypeSig false "entryTemplate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
 (DTypeSig false "locatedTemplate" (TyCon "String"))
 (DFunDef false "locatedTemplate" () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryTemplate") (ELit (LString "\u{04}"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 10001))) (ELit (LInt 20000))) (ELit (LInt 30001))) (ELit (LInt 40000))))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\\u0004"))) (ELit (LString "\u{04}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "10000"))) (ELit (LString "\u{05}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "20000"))) (ELit (LString "\u{06}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "30000"))) (ELit (LString "\u{07}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "40000"))) (ELit (LString "\u{08}")))))
 (DTypeSig true "prepareVmReport" (TyFun (TyCon "VmReportSpec") (TyCon "VmReport")))
-(DFunDef false "prepareVmReport" ((PVar "spec")) (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "entryTemplate") (EFieldAccess (EVar "spec") "target")) (EVar "None"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "stringJoin") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "source") (PVar "diags"))) (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (EVar "source")) (EVar "diags"))))) (EFieldAccess (EVar "spec") "warnings")))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "warnings") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "warnings") (ELit (LString ","))))) (DoLet false false (PVar "envelope") (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EListLit)) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\"files\":[]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"files\":[")) (EVar "prefix")) (ELit (LString "\u{03}]")))))) (DoExpr (ERecordCreate "VmReport" ((fa "entries" (EArrayLit (ELit (LString "\u{01}range-v1")) (EVar "locatedTemplate"))) (fa "fallback" (EVar "fallback")) (fa "envelope" (EVar "envelope")) (fa "clean" (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "warnings")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "notices"))) (EApp (EVar "stringConcat") (EListLit)) (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EFieldAccess (EVar "spec") "warnings")))))))))
+(DFunDef false "prepareVmReport" ((PVar "spec")) (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "entryTemplate") (EFieldAccess (EVar "spec") "target")) (EVar "None"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "stringJoin") (ELit (LString ","))) (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "cjFileDiags") (EVar "render"))) (EFieldAccess (EVar "spec") "warnings")))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "warnings") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "warnings") (ELit (LString ","))))) (DoLet false false (PVar "envelope") (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EListLit)) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\"files\":[]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"files\":[")) (EVar "prefix")) (ELit (LString "\u{03}]")))))) (DoExpr (ERecordCreate "VmReport" ((fa "entries" (EArrayLit (ELit (LString "\u{01}range-v1")) (EVar "locatedTemplate"))) (fa "fallback" (EVar "fallback")) (fa "envelope" (EVar "envelope")) (fa "clean" (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "warnings")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "notices"))) (EApp (EVar "stringConcat") (EListLit)) (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EFieldAccess (EVar "spec") "warnings")))))))))
 # MARK
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
-(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileDiags" false) (mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "render" false))))
 (DUse false (UseGroup ("string") ((mem "replaceFirst" false) (mem "replaceAll" false))))
-(DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
+(DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyCon "FileDiags"))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "VmReport" () ((variant "VmReport" (ConNamed (field "entries" (TyApp (TyCon "Array") (TyCon "String"))) (field "fallback" (TyCon "String")) (field "envelope" (TyCon "String")) (field "clean" (TyCon "String"))))) ())
 (DTypeSig false "entryTemplate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
 (DTypeSig false "locatedTemplate" (TyCon "String"))
 (DFunDef false "locatedTemplate" () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryTemplate") (ELit (LString "\u{04}"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 10001))) (ELit (LInt 20000))) (ELit (LInt 30001))) (ELit (LInt 40000))))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\\u0004"))) (ELit (LString "\u{04}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "10000"))) (ELit (LString "\u{05}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "20000"))) (ELit (LString "\u{06}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "30000"))) (ELit (LString "\u{07}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "40000"))) (ELit (LString "\u{08}")))))
 (DTypeSig true "prepareVmReport" (TyFun (TyCon "VmReportSpec") (TyCon "VmReport")))
-(DFunDef false "prepareVmReport" ((PVar "spec")) (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "entryTemplate") (EFieldAccess (EVar "spec") "target")) (EVar "None"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "stringJoin") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "file") (PVar "source") (PVar "diags"))) (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (EVar "source")) (EVar "diags"))))) (EFieldAccess (EVar "spec") "warnings")))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "warnings") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "warnings") (ELit (LString ","))))) (DoLet false false (PVar "envelope") (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EListLit)) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\"files\":[]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"files\":[")) (EVar "prefix")) (ELit (LString "\u{03}]")))))) (DoExpr (ERecordCreate "VmReport" ((fa "entries" (EArrayLit (ELit (LString "\u{01}range-v1")) (EVar "locatedTemplate"))) (fa "fallback" (EVar "fallback")) (fa "envelope" (EVar "envelope")) (fa "clean" (EIf (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "spec") "warnings")) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "spec") "notices"))) (EApp (EVar "stringConcat") (EListLit)) (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EFieldAccess (EVar "spec") "warnings")))))))))
+(DFunDef false "prepareVmReport" ((PVar "spec")) (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "entryTemplate") (EFieldAccess (EVar "spec") "target")) (EVar "None"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "stringJoin") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "cjFileDiags") (EVar "render"))) (EFieldAccess (EVar "spec") "warnings")))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "warnings") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "warnings") (ELit (LString ","))))) (DoLet false false (PVar "envelope") (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EListLit)) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\"files\":[]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"files\":[")) (EVar "prefix")) (ELit (LString "\u{03}]")))))) (DoExpr (ERecordCreate "VmReport" ((fa "entries" (EArrayLit (ELit (LString "\u{01}range-v1")) (EVar "locatedTemplate"))) (fa "fallback" (EVar "fallback")) (fa "envelope" (EVar "envelope")) (fa "clean" (EIf (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "spec") "warnings")) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "spec") "notices"))) (EApp (EVar "stringConcat") (EListLit)) (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EFieldAccess (EVar "spec") "warnings")))))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=133
+source_lines=136
 stages=DESUGAR,MARK
 # SOURCE
 -- What a caller hands the LLVM emitter besides the lowered program: the
@@ -9,6 +9,7 @@ stages=DESUGAR,MARK
 import backend.extern_catalog.{RuntimeExternDomain}
 import backend.llvm_emit_unit_facts.{UnitFacts, noUnitFacts}
 import frontend.ast.{Loc}
+import ir.core_ir.{ImplPin(..)}
 import support.ordmap.{OrdMap, omInsert, omLookup, omFromPairs, omEmpty}
 import support.util.{reverseL}
 import types.capability_manifest.{ManifestRequirement}
@@ -53,7 +54,7 @@ makeEmitInput : ManifestRequirement ->
   List (String, List String) ->
   Int ->
   List String ->
-  List (String, String, String) ->
+  List ImplPin ->
   String ->
   EmitInput
 makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImpls srcName = EmitInputData {
@@ -91,13 +92,15 @@ withNoInlineFns : List String -> EmitInput -> EmitInput
 withNoInlineFns names input =
   { input | noInlineFns = omFromPairs (map (n => (n, ())) names) omEmpty }
 
-preludeImplIndexOf : List (String, String, String) ->
+preludeImplIndexOf : List ImplPin ->
   OrdMap (OrdMap String) ->
   OrdMap (OrdMap String)
 preludeImplIndexOf [] acc = acc
-preludeImplIndexOf ((method, key, symTag) :: rest) acc =
-  let byKey = optionOr omEmpty (omLookup method acc)
-  preludeImplIndexOf rest (omInsert method (omInsert key symTag byKey) acc)
+preludeImplIndexOf (pin :: rest) acc =
+  let byKey = optionOr omEmpty (omLookup pin.method acc)
+  preludeImplIndexOf
+    rest
+    (omInsert pin.method (omInsert pin.key pin.symTag byKey) acc)
 
 public export data UnitInput = UnitInput {
   unitEntry : Bool,
@@ -139,12 +142,13 @@ foreignFacts input = match input.unitInput
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "UnitFacts" false) (mem "noUnitFacts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "ImplPin" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
 (DData Public "EmitInputData" () ((variant "EmitInputData" (ConNamed (field "manifestRequirement" (TyCon "ManifestRequirement")) (field "ctorFieldIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "emitHalf" (TyCon "Int")) (field "preludeBinds" (TyApp (TyCon "List") (TyCon "String"))) (field "preludeImplIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "srcName" (TyCon "String")) (field "runtimeExterns" (TyCon "RuntimeExternDomain")) (field "noInlineFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "noMain" (TyCon "Bool")) (field "selfChecks" (TyCon "Bool")) (field "unitInput" (TyApp (TyCon "Option") (TyCon "UnitInput"))) (field "programProfile" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeAlias true "EmitInput" () (TyCon "EmitInputData"))
-(DTypeSig true "makeEmitInput" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "EmitInput")))))))))
+(DTypeSig true "makeEmitInput" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "String") (TyCon "EmitInput")))))))))
 (DFunDef false "makeEmitInput" ((PVar "requirement") (PVar "domain") (PVar "ctorFieldTypes") (PVar "emitHalf") (PVar "preludeBinds") (PVar "preludeImpls") (PVar "srcName")) (ERecordCreate "EmitInputData" ((fa "manifestRequirement" (EVar "requirement")) (fa "ctorFieldIndex" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "ctorFieldTypes"))) (EVar "omEmpty"))) (fa "emitHalf" (EVar "emitHalf")) (fa "preludeBinds" (EVar "preludeBinds")) (fa "preludeImplIndex" (EApp (EApp (EVar "preludeImplIndexOf") (EVar "preludeImpls")) (EVar "omEmpty"))) (fa "srcName" (EVar "srcName")) (fa "runtimeExterns" (EVar "domain")) (fa "noInlineFns" (EVar "omEmpty")) (fa "noMain" (EVar "False")) (fa "selfChecks" (EVar "True")) (fa "unitInput" (EVar "None")) (fa "programProfile" (EVar "None")))))
 (DTypeSig true "withSelfChecks" (TyFun (TyCon "Bool") (TyFun (TyCon "EmitInput") (TyCon "EmitInput"))))
 (DFunDef false "withSelfChecks" ((PVar "on") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "selfChecks" (EVar "on")))))
@@ -152,9 +156,9 @@ foreignFacts input = match input.unitInput
 (DFunDef false "withProgramProfile" ((PVar "profile") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "programProfile" (EVar "profile")))))
 (DTypeSig true "withNoInlineFns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitInput") (TyCon "EmitInput"))))
 (DFunDef false "withNoInlineFns" ((PVar "names") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "noInlineFns" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit LUnit)))) (EVar "names"))) (EVar "omEmpty"))))))
-(DTypeSig false "preludeImplIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DTypeSig false "preludeImplIndexOf" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "preludeImplIndexOf" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "preludeImplIndexOf" ((PCons (PTuple (PVar "method") (PVar "key") (PVar "symTag")) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "preludeImplIndexOf") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "symTag")) (EVar "byKey"))) (EVar "acc"))))))
+(DFunDef false "preludeImplIndexOf" ((PCons (PVar "pin") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "pin") "method")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "preludeImplIndexOf") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "pin") "method")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "pin") "key")) (EFieldAccess (EVar "pin") "symTag")) (EVar "byKey"))) (EVar "acc"))))))
 (DData Public "UnitInput" () ((variant "UnitInput" (ConNamed (field "unitEntry" (TyCon "Bool")) (field "unitForeign" (TyCon "UnitFacts")) (field "unitSites" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Loc"))))) (field "unitHidden" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "withUnit" (TyFun (TyCon "Bool") (TyFun (TyCon "UnitFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "EmitInput") (TyCon "EmitInput")))))))
 (DFunDef false "withUnit" ((PVar "entry") (PVar "foreign") (PVar "sites") (PVar "hidden") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "unitInput" (EApp (EVar "Some") (ERecordCreate "UnitInput" ((fa "unitEntry" (EVar "entry")) (fa "unitForeign" (EVar "foreign")) (fa "unitSites" (EVar "sites")) (fa "unitHidden" (EVar "hidden")))))))))
@@ -164,12 +168,13 @@ foreignFacts input = match input.unitInput
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "UnitFacts" false) (mem "noUnitFacts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "ImplPin" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
 (DData Public "EmitInputData" () ((variant "EmitInputData" (ConNamed (field "manifestRequirement" (TyCon "ManifestRequirement")) (field "ctorFieldIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "emitHalf" (TyCon "Int")) (field "preludeBinds" (TyApp (TyCon "List") (TyCon "String"))) (field "preludeImplIndex" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "srcName" (TyCon "String")) (field "runtimeExterns" (TyCon "RuntimeExternDomain")) (field "noInlineFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "noMain" (TyCon "Bool")) (field "selfChecks" (TyCon "Bool")) (field "unitInput" (TyApp (TyCon "Option") (TyCon "UnitInput"))) (field "programProfile" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeAlias true "EmitInput" () (TyCon "EmitInputData"))
-(DTypeSig true "makeEmitInput" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "EmitInput")))))))))
+(DTypeSig true "makeEmitInput" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyCon "String") (TyCon "EmitInput")))))))))
 (DFunDef false "makeEmitInput" ((PVar "requirement") (PVar "domain") (PVar "ctorFieldTypes") (PVar "emitHalf") (PVar "preludeBinds") (PVar "preludeImpls") (PVar "srcName")) (ERecordCreate "EmitInputData" ((fa "manifestRequirement" (EVar "requirement")) (fa "ctorFieldIndex" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "ctorFieldTypes"))) (EVar "omEmpty"))) (fa "emitHalf" (EVar "emitHalf")) (fa "preludeBinds" (EVar "preludeBinds")) (fa "preludeImplIndex" (EApp (EApp (EVar "preludeImplIndexOf") (EVar "preludeImpls")) (EVar "omEmpty"))) (fa "srcName" (EVar "srcName")) (fa "runtimeExterns" (EVar "domain")) (fa "noInlineFns" (EVar "omEmpty")) (fa "noMain" (EVar "False")) (fa "selfChecks" (EVar "True")) (fa "unitInput" (EVar "None")) (fa "programProfile" (EVar "None")))))
 (DTypeSig true "withSelfChecks" (TyFun (TyCon "Bool") (TyFun (TyCon "EmitInput") (TyCon "EmitInput"))))
 (DFunDef false "withSelfChecks" ((PVar "on") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "selfChecks" (EVar "on")))))
@@ -177,9 +182,9 @@ foreignFacts input = match input.unitInput
 (DFunDef false "withProgramProfile" ((PVar "profile") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "programProfile" (EVar "profile")))))
 (DTypeSig true "withNoInlineFns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "EmitInput") (TyCon "EmitInput"))))
 (DFunDef false "withNoInlineFns" ((PVar "names") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "noInlineFns" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit LUnit)))) (EVar "names"))) (EVar "omEmpty"))))))
-(DTypeSig false "preludeImplIndexOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DTypeSig false "preludeImplIndexOf" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "preludeImplIndexOf" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "preludeImplIndexOf" ((PCons (PTuple (PVar "method") (PVar "key") (PVar "symTag")) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "preludeImplIndexOf") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "symTag")) (EVar "byKey"))) (EVar "acc"))))))
+(DFunDef false "preludeImplIndexOf" ((PCons (PVar "pin") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "pin") "method")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "preludeImplIndexOf") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "pin") "method")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "pin") "key")) (EFieldAccess (EVar "pin") "symTag")) (EVar "byKey"))) (EVar "acc"))))))
 (DData Public "UnitInput" () ((variant "UnitInput" (ConNamed (field "unitEntry" (TyCon "Bool")) (field "unitForeign" (TyCon "UnitFacts")) (field "unitSites" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Loc"))))) (field "unitHidden" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "withUnit" (TyFun (TyCon "Bool") (TyFun (TyCon "UnitFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Loc")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "EmitInput") (TyCon "EmitInput")))))))
 (DFunDef false "withUnit" ((PVar "entry") (PVar "foreign") (PVar "sites") (PVar "hidden") (PVar "input")) (ERecordUpdate (EVar "input") ((fa "unitInput" (EApp (EVar "Some") (ERecordCreate "UnitInput" ((fa "unitEntry" (EVar "entry")) (fa "unitForeign" (EVar "foreign")) (fa "unitSites" (EVar "sites")) (fa "unitHidden" (EVar "hidden")))))))))

@@ -1,0 +1,14 @@
+buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
+implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)
+implMethodReqCounts : Option DispositionTable -> Decl -> List ((String, String), Int)
+inheritedDefaultReqCounts : DispositionTable -> String -> IfaceMethod -> List ((String, String), Int)
+inheritedEntryRef : Ref (Map String (Map String Int))
+inheritedEntryRows : Option DispositionTable -> Decl -> List ((String, String), Int)
+installDispatchTables : Option DispositionTable -> List Decl -> List MethodPositions
+isInheritedEntry : String -> String -> Bool
+leadingImplDictPats : List Pat -> Int
+lookupMethodReqCountOpt : String -> String -> Option Int
+methodReqCountIndex : List ((String, String), Int) -> Map String (Map String Int)
+methodReqCountIndexGo : List ((String, String), Int) -> Map String (Map String Int) -> Map String (Map String Int)
+methodReqCountRef : Ref (Map String (Map String Int))
+subClampZero : Int -> Int -> Int

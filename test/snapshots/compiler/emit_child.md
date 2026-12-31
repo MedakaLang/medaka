@@ -1,5 +1,5 @@
 # META
-source_lines=100
+source_lines=104
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/emit_child.mdk — what the process that starts an emitter tells it: the real
@@ -11,7 +11,7 @@ import frontend.ast.{Decl(..), SiblingPair(..)}
 import list.{last}
 import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import driver.loader.{siblingPairFor}
+import driver.loader.{LoadedDecls(..), idAndPath, siblingPairFor}
 import support.path.{canonicalOrSelf}
 import support.util.{joinNl, splitNl, anyList, filterList}
 import backend.llvm_symbols as LlvmSymbols
@@ -42,15 +42,18 @@ emitWarnedEnv = "MEDAKA_EMIT_WARNED"
 export
 siblingPairsAt : String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List SiblingPair
 siblingPairsAt path roots mods = match last mods
   None => []
-  Some (entry, _, _) =>
+  Some entry =>
+    let files = map idAndPath mods
     flatMap
-      ((mid, own, _) =>
-        siblingPairFor roots mods mid (if mid == entry then path else own))
-      mods
+      ((mid, own) => siblingPairFor roots files mid (if mid == entry.modId then
+        path
+      else
+        own))
+      files
 
 -- The environment variable that hands an emitter child the real target path of a
 -- scratch build (see `siblingPairsAt`).
@@ -66,12 +69,13 @@ siblingTargetEnv = "MEDAKA_SIBLING_TARGET"
 export
 siblingPairsStanding : OrdMap String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List SiblingPair
 siblingPairsStanding standIns roots mods =
+  let files = map idAndPath mods
   flatMap
-    ((mid, own, _) => siblingPairFor roots mods mid (standsForOr own standIns))
-    mods
+    ((mid, own) => siblingPairFor roots files mid (standsForOr own standIns))
+    files
 
 standsForOr : String -> OrdMap String -> <IO> String
 standsForOr own standIns =
@@ -108,7 +112,7 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairFor" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "siblingPairFor" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -116,12 +120,12 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DFunDef false "emitDiagExitCode" () (ELit (LInt 3)))
 (DTypeSig true "emitWarnedEnv" (TyCon "String"))
 (DFunDef false "emitWarnedEnv" () (ELit (LString "MEDAKA_EMIT_WARNED")))
-(DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
-(DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
+(DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "entry")) () (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own"))) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "files")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "entry") "modId")) (EVar "path") (EVar "own"))))) (EVar "files")))))))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
-(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
-(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "mods")))
+(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own"))) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "files")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "files")))))
 (DTypeSig false "standsForOr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "standsForOr" ((PVar "own") (PVar "standIns")) (EApp (EApp (EVar "optionOr") (EVar "own")) (EApp (EApp (EVar "omLookup") (EApp (EVar "canonicalOrSelf") (EVar "own"))) (EVar "standIns"))))
 (DTypeSig true "siblingStandInsEnv" (TyCon "String"))
@@ -136,7 +140,7 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairFor" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "siblingPairFor" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -144,12 +148,12 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DFunDef false "emitDiagExitCode" () (ELit (LInt 3)))
 (DTypeSig true "emitWarnedEnv" (TyCon "String"))
 (DFunDef false "emitWarnedEnv" () (ELit (LString "MEDAKA_EMIT_WARNED")))
-(DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
-(DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
+(DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "entry")) () (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "idAndPath")) (EVar "mods"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own"))) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "files")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "entry") "modId")) (EVar "path") (EVar "own"))))) (EVar "files")))))))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
-(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
-(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "mods")))
+(DTypeSig true "siblingPairsStanding" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
+(DFunDef false "siblingPairsStanding" ((PVar "standIns") (PVar "roots") (PVar "mods")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "idAndPath")) (EVar "mods"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own"))) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "files")) (EVar "mid")) (EApp (EApp (EVar "standsForOr") (EVar "own")) (EVar "standIns"))))) (EVar "files")))))
 (DTypeSig false "standsForOr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "standsForOr" ((PVar "own") (PVar "standIns")) (EApp (EApp (EVar "optionOr") (EVar "own")) (EApp (EApp (EVar "omLookup") (EApp (EVar "canonicalOrSelf") (EVar "own"))) (EVar "standIns"))))
 (DTypeSig true "siblingStandInsEnv" (TyCon "String"))

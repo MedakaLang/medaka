@@ -1,5 +1,5 @@
 # META
-source_lines=1095
+source_lines=1093
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -34,7 +34,7 @@ import support.ordmap.{
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
 import driver.loader.{
-  LoadedDecls, ModuleParser, loadedSourceDigest, loadedSourceOf
+  LoadedDecls(..), ModuleParser, loadedSourceDigest, loadedSourceOf
 }
 import frontend.visibility.{useModuleIds}
 import driver.prelude_write.{elaborateCore}
@@ -453,7 +453,7 @@ storeCutsOff () = getEnv storeCutoffEnv == Some "1"
 
 -- The ids of the modules [loaded] holds.
 amongOf : List LoadedDecls -> OrdMap Unit
-amongOf loaded = omFromNames (map ((mid, _, _) => mid) loaded) omEmpty
+amongOf loaded = omFromNames (map (m => m.modId) loaded) omEmpty
 
 -- What an emitter's store keeps the digest of a module under: its id, its
 -- source's digest, the ids its imports are loaded under and whether its test
@@ -480,16 +480,17 @@ savedObservedOf : ModuleStore ->
   OrdMap Unit ->
   LoadedDecls ->
   <IO> Option String
-savedObservedOf store inputs among (mid, path, decls) = do
-  src <- loadedSourceOf path
-  savedObserved
-    store
-    inputs
-    (emitterAsk
-      among
-      mid
-      (loadedSourceDigest path src)
-      (dedup (useModuleIds decls)))
+savedObservedOf store inputs among (LoadedDecls { modId = mid, path, decls }) =
+  do
+    src <- loadedSourceOf path
+    savedObserved
+      store
+      inputs
+      (emitterAsk
+        among
+        mid
+        (loadedSourceDigest path src)
+        (dedup (useModuleIds decls)))
 
 -- [pending] without the modules and the parses of the files under the
 -- directory [under], a path that ends in `/`.  The scratch modules of a
@@ -1064,8 +1065,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
         -- The store's one reader steps over the schemes of the module's row and
         -- its binder rows and reads each as empty
         -- (`module_interface_sexp.factsSectionReader`), so the file holds neither.
-        let (mid, (_, errs, warns)) = mi.miRow
-        let read = { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+        let read = { mi | miRow = { mi.miRow | schemes = [] }, miBinders = [] }
         let sections = [ModuleSection { msJoins = [join], msInterface = read }]
         let high = max (highWaterOfSections sections) (interfaceHighWater ())
         let facts =
@@ -1084,9 +1084,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
 
 -- The error rows of the check that recorded [mi].
 interfaceErrors : ModuleInterface -> List TcDiag
-interfaceErrors mi =
-  let (_, (_, errs, _)) = mi.miRow
-  errs
+interfaceErrors mi = mi.miRow.errors
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite
@@ -1106,7 +1104,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "ModuleParser" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
@@ -1190,11 +1188,11 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig true "storeCutsOff" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "storeCutsOff" ((PLit LUnit)) (EBinOp "==" (EApp (EVar "getEnv") (EVar "storeCutoffEnv")) (EApp (EVar "Some") (ELit (LString "1")))))
 (DTypeSig false "amongOf" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "amongOf" ((PVar "loaded")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "loaded"))) (EVar "omEmpty")))
+(DFunDef false "amongOf" ((PVar "loaded")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "modId"))) (EVar "loaded"))) (EVar "omEmpty")))
 (DTypeSig false "emitterAsk" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ObservedAsk"))))))
 (DFunDef false "emitterAsk" ((PVar "among") (PVar "mid") (PVar "source") (PVar "imports")) (ERecordCreate "ObservedAsk" ((fa "oaModule" (EVar "mid")) (fa "oaSource" (EVar "source")) (fa "oaImports" (EVar "imports")) (fa "oaOwned" (EVar "False")) (fa "oaSibling" (EApp (EApp (EVar "omHasKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "_test")))) (EVar "among"))) (fa "oaTrusted" (EVar "False")))))
 (DTypeSig true "savedObservedOf" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LoadedDecls") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "savedObservedOf" ((PVar "store") (PVar "inputs") (PVar "among") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadedSourceOf") (EVar "path"))) (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "savedObserved") (EVar "store")) (EVar "inputs")) (EApp (EApp (EApp (EApp (EVar "emitterAsk") (EVar "among")) (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))
+(DFunDef false "savedObservedOf" ((PVar "store") (PVar "inputs") (PVar "among") (PRec "LoadedDecls" ((rf "modId" (PVar "mid")) (rf "path" None) (rf "decls" None)) false)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadedSourceOf") (EVar "path"))) (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "savedObserved") (EVar "store")) (EVar "inputs")) (EApp (EApp (EApp (EApp (EVar "emitterAsk") (EVar "among")) (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))
 (DTypeSig true "withoutFilesUnder" (TyFun (TyCon "String") (TyFun (TyCon "StorePending") (TyCon "StorePending"))))
 (DFunDef false "withoutFilesUnder" ((PVar "under") (PVar "pending")) (ERecordUpdate (EVar "pending") ((fa "spModules" (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "m") PWild PWild)) (ELet false PWild (EAnnot (EVar "m") (TyCon "LoadedModule")) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EFieldAccess (EVar "m") "lmPath")))))) (EFieldAccess (EVar "pending") "spModules"))) (fa "spParsed" (EApp (EApp (EVar "filter") (ELam ((PCon "ParsedMiss" (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spParsed"))) (fa "spObserved" (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spObserved"))))))
 (DTypeSig true "persistStore" (TyFun (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyFun (TyCon "StorePending") (TyEffect ("IO") None (TyCon "Unit")))))
@@ -1252,9 +1250,9 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "keptIdentity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "ModuleInterface") (TyCon "String"))))
 (DFunDef false "keptIdentity" ((PVar "content") (PVar "mi")) (EMatch (ETuple (EFieldAccess (EVar "mi") "miSticky") (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule")) (EVar "content"))) (arm (PTuple (PCons PWild PWild) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EApp (EVar "observedIdentity") (EVar "decls")) (EApp (EVar "observedInterfaceText") (ERecordUpdate (EVar "mi") ((fa "miSticky" (EListLit)))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (arm PWild () (EFieldAccess (EVar "mi") "miContent"))))
 (DTypeSig false "persistFacts" (TyFun (TyCon "OnFailure") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface")) (TyFun (TyCon "CheckPending") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Found"))) (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))))
-(DFunDef false "persistFacts" ((PVar "said") (PVar "join") (PVar "recorded") (PVar "pending") (PVar "found") (PVar "writable") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EVar "recorded")) (EApp (EVar "found") (EFieldAccess (EVar "m") "lmId"))) (arm (PTuple (PCon "Some" (PVar "mi")) (PCon "Some" (PRec "Found" ((rf "fdRows" (PVar "carried"))) false))) ((GBool (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EFieldAccess (EVar "pending") "cpSeeded")) (EApp (EVar "Some") (EApp (EVar "moduleInterfaceIdentity") (EVar "mi")))) (EBinOp "/=" (EFieldAccess (EVar "mi") "miContent") (ELit (LString "")))))) (EBlock (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EVar "base"))))) (DoExpr (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "said")) (EVar "writable")) (ELam (PWild) (EBlock (DoLet false false (PTuple (PVar "mid") (PTuple PWild (PVar "errs") (PVar "warns"))) (EFieldAccess (EVar "mi") "miRow")) (DoLet false false (PVar "read") (ERecordUpdate (EVar "mi") ((fa "miRow" (ETuple (EVar "mid") (ETuple (EListLit) (EVar "errs") (EVar "warns")))) (fa "miBinders" (EListLit))))) (DoLet false false (PVar "sections") (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit (EVar "join"))) (fa "msInterface" (EVar "read")))))) (DoLet false false (PVar "high") (EApp (EApp (EVar "max") (EApp (EVar "highWaterOfSections") (EVar "sections"))) (EApp (EVar "interfaceHighWater") (ELit LUnit)))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "factsFileCodec")) (EVar "key")) (EVar "high")) (EVar "carried")) (EVar "sections"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i"))) (EVar "facts")) (ETuple (EApp (EVar "observedPath") (EVar "base")) (EApp (EApp (EApp (EVar "encodeObserved") (EApp (EApp (EVar "keptIdentity") (EFieldAccess (EVar "pending") "cpContent")) (EVar "mi"))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ident"))) (EBinOp "/=" (EVar "ident") (ELit (LString ""))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (EVar "facts"))))))))))) (arm PWild () (EVar "writable"))))
+(DFunDef false "persistFacts" ((PVar "said") (PVar "join") (PVar "recorded") (PVar "pending") (PVar "found") (PVar "writable") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EVar "recorded")) (EApp (EVar "found") (EFieldAccess (EVar "m") "lmId"))) (arm (PTuple (PCon "Some" (PVar "mi")) (PCon "Some" (PRec "Found" ((rf "fdRows" (PVar "carried"))) false))) ((GBool (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EFieldAccess (EVar "pending") "cpSeeded")) (EApp (EVar "Some") (EApp (EVar "moduleInterfaceIdentity") (EVar "mi")))) (EBinOp "/=" (EFieldAccess (EVar "mi") "miContent") (ELit (LString "")))))) (EBlock (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EVar "base"))))) (DoExpr (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "said")) (EVar "writable")) (ELam (PWild) (EBlock (DoLet false false (PVar "read") (ERecordUpdate (EVar "mi") ((fa "miRow" (ERecordUpdate (EFieldAccess (EVar "mi") "miRow") ((fa "schemes" (EListLit))))) (fa "miBinders" (EListLit))))) (DoLet false false (PVar "sections") (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit (EVar "join"))) (fa "msInterface" (EVar "read")))))) (DoLet false false (PVar "high") (EApp (EApp (EVar "max") (EApp (EVar "highWaterOfSections") (EVar "sections"))) (EApp (EVar "interfaceHighWater") (ELit LUnit)))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "factsFileCodec")) (EVar "key")) (EVar "high")) (EVar "carried")) (EVar "sections"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i"))) (EVar "facts")) (ETuple (EApp (EVar "observedPath") (EVar "base")) (EApp (EApp (EApp (EVar "encodeObserved") (EApp (EApp (EVar "keptIdentity") (EFieldAccess (EVar "pending") "cpContent")) (EVar "mi"))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ident"))) (EBinOp "/=" (EVar "ident") (ELit (LString ""))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (EVar "facts"))))))))))) (arm PWild () (EVar "writable"))))
 (DTypeSig false "interfaceErrors" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))
-(DFunDef false "interfaceErrors" ((PVar "mi")) (EBlock (DoLet false false (PTuple PWild (PTuple PWild (PVar "errs") PWild)) (EFieldAccess (EVar "mi") "miRow")) (DoExpr (EVar "errs"))))
+(DFunDef false "interfaceErrors" ((PVar "mi")) (EFieldAccess (EFieldAccess (EVar "mi") "miRow") "errors"))
 (DTypeSig false "persistParse" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "ParsedMiss") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "savedSyntaxFile") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
 # MARK
@@ -1266,7 +1264,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "ModuleParser" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
@@ -1350,11 +1348,11 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig true "storeCutsOff" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "storeCutsOff" ((PLit LUnit)) (EBinOp "==" (EApp (EVar "getEnv") (EVar "storeCutoffEnv")) (EApp (EVar "Some") (ELit (LString "1")))))
 (DTypeSig false "amongOf" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "amongOf" ((PVar "loaded")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "loaded"))) (EVar "omEmpty")))
+(DFunDef false "amongOf" ((PVar "loaded")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "modId"))) (EVar "loaded"))) (EVar "omEmpty")))
 (DTypeSig false "emitterAsk" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ObservedAsk"))))))
 (DFunDef false "emitterAsk" ((PVar "among") (PVar "mid") (PVar "source") (PVar "imports")) (ERecordCreate "ObservedAsk" ((fa "oaModule" (EVar "mid")) (fa "oaSource" (EVar "source")) (fa "oaImports" (EVar "imports")) (fa "oaOwned" (EVar "False")) (fa "oaSibling" (EApp (EApp (EVar "omHasKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "_test")))) (EVar "among"))) (fa "oaTrusted" (EVar "False")))))
 (DTypeSig true "savedObservedOf" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LoadedDecls") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "savedObservedOf" ((PVar "store") (PVar "inputs") (PVar "among") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadedSourceOf") (EVar "path"))) (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "savedObserved") (EVar "store")) (EVar "inputs")) (EApp (EApp (EApp (EApp (EVar "emitterAsk") (EVar "among")) (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))
+(DFunDef false "savedObservedOf" ((PVar "store") (PVar "inputs") (PVar "among") (PRec "LoadedDecls" ((rf "modId" (PVar "mid")) (rf "path" None) (rf "decls" None)) false)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadedSourceOf") (EVar "path"))) (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "savedObserved") (EVar "store")) (EVar "inputs")) (EApp (EApp (EApp (EApp (EVar "emitterAsk") (EVar "among")) (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))
 (DTypeSig true "withoutFilesUnder" (TyFun (TyCon "String") (TyFun (TyCon "StorePending") (TyCon "StorePending"))))
 (DFunDef false "withoutFilesUnder" ((PVar "under") (PVar "pending")) (ERecordUpdate (EVar "pending") ((fa "spModules" (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "m") PWild PWild)) (ELet false PWild (EAnnot (EVar "m") (TyCon "LoadedModule")) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EFieldAccess (EVar "m") "lmPath")))))) (EFieldAccess (EVar "pending") "spModules"))) (fa "spParsed" (EApp (EApp (EMethodRef "filter") (ELam ((PCon "ParsedMiss" (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spParsed"))) (fa "spObserved" (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "path") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.startsWith") (EVar "under")) (EVar "path"))))) (EFieldAccess (EVar "pending") "spObserved"))))))
 (DTypeSig true "persistStore" (TyFun (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyFun (TyCon "StorePending") (TyEffect ("IO") None (TyCon "Unit")))))
@@ -1412,8 +1410,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "keptIdentity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "ModuleInterface") (TyCon "String"))))
 (DFunDef false "keptIdentity" ((PVar "content") (PVar "mi")) (EMatch (ETuple (EFieldAccess (EVar "mi") "miSticky") (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule")) (EVar "content"))) (arm (PTuple (PCons PWild PWild) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EApp (EVar "observedIdentity") (EVar "decls")) (EApp (EVar "observedInterfaceText") (ERecordUpdate (EVar "mi") ((fa "miSticky" (EListLit)))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (arm PWild () (EFieldAccess (EVar "mi") "miContent"))))
 (DTypeSig false "persistFacts" (TyFun (TyCon "OnFailure") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface")) (TyFun (TyCon "CheckPending") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Found"))) (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))))
-(DFunDef false "persistFacts" ((PVar "said") (PVar "join") (PVar "recorded") (PVar "pending") (PVar "found") (PVar "writable") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EVar "recorded")) (EApp (EVar "found") (EFieldAccess (EVar "m") "lmId"))) (arm (PTuple (PCon "Some" (PVar "mi")) (PCon "Some" (PRec "Found" ((rf "fdRows" (PVar "carried"))) false))) ((GBool (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EFieldAccess (EVar "pending") "cpSeeded")) (EApp (EVar "Some") (EApp (EVar "moduleInterfaceIdentity") (EVar "mi")))) (EBinOp "/=" (EFieldAccess (EVar "mi") "miContent") (ELit (LString "")))))) (EBlock (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EVar "base"))))) (DoExpr (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "said")) (EVar "writable")) (ELam (PWild) (EBlock (DoLet false false (PTuple (PVar "mid") (PTuple PWild (PVar "errs") (PVar "warns"))) (EFieldAccess (EVar "mi") "miRow")) (DoLet false false (PVar "read") (ERecordUpdate (EVar "mi") ((fa "miRow" (ETuple (EVar "mid") (ETuple (EListLit) (EVar "errs") (EVar "warns")))) (fa "miBinders" (EListLit))))) (DoLet false false (PVar "sections") (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit (EVar "join"))) (fa "msInterface" (EVar "read")))))) (DoLet false false (PVar "high") (EApp (EApp (EMethodRef "max") (EApp (EVar "highWaterOfSections") (EVar "sections"))) (EApp (EVar "interfaceHighWater") (ELit LUnit)))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "factsFileCodec")) (EVar "key")) (EVar "high")) (EVar "carried")) (EVar "sections"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i"))) (EVar "facts")) (ETuple (EApp (EVar "observedPath") (EVar "base")) (EApp (EApp (EApp (EVar "encodeObserved") (EApp (EApp (EVar "keptIdentity") (EFieldAccess (EVar "pending") "cpContent")) (EVar "mi"))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ident"))) (EBinOp "/=" (EVar "ident") (ELit (LString ""))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (EVar "facts"))))))))))) (arm PWild () (EVar "writable"))))
+(DFunDef false "persistFacts" ((PVar "said") (PVar "join") (PVar "recorded") (PVar "pending") (PVar "found") (PVar "writable") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EVar "recorded")) (EApp (EVar "found") (EFieldAccess (EVar "m") "lmId"))) (arm (PTuple (PCon "Some" (PVar "mi")) (PCon "Some" (PRec "Found" ((rf "fdRows" (PVar "carried"))) false))) ((GBool (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmId")) (EFieldAccess (EVar "pending") "cpSeeded")) (EApp (EVar "Some") (EApp (EVar "moduleInterfaceIdentity") (EVar "mi")))) (EBinOp "/=" (EFieldAccess (EVar "mi") "miContent") (ELit (LString "")))))) (EBlock (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EVar "base"))))) (DoExpr (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "said")) (EVar "writable")) (ELam (PWild) (EBlock (DoLet false false (PVar "read") (ERecordUpdate (EVar "mi") ((fa "miRow" (ERecordUpdate (EFieldAccess (EVar "mi") "miRow") ((fa "schemes" (EListLit))))) (fa "miBinders" (EListLit))))) (DoLet false false (PVar "sections") (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit (EVar "join"))) (fa "msInterface" (EVar "read")))))) (DoLet false false (PVar "high") (EApp (EApp (EMethodRef "max") (EApp (EVar "highWaterOfSections") (EVar "sections"))) (EApp (EVar "interfaceHighWater") (ELit LUnit)))) (DoLet false false (PVar "facts") (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "factsFileCodec")) (EVar "key")) (EVar "high")) (EVar "carried")) (EVar "sections"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "i"))) (EVar "facts")) (ETuple (EApp (EVar "observedPath") (EVar "base")) (EApp (EApp (EApp (EVar "encodeObserved") (EApp (EApp (EVar "keptIdentity") (EFieldAccess (EVar "pending") "cpContent")) (EVar "mi"))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ident"))) (EBinOp "/=" (EVar "ident") (ELit (LString ""))))) (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkImports"))) (EVar "facts"))))))))))) (arm PWild () (EVar "writable"))))
 (DTypeSig false "interfaceErrors" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))
-(DFunDef false "interfaceErrors" ((PVar "mi")) (EBlock (DoLet false false (PTuple PWild (PTuple PWild (PVar "errs") PWild)) (EFieldAccess (EVar "mi") "miRow")) (DoExpr (EVar "errs"))))
+(DFunDef false "interfaceErrors" ((PVar "mi")) (EFieldAccess (EFieldAccess (EVar "mi") "miRow") "errors"))
 (DTypeSig false "persistParse" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "ParsedMiss") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "savedSyntaxFile") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=222
+source_lines=229
 stages=DESUGAR,MARK
 # SOURCE
 -- The whole-graph per-method disposition table (#1403's future
@@ -90,6 +90,14 @@ public export data InstanceShape = InstanceShape {
   isTys : List Ty,
 }
 
+-- One slot's disposition, with its instance's shape and its interface's word
+-- (`route_key.ifaceWordOf`).
+public export data DispositionRow = DispositionRow {
+  shape : InstanceShape,
+  ifaceWord : String,
+  disposition : MethodDisposition,
+}
+
 export data DispositionTable = DispositionTable {
   dtRows : List MethodDisposition,
   dtIndex : OrdMap MethodDisposition,
@@ -115,15 +123,14 @@ export
 dispositionRows : DispositionTable -> List MethodDisposition
 dispositionRows table = table.dtRows
 
--- The producer's builder: each row with its instance's shape and its interface's
--- word (`route_key.ifaceWordOf`), which also fills the inheritor index, and each
+-- The producer's builder: the rows, which also fill the inheritor index, and each
 -- interface word with its direct superinterface count.
 export
-buildDispositionTableWithShapes : List (InstanceShape, String, MethodDisposition) ->
+buildDispositionTableWithShapes : List DispositionRow ->
   List (String, Int) ->
   DispositionTable
 buildDispositionTableWithShapes shaped superCounts =
-  let rows = map ((_, _, d) => d) shaped
+  let rows = map (row => row.disposition) shaped
   DispositionTable {
     dtRows = rows,
     dtIndex = insertDispositions rows omEmpty,
@@ -139,11 +146,11 @@ ifaceSuperCount : String -> DispositionTable -> Int
 ifaceSuperCount ifaceWord table =
   optionOr 0 (omLookup ifaceWord table.dtIfaceSuperCounts)
 
-insertInheritors : List (InstanceShape, String, MethodDisposition) ->
+insertInheritors : List DispositionRow ->
   OrdMap (List InstanceShape) ->
   OrdMap (List InstanceShape)
 insertInheritors [] acc = acc
-insertInheritors ((shape, ifaceWord, InheritedDefault { method = m }) :: rest) acc =
+insertInheritors ((DispositionRow shape ifaceWord (InheritedDefault { method = m })) :: rest) acc =
   let key = slotKey ifaceWord m
   insertInheritors
     rest
@@ -248,18 +255,19 @@ validateDispositionTable expected table =
 (DTypeSig true "dispositionKey" (TyFun (TyCon "InstId") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dispositionKey" ((PVar "inst") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "instIdMid") (EVar "inst")))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "instIdSeq") (EVar "inst"))))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DData Public "InstanceShape" () ((variant "InstanceShape" (ConNamed (field "isWord" (TyCon "String")) (field "isTys" (TyApp (TyCon "List") (TyCon "Ty")))))) ())
+(DData Public "DispositionRow" () ((variant "DispositionRow" (ConNamed (field "shape" (TyCon "InstanceShape")) (field "ifaceWord" (TyCon "String")) (field "disposition" (TyCon "MethodDisposition"))))) ())
 (DData Abstract "DispositionTable" () ((variant "DispositionTable" (ConNamed (field "dtRows" (TyApp (TyCon "List") (TyCon "MethodDisposition"))) (field "dtIndex" (TyApp (TyCon "OrdMap") (TyCon "MethodDisposition"))) (field "dtInheritors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape")))) (field "dtIfaceSuperCounts" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
 (DTypeSig true "emptyDispositionTable" (TyCon "DispositionTable"))
 (DFunDef false "emptyDispositionTable" () (ERecordCreate "DispositionTable" ((fa "dtRows" (EListLit)) (fa "dtIndex" (EVar "omEmpty")) (fa "dtInheritors" (EVar "omEmpty")) (fa "dtIfaceSuperCounts" (EVar "omEmpty")))))
 (DTypeSig true "dispositionRows" (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "MethodDisposition"))))
 (DFunDef false "dispositionRows" ((PVar "table")) (EFieldAccess (EVar "table") "dtRows"))
-(DTypeSig true "buildDispositionTableWithShapes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstanceShape") (TyCon "String") (TyCon "MethodDisposition"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DispositionTable"))))
-(DFunDef false "buildDispositionTableWithShapes" ((PVar "shaped") (PVar "superCounts")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (ELam ((PTuple PWild PWild (PVar "d"))) (EVar "d"))) (EVar "shaped"))) (DoExpr (ERecordCreate "DispositionTable" ((fa "dtRows" (EVar "rows")) (fa "dtIndex" (EApp (EApp (EVar "insertDispositions") (EVar "rows")) (EVar "omEmpty"))) (fa "dtInheritors" (EApp (EApp (EVar "insertInheritors") (EApp (EVar "reverseL") (EVar "shaped"))) (EVar "omEmpty"))) (fa "dtIfaceSuperCounts" (EApp (EApp (EVar "omFromPairs") (EVar "superCounts")) (EVar "omEmpty"))))))))
+(DTypeSig true "buildDispositionTableWithShapes" (TyFun (TyApp (TyCon "List") (TyCon "DispositionRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DispositionTable"))))
+(DFunDef false "buildDispositionTableWithShapes" ((PVar "shaped") (PVar "superCounts")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "disposition"))) (EVar "shaped"))) (DoExpr (ERecordCreate "DispositionTable" ((fa "dtRows" (EVar "rows")) (fa "dtIndex" (EApp (EApp (EVar "insertDispositions") (EVar "rows")) (EVar "omEmpty"))) (fa "dtInheritors" (EApp (EApp (EVar "insertInheritors") (EApp (EVar "reverseL") (EVar "shaped"))) (EVar "omEmpty"))) (fa "dtIfaceSuperCounts" (EApp (EApp (EVar "omFromPairs") (EVar "superCounts")) (EVar "omEmpty"))))))))
 (DTypeSig true "ifaceSuperCount" (TyFun (TyCon "String") (TyFun (TyCon "DispositionTable") (TyCon "Int"))))
 (DFunDef false "ifaceSuperCount" ((PVar "ifaceWord") (PVar "table")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "ifaceWord")) (EFieldAccess (EVar "table") "dtIfaceSuperCounts"))))
-(DTypeSig false "insertInheritors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstanceShape") (TyCon "String") (TyCon "MethodDisposition"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
+(DTypeSig false "insertInheritors" (TyFun (TyApp (TyCon "List") (TyCon "DispositionRow")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
 (DFunDef false "insertInheritors" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "insertInheritors" ((PCons (PTuple (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
+(DFunDef false "insertInheritors" ((PCons (PCon "DispositionRow" (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
 (DFunDef false "insertInheritors" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EVar "acc")))
 (DTypeSig true "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "slotKey" ((PVar "ifaceWord") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
@@ -302,18 +310,19 @@ validateDispositionTable expected table =
 (DTypeSig true "dispositionKey" (TyFun (TyCon "InstId") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "dispositionKey" ((PVar "inst") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "instIdMid") (EVar "inst")))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "instIdSeq") (EVar "inst"))))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DData Public "InstanceShape" () ((variant "InstanceShape" (ConNamed (field "isWord" (TyCon "String")) (field "isTys" (TyApp (TyCon "List") (TyCon "Ty")))))) ())
+(DData Public "DispositionRow" () ((variant "DispositionRow" (ConNamed (field "shape" (TyCon "InstanceShape")) (field "ifaceWord" (TyCon "String")) (field "disposition" (TyCon "MethodDisposition"))))) ())
 (DData Abstract "DispositionTable" () ((variant "DispositionTable" (ConNamed (field "dtRows" (TyApp (TyCon "List") (TyCon "MethodDisposition"))) (field "dtIndex" (TyApp (TyCon "OrdMap") (TyCon "MethodDisposition"))) (field "dtInheritors" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape")))) (field "dtIfaceSuperCounts" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
 (DTypeSig true "emptyDispositionTable" (TyCon "DispositionTable"))
 (DFunDef false "emptyDispositionTable" () (ERecordCreate "DispositionTable" ((fa "dtRows" (EListLit)) (fa "dtIndex" (EVar "omEmpty")) (fa "dtInheritors" (EVar "omEmpty")) (fa "dtIfaceSuperCounts" (EVar "omEmpty")))))
 (DTypeSig true "dispositionRows" (TyFun (TyCon "DispositionTable") (TyApp (TyCon "List") (TyCon "MethodDisposition"))))
 (DFunDef false "dispositionRows" ((PVar "table")) (EFieldAccess (EVar "table") "dtRows"))
-(DTypeSig true "buildDispositionTableWithShapes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstanceShape") (TyCon "String") (TyCon "MethodDisposition"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DispositionTable"))))
-(DFunDef false "buildDispositionTableWithShapes" ((PVar "shaped") (PVar "superCounts")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild PWild (PVar "d"))) (EVar "d"))) (EVar "shaped"))) (DoExpr (ERecordCreate "DispositionTable" ((fa "dtRows" (EVar "rows")) (fa "dtIndex" (EApp (EApp (EVar "insertDispositions") (EVar "rows")) (EVar "omEmpty"))) (fa "dtInheritors" (EApp (EApp (EVar "insertInheritors") (EApp (EVar "reverseL") (EVar "shaped"))) (EVar "omEmpty"))) (fa "dtIfaceSuperCounts" (EApp (EApp (EVar "omFromPairs") (EVar "superCounts")) (EVar "omEmpty"))))))))
+(DTypeSig true "buildDispositionTableWithShapes" (TyFun (TyApp (TyCon "List") (TyCon "DispositionRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DispositionTable"))))
+(DFunDef false "buildDispositionTableWithShapes" ((PVar "shaped") (PVar "superCounts")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "disposition"))) (EVar "shaped"))) (DoExpr (ERecordCreate "DispositionTable" ((fa "dtRows" (EVar "rows")) (fa "dtIndex" (EApp (EApp (EVar "insertDispositions") (EVar "rows")) (EVar "omEmpty"))) (fa "dtInheritors" (EApp (EApp (EVar "insertInheritors") (EApp (EVar "reverseL") (EVar "shaped"))) (EVar "omEmpty"))) (fa "dtIfaceSuperCounts" (EApp (EApp (EVar "omFromPairs") (EVar "superCounts")) (EVar "omEmpty"))))))))
 (DTypeSig true "ifaceSuperCount" (TyFun (TyCon "String") (TyFun (TyCon "DispositionTable") (TyCon "Int"))))
 (DFunDef false "ifaceSuperCount" ((PVar "ifaceWord") (PVar "table")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "ifaceWord")) (EFieldAccess (EVar "table") "dtIfaceSuperCounts"))))
-(DTypeSig false "insertInheritors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InstanceShape") (TyCon "String") (TyCon "MethodDisposition"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
+(DTypeSig false "insertInheritors" (TyFun (TyApp (TyCon "List") (TyCon "DispositionRow")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "InstanceShape"))))))
 (DFunDef false "insertInheritors" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "insertInheritors" ((PCons (PTuple (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
+(DFunDef false "insertInheritors" ((PCons (PCon "DispositionRow" (PVar "shape") (PVar "ifaceWord") (PRec "InheritedDefault" ((rf "method" (PVar "m"))) false)) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "slotKey") (EVar "ifaceWord")) (EVar "m"))) (DoExpr (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "shape") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))))))
 (DFunDef false "insertInheritors" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "insertInheritors") (EVar "rest")) (EVar "acc")))
 (DTypeSig true "slotKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "slotKey" ((PVar "ifaceWord") (PVar "method")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))

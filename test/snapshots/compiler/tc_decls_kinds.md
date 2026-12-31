@@ -1,5 +1,5 @@
 # META
-source_lines=647
+source_lines=648
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_kinds: the judgment of a written type's kinds: every head applied to arguments of its
@@ -14,13 +14,13 @@ stages=DESUGAR,MARK
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
 import frontend.ast.{
-  ConPayload(..), Constraint(..), Decl, Field(..), Loc(..), Ty(..), TyConOrigin,
-  Variant(..), firstTyLoc, firstTyLocList, orElseLoc
+  ConPayload(..), Constraint(..), Decl(..), Field(..), Loc(..), Ty(..),
+  TyConOrigin, Variant(..), firstTyLoc, firstTyLocList, orElseLoc
 }
 import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{
-  allList, anyList, contains, dedup, filterList, isEmptyL, isNonEmptyL, listLen,
+  anyList, contains, dedup, filterList, isEmptyL, isNonEmptyL, listLen,
   lookupAssoc, reverseL, zipL
 }
 import types.repr.{Mono, ppConName, ppTy}
@@ -34,7 +34,7 @@ import types.tc_env.{
   kindClashes, kindEq, kindOfParams, kindParams, kindTypeOnly, tyTabKey,
   varKindsOf
 }
-import types.tc_mono.{implDeclsWithReqs, tyAppSpine, tyVarNames}
+import types.tc_mono.{tyAppSpine, tyVarNames}
 import types.tc_types.{Kind(..), ModuleCtx}
 import types.tc_unify.{refusedTvMap}
 
@@ -340,13 +340,14 @@ constraintKindError kj clashing c =
     (k, arg) => match arg
       TyVar v if contains v clashing => None
       _ => kindErrorIn kj k arg
-  orElseWith (ifaceArityError
-    kj.kjScope
-    c.constraintOrigin
-    c.constraintHead
-    c.constraintLoc
-    (listLen c.constraintArgs)) (_ =>
-    findMap judge (constraintArgKinds kj c))
+  orElseWith
+    (ifaceArityError
+      kj.kjScope
+      c.constraintOrigin
+      c.constraintHead
+      c.constraintLoc
+      (listLen c.constraintArgs))
+    (_ => findMap judge (constraintArgKinds kj c))
 
 -- The error of interface [o]/[n] written at [loc] with [nArgs] arguments, when
 -- that is not how many parameters it declares.  An interface not known here has
@@ -371,10 +372,10 @@ ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
 -- its methods and its placement have.
 export
 implHeadStands : KindScope -> Decl -> Bool
-implHeadStands sc d =
-  allList
-    ((iface, tys, _) => ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
-    (implDeclsWithReqs [d])
+implHeadStands sc (DAttrib _ d) = implHeadStands sc d
+implHeadStands sc (DImpl { iface, tys, implOrigin, ... }) =
+  ifaceTakes sc implOrigin iface (listLen tys)
+implHeadStands _ _ = True
 
 export
 ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
@@ -651,16 +652,16 @@ headParamKinds : KindScope ->
 headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "Decl" false) (mem "Field" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "Variant" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "Decl" true) (mem "Field" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "Variant" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false) (mem "ppConName" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false) (mem "typeErrorsArmed" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "typeInRowSlotMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "KindReads" true) (mem "aliasRow" false) (mem "ceParamKindsAt" false) (mem "declEnvsOrdOf" false) (mem "headKindsIn" false) (mem "kindClashes" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "tyTabKey" false) (mem "varKindsOf" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Kind" true) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "refusedTvMap" false))))
 (DData Public "KindScope" () ((variant "KindScope" (ConNamed (field "ksHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksAlias" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Bool"))))))) ())
@@ -725,7 +726,9 @@ headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
 (DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
 (DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
+(DFunDef false "implHeadStands" ((PVar "sc") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "implHeadStands") (EVar "sc")) (EVar "d")))
+(DFunDef false "implHeadStands" ((PVar "sc") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "implOrigin" None)) true)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EVar "implOrigin")) (EVar "iface")) (EApp (EVar "listLen") (EVar "tys"))))
+(DFunDef false "implHeadStands" (PWild PWild) (EVar "True"))
 (DTypeSig true "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
 (DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
@@ -787,16 +790,16 @@ headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
 (DFunDef false "headParamKinds" ((PVar "sc") (PVar "o") (PVar "n") (PVar "ps")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksHeads") (EVar "o")) (EVar "n")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "Decl" false) (mem "Field" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "Variant" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Constraint" true) (mem "Decl" true) (mem "Field" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "Variant" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false) (mem "ppConName" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false) (mem "typeErrorsArmed" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "typeInRowSlotMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "KindReads" true) (mem "aliasRow" false) (mem "ceParamKindsAt" false) (mem "declEnvsOrdOf" false) (mem "headKindsIn" false) (mem "kindClashes" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "tyTabKey" false) (mem "varKindsOf" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "Kind" true) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "refusedTvMap" false))))
 (DData Public "KindScope" () ((variant "KindScope" (ConNamed (field "ksHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksAlias" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Bool"))))))) ())
@@ -861,7 +864,9 @@ headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
 (DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
 (DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
+(DFunDef false "implHeadStands" ((PVar "sc") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "implHeadStands") (EVar "sc")) (EVar "d")))
+(DFunDef false "implHeadStands" ((PVar "sc") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "implOrigin" None)) true)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EVar "implOrigin")) (EVar "iface")) (EApp (EVar "listLen") (EVar "tys"))))
+(DFunDef false "implHeadStands" (PWild PWild) (EVar "True"))
 (DTypeSig true "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
 (DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))

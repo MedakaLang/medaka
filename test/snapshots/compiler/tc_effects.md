@@ -1,5 +1,5 @@
 # META
-source_lines=2107
+source_lines=2108
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -749,16 +749,17 @@ reportRowFailure mctx group failure =
     let fn = failure.esfContext.osFn
     let storesFunction =
       isEmptyL escaping && isEmptyL upper && isEmptyL upperCells
-    pushTypeErrorHelp mctx TEffectLaunder (effectInclusionMsg
-      fn
-      escaping
-      (ppEachShared (Ref names) (Ref 0) [
-        TEff failure.esfLower,
-        TEff failure.esfUpper,
-      ])) (if storesFunction then
-      storedFunctionHelp fn
-    else
-      "")
+    pushTypeErrorHelp
+      mctx
+      TEffectLaunder
+      (effectInclusionMsg
+        fn
+        escaping
+        (ppEachShared (Ref names) (Ref 0) [
+          TEff failure.esfLower,
+          TEff failure.esfUpper,
+        ]))
+      (if storesFunction then storedFunctionHelp fn else "")
   ()
 
 -- The names the signature of [fn] gives its row variables, each for the cell

@@ -1,0 +1,17 @@
+charToVChar : Char -> Value e
+optionToValue : Option (Value e) -> Value e
+orderingToValue : Ordering -> Value e
+prim1 : (Value e -> <e> Value e) -> Value e
+prim2 : (Value e -> Value e -> <e> Value e) -> Value e
+prim3 : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim5 : (Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e) -> Value e
+resultToValue : Result String (Value e) -> Value e
+tokenErr : String -> String -> Value e
+unChar : Value e -> Char
+unInt : Value e -> Int
+unIntArray : Value e -> Array Int
+unString : Value e -> String
+unitResultToValue : Result String Unit -> Value e
+vIntArray : Array Int -> Value e
+vOptionString : Option String -> Value e
+vStringList : List String -> Value e

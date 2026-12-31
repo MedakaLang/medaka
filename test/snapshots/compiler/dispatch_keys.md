@@ -1,5 +1,5 @@
 # META
-source_lines=163
+source_lines=171
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/types/dispatch_keys.mdk — the pure projections of a declaration list
@@ -112,19 +112,25 @@ tyMentions (TyRow _ tail _) params = anyList (v => contains v params) tail
 tyMentions (TyAuth _ _) _ = False
 
 -- ── the dispatch-position table ─────────────────────────────────────────────
--- One row per interface method: ((interface identity, interface, method), the
--- argument positions that carry the receiver).  The identity is read off
--- `ifaceOrigin`, so two modules' same-named interfaces are two rows.
---
+-- One row per interface method: which method of which interface, and the argument
+-- positions that carry the receiver.  The identity is read off `ifaceOrigin`, so two
+-- modules' same-named interfaces are two rows; it is `""` where no origin was stamped.
+public export data MethodPositions = MethodPositions {
+  ifaceId : String,
+  iface : String,
+  method : String,
+  positions : List Int,
+} deriving (Eq, Debug)
+
 -- The interpreter must not call this directly: its drivers get the table through
 -- `eval.installDispatchTables`, which installs it together with the method reqCount
 -- tables `applyMethodDicts` reads (#315, #413).  Only the lowering, which reads no
 -- installed state, uses it bare.
 export
-buildIfaceDispatch : List Decl -> List ((String, String, String), List Int)
+buildIfaceDispatch : List Decl -> List MethodPositions
 buildIfaceDispatch prog = flatMap ifaceDispatchEntries prog
 
-ifaceDispatchEntries : Decl -> List ((String, String, String), List Int)
+ifaceDispatchEntries : Decl -> List MethodPositions
 -- An attribute on an `interface` must not delete its dispatch positions (#1037).
 ifaceDispatchEntries (DAttrib _ d) = ifaceDispatchEntries d
 ifaceDispatchEntries (DInterface { name = ifaceName, ifaceOrigin = o, typarams = typeParams, methods, ... }) =
@@ -137,11 +143,13 @@ ifaceMethodEntry : String ->
   String ->
   List String ->
   IfaceMethod ->
-  ((String, String, String), List Int)
-ifaceMethodEntry ifaceId ifaceName typeParams (IfaceMethod mname mty _ _) = (
-  (ifaceId, ifaceName, mname),
-  dispatchPositionsOf mty (receiverParam typeParams),
-)
+  MethodPositions
+ifaceMethodEntry ifaceId ifaceName typeParams (IfaceMethod mname mty _ _) = MethodPositions {
+  ifaceId = ifaceId,
+  iface = ifaceName,
+  method = mname,
+  positions = dispatchPositionsOf mty (receiverParam typeParams),
+}
 
 -- The receiver (dispatch) typaram is the FIRST interface param.  A multi-param
 -- interface (`FromEntries c e`) dispatches on `c`; a trailing element param `e` in
@@ -166,6 +174,7 @@ ctorTypeEntries (DNewtype { newtypeName = tyname, newtypeCtor = con, newtypeOrig
 ctorTypeEntries (DAttrib _ d) = ctorTypeEntries d
 ctorTypeEntries _ = []
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Decl" true) (mem "IfaceMethod" true) (mem "variantName" false) (mem "ifaceIdentity" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "funHeadTag" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false))))
@@ -220,14 +229,17 @@ ctorTypeEntries _ = []
 (DFunDef false "tyMentions" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "params")) (EApp (EApp (EVar "tyMentions") (EVar "t")) (EVar "params")))
 (DFunDef false "tyMentions" ((PCon "TyRow" PWild (PVar "tail") PWild) (PVar "params")) (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EApp (EApp (EVar "contains") (EVar "v")) (EVar "params")))) (EVar "tail")))
 (DFunDef false "tyMentions" ((PCon "TyAuth" PWild PWild) PWild) (EVar "False"))
-(DTypeSig true "buildIfaceDispatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DData Public "MethodPositions" () ((variant "MethodPositions" (ConNamed (field "ifaceId" (TyCon "String")) (field "iface" (TyCon "String")) (field "method" (TyCon "String")) (field "positions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "MethodPositions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$a0")) (rf "iface" (PVar "$der$a1")) (rf "method" (PVar "$der$a2")) (rf "positions" (PVar "$der$a3"))) false) (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$b0")) (rf "iface" (PVar "$der$b1")) (rf "method" (PVar "$der$b2")) (rf "positions" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
+(DImpl true "Debug" ((TyCon "MethodPositions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$a0")) (rf "iface" (PVar "$der$a1")) (rf "method" (PVar "$der$a2")) (rf "positions" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodPositions {")) (ELit (LString " ifaceId = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", iface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", method = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", positions = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
+(DTypeSig true "buildIfaceDispatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "MethodPositions"))))
 (DFunDef false "buildIfaceDispatch" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "ifaceDispatchEntries")) (EVar "prog")))
-(DTypeSig false "ifaceDispatchEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTypeSig false "ifaceDispatchEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "MethodPositions"))))
 (DFunDef false "ifaceDispatchEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceDispatchEntries") (EVar "d")))
 (DFunDef false "ifaceDispatchEntries" ((PRec "DInterface" ((rf "name" (PVar "ifaceName")) (rf "ifaceOrigin" (PVar "o")) (rf "typarams" (PVar "typeParams")) (rf "methods" None)) true)) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ifaceMethodEntry") (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (EVar "ifaceName")) (EVar "typeParams"))) (EVar "methods")))
 (DFunDef false "ifaceDispatchEntries" (PWild) (EListLit))
-(DTypeSig false "ifaceMethodEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "ifaceMethodEntry" ((PVar "ifaceId") (PVar "ifaceName") (PVar "typeParams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (ETuple (ETuple (EVar "ifaceId") (EVar "ifaceName") (EVar "mname")) (EApp (EApp (EVar "dispatchPositionsOf") (EVar "mty")) (EApp (EVar "receiverParam") (EVar "typeParams")))))
+(DTypeSig false "ifaceMethodEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyCon "MethodPositions"))))))
+(DFunDef false "ifaceMethodEntry" ((PVar "ifaceId") (PVar "ifaceName") (PVar "typeParams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (ERecordCreate "MethodPositions" ((fa "ifaceId" (EVar "ifaceId")) (fa "iface" (EVar "ifaceName")) (fa "method" (EVar "mname")) (fa "positions" (EApp (EApp (EVar "dispatchPositionsOf") (EVar "mty")) (EApp (EVar "receiverParam") (EVar "typeParams")))))))
 (DTypeSig false "receiverParam" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "receiverParam" ((PList)) (EListLit))
 (DFunDef false "receiverParam" ((PCons (PVar "p") PWild)) (EListLit (EVar "p")))
@@ -239,6 +251,7 @@ ctorTypeEntries _ = []
 (DFunDef false "ctorTypeEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ctorTypeEntries") (EVar "d")))
 (DFunDef false "ctorTypeEntries" (PWild) (EListLit))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Decl" true) (mem "IfaceMethod" true) (mem "variantName" false) (mem "ifaceIdentity" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "funHeadTag" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false))))
@@ -293,14 +306,17 @@ ctorTypeEntries _ = []
 (DFunDef false "tyMentions" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "params")) (EApp (EApp (EVar "tyMentions") (EVar "t")) (EVar "params")))
 (DFunDef false "tyMentions" ((PCon "TyRow" PWild (PVar "tail") PWild) (PVar "params")) (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EApp (EApp (EVar "contains") (EVar "v")) (EVar "params")))) (EVar "tail")))
 (DFunDef false "tyMentions" ((PCon "TyAuth" PWild PWild) PWild) (EVar "False"))
-(DTypeSig true "buildIfaceDispatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DData Public "MethodPositions" () ((variant "MethodPositions" (ConNamed (field "ifaceId" (TyCon "String")) (field "iface" (TyCon "String")) (field "method" (TyCon "String")) (field "positions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "MethodPositions")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$a0")) (rf "iface" (PVar "$der$a1")) (rf "method" (PVar "$der$a2")) (rf "positions" (PVar "$der$a3"))) false) (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$b0")) (rf "iface" (PVar "$der$b1")) (rf "method" (PVar "$der$b2")) (rf "positions" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
+(DImpl true "Debug" ((TyCon "MethodPositions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "MethodPositions" ((rf "ifaceId" (PVar "$der$a0")) (rf "iface" (PVar "$der$a1")) (rf "method" (PVar "$der$a2")) (rf "positions" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodPositions {")) (ELit (LString " ifaceId = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", iface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", method = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", positions = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
+(DTypeSig true "buildIfaceDispatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "MethodPositions"))))
 (DFunDef false "buildIfaceDispatch" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceDispatchEntries")) (EVar "prog")))
-(DTypeSig false "ifaceDispatchEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DTypeSig false "ifaceDispatchEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "MethodPositions"))))
 (DFunDef false "ifaceDispatchEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceDispatchEntries") (EVar "d")))
 (DFunDef false "ifaceDispatchEntries" ((PRec "DInterface" ((rf "name" (PVar "ifaceName")) (rf "ifaceOrigin" (PVar "o")) (rf "typarams" (PVar "typeParams")) (rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ifaceMethodEntry") (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (EVar "ifaceName")) (EVar "typeParams"))) (EVar "methods")))
 (DFunDef false "ifaceDispatchEntries" (PWild) (EListLit))
-(DTypeSig false "ifaceMethodEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "ifaceMethodEntry" ((PVar "ifaceId") (PVar "ifaceName") (PVar "typeParams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (ETuple (ETuple (EVar "ifaceId") (EVar "ifaceName") (EVar "mname")) (EApp (EApp (EVar "dispatchPositionsOf") (EVar "mty")) (EApp (EVar "receiverParam") (EVar "typeParams")))))
+(DTypeSig false "ifaceMethodEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyCon "MethodPositions"))))))
+(DFunDef false "ifaceMethodEntry" ((PVar "ifaceId") (PVar "ifaceName") (PVar "typeParams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (ERecordCreate "MethodPositions" ((fa "ifaceId" (EVar "ifaceId")) (fa "iface" (EVar "ifaceName")) (fa "method" (EVar "mname")) (fa "positions" (EApp (EApp (EVar "dispatchPositionsOf") (EVar "mty")) (EApp (EVar "receiverParam") (EVar "typeParams")))))))
 (DTypeSig false "receiverParam" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "receiverParam" ((PList)) (EListLit))
 (DFunDef false "receiverParam" ((PCons (PVar "p") PWild)) (EListLit (EVar "p")))

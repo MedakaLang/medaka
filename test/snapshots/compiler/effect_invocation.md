@@ -1,5 +1,5 @@
 # META
-source_lines=278
+source_lines=282
 stages=DESUGAR,MARK
 # SOURCE
 -- The invocation summary: the effects a host can make an entry perform.
@@ -111,24 +111,28 @@ chargeContext ops context open reached =
       let types = flatMap ((g, _) => g.cgArgs ++ g.cgAnswered) charged
       let (Walk performed _ _) =
         reachAll ops VInv types (Walk [] M.empty M.empty)
-      chargeContext ops (map fst rest) (M.unions
-        (open :: map snd charged)) Invocation {
-        ivAtoms = atomsUnion reached.ivAtoms performed,
-        ivUnanswered =
-          unique
-            (reached.ivUnanswered
-              ++ flatMap ((g, _) => g.cgUnanswered) charged),
-        ivAnswered =
-          unique
-            (reached.ivAnswered
-              ++ filterMap
-                ((g, _) =>
-                  if isEmpty g.cgUnanswered && not (isOneVariable g.cgArgs) then
-                    Some g.cgGoal
-                  else
-                    None)
-                charged),
-      }
+      chargeContext
+        ops
+        (map fst rest)
+        (M.unions (open :: map snd charged))
+        Invocation {
+          ivAtoms = atomsUnion reached.ivAtoms performed,
+          ivUnanswered =
+            unique
+              (reached.ivUnanswered
+                ++ flatMap ((g, _) => g.cgUnanswered) charged),
+          ivAnswered =
+            unique
+              (reached.ivAnswered
+                ++ filterMap
+                  ((g, _) =>
+                    if isEmpty g.cgUnanswered
+                      && not (isOneVariable g.cgArgs) then
+                      Some g.cgGoal
+                    else
+                      None)
+                  charged),
+        }
 
 isOneVariable : List Mono -> Bool
 isOneVariable [t] = match normalize t

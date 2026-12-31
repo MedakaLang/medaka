@@ -1,5 +1,5 @@
 # META
-source_lines=203
+source_lines=201
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..), patBoundNames}
@@ -14,6 +14,7 @@ import support.ordmap.{
 }
 import support.symbol_encoding.{encodePair}
 import backend.emit_support.{isFallthroughSentinel}
+import backend.trmc_analysis.{bindName}
 import support.util.{startsWith}
 
 data ValueScope = ValueScope {
@@ -55,9 +56,6 @@ fnValueUses selected (CProgram binds _ _ impls _ _) =
     locals = omEmpty,
   }
   fold (walkImpl scope) (fold (walkBind scope) omEmpty binds) impls
-
-bindName : CBind -> String
-bindName (CBind name _ _ _) = name
 
 withPats : ValueScope -> List Pat -> ValueScope
 withPats scope pats = { scope |
@@ -212,12 +210,11 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "isFallthroughSentinel" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DData Private "ValueScope" () ((variant "ValueScope" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "coreFunctions" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "selected" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "locals" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "fnValueUses" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "fnValueUses" ((PVar "selected") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild)) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "functions") (PVar "coreFunctions")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "direct") (PVar "core")) (PVar "bind")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "bind"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "isValue") (EVar "bind"))) (ETuple (EVar "direct") (EVar "core")) (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "name")) (EVar "direct")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "name"))) (EVar "name"))) (EVar "name")) (EVar "core")) (EVar "core")))))))) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "binds"))) (DoLet false false (PVar "scope") (ERecordCreate "ValueScope" ((fa "functions" (EVar "functions")) (fa "coreFunctions" (EVar "coreFunctions")) (fa "selected" (EVar "selected")) (fa "locals" (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (EApp (EVar "walkImpl") (EVar "scope"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "walkBind") (EVar "scope"))) (EVar "omEmpty")) (EVar "binds"))) (EVar "impls")))))
-(DTypeSig false "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
 (DTypeSig false "withPats" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "ValueScope"))))
 (DFunDef false "withPats" ((PVar "scope") (PVar "pats")) (ERecordUpdate (EVar "scope") ((fa "locals" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "pats"))) (EFieldAccess (EVar "scope") "locals"))))))
 (DTypeSig false "withBinds" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "ValueScope"))))
@@ -279,12 +276,11 @@ walkBlock scope acc ((CSLet _ pat expr) :: rest) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "isFallthroughSentinel" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DData Private "ValueScope" () ((variant "ValueScope" (ConNamed (field "functions" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "coreFunctions" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "selected" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "locals" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "fnValueUses" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "fnValueUses" ((PVar "selected") (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild)) (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "functions") (PVar "coreFunctions")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "direct") (PVar "core")) (PVar "bind")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "bind"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "isValue") (EVar "bind"))) (ETuple (EVar "direct") (EVar "core")) (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "name")) (EVar "direct")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "name"))) (EVar "name"))) (EVar "name")) (EVar "core")) (EVar "core")))))))) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "binds"))) (DoLet false false (PVar "scope") (ERecordCreate "ValueScope" ((fa "functions" (EVar "functions")) (fa "coreFunctions" (EVar "coreFunctions")) (fa "selected" (EVar "selected")) (fa "locals" (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "walkImpl") (EVar "scope"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "walkBind") (EVar "scope"))) (EVar "omEmpty")) (EVar "binds"))) (EVar "impls")))))
-(DTypeSig false "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
 (DTypeSig false "withPats" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "ValueScope"))))
 (DFunDef false "withPats" ((PVar "scope") (PVar "pats")) (ERecordUpdate (EVar "scope") ((fa "locals" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "pats"))) (EFieldAccess (EVar "scope") "locals"))))))
 (DTypeSig false "withBinds" (TyFun (TyCon "ValueScope") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "ValueScope"))))

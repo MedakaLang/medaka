@@ -1,5 +1,5 @@
 # META
-source_lines=307
+source_lines=324
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_fix.mdk — turns the fixes findings carry into validated
@@ -7,12 +7,13 @@ stages=DESUGAR,MARK
 -- registry and nothing from `types/`: the caller passes the linter in as a
 -- function, so the driver sees only findings.
 
-import list.{sortBy, drop}
+import list.{sortBy, drop, zipWith}
 import frontend.ast.{Loc(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.lex_scan.{scanRawChars}
 import frontend.lex_token.{RawTok(..)}
 import frontend.syntax_source.{SourceSpan(..)}
+import tools.literal_spelling.{mayHaveRestorable, respell}
 import tools.lint_core.{
   Applicability(..), Finding(..), Fix(..), FixEdit(..), findingFixOf, memoMap
 }
@@ -97,12 +98,13 @@ resolveEdits _ [] = Some []
 resolveEdits (snap@(SourceSnapshot _ _ _ text index)) ((FixEdit (Loc _ sl sc el ec) repl) :: rest) =
   match (sourcePositionToOffset index sl sc, sourcePositionToOffset index el ec)
     (Some lo, Some hi) =>
+      let old = stringSlice lo hi text
       let edit =
         SourceEdit
           (snapshotId snap)
           (SourceSpan lo hi)
-          (stringSlice lo hi text)
-          repl
+          old
+          (optionOr repl (respell old repl))
       if lo <= hi then map (edit :: _) (resolveEdits snap rest) else None
     _ => None
 
@@ -142,10 +144,20 @@ editTouchesComment comments e =
 spanOverlaps : Int -> Int -> SourceSpan -> Bool
 spanOverlaps lo hi (SourceSpan s t) = s < hi && lo < t
 
--- A fix that would drop a comment is only suggested.
+-- Whether an edit puts the text of a literal that is kept as written, a `"""` block
+-- or a raw string, inside another literal, where it has to be escaped.
+editSwallowsLiteral : SourceEdit -> Bool
+editSwallowsLiteral (SourceEdit _ _ old new) = isNone (respell old new)
+
+withheld : List SourceSpan -> Resolved -> Bool
+withheld comments r =
+  any (editTouchesComment comments) r.rsEdits
+    || any editSwallowsLiteral r.rsEdits
+
+-- A fix that would drop a comment or a literal's spelling is only suggested.
 demote : List SourceSpan -> Resolved -> Resolved
 demote comments r =
-  if any (editTouchesComment comments) r.rsEdits then
+  if withheld comments r then
     Resolved {
       rsApplicability = Suggest,
       rsEdits = r.rsEdits,
@@ -156,14 +168,15 @@ demote comments r =
     r
 
 -- The findings of `src` with each fix carrying the applicability `--fix` would
--- act on: one whose edits overlap a comment is `Suggest`, as in `chooseFixes`.
+-- act on: one whose edits overlap a comment, or swallow a literal that is kept as
+-- written, is `Suggest`, as in `chooseFixes`.
 -- `--json` reports through this, so a consumer never applies what `--fix`
 -- withholds.
 export
 demoteOverComments : String -> String -> List Finding -> List Finding
 demoteOverComments path src findings =
   let comments = commentSpans src
-  if isEmpty comments then
+  if isEmpty comments && not (mayHaveRestorable src) then
     findings
   else
     let snap = makeSnapshot path None 0 src
@@ -176,11 +189,15 @@ demoteFinding snap comments f =
 demoteFix : SourceSnapshot -> List SourceSpan -> Fix -> Fix
 demoteFix snap comments fx = match resolveFix snap fx
   Some r =>
-    if any (editTouchesComment comments) r.rsEdits then
+    if withheld comments r then
       { fx | fixApplicability = Suggest }
     else
-      fx
+      { fx | fixEdits = zipWith spelledAs fx.fixEdits r.rsEdits }
   None => fx
+
+-- The edit a finding carries, with the text that `--fix` would write.
+spelledAs : FixEdit -> SourceEdit -> FixEdit
+spelledAs (FixEdit loc _) (SourceEdit _ _ _ new) = FixEdit loc new
 
 compareResolved : Resolved -> Resolved -> Ordering
 compareResolved a b =
@@ -311,12 +328,13 @@ separatesChildren KSetLit = True
 separatesChildren _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "drop" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "drop" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRawChars" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
+(DUse false (UseGroup ("tools" "literal_spelling") ((mem "mayHaveRestorable" false) (mem "respell" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "findingFixOf" false) (mem "memoMap" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" false) (mem "SourceEdit" true) (mem "applySourceEdits" false) (mem "validateSourceEdits" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "makeSnapshot" false) (mem "snapshotId" false))))
@@ -352,7 +370,7 @@ separatesChildren _ = False
 (DFunDef false "findingFix" ((PVar "f")) (EApp (EVar "toList") (EApp (EVar "findingFixOf") (EVar "f"))))
 (DTypeSig false "resolveEdits" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "FixEdit")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SourceEdit"))))))
 (DFunDef false "resolveEdits" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "resolveEdits" ((PAs "snap" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PCons (PCon "FixEdit" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PVar "repl")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "lo")) (PCon "Some" (PVar "hi"))) () (EBlock (DoLet false false (PVar "edit") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EApp (EVar "SourceSpan") (EVar "lo")) (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "text"))) (EVar "repl"))) (DoExpr (EIf (EBinOp "<=" (EVar "lo") (EVar "hi")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "edit") (EVar "$sec$s")))) (EApp (EApp (EVar "resolveEdits") (EVar "snap")) (EVar "rest"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "resolveEdits" ((PAs "snap" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PCons (PCon "FixEdit" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PVar "repl")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "lo")) (PCon "Some" (PVar "hi"))) () (EBlock (DoLet false false (PVar "old") (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "text"))) (DoLet false false (PVar "edit") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EApp (EVar "SourceSpan") (EVar "lo")) (EVar "hi"))) (EVar "old")) (EApp (EApp (EVar "optionOr") (EVar "repl")) (EApp (EApp (EVar "respell") (EVar "old")) (EVar "repl"))))) (DoExpr (EIf (EBinOp "<=" (EVar "lo") (EVar "hi")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "edit") (EVar "$sec$s")))) (EApp (EApp (EVar "resolveEdits") (EVar "snap")) (EVar "rest"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "editLo" (TyFun (TyCon "SourceEdit") (TyCon "Int")))
 (DFunDef false "editLo" ((PCon "SourceEdit" PWild (PCon "SourceSpan" (PVar "lo") PWild) PWild PWild)) (EVar "lo"))
 (DTypeSig false "editHi" (TyFun (TyCon "SourceEdit") (TyCon "Int")))
@@ -368,14 +386,20 @@ separatesChildren _ = False
 (DFunDef false "editTouchesComment" ((PVar "comments") (PVar "e")) (EApp (EApp (EVar "any") (EApp (EApp (EVar "spanOverlaps") (EApp (EVar "editLo") (EVar "e"))) (EApp (EVar "editHi") (EVar "e")))) (EVar "comments")))
 (DTypeSig false "spanOverlaps" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SourceSpan") (TyCon "Bool")))))
 (DFunDef false "spanOverlaps" ((PVar "lo") (PVar "hi") (PCon "SourceSpan" (PVar "s") (PVar "t"))) (EBinOp "&&" (EBinOp "<" (EVar "s") (EVar "hi")) (EBinOp "<" (EVar "lo") (EVar "t"))))
+(DTypeSig false "editSwallowsLiteral" (TyFun (TyCon "SourceEdit") (TyCon "Bool")))
+(DFunDef false "editSwallowsLiteral" ((PCon "SourceEdit" PWild PWild (PVar "old") (PVar "new"))) (EApp (EVar "isNone") (EApp (EApp (EVar "respell") (EVar "old")) (EVar "new"))))
+(DTypeSig false "withheld" (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Resolved") (TyCon "Bool"))))
+(DFunDef false "withheld" ((PVar "comments") (PVar "r")) (EBinOp "||" (EApp (EApp (EVar "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (EApp (EApp (EVar "any") (EVar "editSwallowsLiteral")) (EFieldAccess (EVar "r") "rsEdits"))))
 (DTypeSig false "demote" (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Resolved") (TyCon "Resolved"))))
-(DFunDef false "demote" ((PVar "comments") (PVar "r")) (EIf (EApp (EApp (EVar "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (ERecordCreate "Resolved" ((fa "rsApplicability" (EVar "Suggest")) (fa "rsEdits" (EFieldAccess (EVar "r") "rsEdits")) (fa "rsLo" (EFieldAccess (EVar "r") "rsLo")) (fa "rsHi" (EFieldAccess (EVar "r") "rsHi")))) (EVar "r")))
+(DFunDef false "demote" ((PVar "comments") (PVar "r")) (EIf (EApp (EApp (EVar "withheld") (EVar "comments")) (EVar "r")) (ERecordCreate "Resolved" ((fa "rsApplicability" (EVar "Suggest")) (fa "rsEdits" (EFieldAccess (EVar "r") "rsEdits")) (fa "rsLo" (EFieldAccess (EVar "r") "rsLo")) (fa "rsHi" (EFieldAccess (EVar "r") "rsHi")))) (EVar "r")))
 (DTypeSig true "demoteOverComments" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "demoteOverComments" ((PVar "path") (PVar "src") (PVar "findings")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "commentSpans") (EVar "src"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "comments")) (EVar "findings") (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "src"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "demoteFinding") (EVar "snap")) (EVar "comments"))) (EVar "findings"))))))))
+(DFunDef false "demoteOverComments" ((PVar "path") (PVar "src") (PVar "findings")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "commentSpans") (EVar "src"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "comments")) (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "src")))) (EVar "findings") (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "src"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "demoteFinding") (EVar "snap")) (EVar "comments"))) (EVar "findings"))))))))
 (DTypeSig false "demoteFinding" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Finding") (TyCon "Finding")))))
 (DFunDef false "demoteFinding" ((PVar "snap") (PVar "comments") (PVar "f")) (ERecordUpdate (EVar "f") ((fa "fix" (EApp (EApp (EVar "memoMap") (EApp (EVar "map") (EApp (EApp (EVar "demoteFix") (EVar "snap")) (EVar "comments")))) (EFieldAccess (EVar "f") "fix"))))))
 (DTypeSig false "demoteFix" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Fix") (TyCon "Fix")))))
-(DFunDef false "demoteFix" ((PVar "snap") (PVar "comments") (PVar "fx")) (EMatch (EApp (EApp (EVar "resolveFix") (EVar "snap")) (EVar "fx")) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EVar "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (ERecordUpdate (EVar "fx") ((fa "fixApplicability" (EVar "Suggest")))) (EVar "fx"))) (arm (PCon "None") () (EVar "fx"))))
+(DFunDef false "demoteFix" ((PVar "snap") (PVar "comments") (PVar "fx")) (EMatch (EApp (EApp (EVar "resolveFix") (EVar "snap")) (EVar "fx")) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EVar "withheld") (EVar "comments")) (EVar "r")) (ERecordUpdate (EVar "fx") ((fa "fixApplicability" (EVar "Suggest")))) (ERecordUpdate (EVar "fx") ((fa "fixEdits" (EApp (EApp (EApp (EVar "zipWith") (EVar "spelledAs")) (EFieldAccess (EVar "fx") "fixEdits")) (EFieldAccess (EVar "r") "rsEdits"))))))) (arm (PCon "None") () (EVar "fx"))))
+(DTypeSig false "spelledAs" (TyFun (TyCon "FixEdit") (TyFun (TyCon "SourceEdit") (TyCon "FixEdit"))))
+(DFunDef false "spelledAs" ((PCon "FixEdit" (PVar "loc") PWild) (PCon "SourceEdit" PWild PWild PWild (PVar "new"))) (EApp (EApp (EVar "FixEdit") (EVar "loc")) (EVar "new")))
 (DTypeSig false "compareResolved" (TyFun (TyCon "Resolved") (TyFun (TyCon "Resolved") (TyCon "Ordering"))))
 (DFunDef false "compareResolved" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EFieldAccess (EVar "a") "rsLo") (EFieldAccess (EVar "b") "rsLo")) (EApp (EApp (EVar "compare") (EFieldAccess (EVar "a") "rsHi")) (EFieldAccess (EVar "b") "rsHi")) (EApp (EApp (EVar "compare") (EFieldAccess (EVar "a") "rsLo")) (EFieldAccess (EVar "b") "rsLo"))))
 (DTypeSig false "pick" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Resolved")) (TyApp (TyCon "List") (TyCon "Resolved")))))
@@ -422,12 +446,13 @@ separatesChildren _ = False
 (DFunDef false "separatesChildren" (PWild) (EVar "False"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "drop" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "drop" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRawChars" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
+(DUse false (UseGroup ("tools" "literal_spelling") ((mem "mayHaveRestorable" false) (mem "respell" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "findingFixOf" false) (mem "memoMap" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" false) (mem "SourceEdit" true) (mem "applySourceEdits" false) (mem "validateSourceEdits" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "makeSnapshot" false) (mem "snapshotId" false))))
@@ -463,7 +488,7 @@ separatesChildren _ = False
 (DFunDef false "findingFix" ((PVar "f")) (EApp (EMethodRef "toList") (EApp (EVar "findingFixOf") (EVar "f"))))
 (DTypeSig false "resolveEdits" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "FixEdit")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "SourceEdit"))))))
 (DFunDef false "resolveEdits" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "resolveEdits" ((PAs "snap" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PCons (PCon "FixEdit" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PVar "repl")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "lo")) (PCon "Some" (PVar "hi"))) () (EBlock (DoLet false false (PVar "edit") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EApp (EVar "SourceSpan") (EVar "lo")) (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "text"))) (EVar "repl"))) (DoExpr (EIf (EBinOp "<=" (EVar "lo") (EVar "hi")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "edit") (EVar "$sec$s")))) (EApp (EApp (EVar "resolveEdits") (EVar "snap")) (EVar "rest"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "resolveEdits" ((PAs "snap" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PCons (PCon "FixEdit" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PVar "repl")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "lo")) (PCon "Some" (PVar "hi"))) () (EBlock (DoLet false false (PVar "old") (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "text"))) (DoLet false false (PVar "edit") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EApp (EVar "SourceSpan") (EVar "lo")) (EVar "hi"))) (EVar "old")) (EApp (EApp (EVar "optionOr") (EVar "repl")) (EApp (EApp (EVar "respell") (EVar "old")) (EVar "repl"))))) (DoExpr (EIf (EBinOp "<=" (EVar "lo") (EVar "hi")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "edit") (EVar "$sec$s")))) (EApp (EApp (EVar "resolveEdits") (EVar "snap")) (EVar "rest"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "editLo" (TyFun (TyCon "SourceEdit") (TyCon "Int")))
 (DFunDef false "editLo" ((PCon "SourceEdit" PWild (PCon "SourceSpan" (PVar "lo") PWild) PWild PWild)) (EVar "lo"))
 (DTypeSig false "editHi" (TyFun (TyCon "SourceEdit") (TyCon "Int")))
@@ -479,14 +504,20 @@ separatesChildren _ = False
 (DFunDef false "editTouchesComment" ((PVar "comments") (PVar "e")) (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "spanOverlaps") (EApp (EVar "editLo") (EVar "e"))) (EApp (EVar "editHi") (EVar "e")))) (EVar "comments")))
 (DTypeSig false "spanOverlaps" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SourceSpan") (TyCon "Bool")))))
 (DFunDef false "spanOverlaps" ((PVar "lo") (PVar "hi") (PCon "SourceSpan" (PVar "s") (PVar "t"))) (EBinOp "&&" (EBinOp "<" (EVar "s") (EVar "hi")) (EBinOp "<" (EVar "lo") (EVar "t"))))
+(DTypeSig false "editSwallowsLiteral" (TyFun (TyCon "SourceEdit") (TyCon "Bool")))
+(DFunDef false "editSwallowsLiteral" ((PCon "SourceEdit" PWild PWild (PVar "old") (PVar "new"))) (EApp (EVar "isNone") (EApp (EApp (EVar "respell") (EVar "old")) (EVar "new"))))
+(DTypeSig false "withheld" (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Resolved") (TyCon "Bool"))))
+(DFunDef false "withheld" ((PVar "comments") (PVar "r")) (EBinOp "||" (EApp (EApp (EDictApp "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (EApp (EApp (EDictApp "any") (EVar "editSwallowsLiteral")) (EFieldAccess (EVar "r") "rsEdits"))))
 (DTypeSig false "demote" (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Resolved") (TyCon "Resolved"))))
-(DFunDef false "demote" ((PVar "comments") (PVar "r")) (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (ERecordCreate "Resolved" ((fa "rsApplicability" (EVar "Suggest")) (fa "rsEdits" (EFieldAccess (EVar "r") "rsEdits")) (fa "rsLo" (EFieldAccess (EVar "r") "rsLo")) (fa "rsHi" (EFieldAccess (EVar "r") "rsHi")))) (EVar "r")))
+(DFunDef false "demote" ((PVar "comments") (PVar "r")) (EIf (EApp (EApp (EVar "withheld") (EVar "comments")) (EVar "r")) (ERecordCreate "Resolved" ((fa "rsApplicability" (EVar "Suggest")) (fa "rsEdits" (EFieldAccess (EVar "r") "rsEdits")) (fa "rsLo" (EFieldAccess (EVar "r") "rsLo")) (fa "rsHi" (EFieldAccess (EVar "r") "rsHi")))) (EVar "r")))
 (DTypeSig true "demoteOverComments" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "demoteOverComments" ((PVar "path") (PVar "src") (PVar "findings")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "commentSpans") (EVar "src"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "comments")) (EVar "findings") (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "src"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "demoteFinding") (EVar "snap")) (EVar "comments"))) (EVar "findings"))))))))
+(DFunDef false "demoteOverComments" ((PVar "path") (PVar "src") (PVar "findings")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "commentSpans") (EVar "src"))) (DoExpr (EIf (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "comments")) (EApp (EVar "not") (EApp (EVar "mayHaveRestorable") (EVar "src")))) (EVar "findings") (EBlock (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "src"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "demoteFinding") (EVar "snap")) (EVar "comments"))) (EVar "findings"))))))))
 (DTypeSig false "demoteFinding" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Finding") (TyCon "Finding")))))
 (DFunDef false "demoteFinding" ((PVar "snap") (PVar "comments") (PVar "f")) (ERecordUpdate (EVar "f") ((fa "fix" (EApp (EApp (EVar "memoMap") (EApp (EMethodRef "map") (EApp (EApp (EVar "demoteFix") (EVar "snap")) (EVar "comments")))) (EFieldAccess (EVar "f") "fix"))))))
 (DTypeSig false "demoteFix" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "SourceSpan")) (TyFun (TyCon "Fix") (TyCon "Fix")))))
-(DFunDef false "demoteFix" ((PVar "snap") (PVar "comments") (PVar "fx")) (EMatch (EApp (EApp (EVar "resolveFix") (EVar "snap")) (EVar "fx")) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "editTouchesComment") (EVar "comments"))) (EFieldAccess (EVar "r") "rsEdits")) (ERecordUpdate (EVar "fx") ((fa "fixApplicability" (EVar "Suggest")))) (EVar "fx"))) (arm (PCon "None") () (EVar "fx"))))
+(DFunDef false "demoteFix" ((PVar "snap") (PVar "comments") (PVar "fx")) (EMatch (EApp (EApp (EVar "resolveFix") (EVar "snap")) (EVar "fx")) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EVar "withheld") (EVar "comments")) (EVar "r")) (ERecordUpdate (EVar "fx") ((fa "fixApplicability" (EVar "Suggest")))) (ERecordUpdate (EVar "fx") ((fa "fixEdits" (EApp (EApp (EApp (EVar "zipWith") (EVar "spelledAs")) (EFieldAccess (EVar "fx") "fixEdits")) (EFieldAccess (EVar "r") "rsEdits"))))))) (arm (PCon "None") () (EVar "fx"))))
+(DTypeSig false "spelledAs" (TyFun (TyCon "FixEdit") (TyFun (TyCon "SourceEdit") (TyCon "FixEdit"))))
+(DFunDef false "spelledAs" ((PCon "FixEdit" (PVar "loc") PWild) (PCon "SourceEdit" PWild PWild PWild (PVar "new"))) (EApp (EApp (EVar "FixEdit") (EVar "loc")) (EVar "new")))
 (DTypeSig false "compareResolved" (TyFun (TyCon "Resolved") (TyFun (TyCon "Resolved") (TyCon "Ordering"))))
 (DFunDef false "compareResolved" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EFieldAccess (EVar "a") "rsLo") (EFieldAccess (EVar "b") "rsLo")) (EApp (EApp (EMethodRef "compare") (EFieldAccess (EVar "a") "rsHi")) (EFieldAccess (EVar "b") "rsHi")) (EApp (EApp (EMethodRef "compare") (EFieldAccess (EVar "a") "rsLo")) (EFieldAccess (EVar "b") "rsLo"))))
 (DTypeSig false "pick" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Resolved")) (TyApp (TyCon "List") (TyCon "Resolved")))))

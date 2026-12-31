@@ -1,5 +1,5 @@
 # META
-source_lines=1534
+source_lines=1426
 stages=DESUGAR,MARK
 # SOURCE
 -- Which functions are tail-recursive modulo a constructor, so that both emitters
@@ -224,42 +224,36 @@ bindName (CBind name _ _ _) = name
 -- DISQUALIFIES the whole function (we cannot prove the loop preserves it) → fall
 -- back to the current stack-growing codegen.  Structural + deterministic, so
 -- interp- and native-emit produce identical IR (fixpoint holds by construction).
--- `ic`/`ar` are the (backend-neutral) ctor lookups (`isCtor`/`ctorArity`).
+
+-- The function the analysis asks about, [self] of [arity] parameters, and the backend's
+-- constructor lookups.
+public export data TrmcSubject = TrmcSubject {
+  isCtor : String -> Bool,
+  ctorArity : String -> Int,
+  self : SelfRef,
+  arity : Int,
+}
+
 export
-trmcEligible : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  List (List Pat, CExpr) ->
-  Bool
-trmcEligible ic ar self arity clauses =
-  trmcClausesOk ic ar self arity clauses && trmcAnyCons ic ar self arity clauses
+trmcEligible : TrmcSubject -> List (List Pat, CExpr) -> Bool
+trmcEligible subject clauses =
+  trmcClausesOk subject clauses && trmcAnyCons subject clauses
 
 -- every clause body is TRMC-safe (no misplaced self-call).
 export
-trmcClausesOk : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  List (List Pat, CExpr) ->
-  Bool
-trmcClausesOk ic ar self arity xs0 = go xs0
+trmcClausesOk : TrmcSubject -> List (List Pat, CExpr) -> Bool
+trmcClausesOk subject xs0 = go xs0
   where
     go [] = True
-    go ((_, body) :: rest) = trmcBodyOk ic ar self arity body && go rest
+    go ((_, body) :: rest) = trmcBodyOk subject body && go rest
 
 -- at least one clause has an eligible cons/ctor-tail leaf.
 export
-trmcAnyCons : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  List (List Pat, CExpr) ->
-  Bool
-trmcAnyCons ic ar self arity xs0 = go xs0
+trmcAnyCons : TrmcSubject -> List (List Pat, CExpr) -> Bool
+trmcAnyCons subject xs0 = go xs0
   where
     go [] = False
-    go ((_, body) :: rest) = trmcBodyHasCons ic ar self arity body || go rest
+    go ((_, body) :: rest) = trmcBodyHasCons subject body || go rest
 
 -- a tail expr is TRMC-safe: descend through CIf/CLet/CLetGroup wrappers; at a
 -- leaf, either it is an eligible ctor-tail (`Ctor f… (self-call)`, the LAST field
@@ -270,13 +264,8 @@ trmcAnyCons ic ar self arity xs0 = go xs0
 -- recursion outside an eligible tail leaf MUST be caught here, TRMC-DESIGN
 -- §"SAFETY-CRITICAL", or it is silently accepted and MISCOMPILED).
 export
-trmcBodyOk : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  CExpr ->
-  Bool
-trmcBodyOk ic ar self arity ex0 = go ex0
+trmcBodyOk : TrmcSubject -> CExpr -> Bool
+trmcBodyOk (subject@(TrmcSubject _ _ self arity)) ex0 = go ex0
   where
     go (CIf c t f) = selfFree self c && go t && go f
     go (CLet _ _ rhs b) = selfFree self rhs && go b
@@ -292,10 +281,9 @@ trmcBodyOk ic ar self arity ex0 = go ex0
     -- list, build no cell).  Any self-call in a NON-tail position inside an arm is
     -- caught by `trmcBodyOk`'s leaf check (`selfFree` is SelfRef-directed, so a
     -- dispatched self-recursion is not blind).
-    go (CDecision scrut arms _) =
-      selfFree self scrut && trmcArmsOk ic ar self arity arms
+    go (CDecision scrut arms _) = selfFree self scrut && trmcArmsOk subject arms
     go ex =
-      if isCtorTail ic ar self arity ex then
+      if isCtorTail subject ex then
         True
       else if isSelfSatApp self arity ex then
         True
@@ -309,19 +297,12 @@ trmcBodyOk ic ar self arity ex0 = go ex0
 -- every match-arm body is TRMC-safe in tail position (guards must be self-free —
 -- a self-call inside a guard would run outside the loop's tail position).
 export
-trmcArmsOk : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  List CArm ->
-  Bool
-trmcArmsOk ic ar self arity xs0 = go xs0
+trmcArmsOk : TrmcSubject -> List CArm -> Bool
+trmcArmsOk (subject@(TrmcSubject _ _ self _)) xs0 = go xs0
   where
     go [] = True
     go ((CArm _ guards body) :: rest) =
-      trmcGuardsSelfFree self guards
-        && trmcBodyOk ic ar self arity body
-        && go rest
+      trmcGuardsSelfFree self guards && trmcBodyOk subject body && go rest
     go ((CArmAlt _ guards _) :: rest) =
       trmcGuardsSelfFree self guards && go rest
 
@@ -341,13 +322,8 @@ trmcGuardsSelfFree self ((CGBind _ c) :: rest) =
 -- tail recursion) is left to the musttail path, not TRMC.  At least one cons/ctor
 -- tail must exist to warrant the destination-passing loop.)
 export
-trmcBodyHasCons : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  CExpr ->
-  Bool
-trmcBodyHasCons ic ar self arity ex0 = go ex0
+trmcBodyHasCons : TrmcSubject -> CExpr -> Bool
+trmcBodyHasCons subject ex0 = go ex0
   where
     go (CIf _ t f) = go t || go f
     go (CLet _ _ _ b) = go b
@@ -355,21 +331,15 @@ trmcBodyHasCons ic ar self arity ex0 = go ex0
     go (CBlock stmts) = match lastStmtExpr stmts
       Some ex => go ex
       None => False
-    go (CDecision _ arms _) = trmcArmsHaveCons ic ar self arity arms
-    go ex = isCtorTail ic ar self arity ex
+    go (CDecision _ arms _) = trmcArmsHaveCons subject arms
+    go ex = isCtorTail subject ex
 
 export
-trmcArmsHaveCons : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  List CArm ->
-  Bool
-trmcArmsHaveCons ic ar self arity xs0 = go xs0
+trmcArmsHaveCons : TrmcSubject -> List CArm -> Bool
+trmcArmsHaveCons subject xs0 = go xs0
   where
     go [] = False
-    go ((CArm _ _ body) :: rest) =
-      trmcBodyHasCons ic ar self arity body || go rest
+    go ((CArm _ _ body) :: rest) = trmcBodyHasCons subject body || go rest
     go ((CArmAlt _ _ _) :: rest) = go rest
 
 -- the eligible ctor-tail shape (Phase 2 Axis A — general single-constructor
@@ -385,15 +355,10 @@ trmcArmsHaveCons ic ar self arity xs0 = go xs0
 -- `self` is a SelfRef: SelfByVar (top-level define) → the self-call spine head is
 -- `CVar self`; SelfByMethod (Phase 2 B-dispatch) → `CMethod method (RKey tag) …`.
 export
-isCtorTail : (String -> Bool) ->
-  (String -> Int) ->
-  SelfRef ->
-  Int ->
-  CExpr ->
-  Bool
-isCtorTail _ _ self arity (CBinPrim "::" head tail _ _) =
+isCtorTail : TrmcSubject -> CExpr -> Bool
+isCtorTail (TrmcSubject _ _ self arity) (CBinPrim "::" head tail _ _) =
   selfFree self head && isSelfSatApp self arity tail
-isCtorTail ic ar self arity ex = match flattenApp ex []
+isCtorTail (TrmcSubject ic ar self arity) ex = match flattenApp ex []
   (CVar ctor _, fields) =>
     if ic ctor
       && ctor /= "Some"
@@ -588,17 +553,21 @@ ctorTailSelfIdx ex = match flattenApp ex []
 -- loop; LLVM: the group inlined into one define with a local alloca dest).
 --
 -- The program-coupled lookups are PARAMETERIZED exactly like `trmcEligible`'s
--- ctor hooks, so this module carries no backend emit state:
---   `cf   : String -> String` — canonical fn name (bare→`core__` alias
---           resolution: wasm `canonFn`, LLVM `canonFnName`).
---   `isFn : String -> Bool`   — is a defined top-level fn.
---   `fa   : String -> Int`    — a top-level fn's declared arity; the
---           contract is wasm's `fnParamCountW`: -1 when not a known fn (an LLVM
---           hook returning 0-when-unknown would let a 0-arg call "saturate").
+-- ctor hooks, so this module carries no backend emit state: the `FnHooks`, and
 --   `s1   : String -> Int -> List CClause -> Bool` — "would the backend's
 --           Stage-1 self-TMC already claim this fn?" (the v5 singleton check).
 --           A hook while the backends' Stage-1 gates differ (wasm's uniform-ctor
 --           gate); collapses to one shared predicate when that gate is retired.
+
+-- A backend's lookups on the program's top-level functions.
+public export data FnHooks = FnHooks {
+  -- a function's canonical name, a bare prelude name resolved to its `core` one
+  canonical : String -> String,
+  isFn : String -> Bool,
+  -- the declared arity, or -1 for a name that is no function: 0 would let a call
+  -- without arguments saturate
+  arityOf : String -> Int,
+}
 
 -- A group's root, its members (the root included), and its entries: the non-root
 -- members some bind or impl body outside the group references.  Each emitter gives
@@ -701,15 +670,13 @@ pairPatsOf (pats, _) = pats
 -- external-entry check must see references from value-bind bodies too); `impls`
 -- = the lowered impl/default entries (their bodies can call into a group).
 export
-detectDispatchGroups : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+detectDispatchGroups : FnHooks ->
   (String -> Int -> List CClause -> Bool) ->
   List CBind ->
   List CBind ->
   List CImplEntry ->
   List DispGroup
-detectDispatchGroups cf isFn fa s1 binds allBinds impls =
+detectDispatchGroups fns s1 binds allBinds impls =
   -- pass 0: global tables.  `consTargets` = the bottom callee of every peeled
   -- tail spine cons (root-candidacy pre-gate: only a fn somebody conses onto can
   -- anchor a spine; a family whose external entry is never itself a cons target
@@ -724,22 +691,20 @@ detectDispatchGroups cf isFn fa s1 binds allBinds impls =
   let fnSet = omFromNames (map bindName binds) omEmpty
   let bindIx = omFromPairs (reverseL (map (b => (bindName b, b)) binds)) omEmpty
   let consTargets =
-    omFromNames
-      (flatMap (b => dispBindConsTargets cf isFn fa fnSet b) binds)
-      omEmpty
-  let varHeads = map (b => (bindName b, dedup (dispBindHeads cf b))) allBinds
+    omFromNames (flatMap (b => dispBindConsTargets fns fnSet b) binds) omEmpty
+  let varHeads =
+    map (b => (bindName b, dedup (dispBindHeads fns.canonical b))) allBinds
   -- The helper walk of v3 follows plain references alone.  An entry
   -- (v4) is any reference, one that passes dictionaries included.
   let headsMap =
-    varHeads ++ map (b => (bindName b, dispBindDictHeads cf b)) allBinds
+    varHeads
+      ++ map (b => (bindName b, dispBindDictHeads fns.canonical b)) allBinds
   let implHeads =
     dedup
-      (flatMap (e => dispImplEntryHeads cf e) impls
-        ++ flatMap (e => dictHeads cf (entryBody e)) impls)
+      (flatMap (e => dispImplEntryHeads fns.canonical e) impls
+        ++ flatMap (e => dictHeads fns.canonical (entryBody e)) impls)
   dispDetectGo
-    cf
-    isFn
-    fa
+    fns
     s1
     fnSet
     bindIx
@@ -756,9 +721,7 @@ detectDispatchGroups cf isFn fa s1 binds allBinds impls =
 -- `doomed`  = fns PROVEN to tail-reach a claimed fn, so no group containing one can
 --             ever validate.  See dispMarkDoomed: it is what makes the growth walk
 --             linear in the number of candidate roots instead of quadratic (#1029).
-dispDetectGo : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispDetectGo : FnHooks ->
   (String -> Int -> List CClause -> Bool) ->
   OrdMap Unit ->
   OrdMap CBind ->
@@ -773,12 +736,10 @@ dispDetectGo : (String -> String) ->
   List DispGroup
 -- Bound: a where-local go would take 14 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
-dispDetectGo _ _ _ _ _ _ _ _ _ _ [] accepted _ _ = reverseL accepted
-dispDetectGo cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets (b :: rest) accepted claimed doomed =
+dispDetectGo _ _ _ _ _ _ _ _ [] accepted _ _ = reverseL accepted
+dispDetectGo fns s1 fnSet bindIx headsMap graph implHeads consTargets (b :: rest) accepted claimed doomed =
   match (dispTryRoot
-    cf
-    isFn
-    fa
+    fns
     s1
     fnSet
     bindIx
@@ -791,9 +752,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets (b 
     b)
     (Some grp, doomed2) =>
       dispDetectGo
-        cf
-        isFn
-        fa
+        fns
         s1
         fnSet
         bindIx
@@ -807,9 +766,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets (b 
         doomed2
     (None, doomed2) =>
       dispDetectGo
-        cf
-        isFn
-        fa
+        fns
         s1
         fnSet
         bindIx
@@ -825,9 +782,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets (b 
 -- the bind's group if it roots a valid one, else None — plus the (possibly extended)
 -- `doomed` set.  `claimed` replaces the old `flatMap dispMembersOf accepted`, which
 -- rebuilt that whole list once per candidate root.
-dispTryRoot : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispTryRoot : FnHooks ->
   (String -> Int -> List CClause -> Bool) ->
   OrdMap Unit ->
   OrdMap CBind ->
@@ -839,7 +794,7 @@ dispTryRoot : (String -> String) ->
   OrdMap Unit ->
   CBind ->
   (Option DispGroup, OrdMap Unit)
-dispTryRoot cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets claimed doomed (CBind root clauses _ _) =
+dispTryRoot fns s1 fnSet bindIx headsMap graph implHeads consTargets claimed doomed (CBind root clauses _ _) =
   let arity = clauseArityOf clauses
   if arity > 0
     && dictUniformClauses clauses
@@ -849,9 +804,7 @@ dispTryRoot cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets clai
       (omHasKey
         root
         doomed) then match (dispGrow
-    cf
-    isFn
-    fa
+    fns
     bindIx
     fnSet
     claimed
@@ -864,9 +817,7 @@ dispTryRoot cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets clai
     doomed)
     (Some members, doomed2) => (
       dispValidate
-        cf
-        isFn
-        fa
+        fns
         s1
         bindIx
         headsMap
@@ -894,9 +845,7 @@ dispTryRoot cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets clai
 --   v5 a Stage-1-claimable singleton stays with Stage-1 (its local-dest loop
 --      needs no group machinery at all);
 --   v7 groups are disjoint (a claimed member is never re-grouped).
-dispValidate : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispValidate : FnHooks ->
   (String -> Int -> List CClause -> Bool) ->
   OrdMap CBind ->
   List (String, List String) ->
@@ -908,28 +857,26 @@ dispValidate : (String -> String) ->
   List CClause ->
   List String ->
   Option DispGroup
-dispValidate cf isFn fa s1 bindIx headsMap graph implHeads claimed root arity clauses members =
+dispValidate fns s1 bindIx headsMap graph implHeads claimed root arity clauses members =
   if anyList (m => omHasKey m claimed) members then
     None
   else
     let memberSet = omFromNames members omEmpty
-    if not (dispGroupHasSpineCons cf isFn fa bindIx memberSet members) then
+    if not (dispGroupHasSpineCons fns bindIx memberSet members) then
       None
     else if members == [root] && s1 root arity clauses then
       None
     else
       let offEdge =
-        flatMap
-          (m => dispMemberNonTailExprs cf isFn fa bindIx memberSet m)
-          members
-      let helpers = flatMap (allCallHeads cf) offEdge
+        flatMap (m => dispMemberNonTailExprs fns bindIx memberSet m) members
+      let helpers = flatMap (allCallHeads fns.canonical) offEdge
       -- A member's own reference to another member off a sanctioned edge, checked
       -- last, has no definition to call, since no entry records it.
       if reachesMember graph memberSet helpers then
         None
       else if anyList
         (h => omHasKey h memberSet)
-        (flatMap (dictHeads cf) offEdge) then
+        (flatMap (dictHeads fns.canonical) offEdge) then
         None
       else
         let entries = dispEntries root memberSet headsMap implHeads members
@@ -1055,38 +1002,26 @@ dispSaturates arity routes args = listLen routes + listLen args == arity
 -- classifier is shared by detection, validation, and the leaf emit, so the three
 -- agree exactly on what is (and is not) a spine cons.
 export
-dispSpineParts : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispSpineParts : FnHooks ->
   (String -> Bool) ->
   CExpr ->
   Option (List CExpr, String, List Route, List CExpr)
-dispSpineParts cf isFn fa ok e = match dispPeelCons e
+dispSpineParts fns ok e = match dispPeelCons e
   ([], _) => None
   (heads, bottom) => do
-    (f, routes, args) <- dispCallee cf bottom
-    if ok f && isFn f && dispSaturates (fa f) routes args then
+    (f, routes, args) <- dispCallee fns.canonical bottom
+    if ok f && fns.isFn f && dispSaturates (fns.arityOf f) routes args then
       Some (heads, f, routes, args)
     else
       None
 
 -- pass 0: the bottom-target names of every peeled tail-position spine cons.
-dispBindConsTargets : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  OrdMap Unit ->
-  CBind ->
-  List String
-dispBindConsTargets cf isFn fa fnSet (CBind _ clauses _ _) =
-  flatMap (c => dispExprConsTargets cf isFn fa fnSet (clauseBodyOf c)) clauses
+dispBindConsTargets : FnHooks -> OrdMap Unit -> CBind -> List String
+dispBindConsTargets fns fnSet (CBind _ clauses _ _) =
+  flatMap (c => dispExprConsTargets fns fnSet (clauseBodyOf c)) clauses
 
-dispExprConsTargets : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  OrdMap Unit ->
-  CExpr ->
-  List String
-dispExprConsTargets cf isFn fa fnSet other0 = go other0
+dispExprConsTargets : FnHooks -> OrdMap Unit -> CExpr -> List String
+dispExprConsTargets fns fnSet other0 = go other0
   where
     go (CIf _ t f) = go t ++ go f
     go (CLet _ _ _ b) = go b
@@ -1094,7 +1029,7 @@ dispExprConsTargets cf isFn fa fnSet other0 = go other0
       Some ex => go ex
       None => []
     go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
-    go other = match dispSpineParts cf isFn fa (f => omHasKey f fnSet) other
+    go other = match dispSpineParts fns (f => omHasKey f fnSet) other
       Some (_, f, _, _) => [f]
       None => []
 
@@ -1158,9 +1093,7 @@ dispImplEntryHeads cf (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
 -- `parents` records, per added member, WHICH member pulled it in (the BFS tree); it
 -- exists only so a v7 bail can mark the whole discovery path doomed.  Returns the
 -- member list and the (possibly extended) `doomed` set.
-dispGrow : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispGrow : FnHooks ->
   OrdMap CBind ->
   OrdMap Unit ->
   OrdMap Unit ->
@@ -1174,13 +1107,10 @@ dispGrow : (String -> String) ->
   (Option (List String), OrdMap Unit)
 -- Bound: a where-local go would take 13 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
-dispGrow _ _ _ _ _ _ _ [] [] accRev _ _ doomed =
-  (Some (reverseL accRev), doomed)
-dispGrow cf isFn fa bindIx fnSet claimed root [] back accRev accSet parents doomed =
+dispGrow _ _ _ _ _ [] [] accRev _ _ doomed = (Some (reverseL accRev), doomed)
+dispGrow fns bindIx fnSet claimed root [] back accRev accSet parents doomed =
   dispGrow
-    cf
-    isFn
-    fa
+    fns
     bindIx
     fnSet
     claimed
@@ -1191,7 +1121,7 @@ dispGrow cf isFn fa bindIx fnSet claimed root [] back accRev accSet parents doom
     accSet
     parents
     doomed
-dispGrow cf isFn fa bindIx fnSet claimed root (m :: rest) back accRev accSet parents doomed =
+dispGrow fns bindIx fnSet claimed root (m :: rest) back accRev accSet parents doomed =
   match omLookup m bindIx
     None => (None, doomed)
     Some (CBind _ clauses _ _) =>
@@ -1202,16 +1132,14 @@ dispGrow cf isFn fa bindIx fnSet claimed root (m :: rest) back accRev accSet par
       -- reaches each arm's leaves.
       if not (dictUniformClauses clauses) then
         (None, doomed)
-      else match dispMemberTailsOk cf isFn fa fnSet root clauses
+      else match dispMemberTailsOk fns fnSet root clauses
         None => (None, doomed)
         Some newMembers =>
           match dispAddNew newMembers claimed doomed m accRev accSet parents []
             None => (None, dispMarkDoomed parents m doomed)
             Some (accRev2, accSet2, parents2, addedRev) =>
               dispGrow
-                cf
-                isFn
-                fa
+                fns
                 bindIx
                 fnSet
                 claimed
@@ -1279,44 +1207,38 @@ dispMarkDoomed parents m doomed =
 
 -- check every clause's every tail leaf; collect the NEW group fns referenced by case-(2)
 -- cons bottoms and case-(3) tail-calls.  Returns None if any leaf is an unsupported shape.
-dispMemberTailsOk : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispMemberTailsOk : FnHooks ->
   OrdMap Unit ->
   String ->
   List CClause ->
   Option (List String)
-dispMemberTailsOk cf isFn fa fnSet root clauses =
-  dispClausesGo cf isFn fa fnSet root clauses []
+dispMemberTailsOk fns fnSet root clauses =
+  dispClausesGo fns fnSet root clauses []
 
-dispClausesGo : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispClausesGo : FnHooks ->
   OrdMap Unit ->
   String ->
   List CClause ->
   List String ->
   Option (List String)
-dispClausesGo cf isFn fa fnSet root xs0 found0 = go xs0 found0
+dispClausesGo fns fnSet root xs0 found0 = go xs0 found0
   where
     go [] found = Some found
     go ((CClause _ body) :: rest) found =
-      match dispLeavesOk cf isFn fa fnSet root body found
+      match dispLeavesOk fns fnSet root body found
         None => None
         Some found2 => go rest found2
 
 -- descend the tail wrappers; check each leaf; accumulate referenced new group fns.
 -- (Block-prefix statements, let-RHSs, guards, and scrutinees are validated by
 -- dispValidate's v3 non-tail-heads walk against the FINAL member set.)
-dispLeavesOk : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispLeavesOk : FnHooks ->
   OrdMap Unit ->
   String ->
   CExpr ->
   List String ->
   Option (List String)
-dispLeavesOk cf isFn fa fnSet root other0 found0 = go other0 found0
+dispLeavesOk fns fnSet root other0 found0 = go other0 found0
   where
     go (CIf _ t f) found = match go t found
       None => None
@@ -1326,18 +1248,16 @@ dispLeavesOk cf isFn fa fnSet root other0 found0 = go other0 found0
     go (CBlock stmts) found = match lastStmtExpr stmts
       Some ex => go ex found
       None => None
-    go (CDecision _ arms _) found = dispArmsOk cf isFn fa fnSet root arms found
-    go other found = dispLeafOk cf isFn fa fnSet root other found
+    go (CDecision _ arms _) found = dispArmsOk fns fnSet root arms found
+    go other found = dispLeafOk fns fnSet root other found
 
-dispArmsOk : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispArmsOk : FnHooks ->
   OrdMap Unit ->
   String ->
   List CArm ->
   List String ->
   Option (List String)
-dispArmsOk cf isFn fa fnSet root xs0 found0 = go xs0 found0
+dispArmsOk fns fnSet root xs0 found0 = go xs0 found0
   where
     go [] found = Some found
     go ((CArm _ guards body) :: rest) found =
@@ -1345,7 +1265,7 @@ dispArmsOk cf isFn fa fnSet root xs0 found0 = go xs0 found0
       -- guard binder would complicate the leaf rewrite — reject the group.
       if not (allBoolGuards guards) then
         None
-      else match dispLeavesOk cf isFn fa fnSet root body found
+      else match dispLeavesOk fns fnSet root body found
         None => None
         Some f2 => go rest f2
     go ((CArmAlt _ guards _) :: rest) found =
@@ -1354,35 +1274,35 @@ dispArmsOk cf isFn fa fnSet root xs0 found0 = go xs0 found0
 -- classify a single LEAF.  peeled spine cons bottoming in a saturated user-fn call
 -- ⇒ ok + the bottom fn joins the group.  bare saturated tail-call to a user fn ⇒ ok
 -- + it joins.  base (no reference to root) ⇒ ok.  Anything else ⇒ None.
-dispLeafOk : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispLeafOk : FnHooks ->
   OrdMap Unit ->
   String ->
   CExpr ->
   List String ->
   Option (List String)
-dispLeafOk cf isFn fa fnSet root e found =
-  match dispSpineParts cf isFn fa (f => omHasKey f fnSet) e
+dispLeafOk fns fnSet root e found =
+  match dispSpineParts fns (f => omHasKey f fnSet) e
     Some (heads, f, _, _) =>
       -- the heads become the cells' lead fields; one that re-enters the root would
       -- run a nested spine build mid-leaf — poison the group.  (Non-root member
       -- references in heads are caught by dispValidate v3.)
-      if anyList (h => dispCallsRoot cf root h) heads then
+      if anyList (h => dispCallsRoot fns.canonical root h) heads then
         None
       else
         Some (f :: found)
-    None => match dispCallee cf e
+    None => match dispCallee fns.canonical e
       Some (f, routes, args) =>
-        if omHasKey f fnSet && isFn f && dispSaturates (fa f) routes args then
+        if omHasKey f fnSet
+          && fns.isFn f
+          && dispSaturates (fns.arityOf f) routes args then
           -- saturated tail-call to a user fn (the root included): pull it into the
           -- group (case 3).  Its own tails are validated when the worklist reaches it.
           Some (f :: found)
-        else if dispLeafIsBase cf root e then
+        else if dispLeafIsBase fns.canonical root e then
           Some found
         else
           None
-      None => if dispLeafIsBase cf root e then Some found else None
+      None => if dispLeafIsBase fns.canonical root e then Some found else None
 
 -- a BASE leaf: a value with NO call to `root` and no tail-call into a group fn — e.g. `[]`,
 -- a literal, a non-recursive value.  (Root-free here; dispValidate v3 re-checks every
@@ -1393,40 +1313,30 @@ dispLeafIsBase cf root e = not (dispCallsRoot cf root e)
 -- Whether [e], which an emitter takes for a leaf that ends the spine of the group of
 -- [members], is one: `dispLeavesOk` finds no edge to a member at or below it.
 export
-dispIsBaseLeaf : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  List String ->
-  CExpr ->
-  Bool
-dispIsBaseLeaf cf isFn fa members e =
-  match dispLeavesOk cf isFn fa (omFromNames members omEmpty) "" e []
+dispIsBaseLeaf : FnHooks -> List String -> CExpr -> Bool
+dispIsBaseLeaf fns members e =
+  match dispLeavesOk fns (omFromNames members omEmpty) "" e []
     Some [] => True
     _ => False
 
 -- the group built a Cons spine somewhere (sanity: the dest carries Cons cells).
-dispGroupHasSpineCons : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispGroupHasSpineCons : FnHooks ->
   OrdMap CBind ->
   OrdMap Unit ->
   List String ->
   Bool
-dispGroupHasSpineCons cf isFn fa bindIx memberSet members =
-  anyList (m => dispMemberHasSpineCons cf isFn fa bindIx memberSet m) members
+dispGroupHasSpineCons fns bindIx memberSet members =
+  anyList (m => dispMemberHasSpineCons fns bindIx memberSet m) members
 
-dispMemberHasSpineCons : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispMemberHasSpineCons : FnHooks ->
   OrdMap CBind ->
   OrdMap Unit ->
   String ->
   Bool
-dispMemberHasSpineCons cf isFn fa bindIx memberSet m = match omLookup m bindIx
+dispMemberHasSpineCons fns bindIx memberSet m = match omLookup m bindIx
   Some (CBind _ cs _ _) =>
     anyList
-      (c =>
-        isNonEmptyL (dispExprConsTargets cf isFn fa memberSet (clauseBodyOf c)))
+      (c => isNonEmptyL (dispExprConsTargets fns memberSet (clauseBodyOf c)))
       cs
   None => False
 
@@ -1435,67 +1345,49 @@ dispMemberHasSpineCons cf isFn fa bindIx memberSet m = match omLookup m bindIx
 -- structural descent EXACTLY, so detection, validation, and emit classify each leaf
 -- identically.  Collected: if-conds, let-RHSs, block prefixes, scrutinees, guards,
 -- cons heads, sanctioned-call args, and whole base exprs.
-dispMemberNonTailExprs : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
+dispMemberNonTailExprs : FnHooks ->
   OrdMap CBind ->
   OrdMap Unit ->
   String ->
   List CExpr
-dispMemberNonTailExprs cf isFn fa bindIx memberSet m = match omLookup m bindIx
+dispMemberNonTailExprs fns bindIx memberSet m = match omLookup m bindIx
   Some (CBind _ clauses _ _) =>
-    flatMap
-      (c => dispNonTailExprs cf isFn fa memberSet (clauseBodyOf c))
-      clauses
+    flatMap (c => dispNonTailExprs fns memberSet (clauseBodyOf c)) clauses
   None => []
 
-dispNonTailExprs : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  OrdMap Unit ->
-  CExpr ->
-  List CExpr
-dispNonTailExprs cf isFn fa memberSet leaf0 = go leaf0
+dispNonTailExprs : FnHooks -> OrdMap Unit -> CExpr -> List CExpr
+dispNonTailExprs fns memberSet leaf0 = go leaf0
   where
     go (CIf c t f) = c :: go t ++ go f
     go (CLet False (PVar _ _ _) rhs b) = rhs :: go b
     go (CLet False PWild rhs b) = rhs :: go b
-    go (CBlock stmts) = dispStmtNonTailExprs cf isFn fa memberSet stmts
+    go (CBlock stmts) = dispStmtNonTailExprs fns memberSet stmts
     go (CDecision scrut arms _) =
-      scrut :: flatMap (a => dispArmNonTailExprs cf isFn fa memberSet a) arms
-    go leaf = match dispSpineParts cf isFn fa (f => omHasKey f memberSet) leaf
+      scrut :: flatMap (a => dispArmNonTailExprs fns memberSet a) arms
+    go leaf = match dispSpineParts fns (f => omHasKey f memberSet) leaf
       Some (heads, _, _, args) => heads ++ args
-      None => match dispCallee cf leaf
+      None => match dispCallee fns.canonical leaf
         Some (f, routes, args) =>
-          if omHasKey f memberSet && dispSaturates (fa f) routes args then
+          if omHasKey f memberSet
+            && dispSaturates (fns.arityOf f) routes args then
             args
           else
             [leaf]
         None => [leaf]
 
-dispArmNonTailExprs : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  OrdMap Unit ->
-  CArm ->
-  List CExpr
-dispArmNonTailExprs cf isFn fa memberSet (CArm _ guards body) =
-  map dispGuardExpr guards ++ dispNonTailExprs cf isFn fa memberSet body
-dispArmNonTailExprs _ _ _ _ (CArmAlt _ guards _) = map dispGuardExpr guards
+dispArmNonTailExprs : FnHooks -> OrdMap Unit -> CArm -> List CExpr
+dispArmNonTailExprs fns memberSet (CArm _ guards body) =
+  map dispGuardExpr guards ++ dispNonTailExprs fns memberSet body
+dispArmNonTailExprs _ _ (CArmAlt _ guards _) = map dispGuardExpr guards
 
 dispGuardExpr : CGuard -> CExpr
 dispGuardExpr (CGBool c) = c
 dispGuardExpr (CGBind _ e) = e
 
-dispStmtNonTailExprs : (String -> String) ->
-  (String -> Bool) ->
-  (String -> Int) ->
-  OrdMap Unit ->
-  List CStmt ->
-  List CExpr
-dispStmtNonTailExprs cf isFn fa memberSet xs0 = go xs0
+dispStmtNonTailExprs : FnHooks -> OrdMap Unit -> List CStmt -> List CExpr
+dispStmtNonTailExprs fns memberSet xs0 = go xs0
   where
-    go [CSExpr ex] = dispNonTailExprs cf isFn fa memberSet ex
+    go [CSExpr ex] = dispNonTailExprs fns memberSet ex
     go (s :: rest) = stmtExpr s :: go rest
     go [] = []
 
@@ -1603,27 +1495,28 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "bindNames" ((PVar "bs")) (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "bs")))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "bindName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
-(DTypeSig true "trmcEligible" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcEligible" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "clauses")) (EBinOp "&&" (EApp (EApp (EApp (EApp (EApp (EVar "trmcClausesOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcAnyCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "clauses"))))
-(DTypeSig true "trmcClausesOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcClausesOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "trmcAnyCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcAnyCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyHasCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "trmcBodyOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "trmcBodyOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "binds"))) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "goStmts") (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "scrut")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcArmsOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "arms")))) (clause ((PVar "ex")) (EIf (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EIf (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "ex")))))) (lgb "goStmts" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EVar "go") (EVar "ex"))) (clause ((PList)) (EVar "True")) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EApp (EVar "stmtExpr") (EVar "stmt"))) (EApp (EVar "goStmts") (EVar "rest")))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig true "trmcArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))))
-(DFunDef false "trmcArmsOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DData Public "TrmcSubject" () ((variant "TrmcSubject" (ConNamed (field "isCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "ctorArity" (TyFun (TyCon "String") (TyCon "Int"))) (field "self" (TyCon "SelfRef")) (field "arity" (TyCon "Int"))))) ())
+(DTypeSig true "trmcEligible" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcEligible" ((PVar "subject") (PVar "clauses")) (EBinOp "&&" (EApp (EApp (EVar "trmcClausesOk") (EVar "subject")) (EVar "clauses")) (EApp (EApp (EVar "trmcAnyCons") (EVar "subject")) (EVar "clauses"))))
+(DTypeSig true "trmcClausesOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcClausesOk" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcBodyOk") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "trmcAnyCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcAnyCons" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "trmcBodyHasCons") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "trmcBodyOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "trmcBodyOk" ((PAs "subject" (PCon "TrmcSubject" PWild PWild (PVar "self") (PVar "arity"))) (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "binds"))) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "goStmts") (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "scrut")) (EApp (EApp (EVar "trmcArmsOk") (EVar "subject")) (EVar "arms")))) (clause ((PVar "ex")) (EIf (EApp (EApp (EVar "isCtorTail") (EVar "subject")) (EVar "ex")) (EVar "True") (EIf (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "ex")))))) (lgb "goStmts" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EVar "go") (EVar "ex"))) (clause ((PList)) (EVar "True")) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EApp (EVar "stmtExpr") (EVar "stmt"))) (EApp (EVar "goStmts") (EVar "rest")))))) (EApp (EVar "go") (EVar "ex0"))))
+(DTypeSig true "trmcArmsOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
+(DFunDef false "trmcArmsOk" ((PAs "subject" (PCon "TrmcSubject" PWild PWild (PVar "self") PWild)) (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "trmcBodyOk") (EVar "subject")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "trmcGuardsSelfFree" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool"))))
 (DFunDef false "trmcGuardsSelfFree" (PWild (PList)) (EVar "True"))
 (DFunDef false "trmcGuardsSelfFree" ((PVar "self") (PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "rest"))))
 (DFunDef false "trmcGuardsSelfFree" ((PVar "self") (PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "rest"))))
-(DTypeSig true "trmcBodyHasCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "trmcBodyHasCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EVar "False")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "trmcArmsHaveCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "arms"))) (clause ((PVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "ex"))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig true "trmcArmsHaveCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))))
-(DFunDef false "trmcArmsHaveCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyHasCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "isCtorTail" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "isCtorTail" (PWild PWild (PVar "self") (PVar "arity") (PCon "CBinPrim" (PLit (LString "::")) (PVar "head") (PVar "tail") PWild PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "head")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "tail"))))
-(DFunDef false "isCtorTail" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "ctor") PWild) (PVar "fields")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ic") (EVar "ctor")) (EBinOp "/=" (EVar "ctor") (ELit (LString "Some")))) (EBinOp "==" (EApp (EVar "listLen") (EVar "fields")) (EApp (EVar "ar") (EVar "ctor")))) (EBinOp ">=" (EApp (EVar "ar") (EVar "ctor")) (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "ctorTailFieldsOk") (EVar "self")) (EVar "arity")) (EVar "fields")) (EVar "False"))) (arm PWild () (EVar "False"))))
+(DTypeSig true "trmcBodyHasCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "trmcBodyHasCons" ((PVar "subject") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EVar "False")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "trmcArmsHaveCons") (EVar "subject")) (EVar "arms"))) (clause ((PVar "ex")) (EApp (EApp (EVar "isCtorTail") (EVar "subject")) (EVar "ex"))))) (EApp (EVar "go") (EVar "ex0"))))
+(DTypeSig true "trmcArmsHaveCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
+(DFunDef false "trmcArmsHaveCons" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "trmcBodyHasCons") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "isCtorTail" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isCtorTail" ((PCon "TrmcSubject" PWild PWild (PVar "self") (PVar "arity")) (PCon "CBinPrim" (PLit (LString "::")) (PVar "head") (PVar "tail") PWild PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "head")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "tail"))))
+(DFunDef false "isCtorTail" ((PCon "TrmcSubject" (PVar "ic") (PVar "ar") (PVar "self") (PVar "arity")) (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "ctor") PWild) (PVar "fields")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ic") (EVar "ctor")) (EBinOp "/=" (EVar "ctor") (ELit (LString "Some")))) (EBinOp "==" (EApp (EVar "listLen") (EVar "fields")) (EApp (EVar "ar") (EVar "ctor")))) (EBinOp ">=" (EApp (EVar "ar") (EVar "ctor")) (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "ctorTailFieldsOk") (EVar "self")) (EVar "arity")) (EVar "fields")) (EVar "False"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "ctorTailFieldsOk" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
 (DFunDef false "ctorTailFieldsOk" ((PVar "self") (PVar "arity") (PVar "fields")) (EMatch (EApp (EVar "splitLast") (EVar "fields")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "last"))) () (EBinOp "&&" (EApp (EApp (EVar "allSelfFreeF") (EVar "self")) (EVar "lead")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "last")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "allSelfFreeF" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
@@ -1680,6 +1573,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig true "ctorTailSelfIdx" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "ctorTailSelfIdx" ((PCon "CBinPrim" (PLit (LString "::")) PWild PWild PWild PWild)) (ELit (LInt 1)))
 (DFunDef false "ctorTailSelfIdx" ((PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple PWild (PVar "fields")) () (EBinOp "-" (EApp (EVar "listLen") (EVar "fields")) (ELit (LInt 1))))))
+(DData Public "FnHooks" () ((variant "FnHooks" (ConNamed (field "canonical" (TyFun (TyCon "String") (TyCon "String"))) (field "isFn" (TyFun (TyCon "String") (TyCon "Bool"))) (field "arityOf" (TyFun (TyCon "String") (TyCon "Int")))))) ())
 (DData Public "DispGroup" () ((variant "DispGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "dispRootOf" (TyFun (TyCon "DispGroup") (TyCon "String")))
 (DFunDef false "dispRootOf" ((PCon "DispGroup" (PVar "root") PWild PWild)) (EVar "root"))
@@ -1719,15 +1613,15 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dictUniformPairs" ((PVar "pairs")) (EApp (EVar "dictCountUniform") (EApp (EApp (EVar "map") (EVar "pairPatsOf")) (EVar "pairs"))))
 (DTypeSig false "pairPatsOf" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "pairPatsOf" ((PTuple (PVar "pats") PWild)) (EVar "pats"))
-(DTypeSig true "detectDispatchGroups" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "DispGroup"))))))))))
-(DFunDef false "detectDispatchGroups" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "binds") (PVar "allBinds") (PVar "impls")) (EBlock (DoLet false false (PVar "fnSet") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "bindIx") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "b")))) (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "consTargets") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "dispBindConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "b")))) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "varHeads") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "dedup") (EApp (EApp (EVar "dispBindHeads") (EVar "cf")) (EVar "b")))))) (EVar "allBinds"))) (DoLet false false (PVar "headsMap") (EBinOp "++" (EVar "varHeads") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "dispBindDictHeads") (EVar "cf")) (EVar "b"))))) (EVar "allBinds")))) (DoLet false false (PVar "implHeads") (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dispImplEntryHeads") (EVar "cf")) (EVar "e")))) (EVar "impls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dictHeads") (EVar "cf")) (EApp (EVar "entryBody") (EVar "e"))))) (EVar "impls"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EApp (EVar "helperGraph") (EVar "varHeads"))) (EVar "implHeads")) (EVar "consTargets")) (EVar "binds")) (EListLit)) (EVar "omEmpty")) (EVar "omEmpty")))))
-(DTypeSig false "dispDetectGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "DispGroup")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "DispGroup")))))))))))))))))
-(DFunDef false "dispDetectGo" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "accepted") PWild PWild) (EApp (EVar "reverseL") (EVar "accepted")))
-(DFunDef false "dispDetectGo" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PCons (PVar "b") (PVar "rest")) (PVar "accepted") (PVar "claimed") (PVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispTryRoot") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "claimed")) (EVar "doomed")) (EVar "b")) (arm (PTuple (PCon "Some" (PVar "grp")) (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EBinOp "::" (EVar "grp") (EVar "accepted"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "dispMembersOf") (EVar "grp"))) (EVar "claimed"))) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EVar "accepted")) (EVar "claimed")) (EVar "doomed2")))))
-(DTypeSig false "dispTryRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyTuple (TyApp (TyCon "Option") (TyCon "DispGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
-(DFunDef false "dispTryRoot" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PVar "claimed") (PVar "doomed") (PCon "CBind" (PVar "root") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "consTargets"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "claimed")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "doomed")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EListLit (EVar "root"))) (EListLit)) (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "root")) (ELit LUnit)) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "doomed")) (arm (PTuple (PCon "Some" (PVar "members")) (PVar "doomed2")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispValidate") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "claimed")) (EVar "root")) (EVar "arity")) (EVar "clauses")) (EVar "members")) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (ETuple (EVar "None") (EVar "doomed2")))) (ETuple (EVar "None") (EVar "doomed"))))))
-(DTypeSig false "dispValidate" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "DispGroup"))))))))))))))))
-(DFunDef false "dispValidate" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "claimed") (PVar "root") (PVar "arity") (PVar "clauses") (PVar "members")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "claimed")))) (EVar "members")) (EVar "None") (EBlock (DoLet false false (PVar "memberSet") (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGroupHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "members"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "members") (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "s1") (EVar "root")) (EVar "arity")) (EVar "clauses"))) (EVar "None") (EBlock (DoLet false false (PVar "offEdge") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members"))) (DoLet false false (PVar "helpers") (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "offEdge"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "reachesMember") (EVar "graph")) (EVar "memberSet")) (EVar "helpers")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "memberSet")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "dictHeads") (EVar "cf"))) (EVar "offEdge"))) (EVar "None") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EApp (EVar "dispEntries") (EVar "root")) (EVar "memberSet")) (EVar "headsMap")) (EVar "implHeads")) (EVar "members"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DispGroup") (EVar "root")) (EVar "members")) (EVar "entries")))))))))))))))
+(DTypeSig true "detectDispatchGroups" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "DispGroup"))))))))
+(DFunDef false "detectDispatchGroups" ((PVar "fns") (PVar "s1") (PVar "binds") (PVar "allBinds") (PVar "impls")) (EBlock (DoLet false false (PVar "fnSet") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "bindIx") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "b")))) (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "consTargets") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "dispBindConsTargets") (EVar "fns")) (EVar "fnSet")) (EVar "b")))) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "varHeads") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "dedup") (EApp (EApp (EVar "dispBindHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "b")))))) (EVar "allBinds"))) (DoLet false false (PVar "headsMap") (EBinOp "++" (EVar "varHeads") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "dispBindDictHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "b"))))) (EVar "allBinds")))) (DoLet false false (PVar "implHeads") (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dispImplEntryHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "e")))) (EVar "impls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dictHeads") (EFieldAccess (EVar "fns") "canonical")) (EApp (EVar "entryBody") (EVar "e"))))) (EVar "impls"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EApp (EVar "helperGraph") (EVar "varHeads"))) (EVar "implHeads")) (EVar "consTargets")) (EVar "binds")) (EListLit)) (EVar "omEmpty")) (EVar "omEmpty")))))
+(DTypeSig false "dispDetectGo" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "DispGroup")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "DispGroup")))))))))))))))
+(DFunDef false "dispDetectGo" (PWild PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "accepted") PWild PWild) (EApp (EVar "reverseL") (EVar "accepted")))
+(DFunDef false "dispDetectGo" ((PVar "fns") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PCons (PVar "b") (PVar "rest")) (PVar "accepted") (PVar "claimed") (PVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispTryRoot") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "claimed")) (EVar "doomed")) (EVar "b")) (arm (PTuple (PCon "Some" (PVar "grp")) (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EBinOp "::" (EVar "grp") (EVar "accepted"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "dispMembersOf") (EVar "grp"))) (EVar "claimed"))) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EVar "accepted")) (EVar "claimed")) (EVar "doomed2")))))
+(DTypeSig false "dispTryRoot" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyTuple (TyApp (TyCon "Option") (TyCon "DispGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))
+(DFunDef false "dispTryRoot" ((PVar "fns") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PVar "claimed") (PVar "doomed") (PCon "CBind" (PVar "root") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "consTargets"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "claimed")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "doomed")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EListLit (EVar "root"))) (EListLit)) (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "root")) (ELit LUnit)) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "doomed")) (arm (PTuple (PCon "Some" (PVar "members")) (PVar "doomed2")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispValidate") (EVar "fns")) (EVar "s1")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "claimed")) (EVar "root")) (EVar "arity")) (EVar "clauses")) (EVar "members")) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (ETuple (EVar "None") (EVar "doomed2")))) (ETuple (EVar "None") (EVar "doomed"))))))
+(DTypeSig false "dispValidate" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "DispGroup"))))))))))))))
+(DFunDef false "dispValidate" ((PVar "fns") (PVar "s1") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "claimed") (PVar "root") (PVar "arity") (PVar "clauses") (PVar "members")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "claimed")))) (EVar "members")) (EVar "None") (EBlock (DoLet false false (PVar "memberSet") (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "dispGroupHasSpineCons") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "members"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "members") (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "s1") (EVar "root")) (EVar "arity")) (EVar "clauses"))) (EVar "None") (EBlock (DoLet false false (PVar "offEdge") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "dispMemberNonTailExprs") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members"))) (DoLet false false (PVar "helpers") (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EFieldAccess (EVar "fns") "canonical"))) (EVar "offEdge"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "reachesMember") (EVar "graph")) (EVar "memberSet")) (EVar "helpers")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "memberSet")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "dictHeads") (EFieldAccess (EVar "fns") "canonical"))) (EVar "offEdge"))) (EVar "None") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EApp (EVar "dispEntries") (EVar "root")) (EVar "memberSet")) (EVar "headsMap")) (EVar "implHeads")) (EVar "members"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DispGroup") (EVar "root")) (EVar "members")) (EVar "entries")))))))))))))))
 (DTypeSig false "dispEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "dispEntries" ((PVar "root") (PVar "memberSet") (PVar "headsMap") (PVar "implHeads") (PVar "members")) (EBlock (DoLet false false (PVar "innerSet") (EApp (EApp (EVar "omDelete") (EVar "root")) (EVar "memberSet"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "innerSet")) (ELit (LInt 0))) (EListLit) (EBlock (DoLet false false (PVar "outside") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EVar "filterList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "innerSet")))) (EVar "implHeads")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "dispEntryRefs") (EVar "memberSet")) (EVar "innerSet")) (EVar "p")))) (EVar "headsMap")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "outside")))) (EVar "members"))))))))
 (DTypeSig false "dispEntryRefs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1749,12 +1643,12 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispCallee" ((PVar "cf") (PVar "e")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "e")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EApp (EVar "Some") (ETuple (EApp (EVar "cf") (EVar "f")) (EListLit) (EVar "args")))) (arm (PTuple (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args")) () (EApp (EVar "Some") (ETuple (EApp (EVar "cf") (EVar "f")) (EVar "routes") (EVar "args")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "dispSaturates" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
 (DFunDef false "dispSaturates" ((PVar "arity") (PVar "routes") (PVar "args")) (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "routes")) (EApp (EVar "listLen") (EVar "args"))) (EVar "arity")))
-(DTypeSig true "dispSpineParts" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))))
-(DFunDef false "dispSpineParts" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "ok") (PVar "e")) (EMatch (EApp (EVar "dispPeelCons") (EVar "e")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "heads") (PVar "bottom")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "bottom"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "f") (PVar "routes") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ok") (EVar "f")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (ETuple (EVar "heads") (EVar "f") (EVar "routes") (EVar "args"))) (EVar "None")))))))))
-(DTypeSig false "dispBindConsTargets" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "dispBindConsTargets" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
-(DTypeSig false "dispExprConsTargets" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "dispExprConsTargets" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "other0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "other")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "other")) (arm (PCon "Some" (PTuple PWild (PVar "f") PWild PWild)) () (EListLit (EVar "f"))) (arm (PCon "None") () (EListLit)))))) (EApp (EVar "go") (EVar "other0"))))
+(DTypeSig true "dispSpineParts" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
+(DFunDef false "dispSpineParts" ((PVar "fns") (PVar "ok") (PVar "e")) (EMatch (EApp (EVar "dispPeelCons") (EVar "e")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "heads") (PVar "bottom")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "bottom"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "f") (PVar "routes") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ok") (EVar "f")) (EApp (EFieldAccess (EVar "fns") "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (ETuple (EVar "heads") (EVar "f") (EVar "routes") (EVar "args"))) (EVar "None")))))))))
+(DTypeSig false "dispBindConsTargets" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dispBindConsTargets" ((PVar "fns") (PVar "fnSet") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "fns")) (EVar "fnSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
+(DTypeSig false "dispExprConsTargets" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dispExprConsTargets" ((PVar "fns") (PVar "fnSet") (PVar "other0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "other")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "other")) (arm (PCon "Some" (PTuple PWild (PVar "f") PWild PWild)) () (EListLit (EVar "f"))) (arm (PCon "None") () (EListLit)))))) (EApp (EVar "go") (EVar "other0"))))
 (DTypeSig true "dispCallsRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispCallsRoot" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EApp (EVar "contains") (EVar "root")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e"))))
 (DTypeSig true "allCallHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
@@ -1768,45 +1662,45 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "dispImplEntryHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
-(DTypeSig false "dispGrow" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
-(DFunDef false "dispGrow" (PWild PWild PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
-(DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))
-(DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PCons (PVar "m") (PVar "rest")) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EIf (EApp (EVar "not") (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (ETuple (EVar "None") (EVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberTailsOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PVar "newMembers")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "newMembers")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EListLit)) (arm (PCon "None") () (ETuple (EVar "None") (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "m")) (EVar "doomed")))) (arm (PCon "Some" (PTuple (PVar "accRev2") (PVar "accSet2") (PVar "parents2") (PVar "addedRev"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EVar "rest")) (EBinOp "++" (EVar "addedRev") (EVar "back"))) (EVar "accRev2")) (EVar "accSet2")) (EVar "parents2")) (EVar "doomed"))))))))))
+(DTypeSig false "dispGrow" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))
+(DFunDef false "dispGrow" (PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
+(DFunDef false "dispGrow" ((PVar "fns") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))
+(DFunDef false "dispGrow" ((PVar "fns") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PCons (PVar "m") (PVar "rest")) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EIf (EApp (EVar "not") (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (ETuple (EVar "None") (EVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EVar "dispMemberTailsOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PVar "newMembers")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "newMembers")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EListLit)) (arm (PCon "None") () (ETuple (EVar "None") (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "m")) (EVar "doomed")))) (arm (PCon "Some" (PTuple (PVar "accRev2") (PVar "accSet2") (PVar "parents2") (PVar "addedRev"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EVar "rest")) (EBinOp "++" (EVar "addedRev") (EVar "back"))) (EVar "accRev2")) (EVar "accSet2")) (EVar "parents2")) (EVar "doomed"))))))))))
 (DTypeSig false "dispAddNew" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))))))
 (DFunDef false "dispAddNew" ((PList) PWild PWild PWild (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EApp (EVar "Some") (ETuple (EVar "accRev") (EVar "accSet") (EVar "parents") (EVar "addedRev"))))
 (DFunDef false "dispAddNew" ((PCons (PVar "n") (PVar "rest")) (PVar "claimed") (PVar "doomed") (PVar "m") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "accSet")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "addedRev")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "claimed")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "doomed"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EBinOp "::" (EVar "n") (EVar "accRev"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "accSet"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "m")) (EVar "parents"))) (EBinOp "::" (EVar "n") (EVar "addedRev"))))))
 (DTypeSig false "dispMarkDoomed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "dispMarkDoomed" ((PVar "parents") (PVar "m") (PVar "doomed")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "doomed")) (EVar "doomed") (EBlock (DoLet false false (PVar "d2") (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (ELit LUnit)) (EVar "doomed"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "parents")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "p")) (EVar "d2"))) (arm (PCon "None") () (EVar "d2")))))))
-(DTypeSig false "dispMemberTailsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "dispMemberTailsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
-(DTypeSig false "dispClausesGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispClausesGo" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest")) (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "found2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
-(DTypeSig false "dispLeavesOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeavesOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "other0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f")) (PVar "found")) (EMatch (EApp (EApp (EVar "go") (EVar "t")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "f")) (EVar "f2"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CBlock" (PVar "stmts")) (PVar "found")) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EVar "go") (EVar "ex")) (EVar "found"))) (arm (PCon "None") () (EVar "None")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild) (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispArmsOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "arms")) (EVar "found"))) (clause ((PVar "other") (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeafOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "other")) (EVar "found"))))) (EApp (EApp (EVar "go") (EVar "other0")) (EVar "found0"))))
-(DTypeSig false "dispArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispArmsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
-(DTypeSig false "dispLeafOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
+(DTypeSig false "dispMemberTailsOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "dispMemberTailsOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
+(DTypeSig false "dispClausesGo" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispClausesGo" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest")) (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "found2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
+(DTypeSig false "dispLeavesOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispLeavesOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "other0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f")) (PVar "found")) (EMatch (EApp (EApp (EVar "go") (EVar "t")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "f")) (EVar "f2"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CBlock" (PVar "stmts")) (PVar "found")) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EVar "go") (EVar "ex")) (EVar "found"))) (arm (PCon "None") () (EVar "None")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild) (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EVar "dispArmsOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "arms")) (EVar "found"))) (clause ((PVar "other") (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EVar "dispLeafOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "other")) (EVar "found"))))) (EApp (EApp (EVar "go") (EVar "other0")) (EVar "found0"))))
+(DTypeSig false "dispArmsOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispArmsOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
+(DTypeSig false "dispLeafOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispLeafOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EFieldAccess (EVar "fns") "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
 (DTypeSig false "dispLeafIsBase" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispLeafIsBase" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "e"))))
-(DTypeSig true "dispIsBaseLeaf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "dispIsBaseLeaf" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig false "dispGroupHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))))
-(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
-(DTypeSig false "dispMemberHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))))
-(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "dispMemberNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
-(DFunDef false "dispMemberNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "dispNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "leaf0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EApp (EVar "dispStmtNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (EVar "scrut") (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EApp (EVar "dispArmNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "a")))) (EVar "arms")))) (clause ((PVar "leaf")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")))) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "heads") PWild PWild (PVar "args"))) () (EBinOp "++" (EVar "heads") (EVar "args"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EVar "args") (EListLit (EVar "leaf")))) (arm (PCon "None") () (EListLit (EVar "leaf"))))))))) (EApp (EVar "go") (EVar "leaf0"))))
-(DTypeSig false "dispArmNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispArmNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "dispGuardExpr")) (EVar "guards")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "body"))))
-(DFunDef false "dispArmNonTailExprs" (PWild PWild PWild PWild (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EVar "map") (EVar "dispGuardExpr")) (EVar "guards")))
+(DTypeSig true "dispIsBaseLeaf" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "dispIsBaseLeaf" ((PVar "fns") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "dispGroupHasSpineCons" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "dispGroupHasSpineCons" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
+(DTypeSig false "dispMemberHasSpineCons" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "dispMemberHasSpineCons" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "fns")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "dispMemberNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))
+(DFunDef false "dispMemberNonTailExprs" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "dispNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispNonTailExprs" ((PVar "fns") (PVar "memberSet") (PVar "leaf0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "dispStmtNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (EVar "scrut") (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "dispArmNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "a")))) (EVar "arms")))) (clause ((PVar "leaf")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")))) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "heads") PWild PWild (PVar "args"))) () (EBinOp "++" (EVar "heads") (EVar "args"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EVar "args") (EListLit (EVar "leaf")))) (arm (PCon "None") () (EListLit (EVar "leaf"))))))))) (EApp (EVar "go") (EVar "leaf0"))))
+(DTypeSig false "dispArmNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispArmNonTailExprs" ((PVar "fns") (PVar "memberSet") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "dispGuardExpr")) (EVar "guards")) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "body"))))
+(DFunDef false "dispArmNonTailExprs" (PWild PWild (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EVar "map") (EVar "dispGuardExpr")) (EVar "guards")))
 (DTypeSig false "dispGuardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))
 (DFunDef false "dispGuardExpr" ((PCon "CGBool" (PVar "c"))) (EVar "c"))
 (DFunDef false "dispGuardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "dispStmtNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispStmtNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "dispStmtNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispStmtNonTailExprs" ((PVar "fns") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Public "TrmcVerdicts" () ((variant "TrmcVerdicts" (ConNamed (field "eligibleFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "eligibleImpls" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "isTrmcFn" (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isTrmcFn" ((PVar "v") (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "v") "eligibleFns")))
@@ -1879,27 +1773,28 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "bindNames" ((PVar "bs")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "bs")))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "bindName" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
-(DTypeSig true "trmcEligible" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcEligible" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "clauses")) (EBinOp "&&" (EApp (EApp (EApp (EApp (EApp (EVar "trmcClausesOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcAnyCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "clauses"))))
-(DTypeSig true "trmcClausesOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcClausesOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "trmcAnyCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))))))
-(DFunDef false "trmcAnyCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyHasCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "trmcBodyOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "trmcBodyOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "binds"))) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "goStmts") (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "scrut")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcArmsOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "arms")))) (clause ((PVar "ex")) (EIf (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EIf (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "ex")))))) (lgb "goStmts" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EVar "go") (EVar "ex"))) (clause ((PList)) (EVar "True")) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EApp (EVar "stmtExpr") (EVar "stmt"))) (EApp (EVar "goStmts") (EVar "rest")))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig true "trmcArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))))
-(DFunDef false "trmcArmsOk" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyOk") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DData Public "TrmcSubject" () ((variant "TrmcSubject" (ConNamed (field "isCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "ctorArity" (TyFun (TyCon "String") (TyCon "Int"))) (field "self" (TyCon "SelfRef")) (field "arity" (TyCon "Int"))))) ())
+(DTypeSig true "trmcEligible" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcEligible" ((PVar "subject") (PVar "clauses")) (EBinOp "&&" (EApp (EApp (EVar "trmcClausesOk") (EVar "subject")) (EVar "clauses")) (EApp (EApp (EVar "trmcAnyCons") (EVar "subject")) (EVar "clauses"))))
+(DTypeSig true "trmcClausesOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcClausesOk" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcBodyOk") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "trmcAnyCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool"))))
+(DFunDef false "trmcAnyCons" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "trmcBodyHasCons") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "trmcBodyOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "trmcBodyOk" ((PAs "subject" (PCon "TrmcSubject" PWild PWild (PVar "self") (PVar "arity"))) (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "binds"))) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EVar "goStmts") (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "scrut")) (EApp (EApp (EVar "trmcArmsOk") (EVar "subject")) (EVar "arms")))) (clause ((PVar "ex")) (EIf (EApp (EApp (EVar "isCtorTail") (EVar "subject")) (EVar "ex")) (EVar "True") (EIf (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "ex")) (EVar "True") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "ex")))))) (lgb "goStmts" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EVar "go") (EVar "ex"))) (clause ((PList)) (EVar "True")) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EApp (EVar "stmtExpr") (EVar "stmt"))) (EApp (EVar "goStmts") (EVar "rest")))))) (EApp (EVar "go") (EVar "ex0"))))
+(DTypeSig true "trmcArmsOk" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
+(DFunDef false "trmcArmsOk" ((PAs "subject" (PCon "TrmcSubject" PWild PWild (PVar "self") PWild)) (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "trmcBodyOk") (EVar "subject")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "trmcGuardsSelfFree" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool"))))
 (DFunDef false "trmcGuardsSelfFree" (PWild (PList)) (EVar "True"))
 (DFunDef false "trmcGuardsSelfFree" ((PVar "self") (PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "rest"))))
 (DFunDef false "trmcGuardsSelfFree" ((PVar "self") (PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "trmcGuardsSelfFree") (EVar "self")) (EVar "rest"))))
-(DTypeSig true "trmcBodyHasCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "trmcBodyHasCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EVar "False")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "trmcArmsHaveCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "arms"))) (clause ((PVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "isCtorTail") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "ex"))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig true "trmcArmsHaveCons" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))))
-(DFunDef false "trmcArmsHaveCons" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "trmcBodyHasCons") (EVar "ic")) (EVar "ar")) (EVar "self")) (EVar "arity")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "isCtorTail" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "isCtorTail" (PWild PWild (PVar "self") (PVar "arity") (PCon "CBinPrim" (PLit (LString "::")) (PVar "head") (PVar "tail") PWild PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "head")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "tail"))))
-(DFunDef false "isCtorTail" ((PVar "ic") (PVar "ar") (PVar "self") (PVar "arity") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "ctor") PWild) (PVar "fields")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ic") (EVar "ctor")) (EBinOp "/=" (EVar "ctor") (ELit (LString "Some")))) (EBinOp "==" (EApp (EVar "listLen") (EVar "fields")) (EApp (EVar "ar") (EVar "ctor")))) (EBinOp ">=" (EApp (EVar "ar") (EVar "ctor")) (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "ctorTailFieldsOk") (EVar "self")) (EVar "arity")) (EVar "fields")) (EVar "False"))) (arm PWild () (EVar "False"))))
+(DTypeSig true "trmcBodyHasCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "trmcBodyHasCons" ((PVar "subject") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLetGroup" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EVar "False")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "trmcArmsHaveCons") (EVar "subject")) (EVar "arms"))) (clause ((PVar "ex")) (EApp (EApp (EVar "isCtorTail") (EVar "subject")) (EVar "ex"))))) (EApp (EVar "go") (EVar "ex0"))))
+(DTypeSig true "trmcArmsHaveCons" (TyFun (TyCon "TrmcSubject") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
+(DFunDef false "trmcArmsHaveCons" ((PVar "subject") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "trmcBodyHasCons") (EVar "subject")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "isCtorTail" (TyFun (TyCon "TrmcSubject") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isCtorTail" ((PCon "TrmcSubject" PWild PWild (PVar "self") (PVar "arity")) (PCon "CBinPrim" (PLit (LString "::")) (PVar "head") (PVar "tail") PWild PWild)) (EBinOp "&&" (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "head")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "tail"))))
+(DFunDef false "isCtorTail" ((PCon "TrmcSubject" (PVar "ic") (PVar "ar") (PVar "self") (PVar "arity")) (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "ctor") PWild) (PVar "fields")) () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ic") (EVar "ctor")) (EBinOp "/=" (EVar "ctor") (ELit (LString "Some")))) (EBinOp "==" (EApp (EVar "listLen") (EVar "fields")) (EApp (EVar "ar") (EVar "ctor")))) (EBinOp ">=" (EApp (EVar "ar") (EVar "ctor")) (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "ctorTailFieldsOk") (EVar "self")) (EVar "arity")) (EVar "fields")) (EVar "False"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "ctorTailFieldsOk" (TyFun (TyCon "SelfRef") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
 (DFunDef false "ctorTailFieldsOk" ((PVar "self") (PVar "arity") (PVar "fields")) (EMatch (EApp (EVar "splitLast") (EVar "fields")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "last"))) () (EBinOp "&&" (EApp (EApp (EVar "allSelfFreeF") (EVar "self")) (EVar "lead")) (EApp (EApp (EApp (EVar "isSelfSatApp") (EVar "self")) (EVar "arity")) (EVar "last")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "allSelfFreeF" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
@@ -1956,6 +1851,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig true "ctorTailSelfIdx" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "ctorTailSelfIdx" ((PCon "CBinPrim" (PLit (LString "::")) PWild PWild PWild PWild)) (ELit (LInt 1)))
 (DFunDef false "ctorTailSelfIdx" ((PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple PWild (PVar "fields")) () (EBinOp "-" (EApp (EVar "listLen") (EVar "fields")) (ELit (LInt 1))))))
+(DData Public "FnHooks" () ((variant "FnHooks" (ConNamed (field "canonical" (TyFun (TyCon "String") (TyCon "String"))) (field "isFn" (TyFun (TyCon "String") (TyCon "Bool"))) (field "arityOf" (TyFun (TyCon "String") (TyCon "Int")))))) ())
 (DData Public "DispGroup" () ((variant "DispGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "dispRootOf" (TyFun (TyCon "DispGroup") (TyCon "String")))
 (DFunDef false "dispRootOf" ((PCon "DispGroup" (PVar "root") PWild PWild)) (EVar "root"))
@@ -1995,15 +1891,15 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dictUniformPairs" ((PVar "pairs")) (EApp (EVar "dictCountUniform") (EApp (EApp (EMethodRef "map") (EVar "pairPatsOf")) (EVar "pairs"))))
 (DTypeSig false "pairPatsOf" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "pairPatsOf" ((PTuple (PVar "pats") PWild)) (EVar "pats"))
-(DTypeSig true "detectDispatchGroups" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "DispGroup"))))))))))
-(DFunDef false "detectDispatchGroups" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "binds") (PVar "allBinds") (PVar "impls")) (EBlock (DoLet false false (PVar "fnSet") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "bindIx") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "b")))) (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "consTargets") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EVar "dispBindConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "b")))) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "varHeads") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "dedup") (EApp (EApp (EVar "dispBindHeads") (EVar "cf")) (EVar "b")))))) (EVar "allBinds"))) (DoLet false false (PVar "headsMap") (EBinOp "++" (EVar "varHeads") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "dispBindDictHeads") (EVar "cf")) (EVar "b"))))) (EVar "allBinds")))) (DoLet false false (PVar "implHeads") (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dispImplEntryHeads") (EVar "cf")) (EVar "e")))) (EVar "impls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dictHeads") (EVar "cf")) (EApp (EVar "entryBody") (EVar "e"))))) (EVar "impls"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EApp (EVar "helperGraph") (EVar "varHeads"))) (EVar "implHeads")) (EVar "consTargets")) (EVar "binds")) (EListLit)) (EVar "omEmpty")) (EVar "omEmpty")))))
-(DTypeSig false "dispDetectGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "DispGroup")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "DispGroup")))))))))))))))))
-(DFunDef false "dispDetectGo" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "accepted") PWild PWild) (EApp (EVar "reverseL") (EVar "accepted")))
-(DFunDef false "dispDetectGo" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PCons (PVar "b") (PVar "rest")) (PVar "accepted") (PVar "claimed") (PVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispTryRoot") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "claimed")) (EVar "doomed")) (EVar "b")) (arm (PTuple (PCon "Some" (PVar "grp")) (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EBinOp "::" (EVar "grp") (EVar "accepted"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "dispMembersOf") (EVar "grp"))) (EVar "claimed"))) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EVar "accepted")) (EVar "claimed")) (EVar "doomed2")))))
-(DTypeSig false "dispTryRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyTuple (TyApp (TyCon "Option") (TyCon "DispGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
-(DFunDef false "dispTryRoot" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PVar "claimed") (PVar "doomed") (PCon "CBind" (PVar "root") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "consTargets"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "claimed")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "doomed")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EListLit (EVar "root"))) (EListLit)) (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "root")) (ELit LUnit)) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "doomed")) (arm (PTuple (PCon "Some" (PVar "members")) (PVar "doomed2")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispValidate") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "s1")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "claimed")) (EVar "root")) (EVar "arity")) (EVar "clauses")) (EVar "members")) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (ETuple (EVar "None") (EVar "doomed2")))) (ETuple (EVar "None") (EVar "doomed"))))))
-(DTypeSig false "dispValidate" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "DispGroup"))))))))))))))))
-(DFunDef false "dispValidate" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "s1") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "claimed") (PVar "root") (PVar "arity") (PVar "clauses") (PVar "members")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "claimed")))) (EVar "members")) (EVar "None") (EBlock (DoLet false false (PVar "memberSet") (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGroupHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "members"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "members") (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "s1") (EVar "root")) (EVar "arity")) (EVar "clauses"))) (EVar "None") (EBlock (DoLet false false (PVar "offEdge") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members"))) (DoLet false false (PVar "helpers") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "offEdge"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "reachesMember") (EVar "graph")) (EVar "memberSet")) (EVar "helpers")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "memberSet")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "dictHeads") (EVar "cf"))) (EVar "offEdge"))) (EVar "None") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EApp (EVar "dispEntries") (EVar "root")) (EVar "memberSet")) (EVar "headsMap")) (EVar "implHeads")) (EVar "members"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DispGroup") (EVar "root")) (EVar "members")) (EVar "entries")))))))))))))))
+(DTypeSig true "detectDispatchGroups" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "DispGroup"))))))))
+(DFunDef false "detectDispatchGroups" ((PVar "fns") (PVar "s1") (PVar "binds") (PVar "allBinds") (PVar "impls")) (EBlock (DoLet false false (PVar "fnSet") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "bindIx") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EVar "b")))) (EVar "binds")))) (EVar "omEmpty"))) (DoLet false false (PVar "consTargets") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "dispBindConsTargets") (EVar "fns")) (EVar "fnSet")) (EVar "b")))) (EVar "binds"))) (EVar "omEmpty"))) (DoLet false false (PVar "varHeads") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "dedup") (EApp (EApp (EVar "dispBindHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "b")))))) (EVar "allBinds"))) (DoLet false false (PVar "headsMap") (EBinOp "++" (EVar "varHeads") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "dispBindDictHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "b"))))) (EVar "allBinds")))) (DoLet false false (PVar "implHeads") (EApp (EVar "dedup") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dispImplEntryHeads") (EFieldAccess (EVar "fns") "canonical")) (EVar "e")))) (EVar "impls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "e")) (EApp (EApp (EVar "dictHeads") (EFieldAccess (EVar "fns") "canonical")) (EApp (EVar "entryBody") (EVar "e"))))) (EVar "impls"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EApp (EVar "helperGraph") (EVar "varHeads"))) (EVar "implHeads")) (EVar "consTargets")) (EVar "binds")) (EListLit)) (EVar "omEmpty")) (EVar "omEmpty")))))
+(DTypeSig false "dispDetectGo" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "DispGroup")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "DispGroup")))))))))))))))
+(DFunDef false "dispDetectGo" (PWild PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "accepted") PWild PWild) (EApp (EVar "reverseL") (EVar "accepted")))
+(DFunDef false "dispDetectGo" ((PVar "fns") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PCons (PVar "b") (PVar "rest")) (PVar "accepted") (PVar "claimed") (PVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispTryRoot") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "claimed")) (EVar "doomed")) (EVar "b")) (arm (PTuple (PCon "Some" (PVar "grp")) (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EBinOp "::" (EVar "grp") (EVar "accepted"))) (EApp (EApp (EVar "omFromNames") (EApp (EVar "dispMembersOf") (EVar "grp"))) (EVar "claimed"))) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispDetectGo") (EVar "fns")) (EVar "s1")) (EVar "fnSet")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "consTargets")) (EVar "rest")) (EVar "accepted")) (EVar "claimed")) (EVar "doomed2")))))
+(DTypeSig false "dispTryRoot" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyTuple (TyApp (TyCon "Option") (TyCon "DispGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))
+(DFunDef false "dispTryRoot" ((PVar "fns") (PVar "s1") (PVar "fnSet") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "consTargets") (PVar "claimed") (PVar "doomed") (PCon "CBind" (PVar "root") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "consTargets"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "claimed")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "root")) (EVar "doomed")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EListLit (EVar "root"))) (EListLit)) (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "root")) (ELit LUnit)) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "doomed")) (arm (PTuple (PCon "Some" (PVar "members")) (PVar "doomed2")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispValidate") (EVar "fns")) (EVar "s1")) (EVar "bindIx")) (EVar "headsMap")) (EVar "graph")) (EVar "implHeads")) (EVar "claimed")) (EVar "root")) (EVar "arity")) (EVar "clauses")) (EVar "members")) (EVar "doomed2"))) (arm (PTuple (PCon "None") (PVar "doomed2")) () (ETuple (EVar "None") (EVar "doomed2")))) (ETuple (EVar "None") (EVar "doomed"))))))
+(DTypeSig false "dispValidate" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "HelperGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "DispGroup"))))))))))))))
+(DFunDef false "dispValidate" ((PVar "fns") (PVar "s1") (PVar "bindIx") (PVar "headsMap") (PVar "graph") (PVar "implHeads") (PVar "claimed") (PVar "root") (PVar "arity") (PVar "clauses") (PVar "members")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "claimed")))) (EVar "members")) (EVar "None") (EBlock (DoLet false false (PVar "memberSet") (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "dispGroupHasSpineCons") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "members"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "members") (EListLit (EVar "root"))) (EApp (EApp (EApp (EVar "s1") (EVar "root")) (EVar "arity")) (EVar "clauses"))) (EVar "None") (EBlock (DoLet false false (PVar "offEdge") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "dispMemberNonTailExprs") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members"))) (DoLet false false (PVar "helpers") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EFieldAccess (EVar "fns") "canonical"))) (EVar "offEdge"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "reachesMember") (EVar "graph")) (EVar "memberSet")) (EVar "helpers")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "memberSet")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "dictHeads") (EFieldAccess (EVar "fns") "canonical"))) (EVar "offEdge"))) (EVar "None") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EApp (EVar "dispEntries") (EVar "root")) (EVar "memberSet")) (EVar "headsMap")) (EVar "implHeads")) (EVar "members"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DispGroup") (EVar "root")) (EVar "members")) (EVar "entries")))))))))))))))
 (DTypeSig false "dispEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "dispEntries" ((PVar "root") (PVar "memberSet") (PVar "headsMap") (PVar "implHeads") (PVar "members")) (EBlock (DoLet false false (PVar "innerSet") (EApp (EApp (EVar "omDelete") (EVar "root")) (EVar "memberSet"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "innerSet")) (ELit (LInt 0))) (EListLit) (EBlock (DoLet false false (PVar "outside") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EVar "filterList") (ELam ((PVar "h")) (EApp (EApp (EVar "omHasKey") (EVar "h")) (EVar "innerSet")))) (EVar "implHeads")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "dispEntryRefs") (EVar "memberSet")) (EVar "innerSet")) (EVar "p")))) (EVar "headsMap")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "outside")))) (EVar "members"))))))))
 (DTypeSig false "dispEntryRefs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2025,12 +1921,12 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispCallee" ((PVar "cf") (PVar "e")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "e")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EApp (EVar "Some") (ETuple (EApp (EVar "cf") (EVar "f")) (EListLit) (EVar "args")))) (arm (PTuple (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args")) () (EApp (EVar "Some") (ETuple (EApp (EVar "cf") (EVar "f")) (EVar "routes") (EVar "args")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "dispSaturates" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
 (DFunDef false "dispSaturates" ((PVar "arity") (PVar "routes") (PVar "args")) (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "routes")) (EApp (EVar "listLen") (EVar "args"))) (EVar "arity")))
-(DTypeSig true "dispSpineParts" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))))
-(DFunDef false "dispSpineParts" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "ok") (PVar "e")) (EMatch (EApp (EVar "dispPeelCons") (EVar "e")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "heads") (PVar "bottom")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "bottom"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "f") (PVar "routes") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ok") (EVar "f")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (ETuple (EVar "heads") (EVar "f") (EVar "routes") (EVar "args"))) (EVar "None")))))))))
-(DTypeSig false "dispBindConsTargets" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "dispBindConsTargets" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
-(DTypeSig false "dispExprConsTargets" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "dispExprConsTargets" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "other0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "other")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "other")) (arm (PCon "Some" (PTuple PWild (PVar "f") PWild PWild)) () (EListLit (EVar "f"))) (arm (PCon "None") () (EListLit)))))) (EApp (EVar "go") (EVar "other0"))))
+(DTypeSig true "dispSpineParts" (TyFun (TyCon "FnHooks") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
+(DFunDef false "dispSpineParts" ((PVar "fns") (PVar "ok") (PVar "e")) (EMatch (EApp (EVar "dispPeelCons") (EVar "e")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "heads") (PVar "bottom")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "bottom"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "f") (PVar "routes") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "ok") (EVar "f")) (EApp (EFieldAccess (EVar "fns") "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (ETuple (EVar "heads") (EVar "f") (EVar "routes") (EVar "args"))) (EVar "None")))))))))
+(DTypeSig false "dispBindConsTargets" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dispBindConsTargets" ((PVar "fns") (PVar "fnSet") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "fns")) (EVar "fnSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
+(DTypeSig false "dispExprConsTargets" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "dispExprConsTargets" ((PVar "fns") (PVar "fnSet") (PVar "other0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CLet" PWild PWild PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EVar "go") (EVar "ex"))) (arm (PCon "None") () (EListLit)))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "go") (EApp (EVar "armBody") (EVar "a"))))) (EVar "arms"))) (clause ((PVar "other")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "other")) (arm (PCon "Some" (PTuple PWild (PVar "f") PWild PWild)) () (EListLit (EVar "f"))) (arm (PCon "None") () (EListLit)))))) (EApp (EVar "go") (EVar "other0"))))
 (DTypeSig true "dispCallsRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispCallsRoot" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EApp (EVar "contains") (EVar "root")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e"))))
 (DTypeSig true "allCallHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2044,45 +1940,45 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "dispImplEntryHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
-(DTypeSig false "dispGrow" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
-(DFunDef false "dispGrow" (PWild PWild PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
-(DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))
-(DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PCons (PVar "m") (PVar "rest")) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EIf (EApp (EVar "not") (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (ETuple (EVar "None") (EVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberTailsOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PVar "newMembers")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "newMembers")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EListLit)) (arm (PCon "None") () (ETuple (EVar "None") (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "m")) (EVar "doomed")))) (arm (PCon "Some" (PTuple (PVar "accRev2") (PVar "accSet2") (PVar "parents2") (PVar "addedRev"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EVar "rest")) (EBinOp "++" (EVar "addedRev") (EVar "back"))) (EVar "accRev2")) (EVar "accSet2")) (EVar "parents2")) (EVar "doomed"))))))))))
+(DTypeSig false "dispGrow" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))
+(DFunDef false "dispGrow" (PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
+(DFunDef false "dispGrow" ((PVar "fns") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))
+(DFunDef false "dispGrow" ((PVar "fns") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PCons (PVar "m") (PVar "rest")) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EIf (EApp (EVar "not") (EApp (EVar "dictUniformClauses") (EVar "clauses"))) (ETuple (EVar "None") (EVar "doomed")) (EMatch (EApp (EApp (EApp (EApp (EVar "dispMemberTailsOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (arm (PCon "None") () (ETuple (EVar "None") (EVar "doomed"))) (arm (PCon "Some" (PVar "newMembers")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "newMembers")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EListLit)) (arm (PCon "None") () (ETuple (EVar "None") (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "m")) (EVar "doomed")))) (arm (PCon "Some" (PTuple (PVar "accRev2") (PVar "accSet2") (PVar "parents2") (PVar "addedRev"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "fns")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EVar "rest")) (EBinOp "++" (EVar "addedRev") (EVar "back"))) (EVar "accRev2")) (EVar "accSet2")) (EVar "parents2")) (EVar "doomed"))))))))))
 (DTypeSig false "dispAddNew" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))))))
 (DFunDef false "dispAddNew" ((PList) PWild PWild PWild (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EApp (EVar "Some") (ETuple (EVar "accRev") (EVar "accSet") (EVar "parents") (EVar "addedRev"))))
 (DFunDef false "dispAddNew" ((PCons (PVar "n") (PVar "rest")) (PVar "claimed") (PVar "doomed") (PVar "m") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "addedRev")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "accSet")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "addedRev")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "claimed")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "doomed"))) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispAddNew") (EVar "rest")) (EVar "claimed")) (EVar "doomed")) (EVar "m")) (EBinOp "::" (EVar "n") (EVar "accRev"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "accSet"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "m")) (EVar "parents"))) (EBinOp "::" (EVar "n") (EVar "addedRev"))))))
 (DTypeSig false "dispMarkDoomed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "dispMarkDoomed" ((PVar "parents") (PVar "m") (PVar "doomed")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "doomed")) (EVar "doomed") (EBlock (DoLet false false (PVar "d2") (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (ELit LUnit)) (EVar "doomed"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "parents")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "dispMarkDoomed") (EVar "parents")) (EVar "p")) (EVar "d2"))) (arm (PCon "None") () (EVar "d2")))))))
-(DTypeSig false "dispMemberTailsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "dispMemberTailsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
-(DTypeSig false "dispClausesGo" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispClausesGo" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest")) (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "found2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
-(DTypeSig false "dispLeavesOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeavesOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "other0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f")) (PVar "found")) (EMatch (EApp (EApp (EVar "go") (EVar "t")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "f")) (EVar "f2"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CBlock" (PVar "stmts")) (PVar "found")) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EVar "go") (EVar "ex")) (EVar "found"))) (arm (PCon "None") () (EVar "None")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild) (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispArmsOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "arms")) (EVar "found"))) (clause ((PVar "other") (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeafOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "other")) (EVar "found"))))) (EApp (EApp (EVar "go") (EVar "other0")) (EVar "found0"))))
-(DTypeSig false "dispArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispArmsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
-(DTypeSig false "dispLeafOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
+(DTypeSig false "dispMemberTailsOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "dispMemberTailsOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "dispClausesGo") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "clauses")) (EListLit)))
+(DTypeSig false "dispClausesGo" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispClausesGo" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest")) (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "found2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
+(DTypeSig false "dispLeavesOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispLeavesOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "other0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f")) (PVar "found")) (EMatch (EApp (EApp (EVar "go") (EVar "t")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "f")) (EVar "f2"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") PWild (PVar "b")) (PVar "found")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "found"))) (clause ((PCon "CBlock" (PVar "stmts")) (PVar "found")) (EMatch (EApp (EVar "lastStmtExpr") (EVar "stmts")) (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EVar "go") (EVar "ex")) (EVar "found"))) (arm (PCon "None") () (EVar "None")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild) (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EVar "dispArmsOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "arms")) (EVar "found"))) (clause ((PVar "other") (PVar "found")) (EApp (EApp (EApp (EApp (EApp (EVar "dispLeafOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "other")) (EVar "found"))))) (EApp (EApp (EVar "go") (EVar "other0")) (EVar "found0"))))
+(DTypeSig false "dispArmsOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispArmsOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
+(DTypeSig false "dispLeafOk" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "dispLeafOk" ((PVar "fns") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EFieldAccess (EVar "fns") "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EFieldAccess (EVar "fns") "canonical")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
 (DTypeSig false "dispLeafIsBase" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispLeafIsBase" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "e"))))
-(DTypeSig true "dispIsBaseLeaf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "dispIsBaseLeaf" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig false "dispGroupHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))))
-(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
-(DTypeSig false "dispMemberHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))))
-(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "dispMemberNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
-(DFunDef false "dispMemberNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "dispNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "leaf0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EApp (EVar "dispStmtNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (EVar "scrut") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EApp (EVar "dispArmNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "a")))) (EVar "arms")))) (clause ((PVar "leaf")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")))) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "heads") PWild PWild (PVar "args"))) () (EBinOp "++" (EVar "heads") (EVar "args"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EVar "args") (EListLit (EVar "leaf")))) (arm (PCon "None") () (EListLit (EVar "leaf"))))))))) (EApp (EVar "go") (EVar "leaf0"))))
-(DTypeSig false "dispArmNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispArmNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "dispGuardExpr")) (EVar "guards")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "body"))))
-(DFunDef false "dispArmNonTailExprs" (PWild PWild PWild PWild (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EMethodRef "map") (EVar "dispGuardExpr")) (EVar "guards")))
+(DTypeSig true "dispIsBaseLeaf" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "dispIsBaseLeaf" ((PVar "fns") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "fns")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "dispGroupHasSpineCons" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "dispGroupHasSpineCons" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "fns")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
+(DTypeSig false "dispMemberHasSpineCons" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "dispMemberHasSpineCons" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "fns")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "dispMemberNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))
+(DFunDef false "dispMemberNonTailExprs" ((PVar "fns") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "dispNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispNonTailExprs" ((PVar "fns") (PVar "memberSet") (PVar "leaf0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "::" (EVar "c") (EBinOp "++" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f"))))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" PWild PWild PWild) (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLet" (PCon "False") (PCon "PWild") (PVar "rhs") (PVar "b"))) (EBinOp "::" (EVar "rhs") (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "dispStmtNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "stmts"))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "::" (EVar "scrut") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "dispArmNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "a")))) (EVar "arms")))) (clause ((PVar "leaf")) (EMatch (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "fns")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")))) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "heads") PWild PWild (PVar "args"))) () (EBinOp "++" (EVar "heads") (EVar "args"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EFieldAccess (EVar "fns") "canonical")) (EVar "leaf")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "memberSet")) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EFieldAccess (EVar "fns") "arityOf") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EVar "args") (EListLit (EVar "leaf")))) (arm (PCon "None") () (EListLit (EVar "leaf"))))))))) (EApp (EVar "go") (EVar "leaf0"))))
+(DTypeSig false "dispArmNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispArmNonTailExprs" ((PVar "fns") (PVar "memberSet") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "dispGuardExpr")) (EVar "guards")) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "body"))))
+(DFunDef false "dispArmNonTailExprs" (PWild PWild (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EMethodRef "map") (EVar "dispGuardExpr")) (EVar "guards")))
 (DTypeSig false "dispGuardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))
 (DFunDef false "dispGuardExpr" ((PCon "CGBool" (PVar "c"))) (EVar "c"))
 (DFunDef false "dispGuardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "dispStmtNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
-(DFunDef false "dispStmtNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "dispStmtNonTailExprs" (TyFun (TyCon "FnHooks") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))
+(DFunDef false "dispStmtNonTailExprs" ((PVar "fns") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "fns")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Public "TrmcVerdicts" () ((variant "TrmcVerdicts" (ConNamed (field "eligibleFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "eligibleImpls" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "isTrmcFn" (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isTrmcFn" ((PVar "v") (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "v") "eligibleFns")))

@@ -9,10 +9,10 @@ checkGradedImplTys : ModuleCtx -> ClassEnv -> Int -> TyConOrigin -> String -> In
 checkHeadIndexSlots : ModuleCtx -> TyConOrigin -> String -> List Ty -> Unit
 checkHeadVarsEscaped : ModuleCtx -> IfaceRef -> List (String, Mono) -> SigVars -> Unit
 checkImplCompletenessMap : ModuleCtx -> ClassEnv -> Int -> List Decl -> Unit
-checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> PredAt -> Unit
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadKinds : ModuleCtx -> KindScope -> ClassEnv -> Int -> IfaceRef -> Option Loc -> List Ty -> List Require -> Unit
-checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List PredAt -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
@@ -76,12 +76,12 @@ headVarNarrowed : Map String Unit -> Map String HeadVarRoot -> (String, HeadVarR
 headVarRootKey : HeadVarRoot -> String
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
-implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> ImplHeadVars
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
 implHeadGround : Decl -> Bool
-implHeadMonos : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implHeadMonos : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadParametric : Decl -> Bool
 implHeadRefused : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> ImplSource -> List Ty -> Bool
 implHeadTypeVarRoots : List (String, Mono) -> List (String, Int)

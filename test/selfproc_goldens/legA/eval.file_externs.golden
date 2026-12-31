@@ -1,0 +1,36 @@
+jobCancelled : Value e
+jobTaken : Value e
+pAppendFile : Value e -> Value e -> <FileWrite | e> Value e
+pAppendFileExceptStdout : Value e -> Value e -> <FileWrite | e> Value e
+pCanonicalizePath : Value e -> <FileRead | e> Value e
+pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink : Value e -> Value e -> <FileLink, FileWrite | e> Value e
+pFileExists : Value e -> <FileRead | e> Value e
+pFileMode : Value e -> <FileRead | e> Value e
+pFsync : Value e -> <FileWrite | e> Value e
+pHashFile : Value e -> <FileRead | e> Value e
+pIsSymlink : Value e -> <FileRead | e> Value e
+pListDir : Value e -> <FileRead | e> Value e
+pMakeDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pPathEntryExists : Value e -> <FileRead | e> Value e
+pReadFile : Value e -> <FileRead | e> Value e
+pReadFileBlockStart : Value e -> <FileRead | e> Value e
+pReadFileBytes : Value e -> <FileRead | e> Value e
+pReadFileStart : Value e -> <FileRead | e> Value e
+pReadJobCancel : Value e -> <e> Value e
+pReadJobTake : Value e -> <e> Value e
+pReadLink : Value e -> <FileRead | e> Value e
+pRemoveDir : Value e -> <FileWrite | e> Value e
+pRemoveFile : Value e -> <FileWrite | e> Value e
+pRename : Value e -> Value e -> <FileWrite | e> Value e
+pRenameLink : Value e -> Value e -> <FileLink, FileWrite | e> Value e
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pStatFile : Value e -> <FileRead | e> Value e
+pWriteFile : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileBytes : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileMode : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+startedRead : Value e -> Value e
+statTuple : (Int, Bool, Bool, Float) -> Value e

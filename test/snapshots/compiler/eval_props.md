@@ -32,7 +32,7 @@ stages=DESUGAR,MARK
 
 import json.{Json(..), jObject, parse, render, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
-import tools.doctest.{ExResult(..), exResultJsonFields}
+import tools.doctest.{ExResult(..), TestRow(..), exResultJsonFields}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
@@ -64,7 +64,7 @@ public export data EvalWorkerRequest =
 -- What the worker answered: its property rows and its `test` or example rows,
 -- each in request order.
 public export data EvalWorkerRows =
-  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
+  EvalWorkerRows (List PropResult) (List TestRow)
 
 -- One decoded row, before the two kinds are split apart.
 data WorkerRow = WorkerPropRow PropResult | WorkerTestRow String Int ExResult
@@ -236,7 +236,7 @@ splitRows (row :: rest) = match (row, splitRows rest)
   (WorkerPropRow result, EvalWorkerRows props tests) =>
     EvalWorkerRows (result :: props) tests
   (WorkerTestRow name line result, EvalWorkerRows props tests) =>
-    EvalWorkerRows props ((name, line, result) :: tests)
+    EvalWorkerRows props (TestRow name line result :: tests)
 
 prefixRows : List EvalWorkerRequest -> List Chunk -> Int -> List WorkerRow
 prefixRows (request :: rest) ((Chunk tag lines True) :: chunks) i
@@ -385,11 +385,11 @@ validateFailure _ _ =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "render" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "TestRow" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "EvalExampleRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
-(DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))) ())
+(DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "TestRow"))))) ())
 (DData Private "WorkerRow" () ((variant "WorkerPropRow" (ConPos (TyCon "PropResult"))) (variant "WorkerTestRow" (ConPos (TyCon "String") (TyCon "Int") (TyCon "ExResult")))) ())
 (DTypeSig false "bootstrapBase" (TyCon "String"))
 (DFunDef false "bootstrapBase" () (ELit (LString "@@__mdk_eval_props_bootstrap__@@ ")))
@@ -444,7 +444,7 @@ validateFailure _ _ =
 (DFunDef false "decodeEvalPropPrefix" ((PVar "nonce") (PVar "requests") (PVar "stdout")) (EMatch (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout"))) (arm (PCons (PCon "Chunk" (PVar "tag") PWild PWild) (PVar "chunks")) ((GBool (EBinOp "==" (EVar "tag") (EVar "preparedTag")))) (EApp (EVar "Some") (EApp (EVar "splitRows") (EApp (EApp (EApp (EVar "prefixRows") (EVar "requests")) (EApp (EVar "dropFraming") (EVar "chunks"))) (ELit (LInt 0)))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "splitRows" (TyFun (TyApp (TyCon "List") (TyCon "WorkerRow")) (TyCon "EvalWorkerRows")))
 (DFunDef false "splitRows" ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)))
-(DFunDef false "splitRows" ((PCons (PVar "row") (PVar "rest"))) (EMatch (ETuple (EVar "row") (EApp (EVar "splitRows") (EVar "rest"))) (arm (PTuple (PCon "WorkerPropRow" (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "::" (EVar "result") (EVar "props"))) (EVar "tests"))) (arm (PTuple (PCon "WorkerTestRow" (PVar "name") (PVar "line") (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EVar "props")) (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EVar "tests"))))))
+(DFunDef false "splitRows" ((PCons (PVar "row") (PVar "rest"))) (EMatch (ETuple (EVar "row") (EApp (EVar "splitRows") (EVar "rest"))) (arm (PTuple (PCon "WorkerPropRow" (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "::" (EVar "result") (EVar "props"))) (EVar "tests"))) (arm (PTuple (PCon "WorkerTestRow" (PVar "name") (PVar "line") (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EVar "props")) (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EVar "tests"))))))
 (DTypeSig false "prefixRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "WorkerRow"))))))
 (DFunDef false "prefixRows" ((PCons (PVar "request") (PVar "rest")) (PCons (PCon "Chunk" (PVar "tag") (PVar "lines") (PCon "True")) (PVar "chunks")) (PVar "i")) (EIf (EBinOp "==" (EVar "tag") (EApp (EVar "rowTag") (EVar "i"))) (EMatch (EApp (EApp (EVar "decodeRow") (EVar "request")) (EVar "lines")) (arm (PCon "Ok" (PVar "row")) () (EBinOp "::" (EVar "row") (EApp (EApp (EApp (EVar "prefixRows") (EVar "rest")) (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (arm (PCon "Err" PWild) () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "prefixRows" (PWild PWild PWild) (EListLit))
@@ -502,11 +502,11 @@ validateFailure _ _ =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "render" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "TestRow" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "EvalExampleRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
-(DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))) ())
+(DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "TestRow"))))) ())
 (DData Private "WorkerRow" () ((variant "WorkerPropRow" (ConPos (TyCon "PropResult"))) (variant "WorkerTestRow" (ConPos (TyCon "String") (TyCon "Int") (TyCon "ExResult")))) ())
 (DTypeSig false "bootstrapBase" (TyCon "String"))
 (DFunDef false "bootstrapBase" () (ELit (LString "@@__mdk_eval_props_bootstrap__@@ ")))
@@ -561,7 +561,7 @@ validateFailure _ _ =
 (DFunDef false "decodeEvalPropPrefix" ((PVar "nonce") (PVar "requests") (PVar "stdout")) (EMatch (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout"))) (arm (PCons (PCon "Chunk" (PVar "tag") PWild PWild) (PVar "chunks")) ((GBool (EBinOp "==" (EVar "tag") (EVar "preparedTag")))) (EApp (EVar "Some") (EApp (EVar "splitRows") (EApp (EApp (EApp (EVar "prefixRows") (EVar "requests")) (EApp (EVar "dropFraming") (EVar "chunks"))) (ELit (LInt 0)))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "splitRows" (TyFun (TyApp (TyCon "List") (TyCon "WorkerRow")) (TyCon "EvalWorkerRows")))
 (DFunDef false "splitRows" ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)))
-(DFunDef false "splitRows" ((PCons (PVar "row") (PVar "rest"))) (EMatch (ETuple (EVar "row") (EApp (EVar "splitRows") (EVar "rest"))) (arm (PTuple (PCon "WorkerPropRow" (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "::" (EVar "result") (EVar "props"))) (EVar "tests"))) (arm (PTuple (PCon "WorkerTestRow" (PVar "name") (PVar "line") (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EVar "props")) (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EVar "tests"))))))
+(DFunDef false "splitRows" ((PCons (PVar "row") (PVar "rest"))) (EMatch (ETuple (EVar "row") (EApp (EVar "splitRows") (EVar "rest"))) (arm (PTuple (PCon "WorkerPropRow" (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "::" (EVar "result") (EVar "props"))) (EVar "tests"))) (arm (PTuple (PCon "WorkerTestRow" (PVar "name") (PVar "line") (PVar "result")) (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))) () (EApp (EApp (EVar "EvalWorkerRows") (EVar "props")) (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EVar "tests"))))))
 (DTypeSig false "prefixRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "WorkerRow"))))))
 (DFunDef false "prefixRows" ((PCons (PVar "request") (PVar "rest")) (PCons (PCon "Chunk" (PVar "tag") (PVar "lines") (PCon "True")) (PVar "chunks")) (PVar "i")) (EIf (EBinOp "==" (EVar "tag") (EApp (EVar "rowTag") (EVar "i"))) (EMatch (EApp (EApp (EVar "decodeRow") (EVar "request")) (EVar "lines")) (arm (PCon "Ok" (PVar "row")) () (EBinOp "::" (EVar "row") (EApp (EApp (EApp (EVar "prefixRows") (EVar "rest")) (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (arm (PCon "Err" PWild) () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "prefixRows" (PWild PWild PWild) (EListLit))

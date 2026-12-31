@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=169
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_report.mdk — what a project's report shows of its files' diagnostics:
@@ -9,14 +9,14 @@ stages=DESUGAR,MARK
 import driver.diag_text.{ppDiagCliLines, renderTcDiags, srcLinesArr}
 import driver.main_shape.{mainShapeWarnings}
 import driver.diagnostic_value.{
-  Severity(..), Diag(..), DiagId(..), diagIsError, diagIsWarn
+  Severity(..), Diag(..), FileDiags(..), DiagId(..), diagIsError, diagIsWarn
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Loc(..)}
 import list.{last, partition}
 import support.ordmap.{OrdMap, omHasKey}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{loadedSourceOf}
+import driver.loader.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -28,13 +28,13 @@ import backend.llvm_symbols as LlvmSymbols
 -- entry or never noted the path.  On read error, use "" so diagnostics still
 -- serialize (the error itself is in the diag list).
 export
-readDiagSrc : (String, List Diag) -> <IO> (String, String, List Diag)
-readDiagSrc (path, []) = (path, "", [])
-readDiagSrc (path, diags) = match loadedSourceOf path
-  Some src => (path, src, diags)
-  None => match readFile path
-    Ok src => (path, src, diags)
-    Err _ => (path, "", diags)
+readDiagSrc : (String, List Diag) -> <IO> FileDiags
+readDiagSrc (path, []) = FileDiags { path = path, source = "", diags = [] }
+readDiagSrc (path, diags) =
+  let source = match loadedSourceOf path
+    Some src => src
+    None => resultOr "" (readFile path)
+  FileDiags { path = path, source = source, diags = diags }
 
 -- What a project's report shows of its files' warnings, and how many it leaves out.
 -- A module the project owns reports every warning.  One it does not own ([foreignOf],
@@ -43,30 +43,29 @@ readDiagSrc (path, diags) = match loadedSourceOf path
 -- warning's place depends on it.
 export
 projectWarnings : (Unit -> <IO> OrdMap Unit) ->
-  List (String, String, List Diag) ->
-  <IO> (List (String, String, List Diag), Int)
-projectWarnings foreignOf triples =
+  List FileDiags ->
+  <IO> (List FileDiags, Int)
+projectWarnings foreignOf files =
   let warns =
-    map ((path, src, diags) => (path, src, filter diagIsWarn diags)) triples
+    map (file => { file | diags = filter diagIsWarn file.diags }) files
   if isEmpty (flatMap ownerOnlyWarns warns) then
     (warns, 0)
   else
     let foreign = foreignOf ()
-    let (theirs, _) = partition ((path, _, _) => omHasKey path foreign) warns
+    let (theirs, _) = partition (file => omHasKey file.path foreign) warns
     (
       map (shownWarns foreign) warns,
       length (flatMap ownerOnlyWarns theirs),
     )
 
-shownWarns : OrdMap Unit ->
-  (String, String, List Diag) ->
-  (String, String, List Diag)
-shownWarns foreign (triple@(path, src, warns))
-  | omHasKey path foreign = (path, src, filter isCompositionWarn warns)
-  | otherwise = triple
+shownWarns : OrdMap Unit -> FileDiags -> FileDiags
+shownWarns foreign file
+  | omHasKey file.path foreign =
+    { file | diags = filter isCompositionWarn file.diags }
+  | otherwise = file
 
-ownerOnlyWarns : (String, String, List Diag) -> List Diag
-ownerOnlyWarns (_, _, warns) = filter (d => not (isCompositionWarn d)) warns
+ownerOnlyWarns : FileDiags -> List Diag
+ownerOnlyWarns file = filter (d => not (isCompositionWarn d)) file.diags
 
 export
 joinedOrNone : List String -> Option String
@@ -81,20 +80,20 @@ joinedOrNone ls = Some (joinNl ls)
 -- `path` is as the loader spells it.  `ppDiagCliLines` changes it for display
 -- alone, and `locatedProjectDiags` relies on the loader's spelling.
 export
-renderTripleErrors : (String, String, List Diag) -> List String
-renderTripleErrors (path, src, diags) =
-  let errs = filter diagIsError diags
+renderFileErrors : FileDiags -> List String
+renderFileErrors file =
+  let errs = filter diagIsError file.diags
   match errs
     [] => []
-    _ => map (ppDiagCliLines (srcLinesArr src) path) errs
+    _ => map (ppDiagCliLines (srcLinesArr file.source) file.path) errs
 
 export
-renderTripleWarnings : (String, String, List Diag) -> List String
-renderTripleWarnings (path, src, diags) =
-  let ws = filter diagIsWarn diags
+renderFileWarnings : FileDiags -> List String
+renderFileWarnings file =
+  let ws = filter diagIsWarn file.diags
   match ws
     [] => []
-    _ => map (ppDiagCliLines (srcLinesArr src) path) ws
+    _ => map (ppDiagCliLines (srcLinesArr file.source) file.path) ws
 
 -- What a `run` or `build` prints when the elaboration has type errors that the
 -- per-module lists do not carry: the diagnostics it left standing, each located, or
@@ -135,27 +134,27 @@ isCompositionWarn _ = False
 -- (`projectWarnings`).  The main-shape warning rides last, as in `check`.
 export
 emitGateDiags : (Unit -> <IO> OrdMap Unit) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   <IO> (List String, List String)
 emitGateDiags foreignOf modsWithPath buckets =
-  let triples = map readDiagSrc buckets
-  let (warns, _) = projectWarnings foreignOf triples
+  let files = map readDiagSrc buckets
+  let (warns, _) = projectWarnings foreignOf files
   (
-    flatMap renderTripleErrors triples,
-    flatMap renderTripleWarnings (warns ++ mainShapeTriple modsWithPath),
+    flatMap renderFileErrors files,
+    flatMap renderFileWarnings (warns ++ mainShapeDiags modsWithPath),
   )
 
--- `main`'s shape warning as a renderable triple against the ENTRY module's own
+-- `main`'s shape warning, renderable against the ENTRY module's own
 -- file.  `mainShapeWarnings` reads `mainSchemeRef`, so the caller's elaboration
 -- must already have run over this graph.
-mainShapeTriple : List (String, String, List Decl) ->
-  <IO> List (String, String, List Diag)
-mainShapeTriple mods = match last mods
+mainShapeDiags : List LoadedDecls -> <IO> List FileDiags
+mainShapeDiags mods = match last mods
   None => []
-  Some (_, path, decls) => match mainShapeWarnings [] [] [] decls
-    [] => []
-    ws => [readDiagSrc (path, ws)]
+  Some (LoadedDecls { path, decls, ... }) =>
+    match mainShapeWarnings [] [] [] decls
+      [] => []
+      ws => [readDiagSrc (path, ws)]
 
 -- [path] below the install root, or [path] itself when it is not there: a stdlib
 -- module is loaded by an absolute path, and the envelope names it `stdlib/list.mdk`
@@ -170,38 +169,36 @@ relDiagPath root path =
     path
 
 export
-relDiagTriple : String ->
-  (String, String, List Diag) ->
-  (String, String, List Diag)
-relDiagTriple root (path, src, diags) = (relDiagPath root path, src, diags)
+relFileDiags : String -> FileDiags -> FileDiags
+relFileDiags root file = { file | path = relDiagPath root file.path }
 # DESUGAR
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "renderTcDiags" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "diagIsError" false) (mem "diagIsWarn" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "FileDiags" true) (mem "DiagId" true) (mem "diagIsError" false) (mem "diagIsWarn" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PList))) (ETuple (EVar "path") (ELit (LString "")) (EListLit)))
-(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PVar "diags"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (ETuple (EVar "path") (EVar "src") (EVar "diags"))) (arm (PCon "None") () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "src")) () (ETuple (EVar "path") (EVar "src") (EVar "diags"))) (arm (PCon "Err" PWild) () (ETuple (EVar "path") (ELit (LString "")) (EVar "diags")))))))
-(DTypeSig true "projectWarnings" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
-(DFunDef false "projectWarnings" ((PVar "foreignOf") (PVar "triples")) (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EVar "path") (EVar "src") (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EVar "diags"))))) (EVar "triples"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EApp (EVar "flatMap") (EVar "ownerOnlyWarns")) (EVar "warns"))) (ETuple (EVar "warns") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "foreign") (EApp (EVar "foreignOf") (ELit LUnit))) (DoLet false false (PTuple (PVar "theirs") PWild) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "path") PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "foreign")))) (EVar "warns"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "shownWarns") (EVar "foreign"))) (EVar "warns")) (EApp (EVar "length") (EApp (EApp (EVar "flatMap") (EVar "ownerOnlyWarns")) (EVar "theirs"))))))))))
-(DTypeSig false "shownWarns" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "shownWarns" ((PVar "foreign") (PAs "triple" (PTuple (PVar "path") (PVar "src") (PVar "warns")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "foreign")) (ETuple (EVar "path") (EVar "src") (EApp (EApp (EVar "filter") (EVar "isCompositionWarn")) (EVar "warns"))) (EIf (EVar "otherwise") (EVar "triple") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "ownerOnlyWarns" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "Diag"))))
-(DFunDef false "ownerOnlyWarns" ((PTuple PWild PWild (PVar "warns"))) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isCompositionWarn") (EVar "d"))))) (EVar "warns")))
+(DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "FileDiags"))))
+(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PList))) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit)))))
+(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PVar "diags"))) (EBlock (DoLet false false (PVar "source") (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path")))))) (DoExpr (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "diags" (EVar "diags")))))))
+(DTypeSig true "projectWarnings" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "Int"))))))
+(DFunDef false "projectWarnings" ((PVar "foreignOf") (PVar "files")) (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EVar "map") (ELam ((PVar "file")) (ERecordUpdate (EVar "file") ((fa "diags" (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))))))) (EVar "files"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EApp (EVar "flatMap") (EVar "ownerOnlyWarns")) (EVar "warns"))) (ETuple (EVar "warns") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "foreign") (EApp (EVar "foreignOf") (ELit LUnit))) (DoLet false false (PTuple (PVar "theirs") PWild) (EApp (EApp (EVar "partition") (ELam ((PVar "file")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "file") "path")) (EVar "foreign")))) (EVar "warns"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "shownWarns") (EVar "foreign"))) (EVar "warns")) (EApp (EVar "length") (EApp (EApp (EVar "flatMap") (EVar "ownerOnlyWarns")) (EVar "theirs"))))))))))
+(DTypeSig false "shownWarns" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FileDiags") (TyCon "FileDiags"))))
+(DFunDef false "shownWarns" ((PVar "foreign") (PVar "file")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "file") "path")) (EVar "foreign")) (ERecordUpdate (EVar "file") ((fa "diags" (EApp (EApp (EVar "filter") (EVar "isCompositionWarn")) (EFieldAccess (EVar "file") "diags"))))) (EIf (EVar "otherwise") (EVar "file") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "ownerOnlyWarns" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "ownerOnlyWarns" ((PVar "file")) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isCompositionWarn") (EVar "d"))))) (EFieldAccess (EVar "file") "diags")))
 (DTypeSig true "joinedOrNone" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "joinedOrNone" ((PList)) (EVar "None"))
 (DFunDef false "joinedOrNone" ((PVar "ls")) (EApp (EVar "Some") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "renderTripleErrors" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "renderTripleErrors" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EVar "errs")))))))
-(DTypeSig true "renderTripleWarnings" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "renderTripleWarnings" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EVar "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EVar "ws")))))))
+(DTypeSig true "renderFileErrors" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "renderFileErrors" ((PVar "file")) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "errs")))))))
+(DTypeSig true "renderFileWarnings" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "renderFileWarnings" ((PVar "file")) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EVar "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "ws")))))))
 (DTypeSig true "residualOrGeneric" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "residualOrGeneric" ((PVar "pathMap") (PVar "target") (PVar "residual")) (EMatch (EApp (EApp (EVar "renderTcDiags") (EVar "pathMap")) (EVar "residual")) (arm (PList) () (EBinOp "++" (EBinOp "++" (ELit (LString "error: type error in ")) (EVar "target")) (ELit (LString " detected during elaboration; no located diagnostic is available for it")))) (arm (PVar "rendered") () (EApp (EVar "joinNl") (EVar "rendered")))))
 (DTypeSig true "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
@@ -209,42 +206,42 @@ relDiagTriple root (path, src, diags) = (relDiagPath root path, src, diags)
 (DTypeSig false "isCompositionWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCompositionWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "elem") (EVar "c")) (EVar "compositionWarnCodes")))
 (DFunDef false "isCompositionWarn" (PWild) (EVar "False"))
-(DTypeSig true "emitGateDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "emitGateDiags" ((PVar "foreignOf") (PVar "modsWithPath") (PVar "buckets")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "buckets"))) (DoLet false false (PTuple (PVar "warns") PWild) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (EVar "renderTripleErrors")) (EVar "triples")) (EApp (EApp (EVar "flatMap") (EVar "renderTripleWarnings")) (EBinOp "++" (EVar "warns") (EApp (EVar "mainShapeTriple") (EVar "modsWithPath"))))))))
-(DTypeSig false "mainShapeTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "mainShapeTriple" ((PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple PWild (PVar "path") (PVar "decls"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "ws") () (EListLit (EApp (EVar "readDiagSrc") (ETuple (EVar "path") (EVar "ws")))))))))
+(DTypeSig true "emitGateDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "emitGateDiags" ((PVar "foreignOf") (PVar "modsWithPath") (PVar "buckets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "buckets"))) (DoLet false false (PTuple (PVar "warns") PWild) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "files"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (EVar "renderFileErrors")) (EVar "files")) (EApp (EApp (EVar "flatMap") (EVar "renderFileWarnings")) (EBinOp "++" (EVar "warns") (EApp (EVar "mainShapeDiags") (EVar "modsWithPath"))))))))
+(DTypeSig false "mainShapeDiags" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "FileDiags")))))
+(DFunDef false "mainShapeDiags" ((PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PRec "LoadedDecls" ((rf "path" None) (rf "decls" None)) true)) () (EMatch (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "ws") () (EListLit (EApp (EVar "readDiagSrc") (ETuple (EVar "path") (EVar "ws")))))))))
 (DTypeSig true "relDiagPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relDiagPath" ((PVar "root") (PVar "path")) (EBlock (DoLet false false (PVar "pre") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "pre")) (EVar "path")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "pre"))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")) (EVar "path")))))
-(DTypeSig true "relDiagTriple" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "relDiagTriple" ((PVar "root") (PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "path")) (EVar "src") (EVar "diags")))
+(DTypeSig true "relFileDiags" (TyFun (TyCon "String") (TyFun (TyCon "FileDiags") (TyCon "FileDiags"))))
+(DFunDef false "relFileDiags" ((PVar "root") (PVar "file")) (ERecordUpdate (EVar "file") ((fa "path" (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EFieldAccess (EVar "file") "path"))))))
 # MARK
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "renderTcDiags" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "diagIsError" false) (mem "diagIsWarn" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "FileDiags" true) (mem "DiagId" true) (mem "diagIsError" false) (mem "diagIsWarn" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PList))) (ETuple (EVar "path") (ELit (LString "")) (EListLit)))
-(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PVar "diags"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (ETuple (EVar "path") (EVar "src") (EVar "diags"))) (arm (PCon "None") () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "src")) () (ETuple (EVar "path") (EVar "src") (EVar "diags"))) (arm (PCon "Err" PWild) () (ETuple (EVar "path") (ELit (LString "")) (EVar "diags")))))))
-(DTypeSig true "projectWarnings" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
-(DFunDef false "projectWarnings" ((PVar "foreignOf") (PVar "triples")) (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EVar "path") (EVar "src") (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EVar "diags"))))) (EVar "triples"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EApp (EDictApp "flatMap") (EVar "ownerOnlyWarns")) (EVar "warns"))) (ETuple (EVar "warns") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "foreign") (EApp (EVar "foreignOf") (ELit LUnit))) (DoLet false false (PTuple (PVar "theirs") PWild) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "path") PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "foreign")))) (EVar "warns"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "shownWarns") (EVar "foreign"))) (EVar "warns")) (EApp (EMethodRef "length") (EApp (EApp (EDictApp "flatMap") (EVar "ownerOnlyWarns")) (EVar "theirs"))))))))))
-(DTypeSig false "shownWarns" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "shownWarns" ((PVar "foreign") (PAs "triple" (PTuple (PVar "path") (PVar "src") (PVar "warns")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "foreign")) (ETuple (EVar "path") (EVar "src") (EApp (EApp (EMethodRef "filter") (EVar "isCompositionWarn")) (EVar "warns"))) (EIf (EVar "otherwise") (EVar "triple") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "ownerOnlyWarns" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "Diag"))))
-(DFunDef false "ownerOnlyWarns" ((PTuple PWild PWild (PVar "warns"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isCompositionWarn") (EVar "d"))))) (EVar "warns")))
+(DTypeSig true "readDiagSrc" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "FileDiags"))))
+(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PList))) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit)))))
+(DFunDef false "readDiagSrc" ((PTuple (PVar "path") (PVar "diags"))) (EBlock (DoLet false false (PVar "source") (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path")))))) (DoExpr (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "diags" (EVar "diags")))))))
+(DTypeSig true "projectWarnings" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "Int"))))))
+(DFunDef false "projectWarnings" ((PVar "foreignOf") (PVar "files")) (EBlock (DoLet false false (PVar "warns") (EApp (EApp (EMethodRef "map") (ELam ((PVar "file")) (ERecordUpdate (EVar "file") ((fa "diags" (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))))))) (EVar "files"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EApp (EDictApp "flatMap") (EVar "ownerOnlyWarns")) (EVar "warns"))) (ETuple (EVar "warns") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "foreign") (EApp (EVar "foreignOf") (ELit LUnit))) (DoLet false false (PTuple (PVar "theirs") PWild) (EApp (EApp (EVar "partition") (ELam ((PVar "file")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "file") "path")) (EVar "foreign")))) (EVar "warns"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "shownWarns") (EVar "foreign"))) (EVar "warns")) (EApp (EMethodRef "length") (EApp (EApp (EDictApp "flatMap") (EVar "ownerOnlyWarns")) (EVar "theirs"))))))))))
+(DTypeSig false "shownWarns" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FileDiags") (TyCon "FileDiags"))))
+(DFunDef false "shownWarns" ((PVar "foreign") (PVar "file")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "file") "path")) (EVar "foreign")) (ERecordUpdate (EVar "file") ((fa "diags" (EApp (EApp (EMethodRef "filter") (EVar "isCompositionWarn")) (EFieldAccess (EVar "file") "diags"))))) (EIf (EVar "otherwise") (EVar "file") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "ownerOnlyWarns" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "ownerOnlyWarns" ((PVar "file")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isCompositionWarn") (EVar "d"))))) (EFieldAccess (EVar "file") "diags")))
 (DTypeSig true "joinedOrNone" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "joinedOrNone" ((PList)) (EVar "None"))
 (DFunDef false "joinedOrNone" ((PVar "ls")) (EApp (EVar "Some") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "renderTripleErrors" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "renderTripleErrors" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EVar "errs")))))))
-(DTypeSig true "renderTripleWarnings" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "renderTripleWarnings" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EVar "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "path"))) (EVar "ws")))))))
+(DTypeSig true "renderFileErrors" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "renderFileErrors" ((PVar "file")) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "errs")))))))
+(DTypeSig true "renderFileWarnings" (TyFun (TyCon "FileDiags") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "renderFileWarnings" ((PVar "file")) (EBlock (DoLet false false (PVar "ws") (EApp (EApp (EMethodRef "filter") (EVar "diagIsWarn")) (EFieldAccess (EVar "file") "diags"))) (DoExpr (EMatch (EVar "ws") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EFieldAccess (EVar "file") "source"))) (EFieldAccess (EVar "file") "path"))) (EVar "ws")))))))
 (DTypeSig true "residualOrGeneric" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "residualOrGeneric" ((PVar "pathMap") (PVar "target") (PVar "residual")) (EMatch (EApp (EApp (EVar "renderTcDiags") (EVar "pathMap")) (EVar "residual")) (arm (PList) () (EBinOp "++" (EBinOp "++" (ELit (LString "error: type error in ")) (EVar "target")) (ELit (LString " detected during elaboration; no located diagnostic is available for it")))) (arm (PVar "rendered") () (EApp (EVar "joinNl") (EVar "rendered")))))
 (DTypeSig true "compositionWarnCodes" (TyApp (TyCon "List") (TyCon "DiagCode")))
@@ -252,11 +249,11 @@ relDiagTriple root (path, src, diags) = (relDiagPath root path, src, diags)
 (DTypeSig false "isCompositionWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isCompositionWarn" ((PCon "Diag" (PCon "SevWarning") (PCon "Coded" (PVar "c")) PWild PWild PWild PWild PWild)) (EApp (EApp (EDictApp "elem") (EVar "c")) (EVar "compositionWarnCodes")))
 (DFunDef false "isCompositionWarn" (PWild) (EVar "False"))
-(DTypeSig true "emitGateDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "emitGateDiags" ((PVar "foreignOf") (PVar "modsWithPath") (PVar "buckets")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "buckets"))) (DoLet false false (PTuple (PVar "warns") PWild) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleErrors")) (EVar "triples")) (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleWarnings")) (EBinOp "++" (EVar "warns") (EApp (EVar "mainShapeTriple") (EVar "modsWithPath"))))))))
-(DTypeSig false "mainShapeTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "mainShapeTriple" ((PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple PWild (PVar "path") (PVar "decls"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "ws") () (EListLit (EApp (EVar "readDiagSrc") (ETuple (EVar "path") (EVar "ws")))))))))
+(DTypeSig true "emitGateDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "emitGateDiags" ((PVar "foreignOf") (PVar "modsWithPath") (PVar "buckets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "buckets"))) (DoLet false false (PTuple (PVar "warns") PWild) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "files"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (EVar "renderFileErrors")) (EVar "files")) (EApp (EApp (EDictApp "flatMap") (EVar "renderFileWarnings")) (EBinOp "++" (EVar "warns") (EApp (EVar "mainShapeDiags") (EVar "modsWithPath"))))))))
+(DTypeSig false "mainShapeDiags" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "FileDiags")))))
+(DFunDef false "mainShapeDiags" ((PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PRec "LoadedDecls" ((rf "path" None) (rf "decls" None)) true)) () (EMatch (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "ws") () (EListLit (EApp (EVar "readDiagSrc") (ETuple (EVar "path") (EVar "ws")))))))))
 (DTypeSig true "relDiagPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "relDiagPath" ((PVar "root") (PVar "path")) (EBlock (DoLet false false (PVar "pre") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "pre")) (EVar "path")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "pre"))) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")) (EVar "path")))))
-(DTypeSig true "relDiagTriple" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "relDiagTriple" ((PVar "root") (PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "path")) (EVar "src") (EVar "diags")))
+(DTypeSig true "relFileDiags" (TyFun (TyCon "String") (TyFun (TyCon "FileDiags") (TyCon "FileDiags"))))
+(DFunDef false "relFileDiags" ((PVar "root") (PVar "file")) (ERecordUpdate (EVar "file") ((fa "path" (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EFieldAccess (EVar "file") "path"))))))

@@ -1,0 +1,18 @@
+coalesceImpls : List (String, (Int, Value e)) -> List (String, Value e)
+coalesceOne : String -> List (String, (Int, Value e)) -> Value e
+declImplEntries : Option DispositionTable -> EvalEnv (Value e) -> List MethodPositions -> Decl -> List (String, (Int, Value e))
+defaultNamesOf : IfaceMethod -> List String
+implDeclNames : Decl -> List String
+implMethodEntry : EvalEnv (Value e) -> List MethodPositions -> TyConOrigin -> String -> List Ty -> ImplMethod -> (String, (Int, Value e))
+implMethodNames : List Decl -> List String
+implMethodValue : EvalEnv (Value e) -> List Pat -> Expr -> Value e
+inheritedDefaultEntries : EvalEnv (Value e) -> List MethodPositions -> DispositionTable -> TyConOrigin -> String -> IfaceMethod -> List (String, (Int, Value e))
+insertScore : (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
+lookupPositions : String -> String -> String -> List MethodPositions -> List Int
+orMethod : ImplMethod -> List ImplMethod
+positionsById : String -> String -> List MethodPositions -> Option (List Int)
+positionsByName : String -> String -> List MethodPositions -> List Int
+selectByName : String -> List (String, (Int, Value e)) -> List (Int, Value e)
+sharedDefaultValue : EvalEnv (Value e) -> List Pat -> Expr -> String -> Value e
+sortByScore : List (Int, Value e) -> List (Int, Value e)
+sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)

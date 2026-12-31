@@ -1,5 +1,5 @@
 # META
-source_lines=222
+source_lines=217
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_json.mdk — diagnostics as JSON: one diagnostic, one file's, and the
@@ -8,8 +8,8 @@ stages=DESUGAR,MARK
 
 import json.{Json(..), jObject, render}
 import driver.diagnostic_value.{
-  Severity(..), Fix(..), Diag(..), diagIdText, diagKind, eachPlace, repeatOf,
-  shownDiag
+  Severity(..), Fix(..), FileDiags(..), Diag(..), diagIdText, diagKind,
+  eachPlace, repeatOf, shownDiag
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
@@ -179,14 +179,14 @@ cjFileEntry path src diags =
   ]
 
 export
-cjTriple : (String, String, List Diag) -> Json
-cjTriple (path, src, diags) = cjFileEntry path src diags
+cjFileDiags : FileDiags -> Json
+cjFileDiags file = cjFileEntry file.path file.source file.diags
 
 -- Serialize the analyzeProject result as the top-level JSON object:
 -- { "files": [ { "file": ..., "diagnostics": [...] }, ... ] }
 export
-cjAllToJson : List (String, String, List Diag) -> String
-cjAllToJson triples = cjAllToJsonWith [] triples
+cjAllToJson : List FileDiags -> String
+cjAllToJson files = cjAllToJsonWith [] files
 
 -- `cjAllToJson` plus caller-supplied top-level fields, appended AFTER "files"
 -- so the schema every existing consumer reads is unchanged and the extras are
@@ -200,34 +200,29 @@ cjAllToJson triples = cjAllToJsonWith [] triples
 -- (compiler/tools/mcp.mdk), which already splices a "staleBinary" field onto an
 -- MCP tool result rather than inventing a second channel.
 export
-cjAllToJsonWith : List (String, Json) ->
-  List (String, String, List Diag) ->
-  String
-cjAllToJsonWith extra triples =
+cjAllToJsonWith : List (String, Json) -> List FileDiags -> String
+cjAllToJsonWith extra files =
   render
     (jObject
-      ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
+      ([("files", JArray (arrayFromList (map cjFileDiags files)))] ++ extra))
 
 -- Adds [extra] to the diagnostics of the file [path], which has a bucket even when
 -- it is clean (`seedAll`), so that no file has two entries.  A path with no bucket
 -- leaves the list as it is.  `driver/front_gate.envelopeWithNotes` does the same to
 -- the envelope an emitter child wrote.
 export
-cjFoldIntoFile : String ->
-  List Diag ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
-cjFoldIntoFile _ [] triples0 = triples0
-cjFoldIntoFile path extra triples0 = go triples0
+cjFoldIntoFile : String -> List Diag -> List FileDiags -> List FileDiags
+cjFoldIntoFile _ [] files0 = files0
+cjFoldIntoFile path extra files0 = go files0
   where
     go [] = []
-    go ((p, s, ds) :: rest)
-      | p == path = (p, s, ds ++ extra) :: rest
-      | otherwise = (p, s, ds) :: go rest
+    go (file :: rest)
+      | file.path == path = { file | diags = file.diags ++ extra } :: rest
+      | otherwise = file :: go rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "diagIdText" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "repeatOf" false) (mem "shownDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIdText" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "repeatOf" false) (mem "shownDiag" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -271,19 +266,19 @@ cjFoldIntoFile path extra triples0 = go triples0
 (DFunDef false "cjDiagnosticIn" ((PVar "index") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") PWild)) () (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EApp (EApp (EVar "optField") (ELit (LString "fix"))) (EApp (EApp (EVar "map") (EApp (EVar "cjFixJsonIn") (EVar "index"))) (EVar "fix")))) (EApp (EApp (EVar "optField") (ELit (LString "help"))) (EApp (EApp (EVar "map") (EVar "JString")) (EVar "help")))) (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EApp (EVar "diagKind") (EVar "sev")) (EVar "code")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EVar "index")) (EVar "loc"))))) (EApp (EApp (EVar "optField") (ELit (LString "repeatOf"))) (EApp (EApp (EVar "map") (EBinOp "<<" (EApp (EVar "cjRangeOfLocIn") (EVar "index")) (EVar "Some"))) (EApp (EVar "repeatOf") (EVar "d"))))) (EListLit (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "cjSevCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka"))))))))))
 (DTypeSig true "cjFileEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Json")))))
 (DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "indexFor") (EVar "src")) (EVar "diags"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "flatMap") (EApp (EVar "cjDiagnosticsIn") (EVar "index"))) (EVar "diags"))))))))))
-(DTypeSig true "cjTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
-(DFunDef false "cjTriple" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
-(DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))
-(DFunDef false "cjAllToJson" ((PVar "triples")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "triples")))
-(DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String"))))
-(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
-(DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
-(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
+(DTypeSig true "cjFileDiags" (TyFun (TyCon "FileDiags") (TyCon "Json")))
+(DFunDef false "cjFileDiags" ((PVar "file")) (EApp (EApp (EApp (EVar "cjFileEntry") (EFieldAccess (EVar "file") "path")) (EFieldAccess (EVar "file") "source")) (EFieldAccess (EVar "file") "diags")))
+(DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "String")))
+(DFunDef false "cjAllToJson" ((PVar "files")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "files")))
+(DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "String"))))
+(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "files")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "cjFileDiags")) (EVar "files")))))) (EVar "extra")))))
+(DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyApp (TyCon "List") (TyCon "FileDiags"))))))
+(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "files0")) (EVar "files0"))
+(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "files0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "file") (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "file") "path") (EVar "path")) (EBinOp "::" (ERecordUpdate (EVar "file") ((fa "diags" (EBinOp "++" (EFieldAccess (EVar "file") "diags") (EVar "extra"))))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "file") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "files0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "diagIdText" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "repeatOf" false) (mem "shownDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIdText" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "repeatOf" false) (mem "shownDiag" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -327,12 +322,12 @@ cjFoldIntoFile path extra triples0 = go triples0
 (DFunDef false "cjDiagnosticIn" ((PVar "index") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") PWild)) () (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EApp (EApp (EVar "optField") (ELit (LString "fix"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "cjFixJsonIn") (EMethodRef "index"))) (EVar "fix")))) (EApp (EApp (EVar "optField") (ELit (LString "help"))) (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "help")))) (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EApp (EVar "diagKind") (EVar "sev")) (EVar "code")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "cjRangeOfLocIn") (EMethodRef "index")) (EVar "loc"))))) (EApp (EApp (EVar "optField") (ELit (LString "repeatOf"))) (EApp (EApp (EMethodRef "map") (EBinOp "<<" (EApp (EVar "cjRangeOfLocIn") (EMethodRef "index")) (EVar "Some"))) (EApp (EVar "repeatOf") (EVar "d"))))) (EListLit (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "cjSevCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka"))))))))))
 (DTypeSig true "cjFileEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Json")))))
 (DFunDef false "cjFileEntry" ((PVar "path") (PVar "src") (PVar "diags")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "indexFor") (EVar "src")) (EVar "diags"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "cjDiagnosticsIn") (EMethodRef "index"))) (EVar "diags"))))))))))
-(DTypeSig true "cjTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
-(DFunDef false "cjTriple" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
-(DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String")))
-(DFunDef false "cjAllToJson" ((PVar "triples")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "triples")))
-(DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "String"))))
-(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "triples")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "cjTriple")) (EVar "triples")))))) (EVar "extra")))))
-(DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
-(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
+(DTypeSig true "cjFileDiags" (TyFun (TyCon "FileDiags") (TyCon "Json")))
+(DFunDef false "cjFileDiags" ((PVar "file")) (EApp (EApp (EApp (EVar "cjFileEntry") (EFieldAccess (EVar "file") "path")) (EFieldAccess (EVar "file") "source")) (EFieldAccess (EVar "file") "diags")))
+(DTypeSig true "cjAllToJson" (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "String")))
+(DFunDef false "cjAllToJson" ((PVar "files")) (EApp (EApp (EVar "cjAllToJsonWith") (EListLit)) (EVar "files")))
+(DTypeSig true "cjAllToJsonWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "String"))))
+(DFunDef false "cjAllToJsonWith" ((PVar "extra") (PVar "files")) (EApp (EVar "render") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "cjFileDiags")) (EVar "files")))))) (EVar "extra")))))
+(DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyApp (TyCon "List") (TyCon "FileDiags"))))))
+(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "files0")) (EVar "files0"))
+(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "files0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "file") (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "file") "path") (EVar "path")) (EBinOp "::" (ERecordUpdate (EVar "file") ((fa "diags" (EBinOp "++" (EFieldAccess (EVar "file") "diags") (EVar "extra"))))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "file") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "files0"))))

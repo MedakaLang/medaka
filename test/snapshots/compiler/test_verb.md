@@ -24,7 +24,7 @@ import driver.loader.{
 import driver.front_gate.{entryParseErrorText}
 import driver.run_envelope.{pendingEnvelopeExtras}
 import json.{Json(..), render}
-import eval.eval.{runJsonMode}
+import eval.abort.{runJsonMode}
 import tools.test_cmd.{runTestGradedReport, runTestOne}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
@@ -254,7 +254,7 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "runJsonMode" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "TestRequest" true))))
@@ -306,7 +306,7 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "runJsonMode" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "TestRequest" true))))

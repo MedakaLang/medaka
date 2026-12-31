@@ -18,8 +18,8 @@ import frontend.lex_literal.{copyCharRange}
 
 export import frontend.lex_layout.{BracketFrame(..)}
 import frontend.lex_layout.{
-  applyLayoutTokens, applyLayoutStarts, applyLayoutRanges, joinsLineAbove,
-  layoutRangesUnjoined
+  PlacedToken(..), applyLayoutTokens, applyLayoutStarts, applyLayoutRanges,
+  joinsLineAbove, layoutRangesUnjoined
 }
 
 layoutWithOffsets : Array Char -> Int -> List (Token, Int)
@@ -27,7 +27,7 @@ layoutWithOffsets src _len =
   stageBump "lex.offsets"
   applyLayoutStarts (scanRawChars src)
 
-layoutWithOffsetPairs : Array Char -> Int -> List (Token, Int, Int)
+layoutWithOffsetPairs : Array Char -> Int -> List PlacedToken
 layoutWithOffsetPairs src _len =
   stageBump "lex.pairs"
   applyLayoutRanges (scanRawChars src)
@@ -80,8 +80,8 @@ tokenizeWithOffsetPairs s =
   let src = stringToChars s
   let len = arrayLength src
   let triples = layoutWithOffsetPairs src len
-  let toks = map ((t, _s, _e) => t) triples
-  let pairs = map ((t, s, e) => (s, e)) triples
+  let toks = map (p => p.token) triples
+  let pairs = map (p => (p.start, p.end)) triples
   (toks, pairs)
 
 -- `tokenizeWithOffsetPairs` as arrays, beside the source's characters and each
@@ -114,12 +114,12 @@ lexSource s =
 fillLexed : Array Token ->
   Array Int ->
   Array (Int, Int) ->
-  List (Token, Int, Int) ->
+  List PlacedToken ->
   Unit
 fillLexed toks starts spans triples0 = go 0 triples0
   where
     go _ [] = ()
-    go i ((t, s, e) :: rest) =
+    go i ((PlacedToken t s e) :: rest) =
       if newlineJoined t rest then
         go i rest
       else
@@ -130,14 +130,14 @@ fillLexed toks starts spans triples0 = go 0 triples0
 
 -- Whether [t] is a newline the layout drops before what follows it in [rest]:
 -- the rule `applyLayoutRanges` applies to the list, read here in passing.
-newlineJoined : Token -> List (Token, Int, Int) -> Bool
-newlineJoined TNewline ((next, _, _) :: _) = joinsLineAbove next
+newlineJoined : Token -> List PlacedToken -> Bool
+newlineJoined TNewline ((PlacedToken next _ _) :: _) = joinsLineAbove next
 newlineJoined _ _ = False
 
 -- How many of [triples] `fillLexed` writes.
-keptCount : List (Token, Int, Int) -> Int -> Int
+keptCount : List PlacedToken -> Int -> Int
 keptCount [] n = n
-keptCount ((t, _, _) :: rest) n =
+keptCount ((PlacedToken t _ _) :: rest) n =
   if newlineJoined t rest then keptCount rest n else keptCount rest (n + 1)
 
 -- Convert a 0-based char offset into `s` to a (1-based line, 0-based column)
@@ -255,10 +255,10 @@ collectComments s =
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRawChars" false) (mem "scanRawUndedentedChars" false))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "copyCharRange" false))))
 (DUse true (UseGroup ("frontend" "lex_layout") ((mem "BracketFrame" true))))
-(DUse false (UseGroup ("frontend" "lex_layout") ((mem "applyLayoutTokens" false) (mem "applyLayoutStarts" false) (mem "applyLayoutRanges" false) (mem "joinsLineAbove" false) (mem "layoutRangesUnjoined" false))))
+(DUse false (UseGroup ("frontend" "lex_layout") ((mem "PlacedToken" true) (mem "applyLayoutTokens" false) (mem "applyLayoutStarts" false) (mem "applyLayoutRanges" false) (mem "joinsLineAbove" false) (mem "layoutRangesUnjoined" false))))
 (DTypeSig false "layoutWithOffsets" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int"))))))
 (DFunDef false "layoutWithOffsets" ((PVar "src") (PVar "_len")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.offsets")))) (DoExpr (EApp (EVar "applyLayoutStarts") (EApp (EVar "scanRawChars") (EVar "src"))))))
-(DTypeSig false "layoutWithOffsetPairs" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))))))
+(DTypeSig false "layoutWithOffsetPairs" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "PlacedToken")))))
 (DFunDef false "layoutWithOffsetPairs" ((PVar "src") (PVar "_len")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.pairs")))) (DoExpr (EApp (EVar "applyLayoutRanges") (EApp (EVar "scanRawChars") (EVar "src"))))))
 (DTypeSig true "tokenize" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "tokenize" ((PVar "s")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.tokenize")))) (DoExpr (EApp (EVar "applyLayoutTokens") (EApp (EVar "scanRawChars") (EApp (EVar "stringToChars") (EVar "s")))))))
@@ -267,18 +267,18 @@ collectComments s =
 (DTypeSig true "tokenizeWithOffsets" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "tokenizeWithOffsets" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "layoutWithOffsets") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs"))) (DoLet false false (PVar "offs") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "pairs"))) (DoExpr (ETuple (EVar "toks") (EVar "offs")))))
 (DTypeSig true "tokenizeWithOffsetPairs" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "t") (PVar "_s") (PVar "_e"))) (EVar "t"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "t") (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
+(DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "token"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EFieldAccess (EVar "p") "start") (EFieldAccess (EVar "p") "end")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
 (DData Public "LexedSource" () ((variant "LexedSource" (ConNamed (field "lexChars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "lexTokens" (TyApp (TyCon "Array") (TyCon "Token"))) (field "lexStarts" (TyApp (TyCon "Array") (TyCon "Int"))) (field "lexSpans" (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
 (DTypeSig true "lexSource" (TyFun (TyCon "String") (TyCon "LexedSource")))
 (DFunDef false "lexSource" ((PVar "s")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.pairs")))) (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "triples") (EApp (EVar "layoutRangesUnjoined") (EApp (EVar "scanRawChars") (EVar "src")))) (DoLet false false (PVar "n") (EApp (EApp (EVar "keptCount") (EVar "triples")) (ELit (LInt 0)))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "TEof"))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "spans") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ETuple (ELit (LInt 0)) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillLexed") (EVar "toks")) (EVar "starts")) (EVar "spans")) (EVar "triples"))) (DoExpr (ERecordCreate "LexedSource" ((fa "lexChars" (EVar "src")) (fa "lexTokens" (EVar "toks")) (fa "lexStarts" (EVar "starts")) (fa "lexSpans" (EVar "spans")))))))
-(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
-(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PTuple (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
-(DTypeSig false "newlineJoined" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Bool"))))
-(DFunDef false "newlineJoined" ((PCon "TNewline") (PCons (PTuple (PVar "next") PWild PWild) PWild)) (EApp (EVar "joinsLineAbove") (EVar "next")))
+(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyCon "Unit"))))))
+(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PCon "PlacedToken" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
+(DTypeSig false "newlineJoined" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyCon "Bool"))))
+(DFunDef false "newlineJoined" ((PCon "TNewline") (PCons (PCon "PlacedToken" (PVar "next") PWild PWild) PWild)) (EApp (EVar "joinsLineAbove") (EVar "next")))
 (DFunDef false "newlineJoined" (PWild PWild) (EVar "False"))
-(DTypeSig false "keptCount" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DTypeSig false "keptCount" (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "keptCount" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "keptCount" ((PCons (PTuple (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
+(DFunDef false "keptCount" ((PCons (PCon "PlacedToken" (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
@@ -315,10 +315,10 @@ collectComments s =
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRawChars" false) (mem "scanRawUndedentedChars" false))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "copyCharRange" false))))
 (DUse true (UseGroup ("frontend" "lex_layout") ((mem "BracketFrame" true))))
-(DUse false (UseGroup ("frontend" "lex_layout") ((mem "applyLayoutTokens" false) (mem "applyLayoutStarts" false) (mem "applyLayoutRanges" false) (mem "joinsLineAbove" false) (mem "layoutRangesUnjoined" false))))
+(DUse false (UseGroup ("frontend" "lex_layout") ((mem "PlacedToken" true) (mem "applyLayoutTokens" false) (mem "applyLayoutStarts" false) (mem "applyLayoutRanges" false) (mem "joinsLineAbove" false) (mem "layoutRangesUnjoined" false))))
 (DTypeSig false "layoutWithOffsets" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int"))))))
 (DFunDef false "layoutWithOffsets" ((PVar "src") (PVar "_len")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.offsets")))) (DoExpr (EApp (EVar "applyLayoutStarts") (EApp (EVar "scanRawChars") (EVar "src"))))))
-(DTypeSig false "layoutWithOffsetPairs" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))))))
+(DTypeSig false "layoutWithOffsetPairs" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "PlacedToken")))))
 (DFunDef false "layoutWithOffsetPairs" ((PVar "src") (PVar "_len")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.pairs")))) (DoExpr (EApp (EVar "applyLayoutRanges") (EApp (EVar "scanRawChars") (EVar "src"))))))
 (DTypeSig true "tokenize" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Token"))))
 (DFunDef false "tokenize" ((PVar "s")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.tokenize")))) (DoExpr (EApp (EVar "applyLayoutTokens") (EApp (EVar "scanRawChars") (EApp (EVar "stringToChars") (EVar "s")))))))
@@ -327,18 +327,18 @@ collectComments s =
 (DTypeSig true "tokenizeWithOffsets" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "tokenizeWithOffsets" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "layoutWithOffsets") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs"))) (DoLet false false (PVar "offs") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "pairs"))) (DoExpr (ETuple (EVar "toks") (EVar "offs")))))
 (DTypeSig true "tokenizeWithOffsetPairs" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "t") (PVar "_s") (PVar "_e"))) (EVar "t"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "t") (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
+(DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "token"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EFieldAccess (EVar "p") "start") (EFieldAccess (EVar "p") "end")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
 (DData Public "LexedSource" () ((variant "LexedSource" (ConNamed (field "lexChars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "lexTokens" (TyApp (TyCon "Array") (TyCon "Token"))) (field "lexStarts" (TyApp (TyCon "Array") (TyCon "Int"))) (field "lexSpans" (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
 (DTypeSig true "lexSource" (TyFun (TyCon "String") (TyCon "LexedSource")))
 (DFunDef false "lexSource" ((PVar "s")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "lex.pairs")))) (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "triples") (EApp (EVar "layoutRangesUnjoined") (EApp (EVar "scanRawChars") (EVar "src")))) (DoLet false false (PVar "n") (EApp (EApp (EVar "keptCount") (EVar "triples")) (ELit (LInt 0)))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "TEof"))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "spans") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ETuple (ELit (LInt 0)) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillLexed") (EVar "toks")) (EVar "starts")) (EVar "spans")) (EVar "triples"))) (DoExpr (ERecordCreate "LexedSource" ((fa "lexChars" (EVar "src")) (fa "lexTokens" (EVar "toks")) (fa "lexStarts" (EVar "starts")) (fa "lexSpans" (EVar "spans")))))))
-(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
-(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PTuple (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
-(DTypeSig false "newlineJoined" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Bool"))))
-(DFunDef false "newlineJoined" ((PCon "TNewline") (PCons (PTuple (PVar "next") PWild PWild) PWild)) (EApp (EVar "joinsLineAbove") (EVar "next")))
+(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyCon "Unit"))))))
+(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PCon "PlacedToken" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
+(DTypeSig false "newlineJoined" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyCon "Bool"))))
+(DFunDef false "newlineJoined" ((PCon "TNewline") (PCons (PCon "PlacedToken" (PVar "next") PWild PWild) PWild)) (EApp (EVar "joinsLineAbove") (EVar "next")))
 (DFunDef false "newlineJoined" (PWild PWild) (EVar "False"))
-(DTypeSig false "keptCount" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DTypeSig false "keptCount" (TyFun (TyApp (TyCon "List") (TyCon "PlacedToken")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "keptCount" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "keptCount" ((PCons (PTuple (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
+(DFunDef false "keptCount" ((PCons (PCon "PlacedToken" (PVar "t") PWild PWild) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "newlineJoined") (EVar "t")) (EVar "rest")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EVar "n")) (EApp (EApp (EVar "keptCount") (EVar "rest")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))

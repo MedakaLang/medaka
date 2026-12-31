@@ -1,5 +1,5 @@
 # META
-source_lines=1242
+source_lines=1248
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText, hostTextAt}
@@ -242,14 +242,20 @@ bodiless d = d
 droppedBody : Expr
 droppedBody = ELit (LInt 0)
 
+-- A program whose `main` is a scalar: its object, the function to call, and the index of
+-- the result's representation in `valueKinds`.
+public export data ScalarProgram = ScalarProgram {
+  object : BytecodeObject,
+  entry : Int,
+  kind : Int,
+}
+
 export
-runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
+runScalarObject : ScalarProgram -> <IO> Result String String
 runScalarObject = runScalarWithArgs []
 
-runScalarWithArgs : List String ->
-  (BytecodeObject, Int, Int) ->
-  <IO> Result String String
-runScalarWithArgs arguments (object, entry, kind) = do
+runScalarWithArgs : List String -> ScalarProgram -> <IO> Result String String
+runScalarWithArgs arguments (ScalarProgram object entry kind) = do
   bytes <- runtimeObjectBytes object
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind
@@ -1322,10 +1328,11 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))
-(DTypeSig true "runScalarObject" (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DData Public "ScalarProgram" () ((variant "ScalarProgram" (ConNamed (field "object" (TyCon "BytecodeObject")) (field "entry" (TyCon "Int")) (field "kind" (TyCon "Int"))))) ())
+(DTypeSig true "runScalarObject" (TyFun (TyCon "ScalarProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runScalarObject" () (EApp (EVar "runScalarWithArgs") (EListLit)))
-(DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
+(DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScalarProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PCon "ScalarProgram" (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
 (DTypeSig false "runtimeObjectBytes" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "B.Bytes"))))
 (DFunDef false "runtimeObjectBytes" ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkRuntimeExterns") (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object"))))))
 (DData Public "RunProgram" () ((variant "RunProgram" (ConNamed (field "paths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "outputs" (TyCon "DriveOutputs")) (field "runtime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "facts" (TyCon "ProgramFacts")) (field "core" (TyApp (TyCon "List") (TyCon "Decl"))) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
@@ -1530,10 +1537,11 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))
-(DTypeSig true "runScalarObject" (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DData Public "ScalarProgram" () ((variant "ScalarProgram" (ConNamed (field "object" (TyCon "BytecodeObject")) (field "entry" (TyCon "Int")) (field "kind" (TyCon "Int"))))) ())
+(DTypeSig true "runScalarObject" (TyFun (TyCon "ScalarProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "runScalarObject" () (EApp (EVar "runScalarWithArgs") (EListLit)))
-(DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PTuple (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
+(DTypeSig false "runScalarWithArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ScalarProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "runScalarWithArgs" ((PVar "arguments") (PCon "ScalarProgram" (PVar "object") (PVar "entry") (PVar "kind"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "runtimeObjectBytes") (EVar "object"))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLoadObject") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EVar "arguments"))) (ELam ((PVar "program")) (EApp (EApp (EApp (EVar "vmRunScalar") (EVar "program")) (EVar "entry")) (EVar "kind")))))))
 (DTypeSig false "runtimeObjectBytes" (TyFun (TyCon "BytecodeObject") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "B.Bytes"))))
 (DFunDef false "runtimeObjectBytes" ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkRuntimeExterns") (EFieldAccess (EVar "object") "references"))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object"))))))
 (DData Public "RunProgram" () ((variant "RunProgram" (ConNamed (field "paths" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "outputs" (TyCon "DriveOutputs")) (field "runtime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "facts" (TyCon "ProgramFacts")) (field "core" (TyApp (TyCon "List") (TyCon "Decl"))) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())

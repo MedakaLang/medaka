@@ -1,5 +1,5 @@
 # META
-source_lines=118
+source_lines=120
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -83,11 +83,13 @@ test "a task that waits on an event, a flag and the clock wakes once" =
     (scope (owner => defer
       _ <- Scope.spawn
         owner
-        (deferThen (awaitAny [
-          waitEvent event,
-          waitAnyFlag [flag],
-          waitEvent event,
-        ]) (_ => liftIO (_ => wakes := !wakes + 1)))
+        (deferThen
+          (awaitAny [
+            waitEvent event,
+            waitAnyFlag [flag],
+            waitEvent event,
+          ])
+          (_ => liftIO (_ => wakes := !wakes + 1)))
       _ <- turns 2
       _ <- liftIO (_ => flag := True)
       _ <- liftIO (_ => setEventInPlace event)

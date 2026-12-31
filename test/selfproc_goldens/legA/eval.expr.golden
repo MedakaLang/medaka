@@ -1,0 +1,54 @@
+appSpine : Expr -> List Expr -> (Expr, List Expr)
+apply : Value e -> Value e -> <e> Value e
+applyClosure : EvalEnv (Value e) -> List Pat -> Expr -> Loc -> Value e -> <e> Option (Value e)
+applyClosureF : EvalEnv (Value e) -> List Pat -> (EvalEnv (Value e) -> <e> Value e) -> Value e -> <e> Option (Value e)
+applyDicts : EvalEnv (Value e) -> Value e -> List Route -> <e> Value e
+applyDispatch : Value e -> Value e -> <e> Value e
+applyMethodDicts : EvalEnv (Value e) -> String -> Route -> Value e -> List (Value e) -> List Route -> List Route -> <e> Value e
+applyOpt : Value e -> Value e -> <e> Option (Value e)
+applySpine : Value e -> List Expr -> List (Value e) -> <e> Value e
+applyTyped : String -> String -> List Int -> Int -> Value e -> Value e -> <e> Option (Value e)
+applyValue : Value e -> Value e -> <e> Value e
+applyValues : Value e -> List (Value e) -> <e> Value e
+blockLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> List DoStmt -> <e> Value e
+blockLetLast : Loc -> EvalEnv (Value e) -> Pat -> Expr -> <e> Value e
+blockRecLet : EvalEnv (Value e) -> String -> Expr -> List DoStmt -> <e> Value e
+clausesValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
+collectPartials : List (Value e) -> List (Value e) -> Value e -> <e> Option (Value e)
+composeBwd : Value e -> Value e -> Value e
+composeFwd : Value e -> Value e -> Value e
+eval : EvalEnv (Value e) -> Expr -> <e> Value e
+evalAnd : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
+evalApp : EvalEnv (Value e) -> Expr -> <e> Value e
+evalBinop : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
+evalBlock : EvalEnv (Value e) -> List DoStmt -> <e> Value e
+evalDepthLimit : Int
+evalDepthRef : Ref Int
+evalFieldAssign : EvalEnv (Value e) -> FieldAssign -> <e> (String, Value e)
+evalIf : EvalEnv (Value e) -> Value e -> Expr -> Expr -> <e> Value e
+evalLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> Expr -> <e> Value e
+evalLetGroup : EvalEnv (Value e) -> List LetBind -> Expr -> <e> Value e
+evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
+evalMethodAt : EvalEnv (Value e) -> String -> String -> Route -> List Route -> List Route -> <e> Value e
+evalMethodAtEv : EvalEnv (Value e) -> String -> MethodAnswer -> <e> Value e
+evalOr : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
+evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List Pat -> List Guard -> Expr -> List Arm -> <e> Value e
+evalRecLet : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
+evalSpineArgs : EvalEnv (Value e) -> List Expr -> <e> List (Value e)
+fallthroughToNone : Value e -> Option (Value e)
+groupValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
+hasFunSite : Value e -> Bool
+installGroup : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List LetBind -> <e> Unit
+isAppSpine : Expr -> Bool
+letBindCell : LetBind -> (String, Ref (Value e))
+letRefuted : Loc -> a
+markFunSite : Value e -> <e> Unit
+namesEvidence : Expr -> Bool
+noCandidateMatched : List (Value e) -> Option (Value e)
+recEnv : EvalEnv (Value e) -> String -> Expr -> <e> EvalEnv (Value e)
+refuseSaturated : Value e -> <e> Value e
+refusingLast : List Pat -> List Pat
+refusingRest : Value e -> Option (Value e)
+runGuards : EvalEnv (Value e) -> List Guard -> <e> Option (EvalEnv (Value e))
+stampDefiningFile : EvalEnv (Value e) -> <e> Unit
+withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e

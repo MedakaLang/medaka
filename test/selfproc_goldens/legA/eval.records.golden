@@ -1,0 +1,13 @@
+applyFieldUpdate : List (String, Value e) -> String -> Value e -> Value e
+applyVariantUpdates : List (String, Value e) -> List String -> List (Value e) -> List (Value e)
+ctorFieldOrderFor : String -> List String
+evalField : Value e -> String -> Value e
+evalRecordUpdate : Value e -> List (String, Value e) -> Value e
+evalValueField : Value e -> Value e
+evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
+fieldOr : List (String, Value e) -> String -> Value e
+mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
+recordCreateVals : List String -> List (String, Value e) -> List (Value e)
+recordCreateValue : String -> List (String, Value e) -> Value e
+variantReceiver : Loc -> String -> Value e -> Value e
+variantUpdateMiss : Loc -> String -> a

@@ -1,0 +1,16 @@
+appendOutput : String -> <e> Value e
+outputChunks : Ref (List String)
+pByteBlockWriteStderr : Value e -> <Stderr | e> Value e
+pByteBlockWriteStdout : Value e -> <e> Value e
+pByteBlockWriteStdoutIO : Value e -> <Stdout | e> Value e
+pDiscard : Value e -> <e> Value e
+pEPutStr : Value e -> <Stderr | e> Value e
+pEPutStrLn : Value e -> <Stderr | e> Value e
+pEnableRunStdoutFlush : Value e -> <e> Value e
+pFlushStdout : Value e -> <e> Value e
+pPutStr : Value e -> <e> Value e
+pPutStrLn : Value e -> <e> Value e
+pSetAbortReport : Value e -> Value e -> <e> Value e
+pStashRunStdout : Value e -> <e> Value e
+readOutput : Unit -> <e> String
+resetOutput : Unit -> <e> Unit

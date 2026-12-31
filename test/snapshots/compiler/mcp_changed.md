@@ -1,5 +1,5 @@
 # META
-source_lines=2025
+source_lines=2026
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_changed.mdk — the check of a change: some files, with every file of
@@ -377,6 +377,7 @@ importName path = match moduleStem path
 -- The `.mdk` files under the directory [dir] that git lists there, tracked or
 -- neither tracked nor ignored.  git follows no link and enters no repository
 -- nested in the one [dir] is in.  None for a directory that is not there.
+export
 sourcesUnder : String -> <IO> Result String (List String)
 sourcesUnder dir =
   if not (isDirectory dir) then
@@ -2089,7 +2090,7 @@ listed what given =
 (DFunDef false "importable" ((PVar "path")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "."))) (EApp (EVar "baseOf") (EVar "path"))))))
 (DTypeSig false "importName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "importName" ((PVar "path")) (EMatch (EApp (EVar "moduleStem") (EVar "path")) (arm (POr (PLit (LString "")) (PLit (LString ".")) (PLit (LString ".."))) () (EVar "None")) (arm (PVar "name") () (EApp (EVar "Some") (EVar "name")))))
-(DTypeSig false "sourcesUnder" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "sourcesUnder" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourcesUnder" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EVar "isDirectory") (EVar "dir"))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "map") (ELam ((PVar "names")) (EApp (EApp (EVar "filter") (EVar "fileExists")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (EVar "names"))))) (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--cached")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z")) (ELit (LString "--")) (ELit (LString "*.mdk")))))))
 (DData Public "Sources" () ((variant "Sources" (ConNamed (field "srFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "srOutside" (TyApp (TyCon "List") (TyCon "String"))) (field "srImports" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))) (field "srHolding" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig false "listedNames" (TyApp (TyCon "List") (TyCon "String")))
@@ -2306,7 +2307,7 @@ listed what given =
 (DFunDef false "importable" ((PVar "path")) (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "."))) (EApp (EVar "baseOf") (EVar "path"))))))
 (DTypeSig false "importName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "importName" ((PVar "path")) (EMatch (EApp (EVar "moduleStem") (EVar "path")) (arm (POr (PLit (LString "")) (PLit (LString ".")) (PLit (LString ".."))) () (EVar "None")) (arm (PVar "name") () (EApp (EVar "Some") (EVar "name")))))
-(DTypeSig false "sourcesUnder" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "sourcesUnder" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourcesUnder" ((PVar "dir")) (EIf (EApp (EVar "not") (EApp (EVar "isDirectory") (EVar "dir"))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "names")) (EApp (EApp (EMethodRef "filter") (EVar "fileExists")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (EVar "names"))))) (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--cached")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z")) (ELit (LString "--")) (ELit (LString "*.mdk")))))))
 (DData Public "Sources" () ((variant "Sources" (ConNamed (field "srFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "srOutside" (TyApp (TyCon "List") (TyCon "String"))) (field "srImports" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))) (field "srHolding" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig false "listedNames" (TyApp (TyCon "List") (TyCon "String")))

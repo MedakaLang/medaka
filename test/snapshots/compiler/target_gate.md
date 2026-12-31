@@ -1,5 +1,5 @@
 # META
-source_lines=147
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/target_gate.mdk — the selected profile's refusal of a program
@@ -11,7 +11,9 @@ stages=DESUGAR,MARK
 -- the drive that typechecked the program and folds a refusal into each shape a
 -- caller reports in.
 
-import driver.diagnostics.{CheckDrive(..), Diag, diagIsError, pushDiags}
+import driver.diagnostics.{
+  FileDiags(..), CheckDrive(..), Diag, diagIsError, pushDiags
+}
 import driver.diag_text.{readFileSafe}
 import driver.diag_report.{relDiagPath}
 import driver.check_json.{CheckJson(..)}
@@ -133,25 +135,25 @@ checkTargetJson judge prelude target cj drive = do
           dr.cdPaths
       match (judge prelude target paths dr, cj)
         ([], _) => None
-        (ds, CjParts entry triples) =>
+        (ds, CjParts entry files) =>
           Some
             (CjParts
               entry
-              (foldTargetDiags entry (readFileSafe entry) ds triples))
+              (foldTargetDiags entry (readFileSafe entry) ds files))
         _ => None
 
 -- A module's file as the report spells it: verbatim when the report has a row
 -- for it, else relative to the root a multi-module report strips.
 reportKey : String -> CheckJson -> String -> String
-reportKey stdlibDir (CjParts _ triples) path =
-  if any ((p, _, _) => p == path) triples then
+reportKey stdlibDir (CjParts _ files) path =
+  if any (file => file.path == path) files then
     path
   else
     relDiagPath (dirOf stdlibDir) path
 reportKey _ _ path = path
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true))))
@@ -178,13 +180,13 @@ reportKey _ _ path = path
 (DFunDef false "withTargetRefusal" ((PVar "prelude") (PVar "target") (PCon "Some" (PVar "drive")) (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "b")) (EApp (EApp (EVar "any") (EVar "diagIsError")) (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EApp (EVar "pushDiags") (EApp (EApp (EVar "targetDiagFile") (EVar "target")) (EVar "d"))) (EListLit (EVar "d"))) (EVar "acc")))) (EVar "buckets")) (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "prelude")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "withTargetRefusal" (PWild PWild PWild (PVar "buckets")) (EVar "buckets"))
 (DTypeSig true "checkTargetJson" (TyFun (TyCon "TargetJudge") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyFun (TyApp (TyCon "Option") (TyCon "CheckDrive")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CheckJson")))))))))
-(DFunDef false "checkTargetJson" ((PVar "judge") (PVar "prelude") (PVar "target") (PVar "cj") (PVar "drive")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam (PWild) (EMatch (EVar "drive") (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a clean check under a target profile left no drive to judge")))) (arm (PCon "Some" (PVar "dr")) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "reportKey") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "cj")) (EVar "path"))))) (EFieldAccess (EVar "dr") "cdPaths"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "judge") (EVar "prelude")) (EVar "target")) (EVar "paths")) (EVar "dr")) (EVar "cj")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "ds") (PCon "CjParts" (PVar "entry") (PVar "triples"))) () (EApp (EVar "Some") (EApp (EApp (EVar "CjParts") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "entry")) (EApp (EVar "readFileSafe") (EVar "entry"))) (EVar "ds")) (EVar "triples"))))) (arm PWild () (EVar "None"))))))))))
+(DFunDef false "checkTargetJson" ((PVar "judge") (PVar "prelude") (PVar "target") (PVar "cj") (PVar "drive")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam (PWild) (EMatch (EVar "drive") (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a clean check under a target profile left no drive to judge")))) (arm (PCon "Some" (PVar "dr")) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "reportKey") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "cj")) (EVar "path"))))) (EFieldAccess (EVar "dr") "cdPaths"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "judge") (EVar "prelude")) (EVar "target")) (EVar "paths")) (EVar "dr")) (EVar "cj")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "ds") (PCon "CjParts" (PVar "entry") (PVar "files"))) () (EApp (EVar "Some") (EApp (EApp (EVar "CjParts") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "entry")) (EApp (EVar "readFileSafe") (EVar "entry"))) (EVar "ds")) (EVar "files"))))) (arm PWild () (EVar "None"))))))))))
 (DTypeSig false "reportKey" (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "reportKey" ((PVar "stdlibDir") (PCon "CjParts" PWild (PVar "triples")) (PVar "path")) (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "path")))) (EVar "triples")) (EVar "path") (EApp (EApp (EVar "relDiagPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EVar "path"))))
+(DFunDef false "reportKey" ((PVar "stdlibDir") (PCon "CjParts" PWild (PVar "files")) (PVar "path")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "file")) (EBinOp "==" (EFieldAccess (EVar "file") "path") (EVar "path")))) (EVar "files")) (EVar "path") (EApp (EApp (EVar "relDiagPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EVar "path"))))
 (DFunDef false "reportKey" (PWild PWild (PVar "path")) (EVar "path"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true))))
@@ -211,7 +213,7 @@ reportKey _ _ path = path
 (DFunDef false "withTargetRefusal" ((PVar "prelude") (PVar "target") (PCon "Some" (PVar "drive")) (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "b")) (EApp (EApp (EDictApp "any") (EVar "diagIsError")) (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EApp (EVar "pushDiags") (EApp (EApp (EVar "targetDiagFile") (EVar "target")) (EVar "d"))) (EListLit (EVar "d"))) (EVar "acc")))) (EVar "buckets")) (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "prelude")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "withTargetRefusal" (PWild PWild PWild (PVar "buckets")) (EVar "buckets"))
 (DTypeSig true "checkTargetJson" (TyFun (TyCon "TargetJudge") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyFun (TyApp (TyCon "Option") (TyCon "CheckDrive")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CheckJson")))))))))
-(DFunDef false "checkTargetJson" ((PVar "judge") (PVar "prelude") (PVar "target") (PVar "cj") (PVar "drive")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam (PWild) (EMatch (EVar "drive") (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a clean check under a target profile left no drive to judge")))) (arm (PCon "Some" (PVar "dr")) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "reportKey") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "cj")) (EVar "path"))))) (EFieldAccess (EVar "dr") "cdPaths"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "judge") (EVar "prelude")) (EVar "target")) (EVar "paths")) (EVar "dr")) (EVar "cj")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "ds") (PCon "CjParts" (PVar "entry") (PVar "triples"))) () (EApp (EVar "Some") (EApp (EApp (EVar "CjParts") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "entry")) (EApp (EVar "readFileSafe") (EVar "entry"))) (EVar "ds")) (EVar "triples"))))) (arm PWild () (EVar "None"))))))))))
+(DFunDef false "checkTargetJson" ((PVar "judge") (PVar "prelude") (PVar "target") (PVar "cj") (PVar "drive")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam (PWild) (EMatch (EVar "drive") (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a clean check under a target profile left no drive to judge")))) (arm (PCon "Some" (PVar "dr")) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "reportKey") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "cj")) (EVar "path"))))) (EFieldAccess (EVar "dr") "cdPaths"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "judge") (EVar "prelude")) (EVar "target")) (EVar "paths")) (EVar "dr")) (EVar "cj")) (arm (PTuple (PList) PWild) () (EVar "None")) (arm (PTuple (PVar "ds") (PCon "CjParts" (PVar "entry") (PVar "files"))) () (EApp (EVar "Some") (EApp (EApp (EVar "CjParts") (EVar "entry")) (EApp (EApp (EApp (EApp (EVar "foldTargetDiags") (EVar "entry")) (EApp (EVar "readFileSafe") (EVar "entry"))) (EVar "ds")) (EVar "files"))))) (arm PWild () (EVar "None"))))))))))
 (DTypeSig false "reportKey" (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "reportKey" ((PVar "stdlibDir") (PCon "CjParts" PWild (PVar "triples")) (PVar "path")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "path")))) (EVar "triples")) (EVar "path") (EApp (EApp (EVar "relDiagPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EVar "path"))))
+(DFunDef false "reportKey" ((PVar "stdlibDir") (PCon "CjParts" PWild (PVar "files")) (PVar "path")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "file")) (EBinOp "==" (EFieldAccess (EVar "file") "path") (EVar "path")))) (EVar "files")) (EVar "path") (EApp (EApp (EVar "relDiagPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EVar "path"))))
 (DFunDef false "reportKey" (PWild PWild (PVar "path")) (EVar "path"))

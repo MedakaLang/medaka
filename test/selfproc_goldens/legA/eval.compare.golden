@@ -1,0 +1,8 @@
+boolToInt : Bool -> Int
+compareValueLists : List (Value e) -> List (Value e) -> Ordering
+fieldListEq : List (String, Value e) -> List (String, Value e) -> Bool
+u64ShapeMismatch : Unit -> a
+valueCompare : Value e -> Value e -> Ordering
+valueEq : Value e -> Value e -> Bool
+valueListEq : List (Value e) -> List (Value e) -> Bool
+valueTag : Value e -> Int

@@ -1,5 +1,5 @@
 # META
-source_lines=3683
+source_lines=3680
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -3197,12 +3197,9 @@ bindValueUpper dyn cell lower =
     let upper =
       optionOrFresh
         dyn.dcModule
-        (joinProducedEnvelope (valueJoinOps
-          dyn
-          JoinArgument
-          collectValueAllowance) [
-          (dyn.dcModule.mcLoc, lower),
-        ])
+        (joinProducedEnvelope
+          (valueJoinOps dyn JoinArgument collectValueAllowance)
+          [(dyn.dcModule.mcLoc, lower)])
     recordFileValueFlow dyn.dcModule dyn.dcModule.mcLoc upper lower
     bindVar dyn cell upper
 

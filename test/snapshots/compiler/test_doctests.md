@@ -1,5 +1,5 @@
 # META
-source_lines=185
+source_lines=188
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_doctests.mdk — the doctest phase: the engine each batch of
@@ -14,17 +14,19 @@ import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram}
 import types.typecheck.{elaborateModules}
 import types.program_facts.{factsOfElab}
-import eval.eval.{
-  Value(..), evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
-  testCapableExterns, lookupBinding, force, applyValue, ppValue
-}
+import eval.eval.{evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap}
+import eval.value.{Value(..), force}
+import eval.render.{ppValue}
+import eval.env.{lookupBinding}
+import eval.expr.{applyValue}
+import eval.externs.{testCapableExterns}
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
   exampleLines, exampleNamed, synthBinderName
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
-import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
 import support.ordmap.{OrdMap, omLookup}
 import support.util.{preludeModuleId}
 import tools.test_options.{TestOptions}
@@ -72,7 +74,8 @@ compiledDoctests : Engine ->
 compiledDoctests engine backend target merged batch =
   match armResultsFor engine merged
     Some (NativeArmResults _ result _ _ _) => result
-    None => runNativeDoctests backend target.path target.source batch
+    None =>
+      runNativeDoctests (ProbeSubject backend target.path target.source) batch
 
 -- What the interpreter evaluates examples in: the root environment of the
 -- elaborated module, and the message of each example the typechecker refused, by
@@ -194,11 +197,16 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModules" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalOneRootEnvFacts" false) (mem "evalModulesRootEnvFacts" false) (mem "modulePathMap" false) (mem "testCapableExterns" false) (mem "lookupBinding" false) (mem "force" false) (mem "applyValue" false) (mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "evalOneRootEnvFacts" false) (mem "evalModulesRootEnvFacts" false) (mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "lookupBinding" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "testCapableExterns" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" true) (mem "Engine" false) (mem "DoctestBatch" false) (mem "buildSynthDecls" false) (mem "exampleLabel" false) (mem "exampleLines" false) (mem "exampleNamed" false) (mem "synthBinderName" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
@@ -207,7 +215,7 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "TestTarget") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "target") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "interpreted") (EVar "batch"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "target")) (EVar "merged")) (EVar "batch")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "batch")))))
+(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EVar "runNativeDoctests") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source"))) (EVar "batch")))))
 (DData Public "ExampleEnv" () ((variant "ExampleEnv" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))) (field "refused" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "exampleEnv" (TyFun (TyCon "DoctestTrees") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv"))))))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Err" (PVar "e"))) PWild) (EApp (EVar "Err") (EVar "e")))
@@ -225,11 +233,16 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModules" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalOneRootEnvFacts" false) (mem "evalModulesRootEnvFacts" false) (mem "modulePathMap" false) (mem "testCapableExterns" false) (mem "lookupBinding" false) (mem "force" false) (mem "applyValue" false) (mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "evalOneRootEnvFacts" false) (mem "evalModulesRootEnvFacts" false) (mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "lookupBinding" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "testCapableExterns" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" true) (mem "Engine" false) (mem "DoctestBatch" false) (mem "buildSynthDecls" false) (mem "exampleLabel" false) (mem "exampleLines" false) (mem "exampleNamed" false) (mem "synthBinderName" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
@@ -238,7 +251,7 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "TestTarget") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "target") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "interpreted") (EVar "batch"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "target")) (EVar "merged")) (EVar "batch")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "batch")))))
+(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EVar "runNativeDoctests") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source"))) (EVar "batch")))))
 (DData Public "ExampleEnv" () ((variant "ExampleEnv" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))) (field "refused" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "exampleEnv" (TyFun (TyCon "DoctestTrees") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv"))))))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Err" (PVar "e"))) PWild) (EApp (EVar "Err") (EVar "e")))
