@@ -3,163 +3,26 @@ import frontend.lex_token.{Token(..), RawTok(..)}
 import frontend.lex_literal.{
   LiteralFlavor(..), LiteralPart(..), LiteralCursor(..), LiteralRead(..),
   LiteralStop(..), LexError(..), readLiteral, readCharacter, readByteLiteral,
-  readRawLiteral, hashRun, copyCharRange, dedentSegments, dedentTripleInterp
+  readRawLiteral, hashRun, charAt, identEnd, copyCharRange, dedentSegments,
+  dedentTripleInterp
 }
+import frontend.lex_number.{readNumber, missingWhole}
 import support.char.{
   isSp, isTab, isNL, isCR, isQuote, isApos, isBackslash, isBacktick, isSpace,
-  isDigit, isLower, isUpper, isAlnum, isHexDigit
+  isDigit, isLower, isUpper, isAlnum
 }
-import support.util.{compareDecMag, listLen, anyList}
-import float.{isFinite}
 
--- A `HoleFrame` holds the flavor of the literal the hole is in, the offset of
--- that literal's opening quote, the depth of braces open inside the hole, and
--- the frame the literal itself was read in, which closing the hole returns to.
-data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int LexFrame
+-- ── Keywords ────────────────────────────────────────────────────────────────
 
-at : Array Char -> Int -> Char
-at src i = arrayGetUnsafe i src
-
-is2 : Array Char -> Int -> Int -> Char -> Char -> Bool
-is2 src len pos a b = pos + 1 < len && at src pos == a && at src (pos + 1) == b
-
-is3 : Array Char -> Int -> Int -> Char -> Char -> Char -> Bool
-is3 src len pos a b c =
-  pos + 2 < len
-    && at src pos == a
-    && at src (pos + 1) == b
-    && at src (pos + 2) == c
-
-collectNoUs : Array Char -> Int -> Int -> List Char
-collectNoUs src p0 endp = go p0
-  where
-    go p
-      | p >= endp = []
-      | at src p == '_' = go (p + 1)
-      | otherwise = at src p :: go (p + 1)
-
-substrNoUs : Array Char -> Int -> Int -> String
-substrNoUs src start endp =
-  stringFromChars (arrayFromList (collectNoUs src start endp))
-
-parseIntFrom : Array Char -> Int -> Int -> Int -> Int
-parseIntFrom src p endp acc = magnitudeInt (parseIntNeg src p endp acc)
-
--- The digits' value NEGATED: a magnitude up to 2^62 (the range guard below
--- admits no more) fits only on the negative side, and `Int` arithmetic traps.
-parseIntNeg : Array Char -> Int -> Int -> Int -> Int
-parseIntNeg src p0 endp acc0 = go p0 acc0
-  where
-    go p acc
-      | p >= endp = acc
-      | at src p == '_' = go (p + 1) acc
-      | otherwise = go (p + 1) (acc * 10 - (charCode (at src p) - 48))
-
--- A negated magnitude back to the literal's `Int`: 2^62 has no positive `Int`,
--- so it stays `intMinBound`, which is what the parser's `isIntMinLit` expects
--- of every spelling of 2^62 (a negated literal is `intMinBound`, a bare one is
--- refused).
-magnitudeInt : Int -> Int
-magnitudeInt neg = if neg == intMinBound then neg else 0 - neg
-
--- ── Int-literal range guard ─────────────────────────────────────────────
--- The tagged-Int rep is 63-bit (`word = (n << 1) | 1`, `runtime/medaka_rt.c`),
--- so `Int` spans [-2^62, 2^62-1]. The lexer sees only the unsigned digits (the
--- `-` is a separate token, negated in the parser), and the negative minimum
--- -2^62 must stay writable, so the largest admissible magnitude is
--- 2^62 = 4611686018427387904 (19 digits). A bare positive 2^62 becomes
--- `intMinBound` (the lexer can't see the sign; `magnitudeInt`); 2^62+1 and
--- above are rejected outright. `parseIntFrom` accumulates in the compiler's own
--- 63-bit `Int`, whose arithmetic traps, so overflow is detected on the digit
--- STRING via `compareDecMag` (magnitude compare with no arithmetic), never by
--- parsing.  `substrNoUs` strips the '_'
--- separators; `compareDecMag` ignores leading zeros, so the largest admissible
--- magnitude is exactly 2^62 (anything greater overflows).
-intLitOverflows : Array Char -> Int -> Int -> Bool
-intLitOverflows src start endp =
-  compareDecMag (substrNoUs src start endp) "4611686018427387904" == Gt
-
--- A literal past the `Int` bound is still a `U64` literal when it fits 64 bits
--- (INTEGER-TYPES-DESIGN §3.2 item 4).  Its value is accumulated as two 32-bit
--- halves, so no step exceeds the compiler's own 63-bit `Int`: `lo * base + d` and
--- `hi * base + carry` stay below 2^37 for any base up to 16.  `None` once the high
--- half passes 32 bits, i.e. the value passes 2^64 - 1.
-wideHalves : Int -> List Char -> Option (Int, Int)
-wideHalves base digits = wideHalvesGo base digits 0 0
-
-wideHalvesGo : Int -> List Char -> Int -> Int -> Option (Int, Int)
-wideHalvesGo _ [] hi lo = Some (hi, lo)
-wideHalvesGo base (d :: rest) hi lo =
-  let lo2 = lo * base + digitVal d
-  let hi2 = hi * base + lo2 / 4294967296
-  if hi2 > 4294967295 then
-    None
-  else
-    wideHalvesGo base rest hi2 (lo2 % 4294967296)
-
--- Literals beyond Int become TWideInt up to 2^64 - 1, then an overflow error.
-wideIntTok : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  List Char ->
-  RawTok
-wideIntTok ctx src pos e depth id digits =
-  match wideHalves (wideBase src pos) digits
-    Some (hi, lo) =>
-      emitOne
-        ctx
-        (RTok (TWideInt hi lo (copyCharRange src pos e)) pos e)
-        e
-        depth
-        id
-    None => lexErrorTok ctx pos e IntegerOverflow
-
-wideBase : Array Char -> Int -> Int
-wideBase src pos
-  | at src pos == '0'
-    && pos + 1 < arrayLength src
-    && radixKind (at src (pos + 1)) = radixBase (at src (pos + 1))
-  | otherwise = 10
-
--- ── Keyword table ───────────────────────────────────────────────────────
--- True/False start uppercase, so they do not reach the lowercase keyword table.
+-- A word of this table can never name anything; every other lowercase word can.
+-- `True` and `False` start uppercase and do not reach it.
 --
--- A lexeme in the reserved-word table can never be a
--- variable, parameter, field, constructor-payload or module-path name; a lexeme
--- absent from it always can.  Derive the set, never quote a count:
---
---   grep -n '^keywordOrIdent "' compiler/frontend/lex_scan.mdk
---
--- ── Why `record` is NOT here but `mut`/`function` ARE (#62) ─────────────
--- All three named constructs that have since been REMOVED from the language
--- (`record X = { … }`, `let mut`, `function`), so none of them is reserved
--- because the grammar still needs the word.  They differ in what the word is
--- worth as an ordinary identifier, and that is the whole criterion:
---
---   `record` — a genuinely useful noun.  Users name a value, a field, a type or
---     a MODULE `record` (`import record.*`, `test/native_fixtures/
---     keyword_import_record/`), and reserving it bought nothing but a wall.  It
---     is therefore an ordinary `TIdent`, and the removed DECLARATION is caught
---     positionally instead — `recordHead` in parse_prescan.mdk fires on the
---     construct's shape (`record Upper … = {` with no `|`), not on the word.
---   `mut`, `function` — kept reserved DELIBERATELY, not by omission.  Each is
---     the first token of a removed construct that is otherwise indistinguishable
---     from ordinary code: `let mut x = e` is exactly `let` applied to a binder
---     named `mut`, and `function` followed by an indented block is exactly an
---     application.  There is no positional discriminator to move the diagnostic
---     onto, so freeing them would trade a clear "this was removed, write X
---     instead" for a generic parse error one line later — a strictly worse
---     message for a construct newcomers from OCaml/JS still reach for.  The
---     cost is that `mut`/`function` cannot be identifiers; that is the price,
---     and it is paid knowingly.
---
--- If a future change gives `mut`/`function` a positional discriminator as clean
--- as `record`'s, freeing them is the same edit: drop the row here, move the
--- pre-scan in parse_prescan.mdk from the bare token to the construct shape, and prove
--- the shape is never valid Medaka (see the safety proof above `recordHead`).
+-- `mut` and `function` are here although no construct uses them: each began a removed
+-- one, and without the reserved word that construct reads as ordinary code (`let mut x`
+-- applies `mut`), so its writer would get a later and vaguer error.  `record` is a name
+-- like any other: the removed declaration has a shape that valid code cannot have,
+-- which `recordHead` in parse_prescan.mdk recognises.  To free `mut` or `function`,
+-- give its form there such a shape, with the proof that no valid program has it.
 keywordOrIdent : String -> Token
 keywordOrIdent "let" = TLet
 keywordOrIdent "rec" = TRec
@@ -194,100 +57,9 @@ keywordOrIdent "effect" = TEffect
 keywordOrIdent "function" = TFunction
 keywordOrIdent s = TIdent s
 
--- ── Scanner ─────────────────────────────────────────────────────────────
--- HoleFrame tracks brace depth separately from ordinary delimiter depth.
-scanOne : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanOne ctx src len pos depth id
-  | pos >= len = REnd len
-  | otherwise = scanAt ctx src len pos depth id (at src pos)
-
-scanAt : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  Char ->
-  RawTok
-scanAt ctx src len pos depth id c
-  | isSpace c = scanOne ctx src len (pos + 1) depth id
-  | isNL c || isCR c = handleNewline ctx src len pos depth id
-  | c == '#' && pos == 0 && len > 1 && at src 1 == '!'
-    || c == '-' && pos + 1 < len && at src (pos + 1) == '-' =
-    let e = skipLineComment src len pos
-    emitOne ctx (RComment pos e) e depth id
-  | c == '{' && pos + 1 < len && at src (pos + 1) == '-' =
-    let e = skipBlockComment src len (pos + 2) 1
-    if e < 0 then
-      lexErrorTok ctx pos len UnterminatedComment
-    else
-      emitOne ctx (RComment pos e) e depth id
-  | isDigit c = scanNumber ctx src len pos depth id
-  | isQuote c && isTripleAt src len pos =
-    scanLiteral ctx src (pos + 3) pos depth id TripleLiteral InitialLiteral
-  | isQuote c =
-    scanLiteral ctx src (pos + 1) pos depth id PlainLiteral InitialLiteral
-  | isApos c = scanChar ctx src pos depth id
-  | c == 'b' && opensByteLiteral src len pos = scanByte ctx src len pos depth id
-  | c == 'r' && opensRawLiteral src len pos =
-    scanRawLiteral ctx src pos depth id
-  | isLower c || c == '_' = scanLower ctx src len pos depth id
-  | isUpper c = scanUpper ctx src len pos depth id
-  | isBacktick c = scanBacktick ctx src len pos depth id
-  | otherwise = scanOp ctx src len pos depth id c
-
-skipLineComment : Array Char -> Int -> Int -> Int
-skipLineComment src len p0 = go p0
-  where
-    go p
-      | p >= len = p
-      | isNL (at src p) || isCR (at src p) = p
-      | otherwise = go (p + 1)
-
--- Emit a terminal lexer-error token instead of panicking.  The error carries the
--- offending char offset `p` (as the RTok's start offset) so `parser.parseResult`
--- can resolve it to a 1-based line / 0-based column via `offsetToLineCol` — the
--- SAME located path a structured parse error flows through (rendered `file:L:C:`
--- by the driver).  Terminates the raw stream: valid code never reaches here, so
--- the token stream for well-formed input is byte-identical.
-lexErrorTok : ScanCursor -> Int -> Int -> ParseDiagnosticKind -> RawTok
-lexErrorTok ctx p end kind =
-  ctx.cursorPos := ctx.cursorLength
-  RTok (TLexError kind) p end
-
--- nestable `{- … -}` block comments; `p` is just past the opening `{-`, `d` the
--- open-comment nesting depth. Returns the position just past the matching `-}`.
-skipBlockComment : Array Char -> Int -> Int -> Int -> Int
--- Returns the position just past the matching `-}`, or the sentinel `-1` when
--- the comment is never closed (so the caller can emit a located lexer error
--- rather than silently swallowing the rest of the file).
-skipBlockComment src len p0 d0 = go p0 d0
-  where
-    go p d
-      | d <= 0 = p
-      | p >= len = 0 - 1
-      | at src p == '{' && p + 1 < len && at src (p + 1) == '-' =
-        go (p + 2) (d + 1)
-      | at src p == '-' && p + 1 < len && at src (p + 1) == '}' =
-        go (p + 2) (d - 1)
-      | otherwise = go (p + 1) d
-
--- identifiers / keywords / underscore
-identEnd : Array Char -> Int -> Int -> Int
-identEnd src len p0 = go p0
-  where
-    go p
-      | p < len && isAlnum (at src p) = go (p + 1)
-      | otherwise = p
-
-scanLower : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanLower ctx src len pos depth id =
-  let e = identEnd src len (pos + 1)
-  emitOne ctx (RTok (identToken src pos e) pos e) e depth id
-
 identToken : Array Char -> Int -> Int -> Token
 identToken src pos e
-  | at src pos == '_' && e - pos == 1 = TUnderscore
+  | charAt src pos == '_' && e - pos == 1 = TUnderscore
   | kwCandidate src pos e = keywordOrIdent (copyCharRange src pos e)
   | otherwise = TIdent (copyCharRange src pos e)
 
@@ -298,7 +70,7 @@ identToken src pos e
 kwCandidate : Array Char -> Int -> Int -> Bool
 kwCandidate src pos e =
   let n = e - pos
-  n >= 2 && n <= 9 && kwStart (at src pos)
+  n >= 2 && n <= 9 && kwStart (charAt src pos)
 
 kwStart : Char -> Bool
 kwStart 'a' = True
@@ -317,533 +89,18 @@ kwStart 't' = True
 kwStart 'w' = True
 kwStart _ = False
 
-scanUpper : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanUpper ctx src len pos depth id =
-  let e = identEnd src len (pos + 1)
-  emitOne ctx (RTok (TUpper (copyCharRange src pos e)) pos e) e depth id
+-- ── Cursor ──────────────────────────────────────────────────────────────────
 
-scanBacktick : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-scanBacktick ctx src len pos depth id =
-  let e = btClose src len (pos + 1)
-  -- With no closing backtick the token ends where the source does.
-  let end = min (e + 1) len
-  emitOne
-    ctx
-    (RTok (TBacktickIdent (copyCharRange src (pos + 1) e)) pos end)
-    end
-    depth
-    id
+-- `CodeFrame` is ordinary code.  A `HoleFrame` is the inside of a literal's `\{…}`: the
+-- flavor of that literal, the offset of its opening quote, the number of braces open
+-- in the hole, and the frame the literal was read in, which its end returns to.
+data LexFrame = CodeFrame | HoleFrame LiteralFlavor Int Int LexFrame
 
-btClose : Array Char -> Int -> Int -> Int
-btClose src len p0 = go p0
-  where
-    go p
-      | p >= len = p
-      | isBacktick (at src p) = p
-      | otherwise = go (p + 1)
-
--- numbers (int / float; underscores allowed)
-digitsEnd : Array Char -> Int -> Int -> Int
-digitsEnd src len p0 = go p0
-  where
-    go p
-      | p < len && (isDigit (at src p) || at src p == '_') = go (p + 1)
-      | otherwise = p
-
--- `0x…` / `0b…` / `0o…` radix literals (require ≥1 valid digit after the prefix).
-isRadixPrefix : Array Char -> Int -> Int -> Bool
-isRadixPrefix src len pos =
-  at src pos == '0'
-    && pos + 2 < len
-    && radixKind (at src (pos + 1))
-    && isRadixDigit (at src (pos + 1)) (at src (pos + 2))
-
-radixKind : Char -> Bool
-radixKind k = k == 'x' || k == 'b' || k == 'o'
-
-radixBase : Char -> Int
-radixBase 'x' = 16
-radixBase 'b' = 2
-radixBase _ = 8
-
-isRadixDigit : Char -> Char -> Bool
-isRadixDigit 'x' c = isHexDigit c
-isRadixDigit 'b' c = c == '0' || c == '1'
-isRadixDigit _ c = c >= '0' && c <= '7'
-
-digitVal : Char -> Int
-digitVal c
-  | isDigit c = charCode c - 48
-  | c >= 'a' && c <= 'f' = charCode c - 87
-  | otherwise = charCode c - 55
-
-radixEnd : Array Char -> Int -> Int -> Char -> Int
-radixEnd src len p0 k = go p0
-  where
-    go p
-      | p < len && (isRadixDigit k (at src p) || at src p == '_') = go (p + 1)
-      | otherwise = p
-
-parseRadix : Array Char -> Int -> Int -> Int -> Int -> Int
-parseRadix src p endp base acc =
-  magnitudeInt (parseRadixNeg src p endp base acc)
-
--- `parseIntNeg` for a radix: the value negated, so 2^62 fits.
-parseRadixNeg : Array Char -> Int -> Int -> Int -> Int -> Int
-parseRadixNeg src p0 endp base acc0 = go p0 acc0
-  where
-    go p acc
-      | p >= endp = acc
-      | at src p == '_' = go (p + 1) acc
-      | otherwise = go (p + 1) (acc * base - digitVal (at src p))
-
--- ── Radix-literal range guard (#556) ────────────────────────────────────
--- `parseRadix` accumulates in the compiler's own 63-bit `Int`, whose arithmetic
--- traps, so — exactly as on the decimal path (`intLitOverflows`) — the range is
--- decided on the DIGIT STRING, with no arithmetic, never by parsing.
---
--- The bound is deliberately the SAME one the decimal path uses: magnitude
--- ≤ 2^62.  The lexer sees only unsigned digits (the `-` is a separate token,
--- negated in the parser), so it must admit magnitude 2^62 to keep the negative
--- minimum -2^62 writable — `-0x4000000000000000` stays legal exactly as
--- `-4611686018427387904` does.  A BARE positive 2^62 becomes
--- `intMinBound` here (`magnitudeInt`) and is then rejected in positive
--- position by the parser's `isIntMinLit` (#171), which keys on the value and
--- so covers every spelling of 2^62 —
--- decimal and radix alike — from one rule.  Anything above 2^62 never reaches
--- the parser: it is rejected right here, in whatever base it was written.
---
--- 2^62 in each radix is one leading digit followed by zeros, so the bound is
--- described exactly by (significant-digit count, leading digit):
---   hex  2^62 = 4 * 16^15  ->  "4" ++ 15 zeros  ->  (16, 4)
---   oct  2^62 = 4 * 8^20   ->  "4" ++ 20 zeros  ->  (21, 4)
---   bin  2^62 = 1 * 2^62   ->  "1" ++ 62 zeros  ->  (63, 1)
--- Compared digit-VALUE-wise rather than by `stringCompare` (which
--- `compareDecMag` can use because decimal digits sort by ASCII): hex digits do
--- NOT, since 'A'(65) < 'a'(97) both exceed '9'(57), so a mixed-case literal
--- would compare wrong.
-radixMaxLen : Char -> Int
-radixMaxLen 'x' = 16
-radixMaxLen 'b' = 63
-radixMaxLen _ = 21
-
-radixMaxLead : Char -> Int
-radixMaxLead 'b' = 1
-radixMaxLead _ = 4
-
--- Significant digits of [p, endp): '_' separators and leading zeros dropped.
--- Once a nonzero digit is seen the rest is taken verbatim (minus separators),
--- so interior zeros are preserved and only the LEADING run is stripped.
-sigRadixDigits : Array Char -> Int -> Int -> List Char
-sigRadixDigits src p0 endp = go p0
-  where
-    go p
-      | p >= endp = []
-      | at src p == '_' || at src p == '0' = go (p + 1)
-      | otherwise = collectNoUs src p endp
-
-radixMagOverflows : List Char -> Int -> Int -> Bool
-radixMagOverflows [] _ _ = False
-radixMagOverflows (d :: rest) maxLen maxLead =
-  let n = 1 + listLen rest
-  n > maxLen
-    || n == maxLen
-      && (digitVal d > maxLead
-        || digitVal d == maxLead && anyList (/= '0') rest)
-
-radixLitOverflows : Array Char -> Int -> Int -> Char -> Bool
-radixLitOverflows src start endp k =
-  radixMagOverflows
-    (sigRadixDigits src start endp)
-    (radixMaxLen k)
-    (radixMaxLead k)
-
-scanRadix : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanRadix ctx src len pos depth id =
-  let k = at src (pos + 1)
-  let e = radixEnd src len (pos + 2) k
-  radixTok ctx src len pos e k depth id
-
-radixTok : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Char ->
-  Int ->
-  LexFrame ->
-  RawTok
-radixTok ctx src _len pos e k depth id
-  | radixLitOverflows src (pos + 2) e k =
-    wideIntTok ctx src pos e depth id (sigRadixDigits src (pos + 2) e)
-  | otherwise =
-    emitOne
-      ctx
-      (RTok
-        (TInt
-          (parseRadix src (pos + 2) e (radixBase k) 0)
-          (copyCharRange src pos e))
-        pos
-        e)
-      e
-      depth
-      id
-
-scanNumber : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanNumber ctx src len pos depth id
-  | isRadixPrefix src len pos && not (isGlued src len (numberEnd src len pos)) =
-    scanRadix ctx src len pos depth id
-  | isMalformedRadixPrefix src len pos = malformedRadixTok ctx src len pos
-  | isGlued src len (numberEnd src len pos) =
-    gluedNumberTok ctx src len pos (numberEnd src len pos)
-  | otherwise = numFinish ctx src len pos (digitsEnd src len pos) depth id
-
--- The position after the number that begins at [pos], in any of its forms.
-numberEnd : Array Char -> Int -> Int -> Int
-numberEnd src len pos
-  | isRadixPrefix src len pos = radixEnd src len (pos + 2) (at src (pos + 1))
-  | otherwise =
-    let whole = digitsEnd src len pos
-    expEnd src len (if isFloatAt src len whole then
-      digitsEnd src len (whole + 1)
-    else
-      whole)
-
--- Does a letter follow a number that ends at [e] with nothing between?
--- `1a` would otherwise be the two arguments `1` and `a`.
-isGlued : Array Char -> Int -> Int -> Bool
-isGlued src len e = e < len && isAlnum (at src e)
-
-gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
-gluedNumberTok ctx src len pos e =
-  let end = identEnd src len e
-  lexErrorTok
-    ctx
-    pos
-    end
-    (GluedNumber (copyCharRange src pos e) (copyCharRange src e end))
-
--- `0x`/`0b`/`0o` immediately followed by the digit separator `_` (#677):
--- `isRadixPrefix` already requires a VALID digit right after the prefix, so
--- this is exactly its complementary malformed shape — the prefix is right,
--- but `_` (only legal BETWEEN digits, e.g. `0xD_EAD`) sits where the first
--- digit must be. Caught here, at the source, instead of falling through to
--- `numFinish ctx` (which stops at the lone `0`, leaving x_FF to be re-lexed as
--- an ordinary identifier and misreported downstream as "Unbound variable:
--- x_FF").
-isMalformedRadixPrefix : Array Char -> Int -> Int -> Bool
-isMalformedRadixPrefix src len pos =
-  at src pos == '0'
-    && pos + 2 < len
-    && radixKind (at src (pos + 1))
-    && at src (pos + 2) == '_'
-
-malformedRadixTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-malformedRadixTok ctx src len pos =
-  let k = at src (pos + 1)
-  let e = radixEnd src len (pos + 2) k
-  let bad = copyCharRange src pos e
-  let digits = stripLeadingUs src (pos + 2) e
-  malformedRadixErr ctx pos bad (copyCharRange src pos (pos + 2)) digits
-
--- Skip a leading run of `_` (there may be more than one, `0x__FF`) to find
--- where the real digits start; `""` when the literal has no digits at all
--- (`0x_`, `0x___`) — that shape gets a fix-less diagnostic, since there is no
--- safe spelling to suggest.
-stripLeadingUs : Array Char -> Int -> Int -> String
-stripLeadingUs src p0 e = go p0
-  where
-    go p
-      | p < e && at src p == '_' = go (p + 1)
-      | otherwise = copyCharRange src p e
-
-malformedRadixErr : ScanCursor -> Int -> String -> String -> String -> RawTok
-malformedRadixErr ctx pos bad prefix digits =
-  lexErrorTok
-    ctx
-    pos
-    (pos + stringLength bad)
-    (MalformedRadix bad prefix digits)
-
-isFloatAt : Array Char -> Int -> Int -> Bool
-isFloatAt src len e1 =
-  e1 < len && at src e1 == '.' && e1 + 1 < len && isDigit (at src (e1 + 1))
-
-isExpMarker : Char -> Bool
-isExpMarker c = c == 'e' || c == 'E'
-
--- Optional decimal exponent `[eE][+-]?[0-9]+` (underscores allowed in the digits,
--- stripped later by `substrNoUs`). Returns the position AFTER the exponent, or `p`
--- unchanged when there is no valid exponent — a bare `e`/`E` NOT followed by an
--- (optionally signed) digit is left for identifier lexing, so `1e`, `x1e`, and the
--- identifier `e12` are untouched; only `<digits>[.<digits>]e[+-]?<digits>` floats.
-expEnd : Array Char -> Int -> Int -> Int
-expEnd src len p
-  | p < len && isExpMarker (at src p) =
-    let q =
-      if p + 1 < len && (at src (p + 1) == '+' || at src (p + 1) == '-') then
-        p + 2
-      else
-        p + 1
-    if q < len && isDigit (at src q) then digitsEnd src len q else p
-  | otherwise = p
-
-numFinish : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-numFinish ctx src len pos e1 depth id
-  | isFloatAt src len e1 = floatTok ctx src len pos e1 depth id
-  | expEnd src len e1 > e1 =
-    floatTokEnd ctx src pos (expEnd src len e1) depth id
-  | isMalformedExpDot src len e1 = malformedExpDotTok ctx src len pos e1
-  | isMalformedTrailingDot src len e1 = malformedTrailingDotTok ctx src pos e1
-  | intLitOverflows src pos e1 =
-    wideIntTok ctx src pos e1 depth id (collectNoUs src pos e1)
-  | otherwise =
-    emitOne
-      ctx
-      (RTok
-        (TInt (parseIntFrom src pos e1 0) (copyCharRange src pos e1))
-        pos
-        e1)
-      e1
-      depth
-      id
-
--- `<digits>.e<exp>`-shaped (#677, e.g. `5.e3`): a bare `.` right after a
--- just-scanned digit run, immediately followed by something that reads as a
--- decimal exponent (`isFloatAt` already ruled out a fractional digit here).
--- An `Int`/`Float` literal can never have a REAL field named `e3`, so —
--- unlike a generic trailing dot — there is no legitimate reading to protect;
--- this is always the fractional digit missing before the exponent.
-isMalformedExpDot : Array Char -> Int -> Int -> Bool
-isMalformedExpDot src len e1 =
-  e1 < len && at src e1 == '.' && expEnd src len (e1 + 1) > e1 + 1
-
-malformedExpDotTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
-malformedExpDotTok ctx src len pos e1 =
-  let expE = expEnd src len (e1 + 1)
-  let bad = copyCharRange src pos expE
-  let good =
-    "\{copyCharRange src pos (e1 + 1)}0\{copyCharRange src (e1 + 1) expE}"
-  lexErrorTok ctx pos expE (MalformedFloat bad good False)
-
--- `<digits>.`-shaped (#677, e.g. `5.`): a bare `.` right after a just-scanned
--- digit run with nothing after it that could continue a (possibly ill-typed
--- but syntactically legal) postfix — a lowercase/underscore field name, `[`
--- for `.[i]` indexing, or another dot-led token (`..`, `..=`, `...`, `.{`,
--- `.*`, all matched upstream in `scanOp ctx` before a bare `.` ever reaches here).
--- Emitted only from a fresh number scan (never for a dot following an
--- already-completed literal several tokens back), so there is no risk of
--- misreading a legitimate chained `(1.5).toString` — that dot is preceded by
--- `)`, not a digit run this call is currently scanning.
-isMalformedTrailingDot : Array Char -> Int -> Int -> Bool
-isMalformedTrailingDot src len e1 =
-  e1 < len && at src e1 == '.' && not (dotContinuesAccess src len e1)
-
-dotContinuesAccess : Array Char -> Int -> Int -> Bool
-dotContinuesAccess src len p =
-  p + 1 < len
-    && (isLower (at src (p + 1))
-      || isUpper (at src (p + 1))
-      || at src (p + 1) == '_'
-      || at src (p + 1) == '['
-      || at src (p + 1) == '.'
-      || at src (p + 1) == '{'
-      || at src (p + 1) == '*')
-
-malformedTrailingDotTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-malformedTrailingDotTok ctx src pos e1 =
-  let bad = copyCharRange src pos (e1 + 1)
-  lexErrorTok ctx pos (e1 + 1) (MalformedFloat bad (bad ++ "0") False)
-
-floatTok : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-floatTok ctx src len pos e1 depth id =
-  let e2 = digitsEnd src len (e1 + 1)
-  floatTokEnd ctx src pos (expEnd src len e2) depth id
-
--- Emit a `TFloat` spanning [pos, endp). `substrNoUs` strips underscores across the
--- whole mantissa+exponent, and `stringToFloat` (strtod) reads the exponent form.
--- A literal whose magnitude overflows the IEEE-754 double range parses to `inf`,
--- which the native backend would emit as an invalid `store double inf`; reject it
--- at the source with a located error rather than let it reach codegen.
-floatTokEnd : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-floatTokEnd ctx src pos endp depth id =
-  let f = optionOr 0.0 (stringToFloat (substrNoUs src pos endp))
-  if isFinite f then
-    emitOne ctx (RTok (TFloat f) pos endp) endp depth id
-  else
-    lexErrorTok ctx pos endp FloatOverflow
-
-isTripleAt : Array Char -> Int -> Int -> Bool
-isTripleAt src len p =
-  p + 2 < len && isQuote (at src (p + 1)) && isQuote (at src (p + 2))
-
-scanLiteral : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  LiteralFlavor ->
-  LiteralPart ->
-  RawTok
-scanLiteral ctx src p quote depth frame flavor part =
-  match readLiteral src (LiteralCursor p quote flavor part False)
-    Err (LexError kind start end) => lexErrorTok ctx start end kind
-    Ok (LiteralRead s next stop leading) => match stop
-      LiteralClose =>
-        let closeStart = if not (isTriple flavor) then next - 1 else next - 3
-        let value =
-          if isTriple flavor && not (isContinued part) && leading then
-            singleDedent s
-          else
-            s
-        let token =
-          if not (isContinued part) then
-            RTok (TString value) quote next
-          else
-            RTok (TInterpEnd value) closeStart next
-        emitOne ctx token next depth frame
-      LiteralHole =>
-        let start = next - 2
-        let token =
-          if isContinued part then
-            RTok (TInterpMid s) start next
-          else if isTriple flavor then
-            RTripleInterpOpen s quote next
-          else
-            RTok (TInterpOpen s) quote next
-        emitOne ctx token next depth (HoleFrame flavor quote 1 frame)
-
-singleDedent : String -> String
--- Dedents one lexed segment; unrelated to string.dedent, which works on whole text.
--- lint-disable-next-line rule-stdlib-reimpl
-singleDedent s = match dedentSegments [s]
-  [v] => v
-  _ => s
-
-scanChar : ScanCursor -> Array Char -> Int -> Int -> LexFrame -> RawTok
-scanChar ctx src pos depth frame = match readCharacter src pos
-  Err (LexError kind start end) => lexErrorTok ctx start end kind
-  Ok (s, next) => emitOne ctx (RTok (TChar s) pos next) next depth frame
-
--- A `b'` at a token start commits to a byte literal only when a backslash
--- follows (an escape) or one character, optionally with combining marks,
--- closes with `'`.  Anything else (b'', b'ab', b',b', b'+b') is a
--- primed name and lexes as an identifier.
-opensByteLiteral : Array Char -> Int -> Int -> Bool
-opensByteLiteral src len pos =
-  pos + 2 < len
-    && isApos (at src (pos + 1))
-    && not (afterIdentChar src pos)
-    && (isBackslash (at src (pos + 2)) || singleCharBody src len (pos + 2))
-
--- `r` opens a raw literal when it does not continue an identifier and the
--- `"` follows with no space, straight away or after a run of `#`.
-opensRawLiteral : Array Char -> Int -> Int -> Bool
-opensRawLiteral src len pos =
-  let quote = pos + 1 + hashRun src len (pos + 1)
-  quote < len && isQuote (at src quote) && not (afterIdentChar src pos)
-
--- The token starts at the `r`, so a consumer reading source text at a literal's
--- span start sees the raw prefix.
-scanRawLiteral : ScanCursor -> Array Char -> Int -> Int -> LexFrame -> RawTok
-scanRawLiteral ctx src pos depth frame = match readRawLiteral src pos
-  Ok (value, next) =>
-    emitOne ctx (RTok (TString value) pos next) next depth frame
-  Err (LexError kind start end) => lexErrorTok ctx start end kind
-
-afterIdentChar : Array Char -> Int -> Bool
-afterIdentChar src pos = pos > 0 && isAlnum (at src (pos - 1))
-
-singleCharBody : Array Char -> Int -> Int -> Bool
-singleCharBody src len p =
-  p + 1 < len && not (isApos (at src p)) && closesAfterMarks src len (p + 1)
-
-closesAfterMarks : Array Char -> Int -> Int -> Bool
-closesAfterMarks src len p0 = go p0
-  where
-    go p
-      | p >= len = False
-      | isApos (at src p) = True
-      | isCombiningMark (at src p) = go (p + 1)
-      | otherwise = False
-
-isCombiningMark : Char -> Bool
-isCombiningMark c = charCode c >= 768 && charCode c <= 879
-
--- `b'x'` is a byte literal wherever `opensByteLiteral` commits to one; a
--- malformed committed literal is an error, never an identifier.
-scanByte : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanByte ctx src len pos depth id = match readByteLiteral src pos
-  Ok (value, next) =>
-    if byteLiteralIsName src len pos next then
-      let old = copyCharRange src pos next
-      lexErrorTok ctx pos next (ByteLikeIdent old (byteRename src pos))
-    else
-      emitOne ctx (RTok (TByte value) pos next) next depth id
-  Err (LexError kind start end) => lexErrorTok ctx start end kind
-
--- A name spelled like a byte literal: glued to more identifier characters, right
--- after a binder keyword, or opening a line (a top-level binding).
-byteLiteralIsName : Array Char -> Int -> Int -> Int -> Bool
-byteLiteralIsName src len pos next =
-  next < len && isAlnum (at src next)
-    || atLineStart src pos
-    || afterBinderKeyword src pos
-
-atLineStart : Array Char -> Int -> Bool
-atLineStart src pos = pos == 0 || isNL (at src (pos - 1))
-
-afterBinderKeyword : Array Char -> Int -> Bool
-afterBinderKeyword src pos =
-  let e = skipBlanksBack src (pos - 1)
-  e >= 2
-    && (wordEndsAt src e "let"
-      || wordEndsAt src e "rec"
-      || wordEndsAt src e "mut")
-
-skipBlanksBack : Array Char -> Int -> Int
-skipBlanksBack src p
-  | p >= 0 && isSp (at src p) = skipBlanksBack src (p - 1)
-  | otherwise = p
-
--- True when `word` occupies the three chars ending at `e` and is not the tail
--- of a longer identifier.
-wordEndsAt : Array Char -> Int -> String -> Bool
-wordEndsAt src e word =
-  copyCharRange src (e - 2) (e + 1) == word
-    && (e < 3 || not (isAlnum (at src (e - 3))))
-
-byteRename : Array Char -> Int -> String
-byteRename src pos =
-  let c = at src (pos + 2)
-  if isLower c || isUpper c || isDigit c then "b_" ++ charToStr c else "b_byte"
+data ScanCursor = ScanCursor {
+  cursorSource : Array Char,
+  cursorPos : Ref Int,
+  cursorFrame : Ref LexFrame,
+}
 
 export
 scanRaw : String -> List RawTok
@@ -855,355 +112,440 @@ scanRawChars src = dedentTripleInterp (scanRawUndedentedChars src)
 
 export
 scanRawUndedentedChars : Array Char -> List RawTok
-scanRawUndedentedChars src =
-  let len = arrayLength src
-  let cursor = ScanCursor {
-    cursorPos = Ref 0,
-    cursorDepth = Ref 0,
-    cursorFrame = Ref CodeFrame,
-    cursorLength = len,
-  }
-  scan src len cursor
-emit : ScanCursor -> Int -> Int -> LexFrame -> Token -> Int -> Int -> RawTok
-emit ctx pos depth id tok length ddelta =
-  emitOne ctx (RTok tok pos (pos + length)) (pos + length) (depth + ddelta) id
+scanRawUndedentedChars src = scanAll ScanCursor {
+  cursorSource = src,
+  cursorPos = Ref 0,
+  cursorFrame = Ref CodeFrame,
+}
 
-scanOp : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  Char ->
-  RawTok
-scanOp ctx src len pos depth id '.' = scanDotOp ctx src len pos depth id
-scanOp ctx src len pos depth id '|' = scanBarOp ctx src len pos depth id
-scanOp ctx src len pos depth id '=' = scanEqOp ctx src len pos depth id
-scanOp ctx src len pos depth id '<' = scanLtOp ctx src len pos depth id
-scanOp ctx src len pos depth id '>' = scanGtOp ctx src len pos depth id
-scanOp ctx src len pos depth id ':' = scanColonOp ctx src len pos depth id
-scanOp ctx src len pos depth id '[' =
-  scanTwoOp ctx src len pos depth id '[' '|' TLArray 1
-scanOp ctx src len pos depth id '-' =
-  scanTwoOp ctx src len pos depth id '-' '>' TArrow 0
-scanOp ctx src len pos depth id '+' =
-  scanTwoOp ctx src len pos depth id '+' '+' TPlusPlus 0
-scanOp ctx src len pos depth id '!' =
-  scanTwoOp ctx src len pos depth id '!' '=' TBangEq 0
-scanOp ctx src len pos depth id '/' =
-  scanTwoOp ctx src len pos depth id '/' '=' TNeq 0
-scanOp ctx src len pos depth id '&' =
-  scanTwoOp ctx src len pos depth id '&' '&' TAnd 0
-scanOp ctx src len pos depth id c = singleOp ctx src len pos depth id c
+scanAll : ScanCursor -> List RawTok
+scanAll cursor = go ()
+  where
+    go () = match scanOne cursor !cursor.cursorPos
+      end@(REnd _) => [end]
+      token => token :: go ()
 
-scanTwoOp : ScanCursor ->
-  Array Char ->
+moveTo : ScanCursor -> Int -> RawTok -> RawTok
+moveTo cursor next token =
+  cursor.cursorPos := next
+  token
+
+emit : ScanCursor -> Token -> Int -> Int -> RawTok
+emit cursor token start end = moveTo cursor end (RTok token start end)
+
+-- An error is the last token before the end of the source.
+fail : ScanCursor -> LexError -> RawTok
+fail cursor (LexError kind start end) =
+  moveTo
+    cursor
+    (arrayLength cursor.cursorSource)
+    (RTok (TLexError kind) start end)
+
+-- The token of a literal that begins at `start`, from what its reader answered.
+emitRead : ScanCursor ->
   Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  Char ->
-  Char ->
-  Token ->
-  Int ->
+  (a -> Token) ->
+  Result LexError (a, Int) ->
   RawTok
-scanTwoOp ctx src len pos depth id c b tok ddelta =
-  if is2 src len pos c b then
-    emit ctx pos depth id tok 2 ddelta
+emitRead cursor start token (Ok (value, end)) =
+  emit cursor (token value) start end
+emitRead cursor _ _ (Err problem) = fail cursor problem
+
+-- ── One token ───────────────────────────────────────────────────────────────
+
+-- The token at or after `pos`.
+scanOne : ScanCursor -> Int -> RawTok
+scanOne cursor pos =
+  let src = cursor.cursorSource
+  if pos >= arrayLength src then
+    REnd (arrayLength src)
   else
-    singleOp ctx src len pos depth id c
+    scanAt cursor src pos (arrayGetUnsafe pos src)
 
-scanDotOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanDotOp ctx src len pos depth id
-  | is3 src len pos '.' '.' '.' = emit ctx pos depth id TEllipsis 3 0
-  | is3 src len pos '.' '.' '=' = emit ctx pos depth id TDotDotEq 3 0
-  | is2 src len pos '.' '{' = emit ctx pos depth id TDotLBrace 2 1
-  | is2 src len pos '.' '*' = emit ctx pos depth id TDotStar 2 0
-  | is2 src len pos '.' '.' = emit ctx pos depth id TDotDot 2 0
-  | otherwise = singleOp ctx src len pos depth id '.'
+scanAt : ScanCursor -> Array Char -> Int -> Char -> RawTok
+scanAt cursor src pos c
+  | isSpace c = scanOne cursor (pos + 1)
+  | isNL c || isCR c = scanNewline cursor src pos
+  | isLower c = scanWord cursor src pos
+  | isUpper c =
+    let end = identEnd src (pos + 1)
+    emit cursor (TUpper (copyCharRange src pos end)) pos end
+  | isDigit c = emitRead cursor pos identity (readNumber src pos)
+  | isQuote c = scanLiteral cursor !cursor.cursorFrame (openingLiteral src pos)
+  | isApos c = emitRead cursor pos TChar (readCharacter src pos)
+  | isBacktick c = scanBacktick cursor src pos
+  | c == '_' =
+    let end = identEnd src (pos + 1)
+    emit cursor (identToken src pos end) pos end
+  | c == '-' && charAt src (pos + 1) == '-' = scanLineComment cursor src pos
+  | c == '#' && pos == 0 && charAt src 1 == '!' = scanLineComment cursor src pos
+  | c == '{' && charAt src (pos + 1) == '-' = scanBlockComment cursor src pos
+  | otherwise = scanOp cursor src pos c
 
-scanBarOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanBarOp ctx src len pos depth id
-  | is2 src len pos '|' ']' = emit ctx pos depth id TRArray 2 (0 - 1)
-  | is2 src len pos '|' '|' = emit ctx pos depth id TOr 2 0
-  | is2 src len pos '|' '>' = emit ctx pos depth id TPipeRight 2 0
-  | otherwise = singleOp ctx src len pos depth id '|'
+-- A name or a keyword, or the byte or raw literal that a `b` or an `r` opens.
+scanWord : ScanCursor -> Array Char -> Int -> RawTok
+scanWord cursor src pos
+  | opensByteLiteral src pos = scanByte cursor src pos
+  -- The token starts at the `r`, so a reader of its source text sees the prefix.
+  | opensRawLiteral src pos =
+    emitRead cursor pos TString (readRawLiteral src pos)
+  | otherwise =
+    let end = identEnd src (pos + 1)
+    emit cursor (identToken src pos end) pos end
 
-scanEqOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanEqOp ctx src len pos depth id
-  | is2 src len pos '=' '>' = emit ctx pos depth id TFatArrow 2 0
-  | is2 src len pos '=' '=' = emit ctx pos depth id TEqEq 2 0
-  | otherwise = singleOp ctx src len pos depth id '='
+-- With no closing backtick the token ends where the source does.
+scanBacktick : ScanCursor -> Array Char -> Int -> RawTok
+scanBacktick cursor src pos =
+  let close = findFrom isBacktick src (pos + 1)
+  emit
+    cursor
+    (TBacktickIdent (copyCharRange src (pos + 1) close))
+    pos
+    (min (close + 1) (arrayLength src))
 
-scanLtOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanLtOp ctx src len pos depth id
-  | is2 src len pos '<' '-' = emit ctx pos depth id TLArrow 2 0
-  | is2 src len pos '<' '=' = emit ctx pos depth id TLeq 2 0
-  | is2 src len pos '<' '<' = emit ctx pos depth id TLCompose 2 0
-  | otherwise = singleOp ctx src len pos depth id '<'
+-- The first position from `p0` on whose character is a `wanted` one, or the end.
+findFrom : (Char -> Bool) -> Array Char -> Int -> Int
+findFrom wanted src p0 = go p0
+  where
+    go p
+      | p >= arrayLength src || wanted (arrayGetUnsafe p src) = p
+      | otherwise = go (p + 1)
 
-scanGtOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanGtOp ctx src len pos depth id
-  | is2 src len pos '>' '=' = emit ctx pos depth id TGeq 2 0
-  | is2 src len pos '>' '>' = emit ctx pos depth id TRCompose 2 0
-  | otherwise = singleOp ctx src len pos depth id '>'
+-- ── Comments and newlines ───────────────────────────────────────────────────
 
-scanColonOp : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-scanColonOp ctx src len pos depth id
-  | is2 src len pos ':' ':' = emit ctx pos depth id TCons 2 0
-  | is2 src len pos ':' '=' = emit ctx pos depth id TColonEq 2 0
-  | otherwise = singleOp ctx src len pos depth id ':'
+scanLineComment : ScanCursor -> Array Char -> Int -> RawTok
+scanLineComment cursor src pos =
+  let end = findFrom (c => isNL c || isCR c) src pos
+  moveTo cursor end (RComment pos end)
 
-singleOp : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  Char ->
-  RawTok
-singleOp ctx _src _len pos depth id '+' = emit ctx pos depth id TPlus 1 0
-singleOp ctx src len pos depth id '-' =
-  emit ctx pos depth id (minusTok src len pos) 1 0
-singleOp ctx _src _len pos depth id '*' = emit ctx pos depth id TStar 1 0
-singleOp ctx _src _len pos depth id '/' = emit ctx pos depth id TSlash 1 0
-singleOp ctx _src _len pos depth id '<' = emit ctx pos depth id TLt 1 0
-singleOp ctx _src _len pos depth id '>' = emit ctx pos depth id TGt 1 0
-singleOp ctx _src _len pos depth id '=' = emit ctx pos depth id TEqual 1 0
-singleOp ctx _src _len pos depth id ':' = emit ctx pos depth id TColon 1 0
-singleOp ctx _src _len pos depth id ',' = emit ctx pos depth id TComma 1 0
-singleOp ctx src len pos depth id '.'
-  | isMalformedLeadingDot src len pos = malformedLeadingDotTok ctx src len pos
-  | otherwise = emit ctx pos depth id TDot 1 0
-singleOp ctx _src _len pos depth id '|' = emit ctx pos depth id TPipe 1 0
-singleOp ctx _src _len pos depth id '(' = emit ctx pos depth id TLParen 1 1
-singleOp ctx _src _len pos depth id ')' =
-  emit ctx pos depth id TRParen 1 (0 - 1)
-singleOp ctx src _len pos depth id '[' =
-  emit ctx pos depth id (bracketTok src pos) 1 1
-singleOp ctx _src _len pos depth id ']' =
-  emit ctx pos depth id TRBracket 1 (0 - 1)
-singleOp ctx src len pos depth id '{' = openBrace ctx src len pos depth id
-singleOp ctx src len pos depth id '}' = closeBrace ctx src len pos depth id
-singleOp ctx _src _len pos depth id '!' = emit ctx pos depth id TBang 1 0
-singleOp ctx _src _len pos depth id '%' = emit ctx pos depth id TMod 1 0
-singleOp ctx src _len pos depth id '@' =
-  emit ctx pos depth id (atToken src pos) 1 0
-singleOp ctx _src _len pos _depth _id '\\' =
-  lexErrorTok ctx pos (pos + 1) HsLambda
-singleOp ctx src len pos _depth _id '$' =
-  lexErrorTok ctx pos (pos + 1) (dollarProblem src len pos)
-singleOp ctx _src _len pos _depth _id '^' =
-  lexErrorTok ctx pos (pos + 1) (HsOperator "^" "pow x y")
-singleOp ctx src len pos _depth _id '?'
-  | pos + 1 < len && at src (pos + 1) == '?' =
-    lexErrorTok ctx pos (pos + 2) (HsOperator "??" "optionOr default x")
-singleOp ctx _src _len pos _depth _id c =
-  lexErrorTok ctx pos (pos + 1) (UnexpectedCharacter (charToStr c))
+scanBlockComment : ScanCursor -> Array Char -> Int -> RawTok
+scanBlockComment cursor src pos = match blockCommentEnd src (pos + 2)
+  Some end => moveTo cursor end (RComment pos end)
+  None => fail cursor (LexError UnterminatedComment pos (arrayLength src))
 
--- `<$>` is named whole: the advice for a lone `$` does not fit it.
-dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
-dollarProblem src len pos =
-  if pos > 0
-    && at src (pos - 1) == '<'
-    && pos + 1 < len
-    && at src (pos + 1) == '>' then
-    HsOperator "<$>" "map f xs"
-  else
-    HsDollar
+-- The position after the `-}` that closes a comment whose text begins at `p0`; block
+-- comments nest.
+blockCommentEnd : Array Char -> Int -> Option Int
+blockCommentEnd src p0 = go p0 1
+  where
+    go p depth
+      | depth == 0 = Some p
+      | p >= arrayLength src = None
+      | otherwise = match (arrayGetUnsafe p src, charAt src (p + 1))
+        ('{', '-') => go (p + 2) (depth + 1)
+        ('-', '}') => go (p + 2) (depth - 1)
+        _ => go (p + 1) depth
 
-bracketTok : Array Char -> Int -> Token
-bracketTok src pos
-  | pos > 0 && isExprEnd (at src (pos - 1)) = TLBracketTight
-  | otherwise = TLBracket
-
-isExprEnd : Char -> Bool
-isExprEnd c = isAlnum c || c == ')' || c == ']' || c == '"'
-
-isMalformedLeadingDot : Array Char -> Int -> Int -> Bool
-isMalformedLeadingDot src len pos =
-  pos + 1 < len
-    && isDigit (at src (pos + 1))
-    && (pos == 0 || not (isExprEnd (at src (pos - 1))))
-
-malformedLeadingDotTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-malformedLeadingDotTok ctx src len pos =
-  let d = digitsEnd src len (pos + 1)
-  let e = expEnd src len d
-  let bad = copyCharRange src pos e
-  lexErrorTok ctx pos e (MalformedFloat bad ("0" ++ bad) True)
-
-atToken : Array Char -> Int -> Token
-atToken src pos
-  | pos <= 0 = TAt
-  | isAlnum (at src (pos - 1)) = TAsAt
-  | otherwise = TAt
-
-minusTok : Array Char -> Int -> Int -> Token
-minusTok src len pos
-  | pos > 0
-    && pos + 1 < len
-    && isSpace (at src (pos - 1))
-    && isDigit (at src (pos + 1)) = TMinusTight
-  | otherwise = TMinus
-
-openBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-openBrace ctx _src _len pos depth CodeFrame =
-  emitOne ctx (RTok TLBrace pos (pos + 1)) (pos + 1) (depth + 1) CodeFrame
-openBrace ctx _src _len pos depth (HoleFrame flavor opener braces outer) =
-  emitOne
-    ctx
-    (RTok TLBrace pos (pos + 1))
-    (pos + 1)
-    depth
-    (HoleFrame flavor opener (braces + 1) outer)
-closeBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-closeBrace ctx _src _len pos depth CodeFrame =
-  emitOne ctx (RTok TRBrace pos (pos + 1)) (pos + 1) (depth - 1) CodeFrame
-closeBrace ctx src _len pos depth (HoleFrame flavor opener braces outer)
-  | braces > 1 =
-    emitOne
-      ctx
-      (RTok TRBrace pos (pos + 1))
-      (pos + 1)
-      depth
-      (HoleFrame flavor opener (braces - 1) outer)
-  | otherwise = match flavor
-    PlainLiteral =>
-      scanLiteral
-        ctx
-        src
-        (pos + 1)
-        opener
-        depth
-        outer
-        PlainLiteral
-        ContinuedLiteral
-    TripleLiteral =>
-      scanLiteral
-        ctx
-        src
-        (pos + 1)
-        opener
-        depth
-        outer
-        TripleLiteral
-        ContinuedLiteral
-
-handleNewline : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  RawTok
-handleNewline ctx src len pos depth id =
-  let (indent, np) = consumeNl src len pos 0
-  afterNl ctx src len np depth id indent pos
+-- A line break and the blank lines after it are one newline, which a comment or an
+-- operator at the start of the next line removes.
+scanNewline : ScanCursor -> Array Char -> Int -> RawTok
+scanNewline cursor src pos =
+  let (indent, next) = nextLine src pos
+  if startsComment src next then
+    scanOne cursor next
+  else match leadingOp src next
+    Some (token, width) => emit cursor token next (next + width)
+    None => moveTo cursor next (RNewline indent pos)
 
 -- The indentation of the next line that holds something, and where it starts.  The
 -- end of the source is in column 0 whatever spaces lead to it: a last line of spaces
 -- alone is blank, and opens no block.
-consumeNl : Array Char -> Int -> Int -> Int -> (Int, Int)
-consumeNl src len p0 indent0 = go p0 indent0
+nextLine : Array Char -> Int -> (Int, Int)
+nextLine src p0 = go p0 0
   where
     go p indent
-      | p >= len = (0, p)
-      | isCR (at src p) && p + 1 < len && isNL (at src (p + 1)) = go (p + 2) 0
-      | isNL (at src p) = go (p + 1) 0
-      | isCR (at src p) = go (p + 1) 0
-      | isSp (at src p) = go (p + 1) (indent + 1)
-      | isTab (at src p) = go (p + 1) ((indent / 8 + 1) * 8)
+      | p >= arrayLength src = (0, p)
+      | otherwise = goAt p indent (arrayGetUnsafe p src)
+    goAt p indent c
+      | isNL c || isCR c = go (p + 1) 0
+      | isSp c = go (p + 1) (indent + 1)
+      | isTab c = go (p + 1) ((indent / 8 + 1) * 8)
       | otherwise = (indent, p)
 
-afterNl : ScanCursor ->
-  Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  LexFrame ->
-  Int ->
-  Int ->
-  RawTok
-afterNl ctx src len np depth id indent nlPos
-  | nextIsComment src len np = scanOne ctx src len np depth id
-  | otherwise = match leadingOp src len np
-    Some (tok, n) => emit ctx np depth id tok n 0
-    None => emitOne ctx (RNewline indent nlPos) np depth id
+startsComment : Array Char -> Int -> Bool
+startsComment src p =
+  charAt src (p + 1) == '-' && (charAt src p == '-' || charAt src p == '{')
 
-nextIsComment : Array Char -> Int -> Int -> Bool
-nextIsComment src len p =
-  p + 1 < len
-    && (at src p == '-' && at src (p + 1) == '-'
-      || at src p == '{' && at src (p + 1) == '-')
+-- The operator at `p` that goes on with the expression of the line before, and its
+-- width.  A `-` does so with a space after it, else it is a negation.
+leadingOp : Array Char -> Int -> Option (Token, Int)
+leadingOp src p =
+  let c = charAt src p
+  let next = charAt src (p + 1)
+  match pairOp c next
+    Some token => if continuesLine token then Some (token, 2) else None
+    None => match c
+      '-' if isSp next => Some (TMinus, 1)
+      '+' => Some (TPlus, 1)
+      '*' => Some (TStar, 1)
+      '/' => Some (TSlash, 1)
+      '%' => Some (TMod, 1)
+      '<' => Some (TLt, 1)
+      '>' => Some (TGt, 1)
+      _ => None
 
-leadingOp : Array Char -> Int -> Int -> Option (Token, Int)
-leadingOp src len np
-  | is2 src len np '|' '>' = Some (TPipeRight, 2)
-  | is2 src len np '>' '>' = Some (TRCompose, 2)
-  | is2 src len np '<' '<' = Some (TLCompose, 2)
-  | is2 src len np '<' '=' = Some (TLeq, 2)
-  | is2 src len np '>' '=' = Some (TGeq, 2)
-  | is2 src len np '&' '&' = Some (TAnd, 2)
-  | is2 src len np '|' '|' = Some (TOr, 2)
-  | is2 src len np '+' '+' = Some (TPlusPlus, 2)
-  | is2 src len np ':' ':' = Some (TCons, 2)
-  | is2 src len np '=' '=' = Some (TEqEq, 2)
-  | is2 src len np '/' '=' = Some (TNeq, 2)
-  | is2 src len np '<' '-' = None
-  | is2 src len np '-' '>' = None
-  | is2 src len np '-' '-' = None
-  | is2 src len np '-' '}' = None
-  | np < len
-    && at src np == '-'
-    && np + 1 < len
-    && isSp (at src (np + 1)) = Some (TMinus, 1)
-  | np < len && at src np == '+' = Some (TPlus, 1)
-  | np < len && at src np == '*' = Some (TStar, 1)
-  | np < len && at src np == '/' = Some (TSlash, 1)
-  | np < len && at src np == '%' = Some (TMod, 1)
-  | np < len && at src np == '<' = Some (TLt, 1)
-  | np < len && at src np == '>' = Some (TGt, 1)
-  | otherwise = None
+continuesLine : Token -> Bool
+continuesLine TPipeRight = True
+continuesLine TRCompose = True
+continuesLine TLCompose = True
+continuesLine TLeq = True
+continuesLine TGeq = True
+continuesLine TAnd = True
+continuesLine TOr = True
+continuesLine TPlusPlus = True
+continuesLine TCons = True
+continuesLine TEqEq = True
+continuesLine TNeq = True
+continuesLine _ = False
 
-isTriple : LiteralFlavor -> Bool
-isTriple TripleLiteral = True
-isTriple _ = False
+-- ── String literals and their holes ─────────────────────────────────────────
 
-isContinued : LiteralPart -> Bool
-isContinued ContinuedLiteral = True
-isContinued _ = False
+openingLiteral : Array Char -> Int -> LiteralCursor
+openingLiteral src quote =
+  if isQuote (charAt src (quote + 1)) && isQuote (charAt src (quote + 2)) then
+    LiteralCursor (quote + 3) quote TripleLiteral InitialLiteral False
+  else
+    LiteralCursor (quote + 1) quote PlainLiteral InitialLiteral False
 
-data ScanCursor = ScanCursor {
-  cursorPos : Ref Int,
-  cursorDepth : Ref Int,
-  cursorFrame : Ref LexFrame,
-  cursorLength : Int,
-}
+-- The part of a literal from `at` to its end or its next hole.  `outer` is the frame
+-- the literal was read in.
+scanLiteral : ScanCursor -> LexFrame -> LiteralCursor -> RawTok
+scanLiteral cursor outer at = match readLiteral cursor.cursorSource at
+  Err problem => fail cursor problem
+  Ok (LiteralRead text next LiteralClose leading) =>
+    cursor.cursorFrame := outer
+    moveTo cursor next (closedLiteral at text next leading)
+  Ok (LiteralRead text next LiteralHole _) =>
+    cursor.cursorFrame := HoleFrame at.literalFlavor at.literalQuoteOpen 1 outer
+    moveTo cursor next (openedHole at text next)
 
-scan : Array Char -> Int -> ScanCursor -> List RawTok
--- Bound: every parameter is invariant, since the state is in `cursor`: a where-local go would take only `()`.
--- lint-disable-next-line rule-threaded-invariant
-scan src len cursor =
-  match (scanOne
-    cursor
-    src
-    len
-    !cursor.cursorPos
-    !cursor.cursorDepth
-    !cursor.cursorFrame)
-    end@(REnd _) => [end]
-    token => token :: scan src len cursor
+closedLiteral : LiteralCursor -> String -> Int -> Bool -> RawTok
+closedLiteral at text next leading = match (at.literalPart, at.literalFlavor)
+  (InitialLiteral, TripleLiteral) if leading =>
+    RTok (TString (dedentOne text)) at.literalQuoteOpen next
+  (InitialLiteral, _) => RTok (TString text) at.literalQuoteOpen next
+  (ContinuedLiteral, PlainLiteral) => RTok (TInterpEnd text) (next - 1) next
+  (ContinuedLiteral, TripleLiteral) => RTok (TInterpEnd text) (next - 3) next
 
-emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
-emitOne cursor token next depth frame =
-  cursor.cursorPos := next
-  cursor.cursorDepth := depth
-  cursor.cursorFrame := frame
-  token
+openedHole : LiteralCursor -> String -> Int -> RawTok
+openedHole at text next = match (at.literalPart, at.literalFlavor)
+  (InitialLiteral, PlainLiteral) =>
+    RTok (TInterpOpen text) at.literalQuoteOpen next
+  (InitialLiteral, TripleLiteral) =>
+    RTripleInterpOpen text at.literalQuoteOpen next
+  (ContinuedLiteral, _) => RTok (TInterpMid text) (next - 2) next
+
+dedentOne : String -> String
+-- Dedents one lexed segment; unrelated to string.dedent, which works on whole text.
+-- lint-disable-next-line rule-stdlib-reimpl
+dedentOne s = match dedentSegments [s]
+  [v] => v
+  _ => s
+
+openBrace : ScanCursor -> Int -> RawTok
+openBrace cursor pos =
+  match !cursor.cursorFrame
+    CodeFrame => ()
+    HoleFrame flavor quote braces outer =>
+      cursor.cursorFrame := HoleFrame flavor quote (braces + 1) outer
+  emit cursor TLBrace pos (pos + 1)
+
+-- The `}` that closes a hole goes on with its literal.
+closeBrace : ScanCursor -> Int -> RawTok
+closeBrace cursor pos = match !cursor.cursorFrame
+  CodeFrame => emit cursor TRBrace pos (pos + 1)
+  HoleFrame flavor quote 1 outer =>
+    scanLiteral
+      cursor
+      outer
+      (LiteralCursor (pos + 1) quote flavor ContinuedLiteral False)
+  HoleFrame flavor quote braces outer =>
+    cursor.cursorFrame := HoleFrame flavor quote (braces - 1) outer
+    emit cursor TRBrace pos (pos + 1)
+
+-- ── Byte and raw literals ───────────────────────────────────────────────────
+
+-- A `b'` at a token start commits to a byte literal only when a backslash
+-- follows (an escape) or one character, optionally with combining marks,
+-- closes with `'`.  Anything else (b'', b'ab', b',b', b'+b') is a
+-- primed name and lexes as an identifier.
+opensByteLiteral : Array Char -> Int -> Bool
+opensByteLiteral src pos =
+  charAt src pos == 'b'
+    && isApos (charAt src (pos + 1))
+    && pos + 2 < arrayLength src
+    && not (afterIdentChar src pos)
+    && (isBackslash (charAt src (pos + 2)) || singleCharBody src (pos + 2))
+
+singleCharBody : Array Char -> Int -> Bool
+singleCharBody src p =
+  not (isApos (charAt src p))
+    && isApos (charAt src (findFrom (not << isCombiningMark) src (p + 1)))
+
+isCombiningMark : Char -> Bool
+isCombiningMark c = charCode c >= 768 && charCode c <= 879
+
+-- `r` opens a raw literal when it does not continue an identifier and the
+-- `"` follows with no space, straight away or after a run of `#`.
+opensRawLiteral : Array Char -> Int -> Bool
+opensRawLiteral src pos =
+  charAt src pos == 'r'
+    && isQuote (charAt src (pos + 1 + hashRun src (arrayLength src) (pos + 1)))
+    && not (afterIdentChar src pos)
+
+afterIdentChar : Array Char -> Int -> Bool
+afterIdentChar src pos = pos > 0 && isAlnum (charAt src (pos - 1))
+
+-- `b'x'` is a byte literal wherever `opensByteLiteral` commits to one; a
+-- malformed committed literal is an error, never an identifier.
+scanByte : ScanCursor -> Array Char -> Int -> RawTok
+scanByte cursor src pos = match readByteLiteral src pos
+  Ok (_, next) if byteLiteralIsName src pos next =>
+    let old = copyCharRange src pos next
+    fail cursor (LexError (ByteLikeIdent old (byteRename src pos)) pos next)
+  read => emitRead cursor pos TByte read
+
+-- A name spelled like a byte literal: glued to more identifier characters, right
+-- after a binder keyword, or opening a line (a top-level binding).
+byteLiteralIsName : Array Char -> Int -> Int -> Bool
+byteLiteralIsName src pos next =
+  isAlnum (charAt src next) || atLineStart src pos || afterBinderKeyword src pos
+
+atLineStart : Array Char -> Int -> Bool
+atLineStart src pos = pos == 0 || isNL (charAt src (pos - 1))
+
+afterBinderKeyword : Array Char -> Int -> Bool
+afterBinderKeyword src pos =
+  let end = blanksStart src pos
+  wordEndsAt src end "let"
+    || wordEndsAt src end "rec"
+    || wordEndsAt src end "mut"
+
+-- Where the run of spaces that ends at `p` begins.
+blanksStart : Array Char -> Int -> Int
+blanksStart src p
+  | p > 0 && isSp (charAt src (p - 1)) = blanksStart src (p - 1)
+  | otherwise = p
+
+-- Is the text before `end` the three-letter `word`, and no longer identifier's tail?
+wordEndsAt : Array Char -> Int -> String -> Bool
+wordEndsAt src end word =
+  end >= 3
+    && copyCharRange src (end - 3) end == word
+    && not (afterIdentChar src (end - 3))
+
+byteRename : Array Char -> Int -> String
+byteRename src pos =
+  let c = charAt src (pos + 2)
+  if isLower c || isUpper c || isDigit c then "b_" ++ charToStr c else "b_byte"
+
+-- ── Operators ───────────────────────────────────────────────────────────────
+
+scanOp : ScanCursor -> Array Char -> Int -> Char -> RawTok
+scanOp cursor src pos c = match pairOp c (charAt src (pos + 1))
+  Some TDotDot => match charAt src (pos + 2)
+    '.' => emit cursor TEllipsis pos (pos + 3)
+    '=' => emit cursor TDotDotEq pos (pos + 3)
+    _ => emit cursor TDotDot pos (pos + 2)
+  Some token => emit cursor token pos (pos + 2)
+  None => scanSingle cursor src pos c
+
+pairOp : Char -> Char -> Option Token
+pairOp '-' '>' = Some TArrow
+pairOp '=' '>' = Some TFatArrow
+pairOp '=' '=' = Some TEqEq
+pairOp '|' '>' = Some TPipeRight
+pairOp '|' '|' = Some TOr
+pairOp '|' ']' = Some TRArray
+pairOp '[' '|' = Some TLArray
+pairOp '<' '-' = Some TLArrow
+pairOp '<' '=' = Some TLeq
+pairOp '<' '<' = Some TLCompose
+pairOp '>' '=' = Some TGeq
+pairOp '>' '>' = Some TRCompose
+pairOp ':' ':' = Some TCons
+pairOp ':' '=' = Some TColonEq
+pairOp '+' '+' = Some TPlusPlus
+pairOp '/' '=' = Some TNeq
+pairOp '&' '&' = Some TAnd
+pairOp '.' '.' = Some TDotDot
+pairOp '.' '{' = Some TDotLBrace
+pairOp '.' '*' = Some TDotStar
+pairOp '!' '=' = Some TBangEq
+pairOp _ _ = None
+
+scanSingle : ScanCursor -> Array Char -> Int -> Char -> RawTok
+scanSingle cursor _ pos '{' = openBrace cursor pos
+scanSingle cursor _ pos '}' = closeBrace cursor pos
+scanSingle cursor src pos '.'
+  | isBareFraction src pos = fail cursor (missingWhole src pos)
+scanSingle cursor src pos c = match singleOp src pos c
+  Some token => emit cursor token pos (pos + 1)
+  None => fail cursor (notAnOperator src pos c)
+
+singleOp : Array Char -> Int -> Char -> Option Token
+singleOp _ _ '(' = Some TLParen
+singleOp _ _ ')' = Some TRParen
+singleOp src pos '[' = Some (bracketTok src pos)
+singleOp _ _ ']' = Some TRBracket
+singleOp _ _ ',' = Some TComma
+singleOp _ _ '.' = Some TDot
+singleOp _ _ ':' = Some TColon
+singleOp _ _ '=' = Some TEqual
+singleOp _ _ '|' = Some TPipe
+singleOp _ _ '+' = Some TPlus
+singleOp src pos '-' = Some (minusTok src pos)
+singleOp _ _ '*' = Some TStar
+singleOp _ _ '/' = Some TSlash
+singleOp _ _ '%' = Some TMod
+singleOp _ _ '<' = Some TLt
+singleOp _ _ '>' = Some TGt
+singleOp _ _ '!' = Some TBang
+singleOp src pos '@' = Some (atToken src pos)
+singleOp _ _ _ = None
+
+-- `xs[i]` is an index, `f [i]` an argument.
+bracketTok : Array Char -> Int -> Token
+bracketTok src pos
+  | afterExpr src pos = TLBracketTight
+  | otherwise = TLBracket
+
+-- `n@(Some _)` names a pattern.
+atToken : Array Char -> Int -> Token
+atToken src pos
+  | afterIdentChar src pos = TAsAt
+  | otherwise = TAt
+
+-- `f -1` passes a negative number.
+minusTok : Array Char -> Int -> Token
+minusTok src pos
+  | pos > 0
+    && isSpace (charAt src (pos - 1))
+    && isDigit (charAt src (pos + 1)) = TMinusTight
+  | otherwise = TMinus
+
+isBareFraction : Array Char -> Int -> Bool
+isBareFraction src pos =
+  isDigit (charAt src (pos + 1)) && not (afterExpr src pos)
+
+-- Does the character before `pos` end an expression?
+afterExpr : Array Char -> Int -> Bool
+afterExpr src pos = pos > 0 && endsExpr (charAt src (pos - 1))
+
+endsExpr : Char -> Bool
+endsExpr c = isAlnum c || c == ')' || c == ']' || c == '"'
+
+-- What to write in place of a character that begins no token.
+notAnOperator : Array Char -> Int -> Char -> LexError
+notAnOperator _ pos '\\' = LexError HsLambda pos (pos + 1)
+-- `<$>` is named whole: the advice for a lone `$` does not fit it.
+notAnOperator src pos '$'
+  | pos > 0 && charAt src (pos - 1) == '<' && charAt src (pos + 1) == '>' =
+    LexError (HsOperator "<$>" "map f xs") pos (pos + 1)
+notAnOperator _ pos '$' = LexError HsDollar pos (pos + 1)
+notAnOperator _ pos '^' = LexError (HsOperator "^" "pow x y") pos (pos + 1)
+notAnOperator src pos '?'
+  | charAt src (pos + 1) == '?' =
+    LexError (HsOperator "??" "optionOr default x") pos (pos + 2)
+notAnOperator _ pos c =
+  LexError (UnexpectedCharacter (charToStr c)) pos (pos + 1)

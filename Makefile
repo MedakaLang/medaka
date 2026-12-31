@@ -627,7 +627,7 @@ inlang-frontend-resolve:
 	./medaka test compiler/frontend/resolve_suggest_test.mdk compiler/frontend/resolve_imports_test.mdk compiler/frontend/resolve_origins_test.mdk compiler/frontend/resolve_repeats_test.mdk
 
 inlang-frontend-lexer-test:
-	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk
+	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_number_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk
 
 ## compiler/frontend/parser_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): the unrendered-failure text and

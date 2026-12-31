@@ -1,6 +1,8 @@
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
 import frontend.lex_token.{Token(..), RawTok(..)}
-import support.char.{isQuote, isApos, isBackslash, isNL, isCR, isHexDigit}
+import support.char.{
+  isQuote, isApos, isBackslash, isNL, isCR, isHexDigit, isAlnum
+}
 import support.util.{joinWith}
 import list.{reverse}
 import string.{concat, toUtf8}
@@ -22,6 +24,18 @@ public export data LiteralRead = LiteralRead String Int LiteralStop Bool
 
 at : Array Char -> Int -> Char
 at src i = arrayGetUnsafe i src
+
+-- The character at `i`, or a NUL past the end, which no token begins or goes on with.
+export
+charAt : Array Char -> Int -> Char
+charAt src i = if i < arrayLength src then arrayGetUnsafe i src else '\0'
+
+-- The end of the run of identifier characters from `p0`.
+export
+identEnd : Array Char -> Int -> Int
+identEnd src p0 = go p0
+  where
+    go p = if isAlnum (charAt src p) then go (p + 1) else p
 
 export
 copyCharRange : Array Char -> Int -> Int -> String

@@ -20,6 +20,7 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `parse_raw_string.mdk` | Raw string literals that end, or begin, where their writer did not mean them to | `rawStringEndedEarly`, `rawLiteralAfterDot` |
 | `parse_hints.mdk` | Advice on a `match` arm that a layout mistake put out of place | `matchContinuationHint` |
 | `lex_literal.mdk` | Literal and character decoding, escapes, and triple dedent | `readLiteral`, `readCharacter`, `dedentSegments`, `dedentTripleInterp` |
+| `lex_number.mdk` | Number literals of every base, their range, and the errors of the spellings that are nearly one | `readNumber`, `missingWhole` |
 | `lex_scan.mdk` | Raw scanning and invocation-owned cursor | `scanRaw`, `scanRawChars`, `scanRawUndedentedChars` |
 | `lex_layout.mdk` | Indentation decisions and token/start/range projections | `applyLayoutTokens`, `applyLayoutStarts`, `applyLayoutRanges` |
 | `lexer.mdk` | Tokenization facade and position adapters | `tokenize`, `tokenizeWithOffsetPairs` |
@@ -75,7 +76,7 @@ The advice is conditional and cannot decide acceptance.
 
 The lexer facade delegates raw scanning and literals to `lex_scan` and
 `lex_literal`, and layout to `lex_layout`. Their dependency graph is acyclic: lexer calls lex_scan and
-lex_layout; lex_scan calls lex_literal; both lex_literal and lex_layout use
+lex_layout; lex_scan calls lex_number and lex_literal, and lex_number calls lex_literal; both lex_literal and lex_layout use
 lex_token, which depends on parse_diagnostic and ast. The owners may use
 support char, util and stage_count and selected stdlib functions; they must not
 import parser, driver, tools, types, IR or backend. The facade alone retains its
@@ -96,7 +97,10 @@ and diagnostic/recovery callers retain their lazy index provider.
   `dedentSegments : List String -> List String`, and
   `dedentTripleInterp : List RawTok -> List RawTok`. Segment builders batch
   owned fragments and join once; they do not append per character or retain the source.
-- **lex_scan** owns raw scanning, numbers, identifiers, operators, comments and
+- **lex_number** owns numbers: `readNumber : Array Char -> Int -> Result LexError
+  (Token, Int)` answers the token and the offset after it. A value is accumulated as
+  two 32-bit halves, which decides between `TInt`, `TWideInt` and the overflow error.
+- **lex_scan** owns raw scanning, identifiers, operators, comments and
   newlines. Its exports are `scanRaw : String -> List RawTok`,
   `scanRawChars : Array Char -> List RawTok`, and
   `scanRawUndedentedChars : Array Char -> List RawTok`; the last serves comment
@@ -107,8 +111,8 @@ and diagnostic/recovery callers retain their lazy index provider.
   one, and closing its last hole returns there. Triple interpolation opener
   metadata survives dedent, and the dedent pass (`dedentTripleInterp`) skips a
   literal nested in a hole when it groups the outer literal's segments.
-  Each scan owns a cursor with the source length and three refs for position,
-  delimiter depth and frame. The `scan` loop takes one raw token from `scanOne`
+  Each scan owns a cursor with the source and two refs, for position and frame. The
+  `scanAll` loop takes one raw token from `scanOne`
   per iteration. Tail-modulo-cons bounds its stack use in native and Wasm.
   The terminal `REnd` carries the source length in characters, including trailing
   whitespace and comments.

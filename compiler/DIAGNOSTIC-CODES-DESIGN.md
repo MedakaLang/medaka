@@ -347,7 +347,7 @@ The tables below stay as narrative.
 Counts are of **distinct error KINDS** (codes map to kinds, not raw sites);
 raw-site counts noted where they diverge.
 
-### Lex — `compiler/frontend/lex_scan.mdk` and `lex_literal.mdk`
+### Lex — `compiler/frontend/lex_scan.mdk`, `lex_number.mdk` and `lex_literal.mdk`
 
 (Site line-numbers are not tracked here — they rot; grep `lexErrorTok` for the
 live set. The kinds are the stable handle.)
