@@ -1,0 +1,11 @@
+binderLabelName : String -> String
+earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
+keepReadAt : ModuleCtx -> WholeLabelRead -> Unit
+keepUnheldRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> String -> Unit
+keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
+keepWholeLabelRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> Unit
+labelKeyName : String -> String
+plainWord : String -> Bool
+readConfirmed : WholeLabelRead -> Option Bool
+readingOf : String -> Option Loc -> Ref Authvar -> WholeLabelRead
+wholeLabelCause : ModuleCtx -> String -> List Atom -> String

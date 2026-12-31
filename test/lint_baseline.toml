@@ -67,11 +67,6 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
-file = "compiler/driver/cc_version.mdk"
-rule = "rule-tuple-result"
-count = 1
-
-[[entry]]
 file = "compiler/driver/module_trust.mdk"
 rule = "rule-param-clump"
 count = 1
@@ -102,16 +97,6 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
-file = "compiler/frontend/lex_scan.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/frontend/parse_hints.mdk"
-rule = "rule-adjacent-bools"
-count = 3
-
-[[entry]]
 file = "compiler/frontend/resolve_refs.mdk"
 rule = "rule-param-clump"
 count = 1
@@ -120,11 +105,6 @@ count = 1
 file = "compiler/frontend/visibility.mdk"
 rule = "rule-param-clump"
 count = 1
-
-[[entry]]
-file = "compiler/frontend/visibility_test.mdk"
-rule = "rule-adjacent-bools"
-count = 2
 
 [[entry]]
 file = "compiler/ir/core_opt_inline.mdk"
@@ -187,11 +167,6 @@ rule = "rule-stdlib-reimpl"
 count = 1
 
 [[entry]]
-file = "compiler/tools/run_finish_test.mdk"
-rule = "rule-adjacent-bools"
-count = 1
-
-[[entry]]
 file = "compiler/tools/snapshot.mdk"
 rule = "rule-stdlib-reimpl"
 count = 1
@@ -218,11 +193,6 @@ count = 1
 
 [[entry]]
 file = "compiler/types/tc_solve_entail.mdk"
-rule = "rule-param-clump"
-count = 1
-
-[[entry]]
-file = "compiler/types/tc_unify.mdk"
 rule = "rule-param-clump"
 count = 1
 

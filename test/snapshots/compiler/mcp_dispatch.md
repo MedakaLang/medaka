@@ -5,6 +5,7 @@ stages=DESUGAR,MARK
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
+import types.tc_dispatch_evidence.{dispatchTrace}
 import driver.diagnostics.{
   CheckDrive(..), FileDiags(..), Diag(..), diagIsError, eachPlace
 }
@@ -44,7 +45,6 @@ import types.dispatch_evidence.{
   ModuleDispatches(..), NoEvidenceReason(..), Owner(..), Premise(..),
   SitePlace(..), SiteUse(..), goalText
 }
-import types.tc_dispatch_evidence.{dispatchTrace}
 
 -- ── the call ─────────────────────────────────────────────────────────────────
 
@@ -1186,6 +1186,7 @@ implJson sources facts =
         WrittenImpl _ => []))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIsError" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "intField" false))))
@@ -1208,7 +1209,6 @@ implJson sources facts =
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "entryTargetRefusal" false))))
 (DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "ImplHead" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SitePlace" true) (mem "SiteUse" true) (mem "goalText" false))))
-(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DTypeSig true "explainDescription" (TyCon "String"))
 (DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type.")))
 (DTypeSig true "explainSchema" (TyCon "Json"))
@@ -1421,6 +1421,7 @@ implJson sources facts =
 (DFunDef false "implJson" ((PVar "sources") (PVar "facts")) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "head")) (EApp (EVar "JString") (EFieldAccess (EVar "facts") "implHead"))) (ETuple (ELit (LString "module")) (EApp (EVar "JString") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule"))))) (EApp (EApp (EVar "listField") (ELit (LString "requires"))) (EApp (EApp (EVar "map") (EVar "JString")) (EFieldAccess (EVar "facts") "implRequires")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PTuple (PVar "uri") (PVar "range"))) (EBinOp "::" (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "r")) (EListLit (ETuple (ELit (LString "range")) (EVar "r"))))) (EVar "range"))))) (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")))) (EMatch (EFieldAccess (EVar "facts") "implSource") (arm (PCon "DerivedImpl" PWild) () (EListLit (ETuple (ELit (LString "derived")) (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "WrittenImpl" PWild) () (EListLit))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIsError" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false))))
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "intField" false))))
@@ -1443,7 +1444,6 @@ implJson sources facts =
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "target_gate") ((mem "entryTargetRefusal" false))))
 (DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "ImplHead" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SitePlace" true) (mem "SiteUse" true) (mem "goalText" false))))
-(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DTypeSig true "explainDescription" (TyCon "String"))
 (DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type.")))
 (DTypeSig true "explainSchema" (TyCon "Json"))

@@ -1,11 +1,11 @@
 # META
-source_lines=2751
+source_lines=2737
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
 -- builder, diagnostic key (`locKey`, `msgAtKey`, `locGoalKey`) and rewrite of diagnostic text
 -- (`writtenDiag`, `prependDiagOpt`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
--- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is `tc_types`, `tc_mono`, `repr`, the
+-- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is the data modules, `tc_mono`, `repr`, the
 -- AST and the effect leaves; no row takes a context record, an environment or a cell.
 --
 -- Spec: ERROR-QUALITY.md; A5. Precedent: GHC.Tc.Errors.Ppr (unsourced here: a leaf that
@@ -20,23 +20,15 @@ stages=DESUGAR,MARK
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.type_spelling.{TypeScope, qualifyTypes}
+import types.tc_decl_envs.{Kind(..), RecordInfo}
+import types.tc_boundary_goals.{DeclaringBinder(..)}
 import types.tc_mono.{
-  cohPpPair,
-  dedupI,
-  findTvName,
-  monoUnboundIds,
-  firstIdConflict,
-  headIdConflict,
-  HeadClash(..),
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  isPreludeOrigin,
-  recordOwnerModule,
-  recordResultMono,
-  isUnboundTvar,
+  cohPpPair, dedupI, findTvName, monoUnboundIds, firstIdConflict,
+  headIdConflict, HeadClash(..), headMonoNode, headTyconMono, headTyconNameMono,
+  isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
+import types.tc_bodies.{MethodBodyKind(..)}
+import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
   authTermsSurface,
   EffAtomTy(..),
@@ -79,12 +71,6 @@ import types.repr.{
   tupleHeadTagTc,
 }
 import types.registry.{HeadKey, headKeyOfCon}
-import types.tc_types.{
-  DeclaringBinder(..),
-  Kind(..),
-  MethodBodyKind(..),
-  RecordInfo,
-}
 import list.{filterMap, findMap, last, take}
 import char.{isLowerAscii}
 import string as S
@@ -2755,13 +2741,15 @@ helpedKey msg None = msg
 helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -3529,13 +3517,15 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "helpedKey" ((PVar "msg") (PCon "Some" (PVar "help"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t+help\t"))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))

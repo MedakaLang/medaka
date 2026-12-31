@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 -- Arms of a decision that an or-pattern's alternatives share: each such body is
 -- emitted once, in a block its alternatives branch to.
 
-import backend.wasm_demand.{Env, envBindPat}
+import backend.wasm_scope.{Env, envBindPat}
 import ir.core_walk.{guardBinders, patBinders}
 import ir.match_decision.{sharedArms}
 import frontend.ast.{Pat(..)}
@@ -98,7 +98,7 @@ guardBindEnv env (CGBind p _) = envBindPat p env
 guardBindEnv env (CGBool _) = env
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envBindPat" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envBindPat" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
@@ -127,7 +127,7 @@ guardBindEnv env (CGBool _) = env
 (DFunDef false "guardBindEnv" ((PVar "env") (PCon "CGBool" PWild)) (EVar "env"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envBindPat" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envBindPat" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))

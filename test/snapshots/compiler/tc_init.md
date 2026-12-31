@@ -1,5 +1,5 @@
 # META
-source_lines=2305
+source_lines=2299
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -24,6 +24,14 @@ stages=DESUGAR,MARK
 -- not import `tc_groups`, which imports it, nor `tc_module`, `tc_stamp`, `tc_global`,
 -- `typecheck`, or anything in `backend/`, `ir/`, `eval/`, `driver/` or `tools/`.
 
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers}
+import types.tc_decl_envs.{
+  ClassEnv(..), DeclEnvModule(..), DeclEnvs(..), MethodEnv(..), CeMethod(..)
+}
+import types.tc_method_env.{methodRowIface, originMethodName}
+import types.tc_impl_env.{ieRowTriple, ieRowsRequiring, ieScopedFor, reachesOrd}
+import types.tc_bindings.{ModuleBindings(..), ModuleSeed(..)}
 import frontend.route.{anyRoute, routeWords}
 import frontend.ast.{
   OpPlace(..),
@@ -78,20 +86,6 @@ import types.stored_reads.{
   StoredDef(..), StoredRead(..), StoredRow(..), StoredTable, StoredUse(..),
   DictReads(..), defaultOwner, defaultRowsOf, readsThrough, storeModule,
   storedMethodReads, storedRowOf, valueOwner
-}
-import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers, ieRowTriple, ieRowsRequiring,
-  ieScopedFor, methodRowIface, originMethodName, reachesOrd
-}
-import types.tc_types.{
-  ClassEnv(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  MethodEnv(..),
-  ModuleBindings(..),
-  ModuleCtx(..),
-  ModuleSeed(..),
-  CeMethod(..),
 }
 
 -- What the graph is built from, projected from the module's check by `initInputsAt`.
@@ -2309,6 +2303,12 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
         go indegree2 ready2 out2
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "CeMethod" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodRowIface" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "reachesOrd" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true) (mem "ModuleSeed" true))))
 (DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
@@ -2322,8 +2322,6 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredDef" true) (mem "StoredRead" true) (mem "StoredRow" true) (mem "StoredTable" false) (mem "StoredUse" true) (mem "DictReads" true) (mem "defaultOwner" false) (mem "defaultRowsOf" false) (mem "readsThrough" false) (mem "storeModule" false) (mem "storedMethodReads" false) (mem "storedRowOf" false) (mem "valueOwner" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "methodRowIface" false) (mem "originMethodName" false) (mem "reachesOrd" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "CeMethod" true))))
 (DData Public "InitInputs" () ((variant "InitInputs" (ConNamed (field "iiModule" (TyCon "String")) (field "iiDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "iiSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "iiMethodIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiMethodOrigin" (TyFun (TyCon "String") (TyCon "String"))) (field "iiDispatchClosure" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeOwner" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiBinopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiUnopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiConstrained" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiExempt" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "InitPosition" () ((variant "AtDeref" (ConPos)) (variant "AtStore" (ConPos)) (variant "AtGuard" (ConPos)) (variant "AtDelay" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InitPosition")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AtDeref") (PCon "AtDeref")) () (EVar "True")) (arm (PTuple (PCon "AtStore") (PCon "AtStore")) () (EVar "True")) (arm (PTuple (PCon "AtGuard") (PCon "AtGuard")) () (EVar "True")) (arm (PTuple (PCon "AtDelay") (PCon "AtDelay")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -2736,6 +2734,12 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DFunDef false "kahn" ((PVar "g") (PVar "members") (PVar "dependents") (PVar "indegree0") (PVar "ready0") (PVar "out0")) (ELetGroup ((lgb "go" (clause ((PVar "indegree") (PVar "ready") (PVar "out")) (EMatch (EApp (EVar "M.minView") (EVar "ready")) (arm (PCon "None") () (EVar "out")) (arm (PCon "Some" (PTuple PWild (PVar "s") (PVar "rest"))) () (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "s")) (EVar "members")))) (DoLet false false (PVar "out2") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EApp (EApp (EVar "isInitialised") (EVar "g")) (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "n") "inodeName") (EVar "acc")) (EVar "acc")))) (EVar "out")) (EVar "ms"))) (DoLet false false (PTuple (PVar "indegree2") (PVar "ready2")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "st") (PVar "d")) (EMatch (EVar "st") (arm (PTuple (PVar "deg") (PVar "rdy")) () (EBlock (DoLet false false (PVar "left") (EBinOp "-" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "M.get") (EVar "d")) (EVar "deg"))) (ELit (LInt 1)))) (DoLet false false (PVar "deg2") (EApp (EApp (EApp (EVar "M.insert") (EVar "d")) (EVar "left")) (EVar "deg"))) (DoExpr (EIf (EBinOp "==" (EVar "left") (ELit (LInt 0))) (ETuple (EVar "deg2") (EApp (EApp (EApp (EVar "M.insert") (EApp (EApp (EVar "turnOf") (EVar "g")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "d")) (EVar "members"))))) (EVar "d")) (EVar "rdy"))) (ETuple (EVar "deg2") (EVar "rdy"))))))))) (ETuple (EVar "indegree") (EVar "rest"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "s")) (EVar "dependents"))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "indegree2")) (EVar "ready2")) (EVar "out2"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "indegree0")) (EVar "ready0")) (EVar "out0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "CeMethod" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodRowIface" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "reachesOrd" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true) (mem "ModuleSeed" true))))
 (DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
@@ -2749,8 +2753,6 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredDef" true) (mem "StoredRead" true) (mem "StoredRow" true) (mem "StoredTable" false) (mem "StoredUse" true) (mem "DictReads" true) (mem "defaultOwner" false) (mem "defaultRowsOf" false) (mem "readsThrough" false) (mem "storeModule" false) (mem "storedMethodReads" false) (mem "storedRowOf" false) (mem "valueOwner" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "methodRowIface" false) (mem "originMethodName" false) (mem "reachesOrd" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "CeMethod" true))))
 (DData Public "InitInputs" () ((variant "InitInputs" (ConNamed (field "iiModule" (TyCon "String")) (field "iiDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "iiSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "iiMethodIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiMethodOrigin" (TyFun (TyCon "String") (TyCon "String"))) (field "iiDispatchClosure" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeOwner" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiBinopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiUnopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiConstrained" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiExempt" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "InitPosition" () ((variant "AtDeref" (ConPos)) (variant "AtStore" (ConPos)) (variant "AtGuard" (ConPos)) (variant "AtDelay" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InitPosition")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AtDeref") (PCon "AtDeref")) () (EVar "True")) (arm (PTuple (PCon "AtStore") (PCon "AtStore")) () (EVar "True")) (arm (PTuple (PCon "AtGuard") (PCon "AtGuard")) () (EVar "True")) (arm (PTuple (PCon "AtDelay") (PCon "AtDelay")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))

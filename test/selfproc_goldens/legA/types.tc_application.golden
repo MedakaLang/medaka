@@ -1,0 +1,26 @@
+appArgLoc : Expr -> Option Loc
+appSpanLoc : Option Loc -> Expr -> Option Loc
+applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
+beginsWithSpan : Option Loc -> Loc -> Bool
+buildTupleCallHint : String -> List Expr -> Expr -> Expr -> (String, Option (Loc, String))
+callMeantHelp : TcEnv -> List Pat -> Option String
+containerParamIsThenable : TcEnv -> Mono -> Bool
+doChainIsDeferred : Expr -> Bool
+doUnitAlready : DynCtx -> Bool
+domainHeadName : Mono -> Option String
+functionScheme : Scheme -> Bool
+inBodyOf : List Pat -> Expr -> TcEnv -> TcEnv
+inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
+inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono -> Mono
+inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+isDoBindMethod : String -> Bool
+isDoLoweredAndThenCallee : Expr -> Bool
+isDoLoweredAndThenCalleeExpr : Expr -> Bool
+noteDoStatement : DynCtx -> Unit
+plainParameters : List Pat -> Option (List String)
+recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
+refuseScalarArgument : TcEnv -> Expr -> Mono -> Mono -> String -> Unit
+tupleArgElems : Expr -> Option (List Expr)
+tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String))
+tupleCallSpanLoc : Expr -> Expr -> Option Loc
+wordOperatorOf : Expr -> Option String

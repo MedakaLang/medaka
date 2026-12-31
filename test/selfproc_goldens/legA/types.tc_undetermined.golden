@@ -1,0 +1,22 @@
+boundaryAlone : ModuleCtx -> GoalBoundary
+differsInIndex : List Mono -> ImplRow -> Bool
+goalIsAmbiguous : ModuleCtx -> PredAt -> ScopeId -> Bool
+goalJudgedElsewhere : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+noteVerdictRow : ModuleCtx -> IfaceRef -> List Mono -> ImplRow -> Unit
+reachesMany : GoalReach -> Bool
+rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
+rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
+reportIfMany : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> List (ImplRow, List (Int, Mono)) -> Unit
+reportMixedGoalAmbiguity : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
+reportRefusedGoal : ModuleCtx -> PredAt -> ScopeId -> Unit
+reportUndeterminedGoal : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
+reportUndeterminedNoImpl : ModuleCtx -> PredAt -> Unit
+undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+undeterminedNoImpl : ModuleCtx -> PredAt -> Unit
+undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String
+undeterminedVectorVerdict : ModuleCtx -> GoalBoundary -> Map String Unit -> UObligation -> Unit
+verdictCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
+verdictReach : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> List (ImplRow, List (Int, Mono)) -> GoalReach
+withHoles : GraphCtx -> (Int -> Bool) -> List Mono -> List Mono
+withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
+withheldVectorVerdict : ModuleCtx -> GoalBoundary -> UObligation -> Unit

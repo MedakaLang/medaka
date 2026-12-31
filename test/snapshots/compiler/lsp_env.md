@@ -5,6 +5,7 @@ stages=DESUGAR,MARK
 -- compiler/tools/lsp_env.mdk — the names a checked document can write, each with the
 -- scheme its drive gave it (`HoverEnv`), and the scheme of the name written at a place.
 
+import types.tc_mono.{headMonoNode}
 import driver.diagnostics.{internalFrontWalk}
 import driver.interface_files.{PreludeInputs}
 import frontend.ast.{TyConOrigin(..), locLine, Decl, Loc(..)}
@@ -25,7 +26,6 @@ import types.publish.{
 }
 import types.repr.{Mono(..), Scheme(..)}
 import types.target_profile.{selectedProfile}
-import types.tc_mono.{headMonoNode}
 import types.type_spelling.{TypeScope, scopeOfFile}
 import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
 
@@ -258,6 +258,7 @@ scopesOfSource : String -> Option FileScopes
 scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headMonoNode" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "locLine" false) (mem "Decl" false) (mem "Loc" true))))
@@ -273,7 +274,6 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headMonoNode" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "scopeOfFile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneReportK" false) (mem "entrySplit" false))))
 (DTypeSig true "docEnv" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "HoverEnv")))))
@@ -321,6 +321,7 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DFunDef false "scopesOfSource" ((PVar "text")) (EApp (EVar "scopesOf") (EApp (EVar "parseWithPositionsOpt") (EVar "text"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headMonoNode" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "locLine" false) (mem "Decl" false) (mem "Loc" true))))
@@ -336,7 +337,6 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headMonoNode" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "scopeOfFile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneReportK" false) (mem "entrySplit" false))))
 (DTypeSig true "docEnv" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "HoverEnv")))))

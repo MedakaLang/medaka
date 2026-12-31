@@ -6,6 +6,7 @@ stages=DESUGAR,MARK
 -- JSON reports, and their exit codes.  The front end is `driver/diagnostics.mdk`, what
 -- a check serves or stores `driver/check_plan.mdk`, many targets `driver/check_many.mdk`.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.cli_args.{requireArgs}
 import driver.judge_text.{judgeText}
 import driver.check_plan.{
@@ -67,7 +68,6 @@ import driver.check_json.{
   ppCheckJson
 }
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
 import tools.mcp_check.{checkChangedText}
 
@@ -645,6 +645,7 @@ emitHiddenDiagNote n =
     "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "check_plan") ((mem "CheckPlan" true) (mem "PlannedCheck" true) (mem "StoreAsk" true) (mem "librariesPlan" false) (mem "planFront" false) (mem "storePlan" false))))
@@ -684,7 +685,6 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "entryBucket" false) (mem "loadJudgement" false) (mem "checkJsonFileParts" false) (mem "CheckJson" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
 (DUse false (UseGroup ("tools" "mcp_check") ((mem "checkChangedText" false))))
 (DTypeSig true "checkHelpText" (TyCon "String"))
@@ -731,6 +731,7 @@ emitHiddenDiagNote n =
 (DFunDef false "emitHiddenDiagNote" ((PVar "n")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " further diagnostics in imported modules; rerun with --json to see them")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("driver" "check_plan") ((mem "CheckPlan" true) (mem "PlannedCheck" true) (mem "StoreAsk" true) (mem "librariesPlan" false) (mem "planFront" false) (mem "storePlan" false))))
@@ -770,7 +771,6 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "entryBucket" false) (mem "loadJudgement" false) (mem "checkJsonFileParts" false) (mem "CheckJson" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
 (DUse false (UseGroup ("tools" "mcp_check") ((mem "checkChangedText" false))))
 (DTypeSig true "checkHelpText" (TyCon "String"))

@@ -1,0 +1,16 @@
+argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
+builtAt : TcEnv -> Mono -> Mono -> Bool
+checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+funDomain : ModuleCtx -> Mono -> Mono
+givesSlots : Mono -> Bool
+inArgumentBuilt : TcEnv -> TcEnv
+isApplied : Mono -> Bool
+isArrow : Mono -> Bool
+meetsBuilt : Mono -> Mono -> Bool
+parameterSlot : Mono -> Option Mono -> Mono -> Option Mono
+partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
+returningAtSlots : Option Mono -> Mono -> Mono -> Mono
+storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
+storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit

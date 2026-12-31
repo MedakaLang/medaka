@@ -1,5 +1,5 @@
 # META
-source_lines=969
+source_lines=970
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -64,6 +64,8 @@ stages=DESUGAR,MARK
 -- through `factsSectionReader`) guarantees: the header, the index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
 import list.{mapAccum}
@@ -101,7 +103,6 @@ import types.publish.{ModDiags(..), PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -973,6 +974,8 @@ stale None = Ok ()
 stale (Some component) = Err (StaleKey component)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "PublishedInvocationView" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "MethodGrant" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpBinderId" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false))))
@@ -988,7 +991,6 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" false) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
 (DData Public "ModuleFileCodec" () ((variant "ModuleFileCodec" (ConNamed (field "mfTag" (TyCon "String")) (field "mfBody" (TyFun (TyCon "ModuleInterface") (TyCon "String"))) (field "mfLine" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyCon "String") (TyCon "String")))) (field "mfDecode" (TyCon "SectionReader"))))) ())
 (DTypeAlias true "SectionReader" () (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "ModuleSection"))))))
@@ -1144,6 +1146,8 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "stale" ((PCon "Some" (PVar "component"))) (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "PublishedInvocationView" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "MethodGrant" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "sexpBinderId" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false))))
@@ -1159,7 +1163,6 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" false) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
 (DData Public "ModuleFileCodec" () ((variant "ModuleFileCodec" (ConNamed (field "mfTag" (TyCon "String")) (field "mfBody" (TyFun (TyCon "ModuleInterface") (TyCon "String"))) (field "mfLine" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyCon "String") (TyCon "String")))) (field "mfDecode" (TyCon "SectionReader"))))) ())
 (DTypeAlias true "SectionReader" () (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "ModuleSection"))))))

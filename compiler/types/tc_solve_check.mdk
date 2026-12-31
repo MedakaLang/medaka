@@ -68,9 +68,7 @@ import types.tc_boundary_goals.{
   WrittenContext(..), NumBoundary(..)
 }
 import types.tc_decls_types.{fromAstTypeE}
-import types.tc_state.{
-  renderEvidenceBinder, wWindow
-}
+import types.tc_state.{renderEvidenceBinder, wWindow}
 import types.tc_goal_preds.{PredAt(..), goalPredsOver}
 import types.tc_mono.{
   headTyconNameMono, locSpanKey, allConcreteHeads, cohApply, dedupI,
@@ -99,9 +97,7 @@ import types.tc_slot_tables.{
 }
 import types.tc_decls.{ImplHeadVars(..), methodDictArityOf}
 import types.tc_bindings.{ScopedScheme}
-import types.tc_vars.{
-  isPoisoned
-}
+import types.tc_vars.{isPoisoned}
 import types.tc_walks.{
   HeadScope(..), HeadUse(..), GoalReach(..), ReqWalk, ReqStep(..),
   SuperGoalEntry(..)

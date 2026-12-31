@@ -1,0 +1,19 @@
+armIsUnguarded : List Guard -> Bool
+armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> Pat -> Bool
+armsOf : CheckedArms -> List Arm
+armsOracle : ModuleCtx -> List Arm -> Oracle
+binderPlace : Pat -> Option Loc
+checkBinderPat : TcEnv -> Mono -> Pat -> Unit
+checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
+checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
+checkMatchChecks : ModuleCtx -> Mono -> CheckedArms -> Unit
+checkMatchExhaustive : ModuleCtx -> Mono -> CheckedArms -> Unit
+checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
+checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> List Arm -> Unit
+eachNewHead : Map String (List HeadRows) -> Pat -> Bool
+headsLeaveRoom : Option (Option Int) -> Map String (List HeadRows) -> Bool
+matchWarningLoc : Option Loc -> List Arm -> Option Loc
+nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (String, Option String)
+nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
+pushMatchWarning : ModuleCtx -> Option Loc -> DiagCode -> String -> Unit
+scheduleMatchChecks : TcEnv -> Mono -> CheckedArms -> Option Loc -> Unit

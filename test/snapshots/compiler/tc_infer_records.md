@@ -1,5 +1,5 @@
 # META
-source_lines=1456
+source_lines=1431
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -16,60 +16,35 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{lookupBuiltBy, lookupRecordByName}
 import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  MethodInstantiationSubst(..),
-  CtorFieldConflict(..),
-  DynCtx,
-  GraphCtx,
-  ModuleCtx,
-  RecordInfo(..),
-  RecordSubst(..),
-  TcEnv,
-}
-import types.tc_mono.{
-  authCellsIn,
-  authSame,
-  headTyconMono,
-  headTyconNameMono,
-  monoSameGiven,
-  recordAuthCells,
-  recordOwnerModule,
-  recordResultMono,
-  rowSame,
-  substMono,
-  tyvarId,
-}
 import types.tc_diag_text.{
-  abstractFieldMsg,
-  noMethodsHelp,
-  ambiguousFieldDeclsMsg,
-  existentialFieldReadMsg,
-  fieldFixFrom,
-  fieldNotInAllCtorsMsg,
-  fieldPositionDiffersMsg,
-  fieldTypeDiffersMsg,
-  missingFieldMsg,
-  repeatedFieldMsg,
-  partialExistentialUpdateMsg,
-  undeclaredFieldMsg,
-  fieldOfFunctionMsg,
-  unknownFieldMsg,
-  unknownRecordMsg,
-  updateMultiCtorMsg,
-  variantUpdateBaseHelp,
-  variantUpdateBaseMsg,
-  variantUpdateOtherCtorMsg,
+  abstractFieldMsg, noMethodsHelp, ambiguousFieldDeclsMsg,
+  existentialFieldReadMsg, fieldFixFrom, fieldNotInAllCtorsMsg,
+  fieldPositionDiffersMsg, fieldTypeDiffersMsg, missingFieldMsg,
+  repeatedFieldMsg, partialExistentialUpdateMsg, undeclaredFieldMsg,
+  fieldOfFunctionMsg, unknownFieldMsg, unknownRecordMsg, updateMultiCtorMsg,
+  variantUpdateBaseHelp, variantUpdateBaseMsg, variantUpdateOtherCtorMsg
 }
-import types.tc_env.{lookupBuiltBy, lookupRecordByName, recordCandInfo}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{MethodInstantiationSubst(..)}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt
 }
-import types.tc_unify.{
-  freshVar, poisonMismatchVars, producedSlotCovariants, unifyIn
+import types.tc_decl_envs.{
+  CtorFieldConflict(..), RecordInfo(..), RecordSubst(..)
 }
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_mono.{
+  authCellsIn, authSame, headTyconMono, headTyconNameMono, monoSameGiven,
+  recordAuthCells, recordOwnerModule, recordResultMono, rowSame, substMono,
+  tyvarId
+}
+import types.tc_env.{recordCandInfo}
+import types.tc_vars.{freshVar, poisonMismatchVars}
+import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }
@@ -1460,14 +1435,19 @@ recordFieldNames : RecordInfo -> List String
 recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "MethodInstantiationSubst" true) (mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "CtorFieldConflict" true) (mem "RecordInfo" true) (mem "RecordSubst" true))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "poisonMismatchVars" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
@@ -1677,14 +1657,19 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "recordFieldNames" ((PCon "RecordInfo" PWild PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "MethodInstantiationSubst" true) (mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "CtorFieldConflict" true) (mem "RecordInfo" true) (mem "RecordSubst" true))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "recordCandInfo" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "poisonMismatchVars" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))

@@ -1,14 +1,15 @@
 # META
-source_lines=257
+source_lines=258
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_types.{TcEnv(..), ModuleCtx(..)}
+import types.tc_decl_envs.{
+  InvocationBasis(..), InvocationView(..), PublishedInvocationView(..),
+  Polarity(..), Kind(..), PolarityTable
+}
+import types.tc_drive.{DriveOutputs(..), DriveInputs(..), manifestDriverFor}
 import frontend.ast.{
   TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
-}
-import types.tc_types.{
-  TcEnv(..), ModuleCtx(..), InvocationBasis(..), InvocationView(..),
-  PublishedInvocationView(..), DriveOutputs(..), DriveInputs(..), Polarity(..),
-  Kind(..), PolarityTable, manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -260,8 +261,10 @@ completionInvocationViews entry core views =
         ),
       ]
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -336,8 +339,10 @@ completionInvocationViews entry core views =
 (DTypeSig true "completionInvocationViews" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "InvocationView") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView"))) (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "InvocationView")))))))
 (DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EApp (EVar "invocationViewOf") (EVar "entry")))))))
 # MARK
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))

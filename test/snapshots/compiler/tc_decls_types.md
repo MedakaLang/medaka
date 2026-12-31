@@ -1,5 +1,5 @@
 # META
-source_lines=3003
+source_lines=2945
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -26,114 +26,57 @@ stages=DESUGAR,MARK
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_decls_alias.{
-  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
-}
+import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.tc_decls_kinds.{
   KindScope, headParamKinds, reportIfaceArity, reportWrittenKinds,
   writtenTypeSpan
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  AliasTable(..),
-  Kind(..),
-  SigVars(..),
-  AliasUse(..),
-  GraphCtx,
-  ModuleCtx,
-}
-import types.tc_mono.{
-  joinCellOf,
-  newEffvarId,
-  tconBuiltin,
-  tconFrom,
-  tupleMono,
-  tyAppSpine,
-  tyVarNames,
-  isUnboundTvar,
-}
-import types.type_spelling.{writtenHeads}
 import types.tc_diag_text.{
-  aliasArityMsg,
-  authorityAsTypeMsg,
-  authorityParamAsRowMsg,
-  authorityParamAsTypeMsg,
-  authorityTermAsTypeMsg,
-  binderDomainMsg,
-  hostLabelHiddenHelp,
-  binderOrderMsg,
-  binderDomainTypeMsg,
-  boundOffTextHelp,
-  boundOffTextMsg,
-  binderNoDomainMsg,
-  binderTypeMsg,
-  effectArrowOnDataHeadMsg,
-  effectParamAsTypeMsg,
-  exactInPatternSlotMsg,
-  ifaceParamAuthorityKindMsg,
-  ifaceParamEffectKindMsg,
-  ifaceSlotDeclaredTypeMsg,
-  joinDomainMsg,
-  mixedVariableMsg,
-  fieldBinderMsg,
-  nameNotAuthorityMsg,
-  unplacedParamProblem,
-  nestedBinderMsg,
-  ordinaryInPatternSlotMsg,
-  patternDomainMsg,
-  phantomExportMsg,
-  qualifierLabelOrderMsg,
-  headRowMsg,
-  qualifierShapeMsg,
-  qualifierBinderTypeMsg,
-  renderKindArrow,
-  requiresKindMsg,
-  rowKindMismatchMsg,
-  rowUnderRowMsg,
-  ShownRow(..),
-  strayRowMsg,
-  typeAsAuthorityMsg,
-  typeInRowSlotMsg,
-  typeParamAsRowMsg,
-  typeVarAsAuthorityMsg,
-  unannotatedGradedParamMsg,
-  unannotatedRowParamMsg,
+  aliasArityMsg, authorityAsTypeMsg, authorityParamAsRowMsg,
+  authorityParamAsTypeMsg, authorityTermAsTypeMsg, binderDomainMsg,
+  hostLabelHiddenHelp, binderOrderMsg, binderDomainTypeMsg, boundOffTextHelp,
+  boundOffTextMsg, binderNoDomainMsg, binderTypeMsg, effectArrowOnDataHeadMsg,
+  effectParamAsTypeMsg, exactInPatternSlotMsg, ifaceParamAuthorityKindMsg,
+  ifaceParamEffectKindMsg, ifaceSlotDeclaredTypeMsg, joinDomainMsg,
+  mixedVariableMsg, fieldBinderMsg, nameNotAuthorityMsg, unplacedParamProblem,
+  nestedBinderMsg, ordinaryInPatternSlotMsg, patternDomainMsg, phantomExportMsg,
+  qualifierLabelOrderMsg, headRowMsg, qualifierShapeMsg, qualifierBinderTypeMsg,
+  renderKindArrow, requiresKindMsg, rowKindMismatchMsg, rowUnderRowMsg,
+  ShownRow(..), strayRowMsg, typeAsAuthorityMsg, typeInRowSlotMsg,
+  typeParamAsRowMsg, typeVarAsAuthorityMsg, unannotatedGradedParamMsg,
+  unannotatedRowParamMsg
+}
+import types.tc_authority_report.{
+  atomBindersIn, authSlotNamesIn, namedArgDomains
+}
+import types.tc_types.{GraphCtx, ModuleCtx}
+import types.tc_diag.{
+  pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
+  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors
+}
+import types.tc_param_kinds.{
+  appliedKinds, kindEq, kindsEq, kindParams, anyKRow, ifaceParamKindsOf,
+  kindAnnSlots, padAnns
+}
+import types.tc_class_env.{ceLookupAt, ceRowParamKinds}
+import types.tc_decl_envs.{AliasTable(..), Kind(..), SigVars(..), AliasUse(..)}
+import types.tc_decls_alias.{
+  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
+import types.tc_mono.{
+  joinCellOf, newEffvarId, tconBuiltin, tconFrom, tupleMono, tyAppSpine,
+  tyVarNames, isUnboundTvar
+}
 import types.tc_env.{
-  aliasRow,
-  appliedKinds,
-  tabNameLookup,
-  kindEq,
-  kindParams,
-  anyKRow,
-  ceLookupAt,
-  ceRowParamKinds,
-  declEnvsOrdOf,
-  domainHasPatterns,
-  dtopFor,
-  effTailNames,
-  ifaceParamKindsOf,
-  ifaceTabKey,
-  kindAnnSlots,
-  padAnns,
-  removeAllS,
-  tyTabKey,
+  aliasRow, tabNameLookup, declEnvsOrdOf, domainHasPatterns, dtopFor,
+  effTailNames, ifaceTabKey, removeAllS, tyTabKey
 }
-import types.tc_diag.{
-  pushTypeError,
-  pushTypeErrorAt,
-  pushTypeErrorOnce,
-  pushTypeErrorOnceAt,
-  pushTypeErrorHelpOncePerSite,
-  pushTypeErrorOncePerSite,
-  leavingSaidErrors,
+import types.tc_vars.{
+  freshAuthBinderRanged, freshAuthvarRanged, freshEffMap, freshTvMap, freshVar
 }
-import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar, namedArgDomains
-}
-import types.tc_decls_variance.{payloadAstTypes, variantPayload}
+import support.diag_codes.{DiagCode(..)}
+import types.type_spelling.{writtenHeads}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -241,7 +184,6 @@ import types.effect_param_decode.{
   writtenParam,
 }
 import types.registry.{regKeyOfTab}
-export import types.tc_env.{kindsEq}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain
@@ -3007,18 +2949,22 @@ substAuthVars gctx sub =
     sub
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
-(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false) (mem "isUnboundTvar" false))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "kindEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "namedArgDomains" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "kindEq" false) (mem "kindsEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ifaceParamKindsOf" false) (mem "kindAnnSlots" false) (mem "padAnns" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowParamKinds" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceTabKey" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authJoinAll" false) (mem "authPatternClose" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarIsPattern" false) (mem "boundWithin" false) (mem "plainBinder" false) (mem "isPatternParam" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomsNorm" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "labelKey" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
@@ -3029,7 +2975,6 @@ substAuthVars gctx sub =
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomicLabelParamText" false) (mem "axisNamesArgument" false) (mem "isEPName" false) (mem "isEPProduct" false) (mem "namesNoArgument" false) (mem "qualifierDomainTop" false) (mem "shapeOf" false) (mem "unlabelledBeside" false) (mem "wrongShape" false) (mem "authorityAtomicLabelMsg" false) (mem "effectParamFault" false) (mem "effectParamMsg" false) (mem "hostNamesakeClause" false) (mem "standsForHostLabel" false) (mem "effectParamProblems" false) (mem "repeatedNames" false) (mem "writtenAxis" false) (mem "wildcardProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
-(DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
 (DTypeSig false "seedEffectDomains" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EVar "omFromPairs") (EVar "builtins")) (EVar "omEmpty"))))))
 (DTypeSig false "registerEffectDomain" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))))
@@ -3522,18 +3467,22 @@ substAuthVars gctx sub =
 (DFunDef false "substAuthVars" ((PVar "gctx") (PVar "sub")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EMatch (EApp (EVar "normalize") (EApp (EVar "snd") (EVar "b"))) (arm (PCon "TAuth" (PVar "q")) () (EListLit (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EApp (EVar "newEffvarId") (EVar "gctx")) (ELit LUnit))) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "q")) (EVar "None")))))) (arm PWild () (EListLit))))) (EVar "sub")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
-(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false) (mem "isUnboundTvar" false))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "kindEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "namedArgDomains" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "kindEq" false) (mem "kindsEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ifaceParamKindsOf" false) (mem "kindAnnSlots" false) (mem "padAnns" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowParamKinds" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceTabKey" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authJoinAll" false) (mem "authPatternClose" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarIsPattern" false) (mem "boundWithin" false) (mem "plainBinder" false) (mem "isPatternParam" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomsNorm" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "labelKey" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
@@ -3544,7 +3493,6 @@ substAuthVars gctx sub =
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomicLabelParamText" false) (mem "axisNamesArgument" false) (mem "isEPName" false) (mem "isEPProduct" false) (mem "namesNoArgument" false) (mem "qualifierDomainTop" false) (mem "shapeOf" false) (mem "unlabelledBeside" false) (mem "wrongShape" false) (mem "authorityAtomicLabelMsg" false) (mem "effectParamFault" false) (mem "effectParamMsg" false) (mem "hostNamesakeClause" false) (mem "standsForHostLabel" false) (mem "effectParamProblems" false) (mem "repeatedNames" false) (mem "writtenAxis" false) (mem "wildcardProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
-(DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
 (DTypeSig false "seedEffectDomains" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "seedEffectDomains" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "builtins") (EListLit (ETuple (ELit (LString "Net")) (EApp (EVar "PPrefix") (EVar "None"))) (ETuple (ELit (LString "FileRead")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "FileWrite")) (EApp (EVar "PPath") (EVar "None"))) (ETuple (ELit (LString "Env")) (EApp (EVar "PSet") (EVar "None"))) (ETuple (ELit (LString "Exec")) (EApp (EVar "PProgram") (EVar "None"))) (ETuple (ELit (LString "FFI")) (EApp (EVar "PPrefix") (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomains")) (EVar "builtins"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "effectDomainIndex")) (EApp (EApp (EVar "omFromPairs") (EVar "builtins")) (EVar "omEmpty"))))))
 (DTypeSig false "registerEffectDomain" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))))

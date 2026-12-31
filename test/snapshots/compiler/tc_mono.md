@@ -1,5 +1,5 @@
 # META
-source_lines=2520
+source_lines=2523
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -18,6 +18,15 @@ stages=DESUGAR,MARK
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_goals.{
+  GoalPayload(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  Obligation(..), Predicate(..), SiteKind(..)
+}
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_held.{LitLocs(..), AbsorptionEvent(..), Windowed(..)}
+import types.tc_impl_match.{HeadVarRoot(..), MStep(..)}
+import types.tc_walks.{MintMarks(..), QualifierDebt(..)}
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
@@ -79,12 +88,6 @@ import types.effect_rows.{
   pureRow,
   rowFlat,
   isJoinCell,
-}
-import types.tc_types.{
-  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
-  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
-  MStep(..), MintMarks(..), Obligation(..), Predicate(..), QualifierDebt(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map}
@@ -2524,11 +2527,16 @@ rowKeyNaming nameOf row =
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "GoalPayload" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "Predicate" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_impl_match") ((mem "HeadVarRoot" true) (mem "MStep" true))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "MintMarks" true) (mem "QualifierDebt" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarBound" false) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "MintMarks" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -3166,11 +3174,16 @@ rowKeyNaming nameOf row =
 (DFunDef false "rowKeyNaming" ((PVar "nameOf") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false true (PVar "atomText") (ELam ((PVar "atom")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authorityKeyNaming") (EVar "nameOf")) (EApp (EVar "atomAuth") (EVar "atom"))))) (ELit (LString ""))))) (DoLet false false (PVar "written") (EApp (EApp (EVar "map") (EVar "atomText")) (EApp (EVar "atomsNorm") (EVar "atoms")))) (DoLet false false (PVar "open") (EApp (EApp (EVar "map") (EVar "nameOf")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "effvarId")) (EVar "tails"))))) (DoExpr (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "written")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "open")))) (ELit (LString "")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "GoalPayload" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "Predicate" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_impl_match") ((mem "HeadVarRoot" true) (mem "MStep" true))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "MintMarks" true) (mem "QualifierDebt" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarBound" false) (mem "authEqual" false) (mem "authSub" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "MintMarks" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))

@@ -9,7 +9,7 @@ import frontend.route.{
   RouteMemo, noteRoute, routeAnswer, routeMemo, routeOnce, sharedRoutes
 }
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, envHas}
+import backend.wasm_scope.{Env, envHas}
 import backend.wasm_closures as WC
 import frontend.ast.{Route(..)}
 import ir.core_ir.{CallMode(..), ifaceWordOfKey}
@@ -389,7 +389,7 @@ isDictRouteW _ = False
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "route") ((mem "RouteMemo" false) (mem "noteRoute" false) (mem "routeAnswer" false) (mem "routeMemo" false) (mem "routeOnce" false) (mem "sharedRoutes" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envHas" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envHas" false))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallMode" true) (mem "ifaceWordOfKey" false))))
@@ -477,7 +477,7 @@ isDictRouteW _ = False
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "route") ((mem "RouteMemo" false) (mem "noteRoute" false) (mem "routeAnswer" false) (mem "routeMemo" false) (mem "routeOnce" false) (mem "sharedRoutes" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envHas" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envHas" false))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallMode" true) (mem "ifaceWordOfKey" false))))

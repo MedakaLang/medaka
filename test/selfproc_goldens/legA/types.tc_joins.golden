@@ -1,0 +1,17 @@
+collectAuthAllowance : ModuleCtx -> List Authority -> Authority
+decidingJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
+deferJoin : ModuleCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> List (Option Loc, Mono) -> Option Mono
+distinctVariables : List (Option Loc, Mono) -> Bool
+isOuterVariable : Int -> Mono -> Bool
+joinOfOuterVariables : Int -> PendingJoin -> Bool
+joinValueEqual : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
+joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
+lowerPending : Int -> List PendingJoin -> List PendingJoin
+postponePendingJoins : ModuleCtx -> Int -> Unit
+resolveClosedJoins : DynCtx -> List Int
+resolvePendingJoin : DynCtx -> PendingJoin -> Unit
+resolvePendingJoins : DynCtx -> Int -> Unit
+resolveShapedJoins : DynCtx -> Unit
+settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
+settlePendingJoins : DynCtx -> Int -> Unit
+valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)

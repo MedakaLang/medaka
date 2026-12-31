@@ -1,0 +1,17 @@
+defaultDeferredPatLitsIn : DynCtx -> Int -> Mono -> Unit
+defaultPatLitVarsIn : DynCtx -> List Int -> List Mono -> Unit
+exitLevel : ModuleCtx -> Unit -> Unit
+heldReceiverKnown : HeldFieldRead -> Bool
+keepFieldReadsMonomorphic : ModuleCtx -> Unit
+keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
+lowerHeldFieldRead : ModuleCtx -> HeldFieldRead -> Unit
+openPatLits : ModuleCtx -> List Mono
+refReadClosing : Int -> HeldFieldRead -> Bool
+settleFieldReads : ModuleCtx -> Bool -> Unit
+settleFieldReadsGo : (HeldFieldRead -> Bool) -> List HeldFieldRead -> List HeldFieldRead
+settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
+settleHeldFieldRead : HeldFieldRead -> Unit
+settlePatLitsDeclared : DynCtx -> List Mono -> Unit
+settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
+settleReadyReads : ModuleCtx -> List Int
+varDeeperThan : Int -> Mono -> Bool

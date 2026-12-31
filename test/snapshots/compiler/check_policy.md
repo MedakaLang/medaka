@@ -2,6 +2,10 @@
 source_lines=1327
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_decl_envs.{DeclEnvModule(..)}
+import types.tc_drive.{
+  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys
+}
 import list.{lookup}
 import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
@@ -79,10 +83,6 @@ import types.private_mangle.{
   ScopedUnit(..), mangleCtorCollisionsPair, scopeUnitNames
 }
 import types.publish.{moduleSchemes}
-import types.tc_types.{
-  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys,
-  DeclEnvModule(..)
-}
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }
@@ -1331,6 +1331,8 @@ manifestHelpText = stringConcat [
 ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" false) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "answeredWhy" false) (mem "manifestAllowedBy" false) (mem "permitAmong" false) (mem "qualifiedLabel" false) (mem "unansweredWhy" false))))
@@ -1358,7 +1360,6 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "mangleCtorCollisionsPair" false) (mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "moduleSchemes" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" false) (mem "DeclEnvModule" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "elaborateModulesKeyed" false) (mem "entrySplit" false) (mem "pubSchemes" false) (mem "bindingGrantArity" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
@@ -1595,6 +1596,8 @@ manifestHelpText = stringConcat [
 (DFunDef false "manifestHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka manifest — Emit a module's verified capability manifest as TOML\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]\n")) (ELit (LString "\n")) (ELit (LString "  --fn name        the function whose inferred effect row is emitted\n")) (ELit (LString "                   (default: main)\n")) (ELit (LString "  --tests          what the file's own `test` blocks, properties and\n")) (ELit (LString "                   doctest examples perform between them, in place of a\n")) (ELit (LString "                   function: what `medaka test <file.mdk>` runs of the\n")) (ELit (LString "                   file's code.  Nothing is run.  An imported module's\n")) (ELit (LString "                   tests are not the file's\n")) (ELit (LString "  --target <name>  the target profile whose labels a written `IO` stands\n")) (ELit (LString "                   for (default: [target] in medaka.toml, else every label)\n")) (ELit (LString "\n")) (ELit (LString "Prints a [package.capabilities] TOML block: one entry per effect label\n")) (ELit (LString "in the function's inferred effect row (a prefix-param becomes a string\n")) (ELit (LString "value; a Unit/top param becomes `true`).\n")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" false) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "answeredWhy" false) (mem "manifestAllowedBy" false) (mem "permitAmong" false) (mem "qualifiedLabel" false) (mem "unansweredWhy" false))))
@@ -1622,7 +1625,6 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "mangleCtorCollisionsPair" false) (mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "moduleSchemes" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" false) (mem "DeclEnvModule" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "elaborateModulesKeyed" false) (mem "entrySplit" false) (mem "pubSchemes" false) (mem "bindingGrantArity" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))

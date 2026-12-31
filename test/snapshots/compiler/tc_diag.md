@@ -1,5 +1,5 @@
 # META
-source_lines=916
+source_lines=892
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -16,26 +16,28 @@ stages=DESUGAR,MARK
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..), codeText}
-import support.stage_count.{noteTypeError}
+import types.tc_diag_text.{
+  appliedArgs, listElementHint, shapeOfGoalHint, helpedKey,
+  boundaryAmbiguityMsg, findTupleCand, helpText, locKey, msgAtKey, noImplAdvice,
+  noImplFoundMsg, startKey, noImplImportAdvice, otherIfaceNote,
+  deferredTwinAdvice, tupleImplArity, tupleImplIface, tupleImplLimitHint,
+  writtenDiag
+}
+import types.tc_malformed_heads.{
+  goalIsIllKinded, malformedHeadReaches, wrongCountReaches
+}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd}
+import types.tc_decl_envs.{CeRow}
+import types.tc_method_env.{importerMethodRows}
+import types.tc_state.{wMark, wPush, wWindow}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
+import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
+import support.diag_codes.{DiagCode(..), codeText}
+import support.stage_count.{noteTypeError}
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
-import types.tc_state.{wMark, wPush, wWindow}
-import types.tc_env.{
-  ceRowIface,
-  ceRowMethods,
-  ceRowOrd,
-  goalIsIllKinded,
-  ieRowIface,
-  ieRowOfIface,
-  ieRowsAll,
-  ieRowTys,
-  importerMethodRows,
-  malformedHeadReaches,
-  wrongCountReaches,
-}
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
 }
@@ -55,11 +57,6 @@ import frontend.ast.{
 import types.repr.{
   IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
 }
-import types.tc_types.{
-  CeRow,
-  GraphCtx(..),
-  ModuleCtx(..),
-}
 import list.{findMap, lookup, reverse}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
@@ -69,27 +66,6 @@ import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
 import types.report_sites.{
   ReportSite, ReportSites, addSite, noSites, sharesSite
-}
-import types.tc_diag_text.{
-  appliedArgs,
-  listElementHint,
-  shapeOfGoalHint,
-  helpedKey,
-  boundaryAmbiguityMsg,
-  findTupleCand,
-  helpText,
-  locKey,
-  msgAtKey,
-  noImplAdvice,
-  noImplFoundMsg,
-  startKey,
-  noImplImportAdvice,
-  otherIfaceNote,
-  deferredTwinAdvice,
-  tupleImplArity,
-  tupleImplIface,
-  tupleImplLimitHint,
-  writtenDiag,
 }
 
 -- The same question asked during a drive, of the live sticky flag.
@@ -920,17 +896,22 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
         (TcDiag TNoImpl 1 (orElseLoc loc mctx.mcLoc) msg help fix lacks)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "listElementHint" false) (mem "shapeOfGoalHint" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "deferredTwinAdvice" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
+(DUse false (UseGroup ("types" "tc_malformed_heads") ((mem "goalIsIllKinded" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "CeRow" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "importerMethodRows" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "wMark" false) (mem "wPush" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "noteTypeError" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "wMark" false) (mem "wPush" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "goalIsIllKinded" false) (mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" false) (mem "GraphCtx" true) (mem "ModuleCtx" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
@@ -939,7 +920,6 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "report_sites") ((mem "ReportSite" false) (mem "ReportSites" false) (mem "addSite" false) (mem "noSites" false) (mem "sharesSite" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "listElementHint" false) (mem "shapeOfGoalHint" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "deferredTwinAdvice" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "typeErrorsArmed" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "typeErrorsSticky") "value"))
 (DTypeSig true "recordTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
@@ -1067,17 +1047,22 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DFunDef false "pushNoImplErrorAs" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (ELetGroup ((lgb "msg" (clause () (EApp (EApp (EVar "noImplFoundMsg") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "iface"))) (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EVar "shown"))))) (lgb "lacks" (clause () (EApp (EVar "TcClash") (EApp (EVar "frozenClash") (EApp (EApp (EVar "MissingImpl") (EFieldAccess (EVar "iface") "irName")) (EVar "args")))))) (lgb "push" (clause ((PVar "help") (PVar "fix")) (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TNoImpl")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "help")) (EVar "fix")) (EVar "lacks")))))) (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EVar "mctx")) (EVar "args")) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EVar "push") (EApp (EVar "Some") (EVar "help"))) (EVar "fix"))) (arm (PCon "None") () (EApp (EApp (EVar "push") (EApp (EApp (EApp (EVar "noImplHelp") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (EVar "None"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "listElementHint" false) (mem "shapeOfGoalHint" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "deferredTwinAdvice" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
+(DUse false (UseGroup ("types" "tc_malformed_heads") ((mem "goalIsIllKinded" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "CeRow" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "importerMethodRows" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "wMark" false) (mem "wPush" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "noteTypeError" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "wMark" false) (mem "wPush" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "goalIsIllKinded" false) (mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" false) (mem "GraphCtx" true) (mem "ModuleCtx" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
@@ -1086,7 +1071,6 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "report_sites") ((mem "ReportSite" false) (mem "ReportSites" false) (mem "addSite" false) (mem "noSites" false) (mem "sharesSite" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "listElementHint" false) (mem "shapeOfGoalHint" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "deferredTwinAdvice" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "typeErrorsArmed" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "typeErrorsSticky") "value"))
 (DTypeSig true "recordTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))

@@ -6,6 +6,7 @@ stages=DESUGAR,MARK
 -- effect row, over the one load and analysis both answer from.  The verdict and the
 -- manifest text are `tools/check_policy.mdk`.
 
+import types.tc_drive.{DriveInputs(..)}
 import support.diag_codes.{DiagCode(..)}
 import driver.cli_args.{requireArgs}
 import tools.run_cmd.{readPolicyFile, remarkJudged}
@@ -51,7 +52,6 @@ import driver.diag_report.{
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
 import eval.eval.{modulePathMap}
 import eval.abort.{currentEvalFile}
@@ -459,6 +459,7 @@ remarkManifest target toml =
     (manifestRemarks absolute (Some target) toml)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "readPolicyFile" false) (mem "remarkJudged" false))))
@@ -495,7 +496,6 @@ remarkManifest target toml =
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "modulePathMap" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))
@@ -538,6 +538,7 @@ remarkManifest target toml =
 (DFunDef false "remarkManifest" ((PVar "target") (PVar "toml")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "note: ")) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "manifestRemarks") (EVar "absolute")) (EApp (EVar "Some") (EVar "target"))) (EVar "toml"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "readPolicyFile" false) (mem "remarkJudged" false))))
@@ -574,7 +575,6 @@ remarkManifest target toml =
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "modulePathMap" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))

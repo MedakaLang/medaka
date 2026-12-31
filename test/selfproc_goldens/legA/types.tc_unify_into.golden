@@ -1,0 +1,15 @@
+applicationRowTyped : DynCtx -> Mono -> Mono -> Mono -> EffRow
+argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
+bindValueUpper : DynCtx -> Ref Tyvar -> Mono -> Unit
+collectValueAllowance : DynCtx -> List EffRow -> EffRow
+operandSlot : DynCtx -> Mono -> Mono -> Mono
+slotOrderRefusal : Mono -> Authority -> Authority -> Option (Param, Param)
+unifyInto : DynCtx -> Bool -> Mono -> Mono -> Unit
+unifyIntoN : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoOrd : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoStep : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoUnseen : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
+unifyOrdered : DynCtx -> OperandOrder -> Mono -> Mono -> Unit
+unifySourceDomains : DynCtx -> List (Mono -> DynCtx) -> Int -> Mono -> Mono -> Unit
+unknownAtSlot : DynCtx -> Mono -> Mono -> Authority -> Unit
+wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit

@@ -6,6 +6,7 @@ stages=DESUGAR,MARK
 -- handed on as their heads, served from files or from the check store, and what is kept
 -- there once the front end has run.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostics.{
   ChainSteps(..), CheckDump, Diag, FrontInput(..), FrontOutput(..),
   FrontPolicy(..), FrontProgram(..), StoredModules(..), checkFrontDrive,
@@ -33,7 +34,6 @@ import support.ordmap.{
 import support.util.{dedup, initList}
 import types.publish.{TcDiag}
 import types.serve_policy.{ServedLibraries}
-import types.tc_types.{DriveInputs(..)}
 
 -- The front end of a planned check, which keeps what it finds of each module before
 -- the entry when it has a store.
@@ -326,6 +326,7 @@ checkedRows mods buckets =
       None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ChainSteps" true) (mem "CheckDump" false) (mem "Diag" false) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "StoredModules" true) (mem "checkFrontDrive" false) (mem "checkFrontDriveWith" false) (mem "diagIsError" false) (mem "errorsOfRows" false) (mem "frontEnd" false) (mem "frontProgramOf" false) (mem "noStoredModules" false) (mem "rawPassRows" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" true) (mem "PreludeInputs" false) (mem "headedAmong" false) (mem "headsBefore" false) (mem "partialPaths" false) (mem "servedFromHeads" false) (mem "servedHeadsUnlessProfile" false))))
@@ -338,7 +339,6 @@ checkedRows mods buckets =
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "initList" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DTypeSig true "planFront" (TyFun (TyCon "PlannedCheck") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")))))))))
 (DFunDef false "planFront" ((PVar "checked") (PVar "allowInternal") (PVar "roots") (PVar "prelude") (PVar "target")) (EBlock (DoLet false false (PVar "plan") (EFieldAccess (EVar "checked") "pcPlan")) (DoLet false false (PVar "drive") (EMatch (EFieldAccess (EVar "plan") "ckPending") (arm (PCon "Some" (PVar "seeded")) () (EApp (EApp (EApp (EVar "checkFrontDriveWith") (EApp (EApp (EApp (EVar "StoreSteps") (EFieldAccess (EVar "seeded") "cpSeeded")) (EFieldAccess (EVar "seeded") "cpContent")) (EFieldAccess (EVar "seeded") "cpExpected"))) (EVar "target")) (EVar "roots"))) (arm (PCon "None") () (EApp (EApp (EVar "checkFrontDrive") (EVar "target")) (EVar "roots"))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (EVar "drive")) (ERecordCreate "FrontInput" ((fa "fiInputs" (EFieldAccess (EVar "checked") "pcInputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EFieldAccess (EVar "checked") "pcTrusted")) (fa "fiClasses" (EFieldAccess (EVar "checked") "pcClasses")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "prelude") "pnCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "CheckServedLibraries") (EFieldAccess (EVar "plan") "ckServed")) (EFieldAccess (EVar "plan") "ckStored"))) (fa "fiProgram" (EFieldAccess (EVar "plan") "ckProgram")))))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "ckPending") (arm (PCon "Some" (PVar "seeded")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "checkedRows") (EFieldAccess (EVar "plan") "ckLoaded")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EApp (EApp (EVar "persistChecked") (EVar "seeded")) (EVar "rows"))) (DoExpr (EApp (EApp (EFieldAccess (EVar "plan") "ckKeep") (EVar "seeded")) (EVar "rows"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "front"))))
 (DData Public "PlannedCheck" () ((variant "PlannedCheck" (ConNamed (field "pcPlan" (TyCon "CheckPlan")) (field "pcInputs" (TyCon "DriveInputs")) (field "pcTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "pcClasses" (TyCon "TrustClasses"))))) ())
@@ -352,6 +352,7 @@ checkedRows mods buckets =
 (DFunDef false "checkedRows" ((PVar "mods") (PVar "buckets")) (EBlock (DoLet false false (PVar "byFile") (EApp (EApp (EVar "omFromPairs") (EVar "buckets")) (EVar "omEmpty"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "mods"))) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "mid") (PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "files"))) (ELam ((PVar "file")) (ELet false (PVar "diags") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "file")) (EVar "byFile"))) (ELet false (PVar "carried") (EApp (EVar "rawPassRows") (EVar "diags")) (ELet false (PVar "said") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags")) (EIf (EBinOp "==" (EVar "said") (EApp (EApp (EVar "errorsOfRows") (EVar "carried")) (EVar "errs"))) (EApp (EVar "Some") (ERecordCreate "Found" ((fa "fdClean" (EApp (EVar "isEmpty") (EVar "said"))) (fa "fdRows" (EVar "carried"))))) (EVar "None")))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ChainSteps" true) (mem "CheckDump" false) (mem "Diag" false) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "StoredModules" true) (mem "checkFrontDrive" false) (mem "checkFrontDriveWith" false) (mem "diagIsError" false) (mem "errorsOfRows" false) (mem "frontEnd" false) (mem "frontProgramOf" false) (mem "noStoredModules" false) (mem "rawPassRows" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" true) (mem "PreludeInputs" false) (mem "headedAmong" false) (mem "headsBefore" false) (mem "partialPaths" false) (mem "servedFromHeads" false) (mem "servedHeadsUnlessProfile" false))))
@@ -364,7 +365,6 @@ checkedRows mods buckets =
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "initList" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DTypeSig true "planFront" (TyFun (TyCon "PlannedCheck") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "FrontOutput") (TyCon "CheckDump")))))))))
 (DFunDef false "planFront" ((PVar "checked") (PVar "allowInternal") (PVar "roots") (PVar "prelude") (PVar "target")) (EBlock (DoLet false false (PVar "plan") (EFieldAccess (EVar "checked") "pcPlan")) (DoLet false false (PVar "drive") (EMatch (EFieldAccess (EVar "plan") "ckPending") (arm (PCon "Some" (PVar "seeded")) () (EApp (EApp (EApp (EVar "checkFrontDriveWith") (EApp (EApp (EApp (EVar "StoreSteps") (EFieldAccess (EVar "seeded") "cpSeeded")) (EFieldAccess (EVar "seeded") "cpContent")) (EFieldAccess (EVar "seeded") "cpExpected"))) (EVar "target")) (EVar "roots"))) (arm (PCon "None") () (EApp (EApp (EVar "checkFrontDrive") (EVar "target")) (EVar "roots"))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (EVar "drive")) (ERecordCreate "FrontInput" ((fa "fiInputs" (EFieldAccess (EVar "checked") "pcInputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EFieldAccess (EVar "checked") "pcTrusted")) (fa "fiClasses" (EFieldAccess (EVar "checked") "pcClasses")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "prelude") "pnCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "CheckServedLibraries") (EFieldAccess (EVar "plan") "ckServed")) (EFieldAccess (EVar "plan") "ckStored"))) (fa "fiProgram" (EFieldAccess (EVar "plan") "ckProgram")))))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "ckPending") (arm (PCon "Some" (PVar "seeded")) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "checkedRows") (EFieldAccess (EVar "plan") "ckLoaded")) (EFieldAccess (EVar "front") "foDiags"))) (DoExpr (EApp (EApp (EVar "persistChecked") (EVar "seeded")) (EVar "rows"))) (DoExpr (EApp (EApp (EFieldAccess (EVar "plan") "ckKeep") (EVar "seeded")) (EVar "rows"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "front"))))
 (DData Public "PlannedCheck" () ((variant "PlannedCheck" (ConNamed (field "pcPlan" (TyCon "CheckPlan")) (field "pcInputs" (TyCon "DriveInputs")) (field "pcTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "pcClasses" (TyCon "TrustClasses"))))) ())

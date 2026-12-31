@@ -1,5 +1,5 @@
 # META
-source_lines=2138
+source_lines=2100
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -16,91 +16,53 @@ stages=DESUGAR,MARK
 -- `tc_module`.
 
 import types.tc_scheme.{lookupQualPayload}
-import frontend.route.{instanceRoute, foldRoutes}
+import types.tc_solve.{
+  admittedSelection, builtinClassPresent, exactReturnRoutes, isLocalAbsName,
+  methodReturnAmbiguousWithoutGiven, methodReturnArgs,
+  methodReturnResolutionValid, noteMethodReturnTrace, numericReturnRoute,
+  slotRoutes, routesOfMonosTopV, solveExactReturnOnce
+}
+import types.tc_solve_check.{setFunPredicateSlots}
+import types.tc_goals.{
+  PendingDictApp(..), SiteKind(..), MethodReturnRequest, PendingEntry(..),
+  PendingMethodDict, RecDictApp(..)
+}
 import types.tc_types.{
-  qualRows,
-  qualModuleRows,
-  QualTable,
-  setFunConstraintDeclared,
-  setMethodPredicateSlots,
-  AdmittedAnswer(..),
-  EntailKind(..),
-  GrantBinder(..),
-  MethodReturnTraceStage(..),
-  PendingDictApp(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  SiteCtx(..),
-  SiteKind(..),
-  GrantOcc,
-  GrantState,
-  grantTopKey,
-  GraphCtx,
-  LocalAbs,
-  MethodGrant,
-  MethodReturnRequest,
-  ModuleCtx,
-  PassEvidence(..),
-  PassMethod(..),
-  PendingEntry(..),
-  PendingMethodDict,
-  RecDictApp(..),
+  setFunConstraintDeclared, setMethodPredicateSlots, SiteCtx(..), GraphCtx,
+  LocalAbs, ModuleCtx
 }
-import types.tc_mono.{anyMember}
-import types.tc_state.{dictParamName, interners}
-import types.tc_env.{
-  builtinClassOfMethod,
-  builtinClassName,
-  builtinIfaceRef,
-  builtinClassOrigin,
-  declTopFnNames,
-  methodSlotKey,
-  namesToSet,
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_grants.{
+  boundLabelOf, evOrdinal, isTailGrantId, methodGrantCount, tailGrantId,
+  refuseLostFileBounds, refuseUnplacedFileBounds, fileValueKey, grantOccOf,
+  hasFileBoundValue, isFallthrough, isLambda, methodGrantOf, moduleValueBounds
 }
-import types.tc_decls.{methodDictArityOf}
-import types.tc_solve_givens.{lookupPredicateSlots}
+import types.tc_trace.{MethodReturnTraceStage(..)}
+import types.tc_shadow.{methodCellOf}
 import types.tc_solve_entail.{
   builtinOperandHead, entail, implDictRoutesForRow, rowRouteKey,
   selectedCallSupers
 }
-import types.tc_solve.{
-  admittedSelection,
-  builtinClassPresent,
-  exactReturnRoutes,
-  isLocalAbsName,
-  methodReturnAmbiguousWithoutGiven,
-  methodReturnArgs,
-  methodReturnResolutionValid,
-  noteMethodReturnTrace,
-  numericReturnRoute,
-  slotRoutes,
-  routesOfMonosTopV,
-  solveExactReturnOnce,
-}
-import types.tc_solve_check.{setFunPredicateSlots}
-import types.tc_mark.{constrainedSigNames}
-import frontend.decl_heads.{hasHeadBody}
-import types.tc_shadow.{
-  methodCellOf,
-}
-import types.tc_grants.{
-  boundLabelOf,
-  evOrdinal,
-  isTailGrantId,
-  methodGrantCount,
-  tailGrantId,
-  refuseLostFileBounds,
-  refuseUnplacedFileBounds,
-  fileValueKey,
-  grantOccOf,
-  hasFileBoundValue,
-  isFallthrough,
-  isLambda,
-  methodGrantOf,
-  moduleValueBounds,
-}
-import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
 import types.tc_groups.{sigConstraints}
+import types.tc_method_env.{methodSlotKey}
+import types.tc_mark.{constrainedSigNames}
+import types.tc_state.{dictParamName, interners}
+import types.tc_mono.{anyMember}
+import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
+import types.tc_drive.{PassEvidence(..), PassMethod(..)}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantOcc, GrantState, grantTopKey, MethodGrant
+}
+import types.tc_env.{
+  builtinClassOfMethod, builtinClassName, builtinIfaceRef, builtinClassOrigin,
+  declTopFnNames, namesToSet
+}
+import types.tc_slot_tables.{qualRows, qualModuleRows, QualTable}
+import types.tc_decls.{methodDictArityOf}
+import types.tc_walks.{AdmittedAnswer(..), EntailKind(..)}
+import types.tc_solve_givens.{lookupPredicateSlots}
+import frontend.route.{instanceRoute, foldRoutes}
+import frontend.decl_heads.{hasHeadBody}
 import frontend.ast.{
   binopDispatchMethod,
   unopMethod,
@@ -2143,22 +2105,30 @@ sigPredicateSlot (iface, _) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "lookupQualPayload" false))))
-(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "builtinClassPresent" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
-(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "PendingDictApp" true) (mem "SiteKind" true) (mem "MethodReturnRequest" false) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "SiteCtx" true) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "boundLabelOf" false) (mem "evOrdinal" false) (mem "isTailGrantId" false) (mem "methodGrantCount" false) (mem "tailGrantId" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "MethodReturnTraceStage" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodSlotKey" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "PassEvidence" true) (mem "PassMethod" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "MethodGrant" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "AdmittedAnswer" true) (mem "EntailKind" true))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
+(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
@@ -2553,22 +2523,30 @@ sigPredicateSlot (iface, _) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "lookupQualPayload" false))))
-(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "builtinClassPresent" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
-(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "PendingDictApp" true) (mem "SiteKind" true) (mem "MethodReturnRequest" false) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "SiteCtx" true) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "boundLabelOf" false) (mem "evOrdinal" false) (mem "isTailGrantId" false) (mem "methodGrantCount" false) (mem "tailGrantId" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "MethodReturnTraceStage" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodSlotKey" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "PassEvidence" true) (mem "PassMethod" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "MethodGrant" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "AdmittedAnswer" true) (mem "EntailKind" true))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
+(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))

@@ -1,5 +1,5 @@
 # META
-source_lines=3314
+source_lines=3203
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -13,84 +13,22 @@ stages=DESUGAR,MARK
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_effects.{
+  DeclaredBy(..), DeclaredContract(..), EffectContract, beginEffectContract,
+  checkMethodEffVarRigidity, eagerIndexOnlyVars, finishEffectContract,
+  indexOnlyEffVars, launderEscapeFromLog, performSiteIn
+}
+import types.tc_term_env.{extendVars}
 import types.tc_scheme.{instantiateMethodTracked}
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import types.tc_decls_kinds.{
   kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
   recoveredScope
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PinWatch(..),
-  SigVars(..),
-  BuiltinClass(..),
-  CohSweep(..),
-  DeclaringBinder(..),
-  DynCtx(..),
-  WrittenContext(..),
-  GrantBinder(..),
-  HeadVarRoot(..),
-  ImplBodySite(..),
-  Kind(..),
-  MethodBodyCheck(..),
-  MethodBodyInstance(..),
-  MethodBodyKind(..),
-  MStep(..),
-  NumBoundary(..),
-  NumBoundaryDisposition(..),
-  NumGuard(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  MethodInstantiationSubst,
-  Provenance(..),
-  ScopedImplMethod(..),
-  SiteCtx(..),
-  TcEnv(..),
-  UObligation(..),
-  CeRow,
-  ClassEnv,
-  CohImpl(..),
-  CohScan(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  PendingDictApp,
-  siteFor,
-  CeMethod(..),
-  MethodTy(..),
-}
-import types.tc_mono.{
-  allArrowEffs,
-  allConcreteHeads,
-  anyConcreteHead,
-  anyContainsI,
-  anyMember,
-  authCellsIn,
-  authvarIdOf,
-  authOrderIn,
-  authOrderRow,
-  cohEqMono,
-  cohCommonInstance,
-  cohOverlap,
-  cohPpPair,
-  containsI,
-  dedupI,
-  effvarIdOf,
-  hasDupI,
-  headVarRootOf,
-  instantiateNamedMonos,
-  isUnboundTvar,
-  matchOneSided,
-  monoRootIdSet,
-  monoTyvarId,
-  monoTyvarIds,
-  monoUnboundIds,
-  peelQual,
-  sigTvarIds,
-  tyAppSpine,
-  tyvarId,
-  tyVarNames,
+import types.tc_num_default.{finalizeNumBoundary, numConstrainedIds}
+import types.tc_solve.{
+  answeredOnlyByBindingHead, dictAppsSince, goalsMark, improveByUniqueImpl,
+  settleDeterminedReads, declaredHeadInstance, declaredRowHolds,
+  DeclaredHeadInstance(..), solvedOnWalk, uOblArgs
 }
 import types.tc_diag_text.{
   backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
@@ -102,159 +40,110 @@ import types.tc_diag_text.{
   superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
   undeclaredImplPrerequisiteMsg, orphanImplMsg
 }
-import types.tc_state.{
-  callUOblsWindow,
-  currentScopeStore,
-  defaultReceiverOrdinal,
-  dynAtIfSome,
-  dynJudging,
-  envAtIfSome,
-  mctxAtIfSome,
-  wMark,
-  wPushAll,
-  wRestore,
-  wSnapshot,
-  wWindow,
+import types.tc_malformed_heads.{openedHead}
+import types.tc_signatures.{declareRigidVars}
+import types.tc_solve_check.{
+  holdDeferredGoals, withKnownSupers, registerImplRequires, requirePredicateSlot
 }
-import types.tc_env.{
-  aliasRow,
-  moduleReaches,
-  appliedKinds,
-  tabNameLookup,
-  builtinIfaceRef,
-  ceLookupAt,
-  ceMethodTyAt,
-  ceRequiredAt,
-  ceRowIfaceName,
-  ceRowLoc,
-  ceRowMethods,
-  ceRowsOwnedBy,
-  ceRowSupers,
-  ceRowTyparams,
-  ceSlotKindsAt,
-  kindOfParams,
-  declGradedScope,
-  kindIsIndex,
-  extendVars,
-  ieRowIface,
-  sameIfaceDecl,
-  ieRowInst,
-  ieRowLoc,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ieRowTriple,
-  ieScopedFor,
-  ifaceTabKey,
-  instRefMid,
-  methodLevelConstraintVarNames,
-  openedHead,
-  removeAllS,
-  tyTabKey,
-  ieRowIfaceMatches,
+import types.tc_goals.{
+  MethodInstantiationSubst, Provenance(..), UObligation(..), PendingDictApp
+}
+import types.tc_types.{
+  PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx, ModuleCtx, siteFor
 }
 import types.tc_diag.{
-  erredDuring,
-  pushNamingIface,
-  pushTypeError,
-  pushTypeErrorAt,
-  pushTypeErrorOnceAt,
-  pushTypeErrorOncePerSite,
-  writtenIfaceHere,
+  erredDuring, pushNamingIface, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorOnceAt, pushTypeErrorOncePerSite, writtenIfaceHere
 }
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, closeDeclared,
-  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
-  rowInto, settlePatLitsDeclared, unifyInto
+import types.tc_unify_rows.{rowInto}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_param_kinds.{
+  appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
 }
-import types.tc_decls_types.{
-  bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
-  reportMixedVariables, rowArgNamesIn, sigConstraintsOf
-}
-import types.tc_decls.{
-  declaredVarMonos,
-  implHeadScope,
-  ImplHeadVars(..),
-  methodSchemesPure,
-  sigToSchemeTvsIn,
-  signatureNames,
-  sigVarsForWith,
-  tyConNamesInTy,
-  SigScheme(..),
-}
-import types.tc_solve_givens.{
-  givenAnswers,
-  hasIndexOutside,
-  predicateSlotKnownArgs,
-  slotHasTypes,
-  knownPredicateSlot,
-  methodLevelPredicateSlots,
-  predicateSlotKnownSupers,
-  publishMethodPredGivens,
-  registerSlotPredGivens,
-}
-import types.tc_solve_entail.{
-  goalCandidates,
-  goalRows,
-  reqWalkEnter,
-  reqWalkStart,
-  superParamsOf,
-}
-import types.tc_solve.{
-  answeredOnlyByBindingHead,
-  dictAppsSince,
-  goalsMark,
-  improveByUniqueImpl,
-  settleDeterminedReads,
-  declaredHeadInstance,
-  declaredRowHolds,
-  DeclaredHeadInstance(..),
-  solvedOnWalk,
-  uOblArgs,
-}
-import types.tc_solve_check.{
-  callOblsWindow,
-  callPredOf,
-  PredAt(..),
-  checkWrittenContext,
-  finalizeNumBoundary,
-  gateRefutes,
-  goalResiduals,
-  holdDeferredGoals,
-  withKnownSupers,
-  numConstrainedIds,
-  oblPredOf,
-  registerImplRequires,
-  rejectUndeterminedVectors,
-  rejectWithheldAmbiguity,
-  reportUndeterminedNoImpl,
-  reqWalkReported,
-  requirePredicateSlot,
-}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  EffectContract,
-  beginEffectContract,
-  checkMethodEffVarRigidity,
-  eagerIndexOnlyVars,
-  finishEffectContract,
-  indexOnlyEffVars,
-  launderEscapeFromLog,
-  performSiteIn,
+import types.tc_class_env.{
+  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
+  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt
 }
 import types.tc_grants.{
-  markSourceless,
-  methodGrantOf,
-  ownTailIds,
-  recordClauseFileBound,
-  recordFileBound,
+  markSourceless, methodGrantOf, ownTailIds, recordClauseFileBound,
+  recordFileBound
 }
-import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
+import types.tc_infer.{inferBindingChecked}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_solve_entail.{
+  goalCandidates, goalRows, reqWalkEnter, reqWalkStart, superParamsOf
+}
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  SigVars(..), BuiltinClass(..), Kind(..), CeRow, ClassEnv, ImplEnv,
+  ImplRow(..), CeMethod(..), MethodTy(..)
+}
 import types.tc_groups.{
   determineGoals, nestedRequireGoals, sccProtectedSignatureIds
 }
-import types.tc_infer.{declareRigidVars, inferBindingChecked, valueSpanLoc}
+import types.tc_method_env.{methodLevelConstraintVarNames}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_decls_types.{
+  bindingForceFromAst, fromAstTypeE, refuseImplHeadRows, reportMixedVariables,
+  rowArgNamesIn, sigConstraintsOf
+}
+import types.tc_state.{
+  callUOblsWindow, currentScopeStore, defaultReceiverOrdinal, dynAtIfSome,
+  dynJudging, envAtIfSome, mctxAtIfSome, wMark, wPushAll, wRestore, wSnapshot,
+  wWindow
+}
+import types.tc_goal_preds.{callOblsWindow, callPredOf, PredAt(..), oblPredOf}
+import types.tc_mono.{
+  allArrowEffs, allConcreteHeads, anyConcreteHead, anyContainsI, anyMember,
+  authCellsIn, authvarIdOf, authOrderIn, authOrderRow, cohEqMono,
+  cohCommonInstance, cohOverlap, cohPpPair, containsI, dedupI, effvarIdOf,
+  hasDupI, headVarRootOf, instantiateNamedMonos, isUnboundTvar, matchOneSided,
+  monoRootIdSet, monoTyvarId, monoTyvarIds, monoUnboundIds, peelQual,
+  sigTvarIds, tyAppSpine, tyvarId, tyVarNames
+}
+import types.tc_residual.{goalResiduals, reqWalkReported}
+import types.tc_bodies.{
+  ImplBodySite(..), MethodBodyCheck(..), MethodBodyInstance(..),
+  MethodBodyKind(..), ScopedImplMethod(..)
+}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
+  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
+}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_grant_state.{GrantBinder(..)}
+import types.tc_env.{
+  aliasRow, moduleReaches, tabNameLookup, builtinIfaceRef, sameIfaceDecl,
+  ifaceTabKey, removeAllS, tyTabKey
+}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUndeterminedNoImpl
+}
+import types.tc_decls.{
+  declaredVarMonos, implHeadScope, ImplHeadVars(..), methodSchemesPure,
+  sigToSchemeTvsIn, signatureNames, sigVarsForWith, tyConNamesInTy,
+  SigScheme(..)
+}
+import types.tc_impl_match.{
+  CohSweep(..), HeadVarRoot(..), MStep(..), CohImpl(..), CohScan(..)
+}
+import types.tc_vars.{
+  enterLevel, closeDeclared, escapedVariables, freshTvMap, poisonVars
+}
+import types.tc_written_context.{checkWrittenContext, gateRefutes}
+import types.tc_deferred.{exitLevel, settlePatLitsDeclared}
+import types.tc_solve_givens.{
+  givenAnswers, hasIndexOutside, predicateSlotKnownArgs, slotHasTypes,
+  knownPredicateSlot, methodLevelPredicateSlots, predicateSlotKnownSupers,
+  publishMethodPredGivens, registerSlotPredGivens
+}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
+import support.diag_codes.{DiagCode(..)}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
@@ -3318,28 +3207,53 @@ orphanHeadText [t] = ppTy t
 orphanHeadText tys = join " " (map ppTyAtom tys)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateMethodTracked" false))))
-(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "ifaceTakes" false) (mem "KindScope" false) (mem "reportWrittenKinds" false) (mem "reportIfaceArity" false) (mem "recoveredScope" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PinWatch" true) (mem "SigVars" true) (mem "BuiltinClass" true) (mem "CohSweep" true) (mem "DeclaringBinder" true) (mem "DynCtx" true) (mem "WrittenContext" true) (mem "GrantBinder" true) (mem "HeadVarRoot" true) (mem "ImplBodySite" true) (mem "Kind" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "MStep" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodInstantiationSubst" false) (mem "Provenance" true) (mem "ScopedImplMethod" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "CohImpl" true) (mem "CohScan" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" true) (mem "ModuleCtx" false) (mem "PendingDictApp" false) (mem "siteFor" false) (mem "CeMethod" true) (mem "MethodTy" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authvarIdOf" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohCommonInstance" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohUnrelatedMsg" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "escapedHeadVarsMsg" false) (mem "escapedMethodVarsMsg" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undecidedPredicateMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false) (mem "orphanImplMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "moduleReaches" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "kindIsIndex" false) (mem "extendVars" false) (mem "ieRowIface" false) (mem "sameIfaceDecl" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "openedHead" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "ieRowIfaceMatches" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "closeDeclared" false) (mem "escapedVariables" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "poisonVars" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "settlePatLitsDeclared" false) (mem "unifyInto" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "refuseImplHeadRows" false) (mem "reportMixedVariables" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "ImplHeadVars" true) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false) (mem "SigScheme" true))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "hasIndexOutside" false) (mem "predicateSlotKnownArgs" false) (mem "slotHasTypes" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "answeredOnlyByBindingHead" false) (mem "dictAppsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "settleDeterminedReads" false) (mem "declaredHeadInstance" false) (mem "declaredRowHolds" false) (mem "DeclaredHeadInstance" true) (mem "solvedOnWalk" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "callPredOf" false) (mem "PredAt" true) (mem "checkWrittenContext" false) (mem "finalizeNumBoundary" false) (mem "gateRefutes" false) (mem "goalResiduals" false) (mem "holdDeferredGoals" false) (mem "withKnownSupers" false) (mem "numConstrainedIds" false) (mem "oblPredOf" false) (mem "registerImplRequires" false) (mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "reportUndeterminedNoImpl" false) (mem "reqWalkReported" false) (mem "requirePredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "EffectContract" false) (mem "beginEffectContract" false) (mem "checkMethodEffVarRigidity" false) (mem "eagerIndexOnlyVars" false) (mem "finishEffectContract" false) (mem "indexOnlyEffVars" false) (mem "launderEscapeFromLog" false) (mem "performSiteIn" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "extendVars" false))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateMethodTracked" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "ifaceTakes" false) (mem "KindScope" false) (mem "reportWrittenKinds" false) (mem "reportIfaceArity" false) (mem "recoveredScope" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "finalizeNumBoundary" false) (mem "numConstrainedIds" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "answeredOnlyByBindingHead" false) (mem "dictAppsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "settleDeterminedReads" false) (mem "declaredHeadInstance" false) (mem "declaredRowHolds" false) (mem "DeclaredHeadInstance" true) (mem "solvedOnWalk" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohUnrelatedMsg" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "escapedHeadVarsMsg" false) (mem "escapedMethodVarsMsg" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undecidedPredicateMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false) (mem "orphanImplMsg" false))))
+(DUse false (UseGroup ("types" "tc_malformed_heads") ((mem "openedHead" false))))
+(DUse false (UseGroup ("types" "tc_signatures") ((mem "declareRigidVars" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "holdDeferredGoals" false) (mem "withKnownSupers" false) (mem "registerImplRequires" false) (mem "requirePredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" false) (mem "Provenance" true) (mem "UObligation" true) (mem "PendingDictApp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PinWatch" true) (mem "DynCtx" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "rowInto" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "kindIsIndex" false) (mem "kindsEq" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false) (mem "methodGrantOf" false) (mem "ownTailIds" false) (mem "recordClauseFileBound" false) (mem "recordFileBound" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "mkMethodOccObl" false) (mem "noteDeclaration" false))))
+(DUse false (UseGroup ("types" "tc_infer") ((mem "inferBindingChecked" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "unifyInto" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "SigVars" true) (mem "BuiltinClass" true) (mem "Kind" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ImplRow" true) (mem "CeMethod" true) (mem "MethodTy" true))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "sccProtectedSignatureIds" false))))
-(DUse false (UseGroup ("types" "tc_infer") ((mem "declareRigidVars" false) (mem "inferBindingChecked" false) (mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodLevelConstraintVarNames" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "refuseImplHeadRows" false) (mem "reportMixedVariables" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "callOblsWindow" false) (mem "callPredOf" false) (mem "PredAt" true) (mem "oblPredOf" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authvarIdOf" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohCommonInstance" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_residual") ((mem "goalResiduals" false) (mem "reqWalkReported" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ImplBodySite" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "ScopedImplMethod" true))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "instRefMid" false) (mem "ieRowIfaceMatches" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "mkMethodOccObl" false) (mem "noteDeclaration" false))))
+(DUse false (UseGroup ("types" "tc_expr_shape") ((mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "moduleReaches" false) (mem "tabNameLookup" false) (mem "builtinIfaceRef" false) (mem "sameIfaceDecl" false) (mem "ifaceTabKey" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "reportUndeterminedNoImpl" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "ImplHeadVars" true) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false) (mem "SigScheme" true))))
+(DUse false (UseGroup ("types" "tc_impl_match") ((mem "CohSweep" true) (mem "HeadVarRoot" true) (mem "MStep" true) (mem "CohImpl" true) (mem "CohScan" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "closeDeclared" false) (mem "escapedVariables" false) (mem "freshTvMap" false) (mem "poisonVars" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "checkWrittenContext" false) (mem "gateRefutes" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false) (mem "settlePatLitsDeclared" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "hasIndexOutside" false) (mem "predicateSlotKnownArgs" false) (mem "slotHasTypes" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false))))
+(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeOwner" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "ImplSource" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "implMethodName" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "binderBound" false) (mem "normalize" false) (mem "ppEach" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "qualifiedIfaceLabel" false))))
@@ -3694,28 +3608,53 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "orphanHeadText" ((PVar "tys")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "tys"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateMethodTracked" false))))
-(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "ifaceTakes" false) (mem "KindScope" false) (mem "reportWrittenKinds" false) (mem "reportIfaceArity" false) (mem "recoveredScope" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PinWatch" true) (mem "SigVars" true) (mem "BuiltinClass" true) (mem "CohSweep" true) (mem "DeclaringBinder" true) (mem "DynCtx" true) (mem "WrittenContext" true) (mem "GrantBinder" true) (mem "HeadVarRoot" true) (mem "ImplBodySite" true) (mem "Kind" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "MStep" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodInstantiationSubst" false) (mem "Provenance" true) (mem "ScopedImplMethod" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "CohImpl" true) (mem "CohScan" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" true) (mem "ModuleCtx" false) (mem "PendingDictApp" false) (mem "siteFor" false) (mem "CeMethod" true) (mem "MethodTy" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authvarIdOf" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohCommonInstance" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohUnrelatedMsg" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "escapedHeadVarsMsg" false) (mem "escapedMethodVarsMsg" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undecidedPredicateMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false) (mem "orphanImplMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "moduleReaches" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "kindIsIndex" false) (mem "extendVars" false) (mem "ieRowIface" false) (mem "sameIfaceDecl" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "openedHead" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "ieRowIfaceMatches" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "closeDeclared" false) (mem "escapedVariables" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "poisonVars" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "settlePatLitsDeclared" false) (mem "unifyInto" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "refuseImplHeadRows" false) (mem "reportMixedVariables" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "ImplHeadVars" true) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false) (mem "SigScheme" true))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "hasIndexOutside" false) (mem "predicateSlotKnownArgs" false) (mem "slotHasTypes" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "answeredOnlyByBindingHead" false) (mem "dictAppsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "settleDeterminedReads" false) (mem "declaredHeadInstance" false) (mem "declaredRowHolds" false) (mem "DeclaredHeadInstance" true) (mem "solvedOnWalk" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "callPredOf" false) (mem "PredAt" true) (mem "checkWrittenContext" false) (mem "finalizeNumBoundary" false) (mem "gateRefutes" false) (mem "goalResiduals" false) (mem "holdDeferredGoals" false) (mem "withKnownSupers" false) (mem "numConstrainedIds" false) (mem "oblPredOf" false) (mem "registerImplRequires" false) (mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "reportUndeterminedNoImpl" false) (mem "reqWalkReported" false) (mem "requirePredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "EffectContract" false) (mem "beginEffectContract" false) (mem "checkMethodEffVarRigidity" false) (mem "eagerIndexOnlyVars" false) (mem "finishEffectContract" false) (mem "indexOnlyEffVars" false) (mem "launderEscapeFromLog" false) (mem "performSiteIn" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "extendVars" false))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateMethodTracked" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "ifaceTakes" false) (mem "KindScope" false) (mem "reportWrittenKinds" false) (mem "reportIfaceArity" false) (mem "recoveredScope" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "finalizeNumBoundary" false) (mem "numConstrainedIds" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "answeredOnlyByBindingHead" false) (mem "dictAppsSince" false) (mem "goalsMark" false) (mem "improveByUniqueImpl" false) (mem "settleDeterminedReads" false) (mem "declaredHeadInstance" false) (mem "declaredRowHolds" false) (mem "DeclaredHeadInstance" true) (mem "solvedOnWalk" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohUnrelatedMsg" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "escapedHeadVarsMsg" false) (mem "escapedMethodVarsMsg" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undecidedPredicateMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false) (mem "orphanImplMsg" false))))
+(DUse false (UseGroup ("types" "tc_malformed_heads") ((mem "openedHead" false))))
+(DUse false (UseGroup ("types" "tc_signatures") ((mem "declareRigidVars" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "holdDeferredGoals" false) (mem "withKnownSupers" false) (mem "registerImplRequires" false) (mem "requirePredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" false) (mem "Provenance" true) (mem "UObligation" true) (mem "PendingDictApp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PinWatch" true) (mem "DynCtx" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "rowInto" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "kindIsIndex" false) (mem "kindsEq" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false) (mem "methodGrantOf" false) (mem "ownTailIds" false) (mem "recordClauseFileBound" false) (mem "recordFileBound" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "mkMethodOccObl" false) (mem "noteDeclaration" false))))
+(DUse false (UseGroup ("types" "tc_infer") ((mem "inferBindingChecked" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "unifyInto" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "SigVars" true) (mem "BuiltinClass" true) (mem "Kind" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "ImplRow" true) (mem "CeMethod" true) (mem "MethodTy" true))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "sccProtectedSignatureIds" false))))
-(DUse false (UseGroup ("types" "tc_infer") ((mem "declareRigidVars" false) (mem "inferBindingChecked" false) (mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodLevelConstraintVarNames" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "refuseImplHeadRows" false) (mem "reportMixedVariables" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "callOblsWindow" false) (mem "callPredOf" false) (mem "PredAt" true) (mem "oblPredOf" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authvarIdOf" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohCommonInstance" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "tyAppSpine" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_residual") ((mem "goalResiduals" false) (mem "reqWalkReported" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ImplBodySite" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "ScopedImplMethod" true))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "instRefMid" false) (mem "ieRowIfaceMatches" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "mkMethodOccObl" false) (mem "noteDeclaration" false))))
+(DUse false (UseGroup ("types" "tc_expr_shape") ((mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "moduleReaches" false) (mem "tabNameLookup" false) (mem "builtinIfaceRef" false) (mem "sameIfaceDecl" false) (mem "ifaceTabKey" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "reportUndeterminedNoImpl" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "ImplHeadVars" true) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false) (mem "SigScheme" true))))
+(DUse false (UseGroup ("types" "tc_impl_match") ((mem "CohSweep" true) (mem "HeadVarRoot" true) (mem "MStep" true) (mem "CohImpl" true) (mem "CohScan" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "closeDeclared" false) (mem "escapedVariables" false) (mem "freshTvMap" false) (mem "poisonVars" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "checkWrittenContext" false) (mem "gateRefutes" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false) (mem "settlePatLitsDeclared" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "hasIndexOutside" false) (mem "predicateSlotKnownArgs" false) (mem "slotHasTypes" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false))))
+(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeOwner" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "ImplSource" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "implMethodName" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "binderBound" false) (mem "normalize" false) (mem "ppEach" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "qualifiedIfaceLabel" false))))

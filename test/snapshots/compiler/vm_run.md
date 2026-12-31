@@ -2,6 +2,7 @@
 source_lines=1242
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{DriveOutputs}
 import support.path.{hostText, hostTextAt}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCall}
@@ -11,7 +12,6 @@ import driver.main_autoprint.{
   autoPrintPinName, asyncMainPinName, isDriverPin
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
-import types.tc_types.{DriveOutputs}
 import types.program_facts.{withCheckedExternSources}
 import types.capability_manifest.{EntryKey(..)}
 import types.symbol_origins.{SymbolOrigins}
@@ -1246,13 +1246,13 @@ checkRuntimeExterns ((RuntimeExtern name) :: rest) = do
 checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false) (mem "isDriverPin" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withCheckedExternSources" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false))))
@@ -1455,13 +1455,13 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "checkRuntimeExterns" ((PCons PWild (PVar "rest"))) (EApp (EVar "checkRuntimeExterns") (EVar "rest")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "hostTextAt" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false) (mem "isDriverPin" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withCheckedExternSources" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false))))

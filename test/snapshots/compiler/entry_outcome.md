@@ -2,6 +2,9 @@
 source_lines=150
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_drive.{DriveOutputs(..)}
 import types.invocation_basis.{frozenInvocationView, invocationViewOf}
 import support.util.{reverseL}
 import support.ordmap.{omEmpty}
@@ -12,9 +15,6 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{firstExprLoc}
 import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
-import types.tc_types.{
-  GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
-}
 import types.publish.{EntryOutcome(..), TcDiag(..), Behind(..)}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{rowFileBounds}
@@ -153,13 +153,15 @@ mainBodySpan ((DFunDef _ "main" [] body site _) :: _) =
   orElseLoc (firstExprLoc body) (Some site)
 mainBodySpan (_ :: rest) = mainBodySpan rest
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationView" true))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "frozenInvocationView" false) (mem "invocationViewOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))
@@ -194,13 +196,15 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DFunDef false "mainBodySpan" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild) PWild)) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EVar "Some") (EVar "site"))))
 (DFunDef false "mainBodySpan" ((PCons PWild (PVar "rest"))) (EApp (EVar "mainBodySpan") (EVar "rest")))
 # MARK
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationView" true))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "frozenInvocationView" false) (mem "invocationViewOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true) (mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "rowFileBounds" false))))

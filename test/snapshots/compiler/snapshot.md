@@ -2,8 +2,8 @@
 source_lines=1450
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{Driven(..)}
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
-import types.tc_types.{Driven(..)}
 import types.program_facts.{
   withSymbolOrigins, emptyFacts, factsOfElab, factsOfElabSources,
   factsWithEvidence
@@ -1454,8 +1454,8 @@ crashedOf : SnapResult -> Bool
 crashedOf (_, _, c) = c
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false) (mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
@@ -1792,8 +1792,8 @@ crashedOf (_, _, c) = c
 (DFunDef false "crashedOf" ((PTuple PWild PWild (PVar "c"))) (EVar "c"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false) (mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))

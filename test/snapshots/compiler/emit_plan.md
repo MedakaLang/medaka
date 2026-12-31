@@ -9,10 +9,10 @@ import backend.package_identity.{
 import backend.impl_groups.{ImplClauseGroup, groupImplEntries}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import support.symbol_encoding.{encodePair}
-import backend.wasm_demand.{
-  JsImport(..), WasmDemand(..), WasmDemandInputs(..), WasmDemandPlan,
-  planWasmDemand
-}
+import backend.wasm_demand.{WasmDemandInputs(..), planWasmDemand}
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_names.{uniqueBinders}
 -- The per-emission plan: facts about the lowered program that both backends read
 -- and neither recomputes.  Built once, right after lowering, from the program an
@@ -602,7 +602,10 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "groupImplEntries" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "WasmDemand" true) (mem "WasmDemandInputs" true) (mem "WasmDemandPlan" false) (mem "planWasmDemand" false))))
+(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemandInputs" true) (mem "planWasmDemand" false))))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_source_demand") ((mem "WasmDemand" true))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true))))
 (DUse false (UseGroup ("backend" "wasm_names") ((mem "uniqueBinders" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "planExterns" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "GlobalInitPlan" false) (mem "planGlobals" false))))
@@ -715,7 +718,10 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" false) (mem "groupImplEntries" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "WasmDemand" true) (mem "WasmDemandInputs" true) (mem "WasmDemandPlan" false) (mem "planWasmDemand" false))))
+(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemandInputs" true) (mem "planWasmDemand" false))))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_source_demand") ((mem "WasmDemand" true))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true))))
 (DUse false (UseGroup ("backend" "wasm_names") ((mem "uniqueBinders" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "planExterns" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "GlobalInitPlan" false) (mem "planGlobals" false))))

@@ -1,0 +1,22 @@
+activeDo : DynCtx -> Option DoCtx
+appliedVarIfaces : ModuleCtx -> Mono -> Mono -> Option (Mono, Mono, List String)
+argumentNote : DynCtx -> Mono -> Mono -> Option String
+argumentPartText : Option String -> String -> String
+argumentText : Option String -> String -> String -> String
+blamedDyn : DynCtx -> Mono -> Mono -> DynCtx
+constrainedApplicationHelp : ModuleCtx -> Mono -> Mono -> Option String
+generatedHead : Option String -> Bool
+ifacesConstrainingVar : ModuleCtx -> Int -> List String
+importDeclNames : String -> Decl -> Bool
+importedCalleeHelp : DynCtx -> Option String
+importsByName : String -> List Decl -> Bool
+mismatchDiag : DynCtx -> Mono -> Mono -> String -> Option String -> Option (Loc, String) -> TcDiag
+mismatchHere : ModuleCtx -> Mono -> Mono -> String
+pushMismatch : DynCtx -> Mono -> Mono -> Option String -> Option String -> Unit
+pushMismatchOncePerExpr : DynCtx -> Mono -> Mono -> Option String -> Option (Loc, String) -> Unit
+recordDoMonadError : ModuleCtx -> DoCtx -> Unit
+typeMismatch : DynCtx -> Mono -> Mono -> Unit
+typeMismatchInDo : DynCtx -> Mono -> Mono -> DoCtx -> Unit
+typeMismatchReport : DynCtx -> Mono -> Mono -> Unit
+typeMismatchReportJoin : DynCtx -> Mono -> Mono -> Unit
+typeMismatchReportRest : DynCtx -> Mono -> Mono -> Unit

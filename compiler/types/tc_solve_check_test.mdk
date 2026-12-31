@@ -12,9 +12,7 @@ import types.tc_solve_check.{
 import types.tc_types.{ModuleCtx(..)}
 import types.tc_slots.{CSlot(..), PredicateSlot(..), PredicateSlotArgs(..)}
 import types.tc_state.{initialModuleCtx, probeGraphCtx}
-import types.tc_goal_preds.{
-  PredAt(..)
-}
+import types.tc_goal_preds.{PredAt(..)}
 import types.tc_mono.{monoTyvarIds, peelQual, tconBuiltin, tyvarId}
 import types.tc_residual.{ResidualPred(..)}
 import types.tc_slot_tables.{

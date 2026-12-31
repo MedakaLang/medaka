@@ -1,7 +1,10 @@
 # META
-source_lines=632
+source_lines=633
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{
+  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..)
+}
 import tools.vm_run.{
   ScalarProgram(..), compilePreparedVm, VmCompileInput(..), runScalarObject,
   lowerPreparedVm, entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
@@ -32,7 +35,6 @@ import ir.core_ir.{CProgram(..)}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
-import types.tc_types.{Driven(..), ElabResult}
 import frontend.ast.{externDecls}
 import driver.package_graph.{entryDirOf}
 import test_process.{
@@ -44,7 +46,6 @@ import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
 import types.publish.{CheckedProgram, PubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
@@ -636,6 +637,7 @@ runVmPackage entryPath host interfacePath arguments = do
   Ok (PackageRun out err code counts)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "ScalarProgram" true) (mem "compilePreparedVm" false) (mem "VmCompileInput" true) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false) (mem "prepareExternalVm" false) (mem "RunProgram" true) (mem "LinkCounts" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "decodeInterfaceWithDigest" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
@@ -657,7 +659,6 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
 (DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerb" false) (mem "boundedVerbSeconds" false) (mem "buildWithGc" false))))
@@ -667,7 +668,6 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" false) (mem "PubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
@@ -740,6 +740,7 @@ runVmPackage entryPath host interfacePath arguments = do
 (DFunDef false "runVmPackage" ((PVar "entryPath") (PVar "host") (PVar "interfacePath") (PVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "interfacePath"))) (ELam ((PVar "interfaceText")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeInterfaceWithDigest") (EVar "interfaceText"))) (ELam ((PVar "package")) (ELet false (PVar "stdlibRoot") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EVar "stdlibRoot") (ELit (LString "/runtime.mdk"))))) (ELam ((PVar "rsrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EVar "stdlibRoot") (ELit (LString "/core.mdk"))))) (ELam ((PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "stdlibFingerprint") (EVar "stdlibRoot")) (EVar "rsrc")) (EVar "csrc"))) (ELam ((PVar "fingerprint")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "frontGate") (EVar "False")) (EVar "stdlibRoot")) (EVar "rsrc")) (EVar "csrc")) (EVar "entryPath"))) (ELam ((PVar "front")) (ELet false (PVar "roots") (EFieldAccess (EVar "front") "fgRoots") (ELet false (PVar "loaded") (EFieldAccess (EVar "front") "fgMods") (ELet false (PVar "modules") (EApp (EApp (EVar "map") (EVar "idAndDecls")) (EVar "loaded")) (ELet false (PTuple (PVar "flat") (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "entryPath")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "modules")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "flat")) (EVar "owned")) (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "loaded"))) (ELet false (PVar "runtime") (EApp (EVar "resolvedRuntime") (EFieldAccess (EVar "front") "fgResolved")) (ELet false (PVar "core") (EApp (EVar "resolvedCore") (EFieldAccess (EVar "front") "fgResolved")) (ELet false (PVar "desugared") (EApp (EVar "resolvedModules") (EFieldAccess (EVar "front") "fgResolved")) (ELet false (PVar "driver") (EApp (EApp (EVar "EntryKey") (ELit (LString "async"))) (ELit (LString "runMain"))) (ELet false (PRec "Driven" ((rf "made" (PVar "elab")) (rf "report" None) (rf "outputs" None)) false) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "executedMainInputs") (EVar "inputs")) (EVar "driver")) (EVar "desugared"))) (EApp (EApp (EVar "valueMainCandidate") (EVar "core")) (EVar "desugared"))) (EApp (EVar "Some") (ELit (LString "runMain")))) (EFieldAccess (EVar "front") "fgResolved")) (ELet false (PVar "errors") (EApp (EVar "reportErrorMessages") (EVar "report")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "executedTrees") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "driver")) (ETuple (EVar "core") (EVar "desugared"))) (ETuple (EFieldAccess (EVar "elab") "erCore") (EFieldAccess (EVar "elab") "erModules")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "executedCore") (PVar "executedModules")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "prepareExternalVm") (EVar "package")) (EVar "fingerprint")) (EVar "stdlibRoot")) (ERecordCreate "RunProgram" ((fa "paths" (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "loaded"))) (fa "outputs" (EVar "outputs")) (fa "runtime" (EVar "runtime")) (fa "facts" (EApp (EVar "factsOfElab") (EVar "elab"))) (fa "core" (EVar "executedCore")) (fa "modules" (EVar "executedModules")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "prepared") (PVar "counts")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scratchDir") (ELit LUnit))) (ELam ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/program.bco")))) (EApp (EVar "B.toArray") (EFieldAccess (EVar "prepared") "bytes")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundedVerbSeconds") (ELit (LInt 300))) (EVar "host")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/program.bco"))) (EApp (EVar "display") (EFieldAccess (EVar "prepared") "entry")) (EApp (EVar "display") (EVar "unitKind"))) (EVar "arguments")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "removeScratch") (EVar "dir"))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "PackageRun") (EVar "out")) (EVar "err")) (EVar "code")) (EVar "counts"))))))))))))))))))))))))))))))))))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "ElabResult" false) (mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "ScalarProgram" true) (mem "compilePreparedVm" false) (mem "VmCompileInput" true) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false) (mem "prepareExternalVm" false) (mem "RunProgram" true) (mem "LinkCounts" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "decodeInterfaceWithDigest" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
@@ -761,7 +762,6 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
 (DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerb" false) (mem "boundedVerbSeconds" false) (mem "buildWithGc" false))))
@@ -771,7 +771,6 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" false) (mem "PubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))

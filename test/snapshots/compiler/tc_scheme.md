@@ -1,5 +1,5 @@
 # META
-source_lines=634
+source_lines=640
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scheme: type schemes at both ends: the quantification of a type at a binding boundary
@@ -15,6 +15,27 @@ stages=DESUGAR,MARK
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_goals.{
+  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), Predicate(..),
+  Provenance(..)
+}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx}
+import types.tc_slots.{
+  CDeclared(..), CDeclaredPrefix(..), CSlot(..), PredicateSlot,
+  PredicateSlotArgs(..)
+}
+import types.tc_recording.{performEffect, recordObl}
+import types.tc_mono.{
+  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
+  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
+}
+import types.tc_unify_authority.{wantAuthorityFrom}
+import types.tc_slot_tables.{QualTable, qualRowsAt}
+import types.tc_vars.{
+  closeVariables, freeEffvars, freeGenVars, freshAuthvar, freshAuthvarRanged,
+  freshInferenceEffvar, freshVar, isPoisoned, refusedVar, rowFreeEffvars
+}
+import types.tc_deferred.{defaultDeferredPatLitsIn}
 import list.{head, findMap}
 import map as IdMap
 import map.{Map}
@@ -27,21 +48,6 @@ import types.effect_authority.{
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffRow, Effvar, pureRow}
 import types.repr.{AuthResidual(..), Mono(..), Scheme(..), VecObl(..)}
-import types.tc_mono.{
-  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
-  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
-}
-import types.tc_types.{
-  CDeclared(..), CDeclaredPrefix(..), CSlot(..), DynCtx, GraphCtx,
-  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), ModuleCtx,
-  Predicate(..), PredicateSlot, PredicateSlotArgs(..), Provenance(..),
-  QualTable, qualRowsAt
-}
-import types.tc_unify.{
-  closeVariables, defaultDeferredPatLitsIn, freeEffvars, freeGenVars,
-  freshAuthvar, freshAuthvarRanged, freshInferenceEffvar, freshVar, isPoisoned,
-  performEffect, recordObl, refusedVar, rowFreeEffvars, wantAuthorityFrom
-}
 
 -- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
 -- no defaulting, since the cells are shared with schemes already published
@@ -638,6 +644,15 @@ lookupSchemeOblsByName x rows =
   findMap (((n2, _), v) => if n2 == x then Some v else None) rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "Predicate" true) (mem "Provenance" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "PredicateSlot" false) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "performEffect" false) (mem "recordObl" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "qualifierAuthIds" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthorityFrom" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "QualTable" false) (mem "qualRowsAt" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "closeVariables" false) (mem "freeEffvars" false) (mem "freeGenVars" false) (mem "freshAuthvar" false) (mem "freshAuthvarRanged" false) (mem "freshInferenceEffvar" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "refusedVar" false) (mem "rowFreeEffvars" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "defaultDeferredPatLitsIn" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "findMap" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -648,9 +663,6 @@ lookupSchemeOblsByName x rows =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" false) (mem "Effvar" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "qualifierAuthIds" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "xmodOblArgId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ModuleCtx" false) (mem "Predicate" true) (mem "PredicateSlot" false) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "QualTable" false) (mem "qualRowsAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "closeVariables" false) (mem "defaultDeferredPatLitsIn" false) (mem "freeEffvars" false) (mem "freeGenVars" false) (mem "freshAuthvar" false) (mem "freshAuthvarRanged" false) (mem "freshInferenceEffvar" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "performEffect" false) (mem "recordObl" false) (mem "refusedVar" false) (mem "rowFreeEffvars" false) (mem "wantAuthorityFrom" false))))
 (DTypeSig true "generalize" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Scheme"))))
 (DFunDef false "generalize" ((PVar "mctx") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "quantifyFree") (EVar "mctx")) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "generalizeBindingDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme")))))))
@@ -745,6 +757,15 @@ lookupSchemeOblsByName x rows =
 (DFunDef false "lookupSchemeOblsByName" ((PVar "x") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PTuple (PVar "n2") PWild) (PVar "v"))) (EIf (EBinOp "==" (EVar "n2") (EVar "x")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "Predicate" true) (mem "Provenance" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "PredicateSlot" false) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "performEffect" false) (mem "recordObl" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "qualifierAuthIds" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "xmodOblArgId" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "wantAuthorityFrom" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "QualTable" false) (mem "qualRowsAt" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "closeVariables" false) (mem "freeEffvars" false) (mem "freeGenVars" false) (mem "freshAuthvar" false) (mem "freshAuthvarRanged" false) (mem "freshInferenceEffvar" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "refusedVar" false) (mem "rowFreeEffvars" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "defaultDeferredPatLitsIn" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "findMap" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -755,9 +776,6 @@ lookupSchemeOblsByName x rows =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" false) (mem "Effvar" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authRowCells" false) (mem "dedupI" false) (mem "effectRoots" false) (mem "qualifierAuthIds" false) (mem "substAuth" false) (mem "substMono" false) (mem "substMonos" false) (mem "substOblArgs" false) (mem "substRow" false) (mem "xmodOblArgId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "MethodInstantiationSubst" true) (mem "MethodTrackedInstantiation" true) (mem "ModuleCtx" false) (mem "Predicate" true) (mem "PredicateSlot" false) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "QualTable" false) (mem "qualRowsAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "closeVariables" false) (mem "defaultDeferredPatLitsIn" false) (mem "freeEffvars" false) (mem "freeGenVars" false) (mem "freshAuthvar" false) (mem "freshAuthvarRanged" false) (mem "freshInferenceEffvar" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "performEffect" false) (mem "recordObl" false) (mem "refusedVar" false) (mem "rowFreeEffvars" false) (mem "wantAuthorityFrom" false))))
 (DTypeSig true "generalize" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Scheme"))))
 (DFunDef false "generalize" ((PVar "mctx") (PVar "t")) (EApp (EApp (EApp (EApp (EVar "quantifyFree") (EVar "mctx")) (EListLit)) (EVar "pureRow")) (EVar "t")))
 (DTypeSig true "generalizeBindingDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme")))))))

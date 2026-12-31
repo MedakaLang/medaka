@@ -16,9 +16,7 @@ import types.tc_solve_test_support_test.{
   evCellsSpanProbe, finishAssumptionTrace, matchWarningsNow,
   numericPreludeSource, accRenderChecked, linkCount, rendered
 }
-import types.tc_solve_test.{
-  methodReturnMemoCurrentViews
-}
+import types.tc_solve_test.{methodReturnMemoCurrentViews}
 import types.tc_occurrence_test.{cellGoalInnerAliasing}
 import types.typecheck_test_support_test.{diagRows, stickyTypeErrorDiags}
 import support.diag_codes.{codeText}

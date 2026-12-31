@@ -21,9 +21,7 @@ import types.tc_term_env.{
   extendLocalLet, extendLocalVar, extendLocalVars, lookupHeadRecord, lookupVar,
   seedAlphaLets
 }
-import types.tc_solve.{
-  determineKeeping, isLocalAbsName
-}
+import types.tc_solve.{determineKeeping, isLocalAbsName}
 import types.tc_diag_text.{
   bindOutsideDoMsg, lambdaWhereValueMsg, unknownFieldMsg
 }
@@ -34,16 +32,12 @@ import types.tc_signatures.{
   openAnnotationScope, checkAnnotatedGoals, writtenPredicates, standsAtLevel,
   checkAnnotationRow
 }
-import types.tc_unify.{
-  bindFrom, refStored, unifyIn
-}
+import types.tc_unify.{bindFrom, refStored, unifyIn}
 import types.tc_goals.{GoalKind(..), SiteKind(..), UObligation(..)}
 import types.tc_types.{
   DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
 }
-import types.tc_diag.{
-  pushTypeError, pushTypeErrorHelpFixAt, ppTypeHere
-}
+import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, ppTypeHere}
 import types.tc_infer_records.{
   assignedFieldNames, checkMissingFields, checkRepeatedFields,
   fieldAssignNamePair, fieldReadWaits, fieldSelectionWellTyped, firstFieldName,
@@ -54,16 +48,10 @@ import types.tc_infer_records.{
 }
 import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..)}
 import types.tc_discard.{checkStmtNotDiscarded}
-import types.tc_grants.{
-  recordClauseFileBound, recordValueFileBound
-}
+import types.tc_grants.{recordClauseFileBound, recordValueFileBound}
 import types.tc_shadow.{methodCellOf}
-import types.tc_recording.{
-  performEffect, recordFileValueFlow, closeScope
-}
-import types.tc_unify_into.{
-  OperandOrder(..), unifyIntoOrd, unifySourceDomains
-}
+import types.tc_recording.{performEffect, recordFileValueFlow, closeScope}
+import types.tc_unify_into.{OperandOrder(..), unifyIntoOrd, unifySourceDomains}
 import types.tc_decl_envs.{RecordInfo, RecordSubst, BuiltinClass(..)}
 import types.tc_groups.{
   GoalMarks(..), goalMarks, checkAnnotTooGeneral, checkLetGroupCycles,

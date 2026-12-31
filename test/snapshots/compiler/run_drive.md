@@ -4,6 +4,7 @@ stages=DESUGAR,MARK
 # SOURCE
 -- The run engine determines which parts of the checked program must come
 -- from this drive. Only the linked VM can execute library code without trees.
+import types.tc_drive.{Driven(..), DriveOutputs(..)}
 import support.ordmap.{omEmpty, omKeys}
 import tools.run_args.{RunEngine(..)}
 import tools.vm_run.{
@@ -22,7 +23,6 @@ import driver.main_autoprint.{
 import frontend.ast.{Decl}
 import frontend.resolve.{resolvedCore, resolvedModules}
 import tools.check_policy.{EntryAnalysis, analyzeKeyedReport}
-import types.tc_types.{Driven(..), DriveOutputs(..)}
 import types.publish.{TcReport}
 import types.capability_manifest.{EntryKey(..)}
 
@@ -130,6 +130,7 @@ elaborateRun stop drive seeded d executionDriver =
     _ => ()
   driven
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
@@ -141,7 +142,6 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" false) (mem "analyzeKeyedReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DData Public "RunDrive" () ((variant "ServeStdlib" (ConPos)) (variant "ServeTrees" (ConPos)) (variant "CheckAll" (ConPos))) ())
@@ -164,6 +164,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DTypeSig true "elaborateRun" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyFun (TyCon "EntryKey") (TyEffect ("IO") None (TyApp (TyCon "Driven") (TyCon "EntryAnalysis")))))))))
 (DFunDef false "elaborateRun" ((PVar "stop") (PVar "drive") (PVar "seeded") (PVar "d") (PVar "executionDriver")) (EBlock (DoLet false false (PVar "resolved") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PVar "driven") (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EMatch (EVar "drive") (arm (PCon "ServeStdlib") () (EApp (EVar "servingKeys") (EVar "d"))) (arm (PCon "ServeTrees") () (EApp (EApp (EVar "servingTreeKeys") (EVar "seeded")) (EVar "d"))) (arm (PCon "CheckAll") () (EVar "None")))) (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "d") "fdInputs")) (EVar "executionDriver")) (EVar "modsD"))) (EApp (EApp (EVar "valueMainCandidate") (EApp (EVar "resolvedCore") (EVar "resolved"))) (EVar "modsD"))) (EApp (EVar "Some") (EFieldAccess (EVar "executionDriver") "binding"))) (EVar "resolved"))) (DoLet false false PWild (EMatch (EApp (EApp (EVar "asyncMainShapeError") (EFieldAccess (EFieldAccess (EVar "driven") "outputs") "doEntryOutcome")) (EVar "modsD")) (arm (PCon "Some" (PVar "msg")) ((GBool (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "driven") "report") "trChecked")))) (EApp (EVar "stop") (EVar "msg"))) (arm PWild () (ELit LUnit)))) (DoExpr (EVar "driven"))))
 # MARK
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
@@ -175,7 +176,6 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" false) (mem "analyzeKeyedReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DData Public "RunDrive" () ((variant "ServeStdlib" (ConPos)) (variant "ServeTrees" (ConPos)) (variant "CheckAll" (ConPos))) ())

@@ -1,5 +1,5 @@
 # META
-source_lines=1577
+source_lines=1565
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -23,46 +23,34 @@ stages=DESUGAR,MARK
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  qualRowsAt,
-  qualModuleRows,
-  QualTable,
-  ScopeClass(..),
-  AbsorptionEvent(..),
-  MethodScope(..),
-  Predicate(..),
-  UObligation(..),
-  Windowed(..),
-  DeclEnvs,
-  GraphCtx,
-  MethodEntry,
-  MethodEnv,
-  MethodRow,
-  MethodSchemeRow,
-  ModuleCtx,
-  ModuleSeed(..),
-  ExportBinding(..),
-  RecordInfo,
-  TcEnv,
-  AliasKeyBinding(..),
-  MethodEntry(..),
+import types.tc_mark_sets.{ScopeClass(..), AliasKeyBinding(..)}
+import types.tc_term_env.{
+  extendMethodRow, lookupBinding, lookupCtor, lookupHeadRecord
+}
+import types.tc_diag_text.{
+  ambigReexportHelp, ambigReexportMsg, ambiguousAliasUseMsg
+}
+import types.tc_goals.{Predicate(..), UObligation(..)}
+import types.tc_types.{GraphCtx, ModuleCtx, TcEnv}
+import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_decl_envs.{
+  MethodScope(..), DeclEnvs, MethodEnv, MethodRow, RecordInfo, MethodEntry(..)
+}
+import types.tc_method_env.{
+  addIfaceRows, ifaceMethodNames, ifaceMethodRows, lookupIdxById,
+  lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
+  methodRowById, methodRowCanCarry, methodRowCand, methodRowIface,
+  carriedMethodNames, originMethodName, reexportedMethodNames, selectIfaceRows
 }
 import types.tc_env.{
-  addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
-  graphAmbigValues, ifaceMethodNames, ifaceMethodRows, importedBindings,
-  lookupBinding, lookupCtor, lookupIdxById, lookupMethodRowById,
-  importerMethodRows, importerIfaceIndex, methodPreludeRow, methodRowById,
-  methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  carriedMethodNames, originMethodName, reexportedMethodNames, variantNamed,
-  selectIfaceRows, lookupHeadRecord
+  declEnvVisibleAt, declTopFnNames, graphAmbigValues, importedBindings,
+  namesToSet, variantNamed
 }
-import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
-import types.tc_diag_text.{
-  ambigReexportHelp,
-  ambigReexportMsg,
-  ambiguousAliasUseMsg,
-}
+import types.tc_held.{AbsorptionEvent(..), Windowed(..)}
+import types.tc_slot_tables.{qualRowsAt, qualModuleRows, QualTable}
+import types.tc_bindings.{ModuleSeed(..), ExportBinding(..)}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   ConPayload(..),
   Decl(..),
@@ -1581,11 +1569,20 @@ nameableIfaceRowsIn idx prog =
     ++ importedIfaceRows idx prog
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "ScopeClass" true) (mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addIfaceRows" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "carriedMethodNames" false) (mem "originMethodName" false) (mem "reexportedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "ScopeClass" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "extendMethodRow" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "Predicate" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodSchemeRow" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "MethodScope" true) (mem "DeclEnvs" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "RecordInfo" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "addIfaceRows" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "carriedMethodNames" false) (mem "originMethodName" false) (mem "reexportedMethodNames" false) (mem "selectIfaceRows" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "graphAmbigValues" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "variantNamed" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "AbsorptionEvent" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRowsAt" false) (mem "qualModuleRows" false) (mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" true) (mem "ExportBinding" true))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "preludeModuleId" false))))
@@ -1840,11 +1837,20 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "nameableIfaceRowsIn" ((PVar "idx") (PVar "prog")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (ELit (LString "core"))) (EVar "idx"))) (EApp (EVar "ifaceMethodRows") (EVar "prog"))) (EApp (EApp (EVar "importedIfaceRows") (EVar "idx")) (EVar "prog"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRowsAt" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "ScopeClass" true) (mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addIfaceRows" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "carriedMethodNames" false) (mem "originMethodName" false) (mem "reexportedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "ScopeClass" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "extendMethodRow" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "Predicate" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodSchemeRow" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "MethodScope" true) (mem "DeclEnvs" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "RecordInfo" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "addIfaceRows" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "carriedMethodNames" false) (mem "originMethodName" false) (mem "reexportedMethodNames" false) (mem "selectIfaceRows" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "graphAmbigValues" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "variantNamed" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "AbsorptionEvent" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRowsAt" false) (mem "qualModuleRows" false) (mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" true) (mem "ExportBinding" true))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "preludeModuleId" false))))

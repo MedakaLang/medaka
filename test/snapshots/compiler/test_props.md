@@ -9,6 +9,7 @@ stages=DESUGAR,MARK
 -- The interpreter's rows come from the worker child (`tools/test_worker.mdk`),
 -- which plans with the functions here.
 
+import types.tc_diag_text.{tcDiagGoalKey}
 import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
 import list.{findMap, reverse, zipWith}
 import tools.target_parse.{TestTarget}
@@ -31,7 +32,6 @@ import tools.test_pins.{TargetPins}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{filterList, reverseL, anyList}
-import types.tc_diag_text.{tcDiagGoalKey}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{propRequestsFor}
 import tools.test_trees.{
@@ -531,6 +531,7 @@ rootPlanModuleId [(moduleId, _)] _ = moduleId
 rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
@@ -547,7 +548,6 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "reverseL" false) (mem "anyList" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
@@ -653,6 +653,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "rootPlanModuleId" ((PCons PWild (PVar "rest")) (PVar "fallback")) (EApp (EApp (EVar "rootPlanModuleId") (EVar "rest")) (EVar "fallback")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
@@ -669,7 +670,6 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "reverseL" false) (mem "anyList" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "HelperDrive" true) (mem "ProgramTrees" false) (mem "elaboratedRootProps" false) (mem "perfRow" false))))
