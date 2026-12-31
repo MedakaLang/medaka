@@ -58,8 +58,8 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
-  matchPat, evalArithAt, evalUnopAt, consVal, appendVal, externBindings,
-  isNullary, readOutput, resetOutput, evalRange, rangeListMk, rangeArrayMk,
+  evalArithAt, evalUnopAt, consVal, appendVal, externBindings, isNullary,
+  readOutput, resetOutput, evalRange, rangeListMk, rangeArrayMk,
   evalRecordUpdate, recordCreateValue, evalValueField, evalField, applyDicts,
   applyMethodDicts, coalesceImpls, installDispatchTables, implMethodNames,
   moduleExports, importsMapFor, withSubjectFull, importFrameOf, narrowToIface,
@@ -78,6 +78,7 @@ import eval.env.{
   installFrameConsts, cellResult, lookupBinding, runtimeCellsOf,
   ffiExternNamesRef, externDeclNamesOfDecls
 }
+import eval.patterns.{matchPat}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export

@@ -1,0 +1,131 @@
+-- Matching a value against a pattern, and the names the match binds.
+
+import eval.compare.{boolEq, ordLt, ordGt}
+import eval.constructors.{namedCtorFields}
+import eval.value.{Value(..)}
+import frontend.ast.{Lit(..), Pat(..), RecPatField(..), patBindings}
+import list.{findMap}
+import support.util.{lookupAssoc}
+
+-- ── pattern matching ──────────────────────────────────────────────────────
+export
+matchPat : Pat -> Value e -> Option (List (String, Value e))
+matchPat (PVar x _ _) v = Some [(x, v)]
+matchPat PWild _ = Some []
+matchPat (PLit (LInt n)) (VInt m) = if n == m then Some [] else None
+matchPat (PLit (LFloat f)) (VFloat g) = if f == g then Some [] else None
+matchPat (PLit (LString s)) (VString t) = if s == t then Some [] else None
+matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
+matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
+matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
+matchPat (PLit LUnit) VUnit = Some []
+matchPat (PCon "True" _ []) (VBool True) = Some []
+matchPat (PCon "False" _ []) (VBool False) = Some []
+matchPat (PCon name _ pats) (VCon name2 vals)
+  | name == name2 = matchPats pats vals
+  | otherwise = None
+matchPat (PCons h t) (VList (x :: xs)) = matchCons h t x xs
+matchPat (PCons _ _) (VList []) = None
+matchPat (PTuple pats) (VTuple vals) = matchPats pats vals
+-- Match both spines together: an empty-list test must not scan the value.
+matchPat (PList pats) (VList vals) = matchPats pats vals
+matchPat (PAs x _ _ p) v = matchAs x p v
+-- #1462: the constructor is part of the pattern's identity, exactly as in the
+-- `VCon` arm below — a record pattern selects an arm by CONSTRUCTOR first and
+-- by label set second.  Binding the ctor to `_` here made an arm naming only
+-- labels a sibling constructor also declares fire on that sibling, diverging
+-- from the native binary (which compares the tag).
+matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
+  | ctor == ctor2 = matchRecFields fields recFields
+  | otherwise = None
+matchPat (PRec ctor _ fields _) (VCon ctor2 vals)
+  | ctor == ctor2 = do
+    recFields <- namedCtorFields ctor vals
+    matchRecFields fields recFields
+  | otherwise = None
+matchPat (PRng (LInt lo) (LInt hi) incl) (VInt v)
+  | inIntRange v lo hi incl = Some []
+matchPat (PRng (LChar lo) (LChar hi) incl) (VChar c)
+  | inCharRange c lo hi incl = Some []
+matchPat (PRng (LByte lo) (LByte hi) incl) (VInt v)
+  | inIntRange v lo hi incl = Some []
+-- the first alternative that matches, its bindings in the order the or-pattern
+-- binds them (its first alternative's), which the slots `annotate` numbers follow
+matchPat (POr alts) v =
+  map (orderBinds (patBindings (POr alts))) (findMap (a => matchPat a v) alts)
+matchPat (PAnn p _ | PLoc _ p) v = matchPat p v
+matchPat _ _ = None
+
+orderBinds : List String -> List (String, Value e) -> List (String, Value e)
+orderBinds names binds =
+  flatMap
+    (x => match lookupAssoc x binds
+      Some v => [(x, v)]
+      None => [])
+    names
+
+inIntRange : Int -> Int -> Int -> Bool -> Bool
+inIntRange v lo hi incl = v >= lo && (if incl then v <= hi else v < hi)
+
+inCharRange : String -> String -> String -> Bool -> Bool
+inCharRange c lo hi incl =
+  not (ordLt (stringCompare c lo)) && charUpper c hi incl
+
+charUpper : String -> String -> Bool -> Bool
+charUpper c hi True = not (ordGt (stringCompare c hi))
+charUpper c hi False = ordLt (stringCompare c hi)
+
+matchRecFields : List RecPatField ->
+  List (String, Value e) ->
+  Option (List (String, Value e))
+matchRecFields [] _ = Some []
+-- Bound: runs once per field of every record pattern, mutually recursive with
+-- `matchRecField` through `map`; the `do` form allocated a closure per field and
+-- measurably slowed record patterns in `medaka run`.
+-- lint-disable-next-line rule-passthrough-arm
+matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
+  None => None
+  Some v => matchRecField f mp v rest fs
+
+matchRecField : String ->
+  Option Pat ->
+  Value e ->
+  List RecPatField ->
+  List (String, Value e) ->
+  Option (List (String, Value e))
+matchRecField fname None v rest recFields =
+  map ((fname, v) :: _) (matchRecFields rest recFields)
+-- Bound: runs once per labelled field of every record pattern, a recursion through
+-- `map` that is not a tail call; the `do` form allocated a closure per field and
+-- measurably slowed record patterns in `medaka run`.
+-- lint-disable-next-line rule-passthrough-arm
+matchRecField _ (Some q) v rest recFields = match matchPat q v
+  None => None
+  Some b => map (b ++ _) (matchRecFields rest recFields)
+
+matchCons : Pat ->
+  Pat ->
+  Value e ->
+  List (Value e) ->
+  Option (List (String, Value e))
+-- Bound: runs once per cons cell of every list pattern, a recursion through `map` that is
+-- not a tail call; the `do` form allocated a closure per cell and measurably slowed
+-- list recursion in `medaka run`.
+-- lint-disable-next-line rule-passthrough-arm
+matchCons h t x xs = match matchPat h x
+  None => None
+  Some b1 => map (b1 ++ _) (matchPat t (VList xs))
+
+matchAs : String -> Pat -> Value e -> Option (List (String, Value e))
+matchAs x p v = map ((x, v) :: _) (matchPat p v)
+
+matchPats : List Pat -> List (Value e) -> Option (List (String, Value e))
+matchPats [] [] = Some []
+-- Bound: the pattern matcher's list-and-tuple spine, a recursion through `map` that is
+-- not a tail call; the `do` form allocated a closure per sub-pattern and measurably
+-- slowed tuple and list patterns in `medaka run`.
+-- lint-disable-next-line rule-passthrough-arm
+matchPats (p :: ps) (v :: vs) = match matchPat p v
+  None => None
+  Some b => map (b ++ _) (matchPats ps vs)
+matchPats _ _ = None
