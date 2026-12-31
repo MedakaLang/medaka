@@ -37,7 +37,7 @@ import types.program_facts.{
   factsWithEvidence,
 }
 import frontend.parser.{parse}
-import ir.core_ir.{CProgram}
+import ir.core_ir.{CProgram, ImplPin}
 import backend.wasm_reach.{wasmRoutePassNames}
 import ir.core_pass.{
   asJitted,
@@ -1765,7 +1765,7 @@ switchOrFail switch (Err message) unused =
 export
 lowerForEmit : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   <IO> CProgram
 lowerForEmit config facts pins decls =

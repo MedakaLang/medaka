@@ -32,14 +32,15 @@ import ir.core_walk.{mapChildren}
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), ifaceWordOfKey, CArm(..), CGuard(..),
   CStmt(..), CField(..), CBind(..), CClause(..), CImplEntry(..), CImplBody(..),
-  noImplSym, CProgram(..), noDeclFacts, CallMode(..), CallSite(..), mkApp,
-  leadingDictParams, FailSite(..), LinkedRows(..), LinkedInstance(..),
+  ImplPin, noImplSym, CProgram(..), noDeclFacts, CallMode(..), CallSite(..),
+  mkApp, leadingDictParams, FailSite(..), LinkedRows(..), LinkedInstance(..),
   noLinkedRows
 }
 import types.disposition.{DispositionTable, ifaceSuperCount, inheritorsOf}
 import types.program_facts.{ProgramFacts(..)}
 import types.dispatch_keys.{
-  buildCtorToType, buildIfaceDispatch, tyvarsInArgs, headTyconHead
+  MethodPositions(..), buildCtorToType, buildIfaceDispatch, tyvarsInArgs,
+  headTyconHead
 }
 import types.expr_loc.{exprStartLoc, isNoLoc}
 import list.{take, drop, range}
@@ -566,7 +567,7 @@ lowerTypedProgramConfigured config facts prog =
 -- its inherited defaults is lowered here.
 lowerProgramWith : ProgramFacts ->
   Option DispositionTable ->
-  List (String, String, String) ->
+  List ImplPin ->
   LinkedRows ->
   List Decl ->
   CProgram
@@ -624,7 +625,7 @@ wholeProgramConfig = { defaultPassConfig | wholeProgram = True }
 export
 lowerProgramEmitChecked : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   CProgram
 lowerProgramEmitChecked config facts pins prog =
@@ -635,7 +636,7 @@ lowerProgramEmitChecked config facts pins prog =
 export
 lowerProgramEmitConfigured : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   PassRun
 lowerProgramEmitConfigured config =
@@ -668,7 +669,7 @@ lowerProgramEmitLinked linked config facts prog =
 export
 lowerProgramEmitReported : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   (PassRun, String)
 lowerProgramEmitReported config facts pins prog =
@@ -693,7 +694,7 @@ lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassConfig ->
   LinkedRows ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   PassRun
 lowerProgramEmitPasses passes config linked facts pins prog =
@@ -841,7 +842,7 @@ clauseOf (OriginClause _ _ clause _ _) = clause
 -- the same reason.
 export
 lowerImplsWithFacts : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
@@ -914,21 +915,22 @@ data PositionsIndex = PositionsIndex {
   pxSpelling : OrdMap (List Int),
 }
 
-positionsIndex : List ((String, String, String), List Int) -> PositionsIndex
+positionsIndex : List MethodPositions -> PositionsIndex
 positionsIndex rows = positionsIndexGo rows (PositionsIndex omEmpty omEmpty)
 
-positionsIndexGo : List ((String, String, String), List Int) ->
-  PositionsIndex ->
-  PositionsIndex
+positionsIndexGo : List MethodPositions -> PositionsIndex -> PositionsIndex
 positionsIndexGo rows start =
   fold
-    (acc ((ident, iface, m), p) =>
+    (acc row =>
       PositionsIndex
-        (if ident == "" then
+        (if row.ifaceId == "" then
           acc.pxIdentity
         else
-          insertFirst "\{ident}#\{m}" p acc.pxIdentity)
-        (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+          insertFirst
+            "\{row.ifaceId}#\{row.method}"
+            row.positions
+            acc.pxIdentity)
+        (insertFirst "\{row.iface}#\{row.method}" row.positions acc.pxSpelling))
     start
     rows
 

@@ -56,7 +56,7 @@ import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
-import types.dispatch_keys.{buildCtorToType}
+import types.dispatch_keys.{MethodPositions, buildCtorToType}
 import eval.eval.{
   Value(..),
   EvalEnv(..),
@@ -836,7 +836,7 @@ externAliases named externs =
 -- The `globalCells`/`coreSurface` split is eval.mdk's, for eval.mdk's reason — see
 -- `coreImportExports` there.
 cBuildModInfos : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   OrdMap Int ->
   OrdMap Int ->
   EnvFrame (Value e) ->
