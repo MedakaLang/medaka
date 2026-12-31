@@ -455,12 +455,15 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      the generated programs do not find that hole: they take a data type apart
      through a signed function, never by a pattern in a body.
    - The path order is begun (`EffectCore/Path.lean`). A pattern of the model is of the
-     text order or is `d/*` read as a path. What `d/*` admits is the runtime's reading
-     of a path by its text, and `Path.admits_beneath` proves that such a text names a
-     place at or beneath `d` where no component is a link. The checker's rules for the
-     pattern are proved against that: the order with a text the checker sees whole,
+     text order or is `d/*` read as a path. The model has the checker's reading of the
+     pattern (`Path.within`), what the pattern admits in every working directory
+     (`Path.admits`) and the runtime's reading by text in one (`Path.admitsAt`); each
+     is within the next, and `Path.admitsAt_beneath` proves that what the last admits
+     names a place at or beneath `d` where no component is a link. The checker's
+     rules for the pattern are proved against `Path.admits`: the order with a text the checker sees whole,
      an append of a text that begins with `/` and holds no `..`, and the closure of
-     an exact path to the pattern of everything beneath it, which is the rule decided
+     an exact path to the pattern of everything beneath it, a `..` in it kept as
+     written, which is the rule decided
      on 2026-12-30 (of that one, that the pattern holds the path: the model has no
      pattern-ranging binder to use it at). The three rules these replaced are each
      refuted by a text (`EffectCore/Refuted.lean`). The corpus gains #3636 and #6027
@@ -470,11 +473,12 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      an append the whole domain and refuses a program the compiler accepts. A
      pattern with a stem, links and a generator that writes path patterns are not
      done either. The model's two readings, of the compiler's order (`Path.within`) and
-     of the C runtime's check (`Path.admits`), are measured by `test/formal_agreement.sh`
+     of the C runtime's check (`Path.admitsAt`), are measured by `test/formal_agreement.sh`
      on every name over `a`, `.` and `/` up to seven characters read after a lead: the
-     compiler on 32,800 texts it sees whole, over ten shapes of pattern and lead, and
-     the runtime on 26,240 names it alone sees, over eight shapes and on three
-     engines. They answer as the model does on every one. The first run showed that
+     compiler on 52,480 texts it sees whole, over sixteen shapes of pattern and lead
+     (the root, a pattern above the working directory and one with a `..` after a
+     named directory among them), and the runtime on 42,640 names it alone sees, over
+     thirteen shapes and on three engines. They answer as the model does on every one. The first run showed that
      the runtime holds such a read to the directory of its lead and not to the wider
      one its row may name.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run

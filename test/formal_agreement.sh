@@ -348,10 +348,10 @@ if [ "$COUNT" -ge 200 ]; then
 fi
 # The path order (formal/effect-core/README.md, "Paths"). The model says of a
 # text whether the checker takes it to be within the pattern `d/*`
-# (`Path.within`) and whether the runtime's reading of the pattern admits it
-# (`Path.admits`), and its theorems are about those two. Here the compiler and
-# the runtime are asked the same, of a lead and then every name over `a`, `.`
-# and `/` up to a length:
+# (`Path.within`) and whether the runtime, in a given working directory,
+# admits it by its text (`Path.admitsAt`), and its theorems are about those
+# two. Here the compiler and the runtime are asked the same, of a lead and
+# then every name over `a`, `.` and `/` up to a length:
 #   * seen: one function for each name reads the lead and the name as one
 #     literal under the bound, and `medaka check` accepts the function or
 #     refuses it with T-EFFECT-LEAK;
@@ -359,71 +359,78 @@ fi
 #     it does not, under the bound, and a read the bound refuses is
 #     `NotCapable`. The runtime holds such a read to the directory of its
 #     lead, so that is the directory the model is asked about.
+# Each shape runs in a directory of its own named `a`, so that a name can
+# climb out of the working directory and come back in by its name.
 PATH_LEN="${FORMAL_AGREEMENT_PATH_LENGTH:-7}"
 path_names=0
 seen_names=0
+mkdir -p "$WORK/paths"
+PATHS_ROOT="$(cd "$WORK/paths" && pwd -P)"
 # $1 a name for the shape, $2 the directory of the pattern the program
 # declares, $3 the lead, $4 the directory of the lead, or `-` for a lead the
-# checker lets no unseen name follow (the shape is then judged seen only).
+# checker lets no unseen name follow (the shape is then judged seen only),
+# $5 `few` where the runtime refuses few names of the shape by its nature.
 path_shape() {
-  pw="$WORK/paths/$1"
+  pw="$PATHS_ROOT/$1"
   rm -rf "$pw"
-  mkdir -p "$pw/d/a"
-  printf in > "$pw/d/a/a"
-  printf out > "$pw/a"
-  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$2" "$3" "$PATH_LEN") > "$pw/model.seen" 2> "$pw/model.err"; then
+  mkdir -p "$pw/a/d/a"
+  printf in > "$pw/a/d/a/a"
+  printf out > "$pw/a/a"
+  cwd="$pw/a"
+  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$cwd" "$2" "$3" "$PATH_LEN") > "$pw/model.seen" 2> "$pw/model.err"; then
     cat "$pw/model.err"
     echo "formal_agreement: FAIL: paths, $1: the model did not list its verdicts."
     fail=1
     return
   fi
   shape_names="$(wc -l < "$pw/model.seen" | tr -d ' ')"
-  if [ "$shape_names" -lt 1000 ]; then
-    echo "formal_agreement: FAIL: paths, $1: the model lists $shape_names names, too few to show anything."
+  if [ "$shape_names" -lt 1000 ] || grep -qv "^[01]$TAB[01]$TAB[01]$TAB=" "$pw/model.seen"; then
+    echo "formal_agreement: FAIL: paths, $1: the model lists $shape_names lines, too few to show anything or not all of them verdicts."
     fail=1
     return
   fi
 
   # Seen: function k is on lines 2k-1 and 2k, and a diagnostic names its line from 0.
-  awk -F "$TAB" -v d="$2" -v lead="$3" '{ printf "f%d : Unit -> <FileRead \"%s/*\"> Result String String\nf%d _ = readFile \"%s%s\"\n", NR, d, NR, lead, substr($3, 2) }' "$pw/model.seen" > "$pw/seen.mdk"
+  awk -F "$TAB" -v d="$2" -v lead="$3" '{ printf "f%d : Unit -> <FileRead \"%s/*\"> Result String String\nf%d _ = readFile \"%s%s\"\n", NR, d, NR, lead, substr($4, 2) }' "$pw/model.seen" > "$pw/seen.mdk"
   echo 'main = println "seen"' >> "$pw/seen.mdk"
-  (cd "$pw" && MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json seen.mdk) > "$pw/seen.json" 2> "$pw/seen.err"
+  (cd "$cwd" && MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json ../seen.mdk) > "$pw/seen.json" 2> "$pw/seen.err"
   seen_rc=$?
   other_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$pw/seen.json" | grep -v 'T-EFFECT-LEAK' | sort -u | tr '\n' ' ')"
-  if [ "$seen_rc" -gt 1 ] || [ -n "$other_codes" ]; then
+  if [ "$seen_rc" -gt 1 ] || [ -n "$other_codes" ] || ! grep -q '"diagnostics"' "$pw/seen.json"; then
     head -5 "$pw/seen.err"
-    echo "formal_agreement: FAIL: paths, $1: \`medaka check\` of the seen texts exited $seen_rc and gave the codes '$other_codes' beside T-EFFECT-LEAK: the generated file is not what was meant."
+    echo "formal_agreement: FAIL: paths, $1: \`medaka check\` of the seen texts exited $seen_rc and gave the codes '$other_codes' beside T-EFFECT-LEAK, or no list of diagnostics: the generated file is not what was meant."
     fail=1
     return
   fi
   grep -o '"line": *[0-9]*' "$pw/seen.json" | grep -o '[0-9]*$' | sort -un > "$pw/seen.lines"
-  awk -F "$TAB" 'NR == FNR { bad[int(($1 + 1) / 2)] = 1; next } { print ((FNR in bad) ? 0 : 1) "\t" $1 "\t" $2 "\t" $3 }' "$pw/seen.lines" "$pw/model.seen" > "$pw/seen.both"
+  # The refused lines are read before the first record, so that a file with none in it is not taken for the model's.
+  awk -F "$TAB" -v lines="$pw/seen.lines" 'BEGIN { while ((getline l < lines) > 0) bad[int(l / 2) + 1] = 1 } { print ((NR in bad) ? 0 : 1) "\t" $0 }' "$pw/model.seen" > "$pw/seen.both"
   seen_loose="$(awk -F "$TAB" '$1 == 1 && $2 == 0' "$pw/seen.both" | wc -l | tr -d ' ')"
   seen_strict="$(awk -F "$TAB" '$1 == 0 && $2 == 1' "$pw/seen.both" | wc -l | tr -d ' ')"
-  seen_unheld="$(awk -F "$TAB" '$1 == 1 && $3 == 0' "$pw/seen.both" | wc -l | tr -d ' ')"
+  seen_unheld="$(awk -F "$TAB" '$1 == 1 && $4 == 0' "$pw/seen.both" | wc -l | tr -d ' ')"
   if [ "$seen_loose" -gt 0 ] || [ "$seen_strict" -gt 0 ]; then
-    echo "formal_agreement: FAIL: paths, $1, seen: under \"$2/*\", of \"$3\" and a name as one literal, the compiler accepts $seen_loose texts the model's checker refuses ($seen_unheld of them texts the pattern does not admit: a hole) and refuses $seen_strict it accepts. The first (compiler, model's checker, the pattern, name):"
+    echo "formal_agreement: FAIL: paths, $1, seen: under \"$2/*\", of \"$3\" and a name as one literal, the compiler accepts $seen_loose texts the model's checker refuses ($seen_unheld of the texts it accepts are ones the model's runtime does not admit here: each of those is a hole, or the model is wrong) and refuses $seen_strict the model's checker accepts. The first (compiler, the model's checker, its pattern, its runtime, name):"
     awk -F "$TAB" '$1 != $2' "$pw/seen.both" | head -5
+    fail=1
+  fi
+  seen_refused="$(awk -F "$TAB" '$2 == 0' "$pw/seen.both" | wc -l | tr -d ' ')"
+  if [ "$seen_refused" -lt 50 ] || [ $((shape_names - seen_refused)) -lt 20 ]; then
+    echo "formal_agreement: FAIL: paths, $1, seen: the model's checker refuses $seen_refused of $shape_names texts: too few on one side to show anything."
     fail=1
   fi
   seen_names=$((seen_names + shape_names))
   [ "$4" != "-" ] || return 0
-  seen_refused="$(awk -F "$TAB" '$1 == 0' "$pw/seen.both" | wc -l | tr -d ' ')"
-  if [ "$seen_refused" -lt 50 ] || [ $((seen_refused * 2)) -gt "$shape_names" ]; then
-    echo "formal_agreement: FAIL: paths, $1, seen: the compiler refuses $seen_refused of $shape_names texts: too few on one side to show anything."
-    fail=1
-  fi
 
   # Run.
-  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$4" "$3" "$PATH_LEN") > "$pw/model.run" 2> "$pw/model.err"; then
+  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$cwd" "$4" "$3" "$PATH_LEN") > "$pw/model.run" 2> "$pw/model.err"; then
     cat "$pw/model.err"
     echo "formal_agreement: FAIL: paths, $1: the model did not list its verdicts for the lead's directory."
     fail=1
     return
   fi
-  cut -f2,3 "$pw/model.run" > "$pw/model"
-  cut -f3 "$pw/model.run" > "$pw/names"
-  cat > "$pw/case.mdk" <<PATHS_EOF
+  cut -f3,4 "$pw/model.run" > "$pw/model"
+  cut -f4 "$pw/model.run" > "$pw/names"
+  cat > "$cwd/case.mdk" <<PATHS_EOF
 import fs.{readFile}
 import io_error.{Kind(..)}
 import string.{lines, stripPrefix}
@@ -442,7 +449,7 @@ verdict line = match stripPrefix "=" line
 
 main = each verdict (lines (readAll ()))
 PATHS_EOF
-  if ! (cd "$pw" && run_t 300 "$MEDAKA_BIN" build case.mdk -o case.bin) > "$pw/build.log" 2>&1; then
+  if ! (cd "$cwd" && run_t 300 "$MEDAKA_BIN" build case.mdk -o case.bin) > "$pw/build.log" 2>&1; then
     head -20 "$pw/build.log"
     echo "formal_agreement: FAIL: paths, $1: the program did not build."
     fail=1
@@ -450,9 +457,9 @@ PATHS_EOF
   fi
   for engine in vm eval built; do
     case "$engine" in
-      vm) (cd "$pw" && MEDAKA_NO_RUN_CACHE=1 run_t 600 "$MEDAKA_BIN" run case.mdk) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
-      eval) (cd "$pw" && MEDAKA_NO_RUN_CACHE=1 run_t 600 "$MEDAKA_BIN" run --engine=eval case.mdk) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
-      built) (cd "$pw" && run_t 600 ./case.bin) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
+      vm) (cd "$cwd" && MEDAKA_NO_RUN_CACHE=1 run_t 600 "$MEDAKA_BIN" run case.mdk) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
+      eval) (cd "$cwd" && MEDAKA_NO_RUN_CACHE=1 run_t 600 "$MEDAKA_BIN" run --engine=eval case.mdk) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
+      built) (cd "$cwd" && run_t 600 ./case.bin) < "$pw/names" > "$pw/$engine.out" 2> "$pw/$engine.err" ;;
     esac
     if ! cmp -s "$pw/model" "$pw/$engine.out"; then
       paste "$pw/model" "$pw/$engine.out" > "$pw/$engine.both"
@@ -465,7 +472,9 @@ PATHS_EOF
     fi
   done
   shape_refused="$(grep -c '^0' "$pw/model")"
-  if [ "$shape_refused" -lt 50 ] || [ $((shape_refused * 2)) -gt "$shape_names" ]; then
+  refused_floor=50
+  [ "${5:-}" != "few" ] || refused_floor=1
+  if [ "$shape_refused" -lt "$refused_floor" ] || [ $((shape_names - shape_refused)) -lt 50 ]; then
     echo "formal_agreement: FAIL: paths, $1, run: the model refuses $shape_refused of $shape_names names: too few on one side to show anything."
     fail=1
   fi
@@ -478,10 +487,16 @@ path_shape dotted-pattern ./d d/ d
 path_shape below d d/a/ d/a
 path_shape nested d/a d/a/ d/a
 path_shape here . ./ .
-path_shape absolute "$WORK/paths/absolute/d" "$WORK/paths/absolute/d/" "$WORK/paths/absolute/d"
+path_shape absolute "$PATHS_ROOT/absolute/a/d" "$PATHS_ROOT/absolute/a/d/" "$PATHS_ROOT/absolute/a/d"
+path_shape root "" / "" few
+path_shape up .. ../ ..
+path_shape up-named ../a ../a/ ../a
+path_shape pops d/.. d/../ d/..
+path_shape pops-below d/.. d/../a/ d/../a
 path_shape bare d d -
-path_shape apart d "" -
-echo "paths: $seen_names texts seen by the compiler against Path.within; $path_names names read on each of 3 engines against Path.admits"
+path_shape apart a "" -
+path_shape root-dots "" /../ -
+echo "paths: $seen_names texts seen by the compiler against Path.within; $path_names names read on each of 3 engines against Path.admitsAt"
 
 [ "$fail" -eq 0 ] || exit 1
 

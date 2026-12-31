@@ -1,8 +1,9 @@
 /-
-  Effect Core.  A text read as a path: its components, what the pattern `d/*`
-  admits of it by its text, and the place it names where no component is a link.
+  Effect Core.  A text read as a path: its components, whether the checker
+  takes it to be within the pattern `d/*`, what the pattern admits of it by its
+  text, the runtime's reading of both over a working directory, and the place
+  a text names where no component is a link.
 -/
-
 namespace EffectCore
 
 abbrev Str := List Char
@@ -58,11 +59,30 @@ theorem isAbs_append {x : Str} (h : x ≠ []) (y : Str) : isAbs (x ++ y) = isAbs
   | nil => exact absurd rfl h
   | cons c cs => simp [isAbs]
 
+/-- Whether the pattern `d/*` is read from the root: its text begins with `/`,
+    as it does where `d` is empty. -/
+def dirAbs (d : Str) : Bool := isAbs (d ++ ['/'])
+
+theorem dirAbs_of_ne_nil {d : Str} (h : d ≠ []) : dirAbs d = isAbs d := isAbs_append h _
+
 /-- Whether a `..` is among the components. -/
 def hasDots (cs : List Str) : Bool := cs.any (· == dots)
 
 theorem hasDots_append (xs ys : List Str) : hasDots (xs ++ ys) = (hasDots xs || hasDots ys) := by
   simp [hasDots, List.any_append]
+
+theorem hasDots_dropLast {cs : List Str} (h : hasDots cs = false) : hasDots cs.dropLast = false := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    cases cs with
+    | nil => rfl
+    | cons c2 cs2 =>
+      have h2 : hasDots (c :: c2 :: cs2) = (c == dots || hasDots (c2 :: cs2)) := rfl
+      have h3 : hasDots (c :: c2 :: cs2).dropLast = (c == dots || hasDots (c2 :: cs2).dropLast) := rfl
+      rw [h2, Bool.or_eq_false_iff] at h
+      rw [h3, h.1, ih h.2]
+      rfl
 
 /-- Whether a run of components stays at or below where it starts: no `..`
     removes a component the run did not add.  `n` is how many it has added. -/
@@ -126,76 +146,220 @@ theorem stays_append {n : Nat} {xs ys : List Str} (h : stays n xs = true) (hy : 
     · simp only [List.cons_append, stays, hc, ite_false] at h ⊢
       exact ih h
 
-/-- What the pattern `d/*` admits of a text by the text alone, as the runtime
-    reads it: the text is not empty, it is absolute where the pattern is, its
-    components begin with those of `d`, which hold no `..`, and no `..` after
-    them removes a component of `d`. -/
-def admits (d t : Str) : Bool :=
-  t != [] && isAbs t == isAbs (d ++ ['/']) && !hasDots (comps d) &&
-    (comps d).isPrefixOf (comps t) && stays 0 ((comps t).drop (comps d).length)
+/-- Components without the `..` that lead them. -/
+def dropDots : List Str → List Str
+  | [] => []
+  | c :: cs => if c = dots then dropDots cs else c :: cs
 
-theorem admits_iff {d t : Str} :
-    admits d t = true ↔
-      t ≠ [] ∧ isAbs t = isAbs (d ++ ['/']) ∧ hasDots (comps d) = false ∧
-        ∃ rest, comps t = comps d ++ rest ∧ stays 0 rest = true := by
-  simp only [admits, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, Bool.not_eq_true']
+/-- Components that stay where they start begin with no `..`, so they follow
+    whatever is before them unchanged. -/
+theorem dropDots_append {ys : List Str} (hy : stays 0 ys = true) (xs : List Str) :
+    dropDots (xs ++ ys) = dropDots xs ++ ys := by
+  induction xs with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons c cs =>
+      by_cases hc : c = dots
+      · simp [stays, hc] at hy
+      · simp [dropDots, hc]
+  | cons c cs ih =>
+    by_cases hc : c = dots
+    · simp [dropDots, hc, ih]
+    · simp [dropDots, hc]
+
+/-- The components the checker compares.  It resolves no `..` but one: the
+    directory above the root is the root, so a `..` that leads an absolute
+    path is dropped.  A `..` that leads a relative path stays, as a component
+    no path inside the working directory has. -/
+def lex (abs : Bool) (cs : List Str) : List Str := if abs then dropDots cs else cs
+
+theorem lex_append {ys : List Str} (hy : stays 0 ys = true) (abs : Bool) (xs : List Str) :
+    lex abs (xs ++ ys) = lex abs xs ++ ys := by
+  cases abs
+  · rfl
+  · simp [lex, dropDots_append hy]
+
+/-- Whether the checker takes a text it sees whole to be within `d/*`: the
+    two are read from the same place, the text's components begin with those
+    of `d`, a `..` among them compared as any other is, and no `..` follows
+    them.  The empty text is within no pattern. -/
+def within (d t : Str) : Bool :=
+  t != [] && isAbs t == dirAbs d &&
+    (lex (dirAbs d) (comps d)).isPrefixOf (lex (dirAbs d) (comps t)) &&
+    !hasDots ((lex (dirAbs d) (comps t)).drop (lex (dirAbs d) (comps d)).length)
+
+theorem within_iff {d t : Str} :
+    within d t = true ↔
+      t ≠ [] ∧ isAbs t = dirAbs d ∧
+        ∃ rest, lex (dirAbs d) (comps t) = lex (dirAbs d) (comps d) ++ rest ∧ hasDots rest = false := by
+  simp only [within, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, Bool.not_eq_true']
   constructor
-  · rintro ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩
-    obtain ⟨rest, hr⟩ := List.isPrefixOf_iff_prefix.mp h4
-    refine ⟨h1, h2, h3, rest, hr.symm, ?_⟩
-    rw [← hr, List.drop_left] at h5
-    exact h5
-  · rintro ⟨h1, h2, h3, rest, hr, hs⟩
-    refine ⟨⟨⟨⟨h1, h2⟩, h3⟩, ?_⟩, ?_⟩
+  · rintro ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+    obtain ⟨rest, hr⟩ := List.isPrefixOf_iff_prefix.mp h3
+    refine ⟨h1, h2, rest, hr.symm, ?_⟩
+    rw [← hr, List.drop_left] at h4
+    exact h4
+  · rintro ⟨h1, h2, rest, hr, hs⟩
+    refine ⟨⟨⟨h1, h2⟩, ?_⟩, ?_⟩
     · exact List.isPrefixOf_iff_prefix.mpr ⟨rest, hr.symm⟩
     · rw [hr, List.drop_left]
       exact hs
 
-/-- The checker's question of a text it sees whole: within `d/*` when its
-    components begin with those of `d` and none is `..`. -/
-def within (d t : Str) : Bool :=
-  t != [] && isAbs t == isAbs (d ++ ['/']) && (comps d).isPrefixOf (comps t) && !hasDots (comps t)
+/-- What the pattern `d/*` admits of a text by the text alone, whatever the
+    working directory is: the text is not empty, the two are read from the
+    same place, the text's components begin with those of `d`, and no `..`
+    after them removes one of them. -/
+def admits (d t : Str) : Bool :=
+  t != [] && isAbs t == dirAbs d &&
+    (lex (dirAbs d) (comps d)).isPrefixOf (lex (dirAbs d) (comps t)) &&
+    stays 0 ((lex (dirAbs d) (comps t)).drop (lex (dirAbs d) (comps d)).length)
 
-/-- What the checker takes to be within a pattern, the runtime admits. -/
+theorem admits_iff {d t : Str} :
+    admits d t = true ↔
+      t ≠ [] ∧ isAbs t = dirAbs d ∧
+        ∃ rest, lex (dirAbs d) (comps t) = lex (dirAbs d) (comps d) ++ rest ∧ stays 0 rest = true := by
+  simp only [admits, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq]
+  constructor
+  · rintro ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+    obtain ⟨rest, hr⟩ := List.isPrefixOf_iff_prefix.mp h3
+    refine ⟨h1, h2, rest, hr.symm, ?_⟩
+    rw [← hr, List.drop_left] at h4
+    exact h4
+  · rintro ⟨h1, h2, rest, hr, hs⟩
+    refine ⟨⟨⟨h1, h2⟩, ?_⟩, ?_⟩
+    · exact List.isPrefixOf_iff_prefix.mpr ⟨rest, hr.symm⟩
+    · rw [hr, List.drop_left]
+      exact hs
+
+/-- What the checker takes to be within a pattern, the pattern admits. -/
 theorem within_admits {d t : Str} (h : within d t = true) : admits d t = true := by
-  simp only [within, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
-  obtain ⟨rest, hr⟩ := List.isPrefixOf_iff_prefix.mp h3
-  rw [← hr, hasDots_append, Bool.or_eq_false_iff] at h4
-  exact admits_iff.mpr ⟨h1, h2, h4.1, rest, hr.symm, stays_noDots h4.2 0⟩
+  obtain ⟨h1, h2, rest, hr, hs⟩ := within_iff.mp h
+  exact admits_iff.mpr ⟨h1, h2, rest, hr, stays_noDots hs 0⟩
 
 /-- A text within a pattern stays within it when a `/` and then components
     with no `..` follow. -/
 theorem admits_append {d x : Str} (h : admits d x = true) {y : Str} (hy : hasDots (comps y) = false) :
     admits d (x ++ '/' :: y) = true := by
-  obtain ⟨h1, h2, h3, rest, hr, hs⟩ := admits_iff.mp h
-  refine admits_iff.mpr ⟨by simp, ?_, h3, rest ++ comps y, ?_, stays_append hs hy⟩
+  obtain ⟨h1, h2, rest, hr, hs⟩ := admits_iff.mp h
+  refine admits_iff.mpr ⟨by simp, ?_, rest ++ comps y, ?_, stays_append hs hy⟩
   · rw [isAbs_append h1]
     exact h2
-  · rw [comps_append_slash, hr, List.append_assoc]
+  · rw [comps_append_slash, lex_append (stays_noDots hy 0), hr, List.append_assoc]
 
-/-- A narrower pattern's texts are the wider one's. -/
-theorem admits_widen {d d' t : Str} (ha : isAbs (d' ++ ['/']) = isAbs (d ++ ['/']))
-    (hp : comps d <+: comps d') (h : admits d' t = true) : admits d t = true := by
-  obtain ⟨h1, h2, h3, rest, hr, hs⟩ := admits_iff.mp h
-  obtain ⟨m, hm⟩ := hp
-  rw [← hm, hasDots_append, Bool.or_eq_false_iff] at h3
-  refine admits_iff.mpr ⟨h1, h2.trans ha, h3.1, m ++ rest, ?_, ?_⟩
-  · rw [hr, ← hm, List.append_assoc]
-  · rw [stays_noDots_append h3.2]
+/-- Whether the checker takes the pattern `d'/*` to be within `d/*`: the two
+    are read from the same place, the components of `d'` begin with those of
+    `d`, and no `..` follows them. -/
+def under (d d' : Str) : Bool :=
+  dirAbs d' == dirAbs d &&
+    (lex (dirAbs d) (comps d)).isPrefixOf (lex (dirAbs d) (comps d')) &&
+    !hasDots ((lex (dirAbs d) (comps d')).drop (lex (dirAbs d) (comps d)).length)
+
+/-- A pattern within another admits no text the other does not. -/
+theorem under_admits {d d' t : Str} (hu : under d d' = true) (h : admits d' t = true) :
+    admits d t = true := by
+  simp only [under, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hu
+  obtain ⟨⟨ha, hp⟩, hm⟩ := hu
+  obtain ⟨m, hm'⟩ := List.isPrefixOf_iff_prefix.mp hp
+  rw [← hm', List.drop_left] at hm
+  obtain ⟨h1, h2, rest, hr, hs⟩ := admits_iff.mp h
+  rw [ha] at h2 hr
+  refine admits_iff.mpr ⟨h1, h2, m ++ rest, ?_, ?_⟩
+  · rw [hr, ← hm', List.append_assoc]
+  · rw [stays_noDots_append hm]
     exact stays_mono hs (by omega)
 
-/-- The place components name from a place `st`, where no component is a
-    link: each `..` removes the component before it.  `none` where a `..`
-    would climb above the start. -/
-def walk : List Str → List Str → Option (List Str)
-  | st, [] => some st
-  | st, c :: cs =>
-    if c = dots then (if st = [] then none else walk st.dropLast cs)
-    else walk (st ++ [c]) cs
+/-- A text that is not empty is within the pattern of everything under it:
+    what an exact path stands for where a pattern is asked. -/
+theorem admits_self {e : Str} (h : e ≠ []) : admits e e = true :=
+  admits_iff.mpr ⟨h, (dirAbs_of_ne_nil h).symm, [], by simp, rfl⟩
+
+/-- The names of a path made absolute by its text, as the runtime makes them
+    (`mdk_path_text`): the names it starts from and then the components, where
+    a `..` that leads the components removes a name it starts from, which is
+    no link, and at the root removes nothing.  A `..` after a component stays:
+    that component can be a link. -/
+def over : List Str → List Str → List Str
+  | start, [] => start
+  | start, c :: cs => if c = dots then over start.dropLast cs else start ++ c :: cs
+
+/-- The names of a path's absolute text where `cwd` holds those of the working directory. -/
+def textAt (cwd : List Str) (abs : Bool) (cs : List Str) : List Str := over (if abs then [] else cwd) cs
+
+theorem over_nil (cs : List Str) : over [] cs = dropDots cs := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    by_cases hc : c = dots
+    · simp [over, dropDots, hc, ih]
+    · simp [over, dropDots, hc]
+
+theorem over_append {ys : List Str} (hy : stays 0 ys = true) (start xs : List Str) :
+    over start (xs ++ ys) = over start xs ++ ys := by
+  induction xs generalizing start with
+  | nil =>
+    cases ys with
+    | nil => simp [over]
+    | cons c cs =>
+      by_cases hc : c = dots
+      · simp [stays, hc] at hy
+      · simp [over, hc]
+  | cons c cs ih =>
+    by_cases hc : c = dots
+    · simp [over, hc, ih]
+    · simp [over, hc]
+
+/-- What the pattern `d/*` admits of a text by the text alone in a program
+    whose working directory is `cwd`, as the runtime decides it: the text is
+    not empty, its absolute names begin with those of `d`, and no `..` after
+    them removes one of them. -/
+def admitsAt (cwd : List Str) (d t : Str) : Bool :=
+  t != [] &&
+    (textAt cwd (dirAbs d) (comps d)).isPrefixOf (textAt cwd (isAbs t) (comps t)) &&
+    stays 0 ((textAt cwd (isAbs t) (comps t)).drop (textAt cwd (dirAbs d) (comps d)).length)
+
+theorem admitsAt_iff {cwd : List Str} {d t : Str} :
+    admitsAt cwd d t = true ↔
+      t ≠ [] ∧ ∃ rest, textAt cwd (isAbs t) (comps t) = textAt cwd (dirAbs d) (comps d) ++ rest ∧
+        stays 0 rest = true := by
+  simp only [admitsAt, Bool.and_eq_true, bne_iff_ne, ne_eq]
+  constructor
+  · rintro ⟨⟨h1, h3⟩, h4⟩
+    obtain ⟨rest, hr⟩ := List.isPrefixOf_iff_prefix.mp h3
+    refine ⟨h1, rest, hr.symm, ?_⟩
+    rw [← hr, List.drop_left] at h4
+    exact h4
+  · rintro ⟨h1, rest, hr, hs⟩
+    refine ⟨⟨h1, ?_⟩, ?_⟩
+    · exact List.isPrefixOf_iff_prefix.mpr ⟨rest, hr.symm⟩
+    · rw [hr, List.drop_left]
+      exact hs
+
+/-- What a pattern admits whatever the working directory is, the runtime
+    admits in each. -/
+theorem admits_admitsAt (cwd : List Str) {d t : Str} (h : admits d t = true) :
+    admitsAt cwd d t = true := by
+  obtain ⟨h1, h2, rest, hr, hs⟩ := admits_iff.mp h
+  refine admitsAt_iff.mpr ⟨h1, rest, ?_, hs⟩
+  rw [h2]
+  cases ha : dirAbs d with
+  | true =>
+    rw [ha] at hr
+    simpa [textAt, over_nil, lex] using hr
+  | false =>
+    rw [ha] at hr
+    simp only [lex, Bool.false_eq_true, ite_false] at hr
+    simp only [textAt, Bool.false_eq_true, ite_false]
+    rw [hr, over_append hs]
+
+/-- The place components name from a place, where no component is a link:
+    each `..` removes the name before it, and at the root removes nothing. -/
+def walk : List Str → List Str → List Str
+  | st, [] => st
+  | st, c :: cs => if c = dots then walk st.dropLast cs else walk (st ++ [c]) cs
 
 theorem walk_noDots {cs : List Str} (h : hasDots cs = false) (st : List Str) :
-    walk st cs = some (st ++ cs) := by
+    walk st cs = st ++ cs := by
   induction cs generalizing st with
   | nil => simp [walk]
   | cons c cs ih =>
@@ -204,23 +368,20 @@ theorem walk_noDots {cs : List Str} (h : hasDots cs = false) (st : List Str) :
     rw [ih (by simpa [hasDots] using h.2)]
     simp
 
-theorem walk_append (st xs ys : List Str) :
-    walk st (xs ++ ys) = (walk st xs).bind fun st' => walk st' ys := by
+theorem walk_append (st xs ys : List Str) : walk st (xs ++ ys) = walk (walk st xs) ys := by
   induction xs generalizing st with
-  | nil => simp [walk]
+  | nil => rfl
   | cons c cs ih =>
     by_cases hc : c = dots
-    · by_cases hs : st = []
-      · simp [walk, hc, hs]
-      · simp [walk, hc, hs, ih]
+    · simp [walk, hc, ih]
     · simp [walk, hc, ih]
 
-/-- Components that stay at or below their start name a place under any
-    place they are walked from. -/
+/-- Components that stay at or below their start name the same place under
+    any place they are walked from. -/
 theorem walk_stays {cs acc : List Str} (h : stays acc.length cs = true) (pre : List Str) :
-    ∃ r, walk acc cs = some r ∧ walk (pre ++ acc) cs = some (pre ++ r) := by
+    walk (pre ++ acc) cs = pre ++ walk acc cs := by
   induction cs generalizing acc with
-  | nil => exact ⟨acc, rfl, rfl⟩
+  | nil => rfl
   | cons c cs ih =>
     by_cases hc : c = dots
     · cases hacc : acc with
@@ -233,45 +394,63 @@ theorem walk_stays {cs acc : List Str} (h : stays acc.length cs = true) (pre : L
             simp
           rw [this] at h
           simpa [stays, hc] using h
-        obtain ⟨r, hr1, hr2⟩ := ih hlen
-        refine ⟨r, ?_, ?_⟩
-        · rw [← hacc]
-          simp [walk, hc, hne, hr1]
-        · rw [← hacc]
-          have hne' : pre ++ acc ≠ [] := by simp [hne]
-          simp only [walk, hc, ite_true, hne', ite_false]
-          rw [List.dropLast_append_of_ne_nil hne]
-          exact hr2
+        rw [← hacc]
+        simp only [walk, hc, ite_true]
+        rw [List.dropLast_append_of_ne_nil hne]
+        exact ih hlen
     · have hlen : stays (acc ++ [c]).length cs = true := by
         simpa [stays, hc] using h
-      obtain ⟨r, hr1, hr2⟩ := ih hlen
-      refine ⟨r, by simp [walk, hc, hr1], ?_⟩
       simp only [walk, hc, ite_false]
       rw [List.append_assoc]
-      exact hr2
+      exact ih hlen
 
-/-- A text names a place at or beneath the directory `d` where no component
-    of either is a link: read from where the pattern is read from, it comes to
-    `d`'s own components and then more. -/
-def beneath (d t : Str) : Prop :=
-  isAbs t = isAbs (d ++ ['/']) ∧ ∃ r, walk [] (comps t) = some (comps d ++ r)
+/-- The runtime's absolute names of a path name the place the path does. -/
+theorem walk_over {start : List Str} (hs : hasDots start = false) (cs : List Str) :
+    walk [] (over start cs) = walk start cs := by
+  induction cs generalizing start with
+  | nil => simpa [over, walk] using walk_noDots hs []
+  | cons c cs ih =>
+    by_cases hc : c = dots
+    · simp only [over, walk, hc, ite_true]
+      exact ih (hasDots_dropLast hs)
+    · simp only [over, hc, ite_false]
+      rw [walk_append, walk_noDots hs]
+      simp
 
-/-- What the pattern admits by text names a place at or beneath its directory. -/
-theorem admits_beneath {d t : Str} (h : admits d t = true) : beneath d t := by
-  obtain ⟨_, h2, h3, rest, hr, hs⟩ := admits_iff.mp h
-  refine ⟨h2, ?_⟩
-  obtain ⟨r, _, hr2⟩ := walk_stays (acc := []) (by simpa using hs) (comps d)
-  refine ⟨r, ?_⟩
-  rw [hr, walk_append, walk_noDots h3]
-  simpa using hr2
+/-- The place a path names in a program whose working directory is `cwd`,
+    where no component is a link. -/
+def place (cwd : List Str) (abs : Bool) (cs : List Str) : List Str := walk (if abs then [] else cwd) cs
 
-theorem within_beneath {d t : Str} (h : within d t = true) : beneath d t :=
-  admits_beneath (within_admits h)
+theorem place_textAt {cwd : List Str} (hc : hasDots cwd = false) (abs : Bool) (cs : List Str) :
+    walk [] (textAt cwd abs cs) = place cwd abs cs := by
+  cases abs
+  · simpa [textAt, place] using walk_over hc cs
+  · simpa [textAt, place] using walk_over (start := []) rfl cs
 
-/-- A text that is not empty is within the pattern of everything under it:
-    what an exact path stands for where a pattern is asked. -/
-theorem admits_self {e : Str} (h : e ≠ []) (hd : hasDots (comps e) = false) : admits e e = true :=
-  admits_iff.mpr ⟨h, (isAbs_append h _).symm, hd, [], by simp, rfl⟩
+/-- A text names a place at or beneath the directory `d`, where no component
+    of either is a link: the place it names is the one `d` names and then
+    more names. -/
+def beneath (cwd : List Str) (d t : Str) : Prop :=
+  ∃ r, place cwd (isAbs t) (comps t) = place cwd (dirAbs d) (comps d) ++ r
+
+/-- What the runtime admits by text names a place at or beneath the
+    pattern's directory. -/
+theorem admitsAt_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
+    (h : admitsAt cwd d t = true) : beneath cwd d t := by
+  obtain ⟨_, rest, hr, hs⟩ := admitsAt_iff.mp h
+  refine ⟨walk [] rest, ?_⟩
+  rw [← place_textAt hc, ← place_textAt hc, hr, walk_append]
+  simpa using walk_stays (acc := []) (by simpa using hs) (walk [] (textAt cwd (dirAbs d) (comps d)))
+
+/-- What a pattern admits names a place at or beneath its directory, whatever
+    the working directory is. -/
+theorem admits_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
+    (h : admits d t = true) : beneath cwd d t :=
+  admitsAt_beneath hc (admits_admitsAt cwd h)
+
+theorem within_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
+    (h : within d t = true) : beneath cwd d t :=
+  admits_beneath hc (within_admits h)
 
 /-- Whether a text begins with `/` and holds no `..` after it. -/
 def ledNoDots : Str → Bool
@@ -290,6 +469,12 @@ theorem ledNoDots_iff {t : Str} :
     · rintro ⟨z, h, hd⟩
       cases h
       exact ⟨rfl, hd⟩
+
+/-- The runtime admits more than a pattern admits in every working directory:
+    a text that climbs out of the working directory and comes back in by its
+    name is within `./*` only where the directory has that name. -/
+theorem admitsAt_wider : ∃ (cwd : List Str) (d t : Str), admitsAt cwd d t = true ∧ admits d t = false :=
+  ⟨[['h']], ['.'], ['.', '.', '/', 'h', '/', 'x'], by decide, by decide⟩
 
 end Path
 end EffectCore

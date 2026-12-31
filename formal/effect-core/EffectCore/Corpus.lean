@@ -530,9 +530,10 @@ def dirp (x : String) : ATm := .lit [.dir (s x)]
      up : Unit -> <FileRead "data/*"> Result String String
      up _ = readFile "data/../x"
 
-   The issue's program appends a leaf the checker does not see to `"data/../"`.
-   The entry writes the leaf out: a path pattern of the model holds only a text
-   the checker sees whole.  The control reads `"data/x"`. -/
+   The issue's program is a write of `"data/../"` and a leaf the checker does not
+   see.  The entry is a read of one literal with the leaf spelled in it: a path
+   pattern of the model holds only a text the checker sees whole.  The control
+   reads `"data/x"`. -/
 def readAt (t : String) : FunDef :=
   { bounds := [], param := .unit, row := fr (dirp "data"), res := strT, body := .read (.lit (s t)) }
 

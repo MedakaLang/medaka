@@ -22,6 +22,9 @@
 #    runs, and of the 121 names up to four characters read after `d/` the
 #    pattern `d/*` refuses the nine in which a `..` removes `d`, and admits
 #    `a/..`, where it does not and which the checker refuses all the same.
+#    Read after `./` in a working directory named `a`, the name `../a` is one
+#    the runtime admits under `./*` and the pattern, asked of no working
+#    directory, does not.
 #
 # Needs `lake`, from the toolchain formal/effect-core/lean-toolchain names
 # (formal/effect-core/README.md says how to install it). With no `lake` this
@@ -104,14 +107,20 @@ for mod in Audit Corpus; do
 done
 
 # The script is no part of the build, so nothing above reads it.
-if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean d d/ 4) >"$WORK/paths" 2>"$WORK/paths.err"; then
+if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean /w/a d d/ 4) >"$WORK/paths" 2>"$WORK/paths.err" \
+  || ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean /w/a . ./ 4) >"$WORK/paths.here" 2>>"$WORK/paths.err"; then
   cat "$WORK/paths.err"
   echo "formal_effect_core: FAIL: scripts/PathCases.lean did not run."
   exit 1
 fi
-refused="$(awk -F '\t' '$2 == 0 { print $3 }' "$WORK/paths" | LC_ALL=C sort | tr '\n' ' ')"
-if [ "$(grep -c . "$WORK/paths")" != 121 ] || [ "$refused" != "=.. =../ =../. =..// =../a =./.. =/.. =/../ =//.. " ] || ! grep -q '^0.1.=a/\.\.$' "$WORK/paths"; then
+refused="$(awk -F '\t' '$3 == 0 { print $4 }' "$WORK/paths" | LC_ALL=C sort | tr '\n' ' ')"
+if [ "$(grep -c . "$WORK/paths")" != 121 ] || [ "$refused" != "=.. =../ =../. =..// =../a =./.. =/.. =/../ =//.. " ] || ! grep -q '^0.1.1.=a/\.\.$' "$WORK/paths"; then
   echo "formal_effect_core: FAIL: of the 121 names up to four characters after \`d/\`, the model's \`d/*\` should refuse the nine in which a \`..\` removes \`d\` and admit \`a/..\`; it refuses: $refused($(grep -c . "$WORK/paths") names listed)"
+  exit 1
+fi
+here="$(awk -F '\t' '$2 != $3' "$WORK/paths.here" | tr '\t\n' '  ')"
+if [ "$(grep -c . "$WORK/paths.here")" != 121 ] || [ "$here" != "0 0 1 =../a " ]; then
+  echo "formal_effect_core: FAIL: of the 121 names up to four characters after \`./\` in a working directory named \`a\`, the runtime's reading of \`./*\` and the pattern's own should differ on \`../a\` alone, which the runtime admits; they differ on: $here"
   exit 1
 fi
 

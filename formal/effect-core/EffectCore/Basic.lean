@@ -42,8 +42,8 @@ theorem Auth.den_append (a b : Auth) (t : Str) : (a ++ b).den t ↔ a.den t ∨ 
     · exact ⟨p, List.mem_append.mpr (Or.inr hp), hd⟩
 
 /-- `covers q p`: everything `p` admits, `q` admits.  A path pattern holds an
-    exact text the checker sees to be within it, and a path pattern whose
-    directory is at or beneath its own and holds no `..`.  It holds no pattern
+    exact text the checker sees to be within it, and a path pattern the
+    checker takes to be within it (`Path.under`).  It holds no pattern
     of the text order, and only the whole domain of that order holds one of
     the path order. -/
 def Pat.covers : Pat → Pat → Bool
@@ -55,9 +55,7 @@ def Pat.covers : Pat → Pat → Bool
   | .exact _, .dir _ => false
   | .dir d, .exact t => Path.within d t
   | .dir _, .pre _ => false
-  | .dir d, .dir d' =>
-    Path.isAbs (d' ++ ['/']) == Path.isAbs (d ++ ['/']) && (Path.comps d).isPrefixOf (Path.comps d') &&
-      !Path.hasDots (Path.comps d')
+  | .dir d, .dir d' => Path.under d d'
 
 theorem Pat.covers_sound {q p : Pat} (h : q.covers p = true) (t : Str) (hp : p.den t) : q.den t := by
   cases q with
@@ -94,14 +92,15 @@ theorem Pat.covers_sound {q p : Pat} (h : q.covers p = true) (t : Str) (hp : p.d
       exact Path.within_admits h
     | pre _ => simp [Pat.covers] at h
     | dir d' =>
-      simp only [Pat.covers, Bool.and_eq_true, beq_iff_eq] at h
+      simp only [Pat.covers] at h
       simp only [Pat.den] at hp ⊢
-      exact Path.admits_widen h.1.1 (List.isPrefixOf_iff_prefix.mp h.1.2) hp
+      exact Path.under_admits h hp
 
 /-- What a path pattern admits names a place at or beneath its directory, where no
-    component is a link. -/
-theorem Pat.dir_beneath {d t : Str} (h : (Pat.dir d).den t) : Path.beneath d t :=
-  Path.admits_beneath h
+    component is a link, whatever the working directory is. -/
+theorem Pat.dir_beneath {cwd : List Str} (hc : Path.hasDots cwd = false) {d t : Str}
+    (h : (Pat.dir d).den t) : Path.beneath cwd d t :=
+  Path.admits_beneath hc h
 
 def Auth.le (a b : Auth) : Bool := a.all (fun p => b.any (fun q => q.covers p))
 
@@ -289,11 +288,11 @@ theorem Pat.cat_sound {p q : Pat} {x y : Str} (hx : p.den x) (hy : q.den y) :
     | dir _ => simp [Pat.cat, Pat.den]
 
 /-- What an exact text stands for where a pattern is asked: the pattern of the
-    text itself and everything beneath it.  The empty text names no directory,
-    and the order keeps no pattern whose directory holds a `..`: each stands
-    for the whole domain. -/
+    text itself and everything beneath it, spelled from the text as written, a
+    `..` included.  The empty text names no directory and stands for the whole
+    domain. -/
 def Pat.close : Pat → Pat
-  | .exact e => if e != [] && !Path.hasDots (Path.comps e) then .dir e else .pre []
+  | .exact e => if e != [] then .dir e else .pre []
   | p => p
 
 theorem Pat.close_sound {p : Pat} {t : Str} (h : p.den t) : p.close.den t := by
@@ -304,8 +303,8 @@ theorem Pat.close_sound {p : Pat} {t : Str} (h : p.den t) : p.close.den t := by
     simp only [Pat.close]
     split
     · rename_i c
-      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true'] at c
-      exact Path.admits_self c.1 c.2
+      simp only [bne_iff_ne, ne_eq] at c
+      exact Path.admits_self c
     · simp [Pat.den]
   | pre _ => exact h
   | dir _ => exact h
