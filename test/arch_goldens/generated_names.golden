@@ -133,13 +133,6 @@ frontend.parse_exprs binOpName ">=" unspellable	1
 frontend.parse_exprs binOpName ">>" unspellable	1
 frontend.parse_exprs binOpName "|>" unspellable	1
 frontend.parse_exprs binOpName "||" unspellable	1
-frontend.parse_hints contextualKwName "" unspellable	1
-frontend.parse_hints contextualKwName "else" spellable	1
-frontend.parse_hints contextualKwName "if" spellable	1
-frontend.parse_hints contextualKwName "let" spellable	1
-frontend.parse_hints contextualKwName "rec" spellable	1
-frontend.parse_hints contextualKwName "then" spellable	1
-frontend.parse_hints foreignKwName "for" spellable	1
 frontend.parse_types tupleCtorTyName "__tuple0__" spellable	1
 frontend.parse_types tupleCtorTyName "__tuple2__" spellable	1
 frontend.parse_types tupleCtorTyName "__tuple3__" spellable	1

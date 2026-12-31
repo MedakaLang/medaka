@@ -423,8 +423,9 @@ areArmsBelow text at = match caseArmArrow text.toks (at + 1)
 
 -- ── operators ──────────────────────────────────────────────────────────────
 
--- `!!`, Haskell's list index, at `i`.  A `!` in argument position takes one atom (`derefArg` in the parser), so `xs !! i` is not `xs` applied to a deref; a
--- `!!` that begins an operand, as in `a + !!r`, is a deref of a deref and no hit.
+-- `!!`, Haskell's list index, at `i`.  A `!` in argument position takes one atom
+-- (`derefArg` in the parser), so `xs !! i` is not `xs` applied to a deref; a `!!` that
+-- begins an operand, as in `a + !!r`, is a deref of a deref and no hit.
 isIndexOperator : Array Token -> Array Int -> Int -> Bool
 isIndexOperator toks offs i =
   i > 0
