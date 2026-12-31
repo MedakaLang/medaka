@@ -1,0 +1,163 @@
+-- The store of emitted units (`MEDAKA_UNIT_STORE`): which directory and compiler it
+-- is of, the digest of each source a run loaded, the files it holds for a unit, and
+-- the seal a text is read back through.
+
+import driver.emit_child.{siblingStandInsEnv, siblingTargetEnv}
+import path.{dirname}
+import driver.load_records.{LoadedDecls(..), loadedSourceDigest, loadedSourceOf}
+import list.{reverse}
+import string.{contains, lines, splitOnce, startsWith}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omInsert,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+
+-- A unit store: its directory, the identity of the compiler writing to it with the
+-- externs it is given (`externsDigest`), and the digest of the source each module was
+-- loaded from, `core` standing for the two prelude texts.
+public export data UnitStore = UnitStore {
+  storeDir : String,
+  storeCompiler : String,
+  storeSources : OrdMap String,
+  -- the path the loader read each module from
+  storePaths : OrdMap String,
+}
+
+unitStoreEnv : String
+unitStoreEnv = "MEDAKA_UNIT_STORE"
+
+-- The store the environment names for the modules [mods] the loader handed
+-- over and the prelude texts [prelude]: none when the variable is unset or not
+-- an absolute directory, and none for a binary with no build fingerprint, whose
+-- units could not be told from another unstamped compiler's.
+-- `MEDAKA_UNIT_COMPILER` is the fingerprint when it is set: the build script
+-- knows which sources an emitter that carries none was built from.
+-- A scratch program of `medaka test` has modules written for one run, each
+-- under a name no other run gives: those in the directory of its entry.  They
+-- have no source digest here, so no unit of theirs is keyed or kept, and the
+-- program leaves no record.
+export
+unitStoreOfEnv : Option (String, String) ->
+  List LoadedDecls ->
+  <IO> Option UnitStore
+unitStoreOfEnv prelude mods =
+  let compiler = match getEnv "MEDAKA_UNIT_COMPILER"
+    Some named if named /= "" => named
+    _ => buildFingerprint ()
+  match (getEnv unitStoreEnv, prelude)
+    (Some dir, Some texts) if startsWith "/" dir && compiler /= "" =>
+      let (runtimeText, coreText) = texts
+      let scratch =
+        if isSome (getEnv siblingTargetEnv)
+          || optionOr "" (getEnv siblingStandInsEnv)
+            /= "" then match reverse mods
+          entry :: _ => Some (dirname entry.path ++ "/")
+          [] => None
+        else
+          None
+      let isKept =
+        path => match scratch
+          Some under => not (startsWith under path)
+          None => True
+      Some UnitStore {
+        storeDir = dir,
+        storeCompiler = "\{compiler} \{externsDigest runtimeText}",
+        storeSources =
+          fold
+            (acc m => match loadedSourceOf m.path
+              Some text if isKept m.path =>
+                omInsert m.modId (loadedSourceDigest m.path text) acc
+              _ => acc)
+            (omInsert
+              "core"
+              (sha256Hex (sha256Hex runtimeText ++ sha256Hex coreText))
+              omEmpty)
+            mods,
+        storePaths = fold (acc m => omInsert m.modId m.path acc) omEmpty mods,
+      }
+    _ => None
+
+-- The digest of the extern declarations of [runtimeText].  Any unit may call an extern,
+-- by its declared type, and no unit's interface names them.  A line that is only a
+-- comment is left out, so an edit to the catalog's text keeps every unit.
+externsDigest : String -> String
+externsDigest runtimeText =
+  sha256Hex
+    (joinNl (filter (l => not (startsWith "--" l)) (fileLines runtimeText)))
+
+-- The keys the unit with the weak key [weak] was last stored under, latest
+-- first: under one weak key a unit has a key for each set of answers its reads
+-- got, and a store several trees write to goes back and forth among them.
+export
+candidatesPath : UnitStore -> String -> String
+candidatesPath store weak = "\{store.storeDir}/\{weak}.keys"
+
+export
+candidateLimit : Int
+candidateLimit = 8
+
+-- Every text the store holds but a unit's IR and a list of candidate keys is
+-- kept under its own digest, a line before it, and one that does not answer to
+-- it is read as absent, as is one cut short: what a unit's files say decides
+-- the code of its readers, and the damage would show in none of them.  A
+-- candidate key is held to what it is the digest of (`isHeld`), and a unit's IR
+-- to the digest beside it, before it is compiled (`driver.unit_objects`).
+export
+sealed : String -> String
+sealed text = "\{sha256Hex text}\n\{text}"
+
+export
+readSealed : String -> <IO> Option String
+readSealed path = match map (splitOnce "\n") (readFile path)
+  Ok (Some (digest, text)) if sha256Hex text == digest => Some text
+  _ => None
+
+-- The digest of the IR of the unit keyed [key].
+export
+irDigestPath : UnitStore -> String -> String
+irDigestPath store key = "\{store.storeDir}/\{key}.sum"
+
+-- The names the lowering of the unit keyed [key] read.
+export
+readsPath : UnitStore -> String -> String
+readsPath store key = "\{store.storeDir}/\{key}.reads"
+
+export
+fileLines : String -> List String
+fileLines text = filter (/= "") (lines text)
+
+-- The files of the unit keyed [key]: its IR, its rows, its emitter facts and
+-- what it tells the units that see it (`Handed`).
+export
+storedFiles : UnitStore -> String -> (String, String, String, String)
+storedFiles store key =
+  let stem = "\{store.storeDir}/\{key}"
+  ("\{stem}.ll", "\{stem}.rows", "\{stem}.facts", "\{stem}.iface")
+
+-- What the unit keyed [key] keeps to itself (`Kept`).
+export
+keptPath : UnitStore -> String -> String
+keptPath store key = "\{store.storeDir}/\{key}.kept"
+
+-- A removal in the claim directory, whose failure the run survives: what is
+-- left behind is named by a pid, and no later run reads it.
+export
+attempted : Result String Unit -> Unit
+attempted _ = ()
+
+export
+plainField : String -> Bool
+plainField field = not (contains "\t" field) && not (contains "\n" field)
+
+-- The source digest of each of [mods] and of the prelude, as this process
+-- loaded them; empty with no store.
+export
+loadedDigests : Option (String, String) ->
+  List LoadedDecls ->
+  <IO> OrdMap String
+loadedDigests prelude mods = match unitStoreOfEnv prelude mods
+  Some store => store.storeSources
+  None => omEmpty

@@ -1,0 +1,115 @@
+-- Which modules an emission holds the bodies of.
+--
+-- An emission of the whole program lowers the units the store does not hold, and of
+-- every other module it reads the types, the interfaces and the names: what the stored
+-- unit hands on stands for the rest.  So the front end is told which modules it need
+-- not hold the bodies of, and seeds each of them from its stored tree with the bodies
+-- replaced (`interface_files.withoutBodies`).
+--
+-- Which those are is read from the last record.  A module's unit is the recorded one
+-- when its source is the recorded one, its trap sites name the file the record names (a
+-- tree with no root to name them from names them by its own path), the recorded unit is
+-- in the store, and it sees no module that moved: it is then lowered from the same text
+-- against the same units.  A unit sees a module it does not import, so one new module
+-- moves every unit that sees it.  A module that declares an interface keeps its bodies
+-- whatever the record says (`declaresInterface`).
+--
+-- The answer is a forecast.  A unit the run was handed without its bodies and does not
+-- find in the store starts the emission again with every body
+-- (`tools.emit_again.againWithBodies`), and a module the front end checks instead of
+-- serving holds its bodies whatever was said of it.
+
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import frontend.ast.{Decl(..)}
+import ir.core_pass.{PassConfig}
+import list.{reverse}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omLookup,
+  omSize,
+}
+
+import tools.emit_again.{headsEnv}
+import tools.program_record.{UnitRecord(..), ProgramRecord(..), forecastRecord}
+import tools.unit_run.{importClosures, configOf, isRoundTrip}
+import tools.unit_store.{UnitStore(..), unitStoreOfEnv, storedFiles}
+
+-- The modules of [mods], the loader's with the entry last, that an emission
+-- under [config] and the prelude texts [prelude] holds the bodies of, for the
+-- entry path [srcName], their trap sites named as [files] says: none without a
+-- unit store or a last record (`lastRecordOf`), when the
+-- prelude moved, or when fewer than a quarter of the modules would go without.
+-- `MEDAKA_UNIT_HEADS=0` turns it off.
+export
+bodiesWanted : PassConfig ->
+  Option (String, String) ->
+  String ->
+  List (String, String) ->
+  List LoadedDecls ->
+  <IO> Option (OrdMap Unit)
+bodiesWanted config prelude srcName files mods =
+  if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
+    || getEnv headsEnv == Some "0"
+    || isRoundTrip () then
+    None
+  else do
+    store <- unitStoreOfEnv prelude mods
+    let entry = match reverse mods
+      m :: _ => m.modId
+      [] => ""
+    let keyConfig = configOf config
+    record <- forecastRecord store keyConfig srcName entry
+    bodiesAgainst store record (omFromPairs files omEmpty) (map idAndDecls mods)
+
+-- A module that declares an interface holds bodies another unit lowers: an
+-- impl that omits a method takes the interface's default, and its unit lowers
+-- the default itself (`hiddenOf`).  Such a module keeps its bodies, so what the
+-- drive makes of the declaration is what it makes of it in any emission.
+export
+declaresInterface : Decl -> Bool
+declaresInterface (DAttrib _ inner) = declaresInterface inner
+declaresInterface (DInterface { ... }) = True
+-- lint-disable-next-line rule-walker-wildcard
+declaresInterface _ = False
+
+bodiesAgainst : UnitStore ->
+  ProgramRecord ->
+  OrdMap String ->
+  List (String, List Decl) ->
+  <IO> Option (OrdMap Unit)
+bodiesAgainst store record files units =
+  let filed = omFromPairs record.prFiles omEmpty
+  let recorded =
+    fold
+      (acc (u : UnitRecord) => omInsert u.recMid u acc)
+      omEmpty
+      record.prUnits
+  let held mid = match omLookup mid recorded
+    Some u =>
+      let (ll, _, _, _) = storedFiles store u.recKey
+      omLookup mid store.storeSources == Some u.recSource
+        && omLookup mid files == omLookup mid filed
+        && fileExists ll
+    None => False
+  -- The entry is no recorded unit: it is lowered by every emission.
+  let moved = filter (mid => not (held mid)) (map fst units)
+  let sees = importClosures "" units
+  let wanted =
+    fold
+      (acc (mid, decls) =>
+        let seen = optionOr omEmpty (omLookup mid sees)
+        if any declaresInterface decls
+          || any (other => other == mid || omHasKey other seen) moved then
+          omInsert mid () acc
+        else
+          acc)
+      omEmpty
+      units
+  if held "core" && 4 * omSize wanted <= 3 * length units then
+    Some wanted
+  else
+    None

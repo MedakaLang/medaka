@@ -1,0 +1,207 @@
+-- Lowers the units of a run in several processes, each taking units the store does not
+-- hold and leaving them there (`fillStore`).
+
+import frontend.ast.{Decl(..)}
+import list.{range, reverse}
+import support.ordmap.{
+  omEmpty,
+  omHasKey,
+  omKeys,
+  omLookup,
+}
+import frontend.decl_heads.{hasHeadBody}
+
+import tools.emit_again.{againWithBodies}
+import tools.unit_emit.{lowerOne}
+import tools.unit_keys.{
+  weakKey, claimedKey, claimKeyPath, storedUnit, withStored, readFor
+}
+import tools.unit_run.{UnitRun(..), UnitState(..), refuse, visibleTo}
+import tools.unit_store.{attempted}
+
+-- The runtime's process primitives for the driver (`runtime/medaka_rt.c`): a
+-- fork that keeps the collector sound; whether a process this one made has
+-- failed or, in a made process, its maker is gone, asked without waiting and
+-- after waiting for every made process; and an exit that runs no handler.
+extern medakaUnitFork : Unit -> <FFI "c"> Int
+extern medakaUnitFailed : Unit -> <FFI "c"> Int
+extern medakaUnitJoin : Unit -> <FFI "c"> Int
+extern medakaUnitExit : Int -> <FFI "c"> Unit
+
+-- How many processes lower units at once: `MEDAKA_UNIT_JOBS`, one unless set.
+export
+unitJobs : Unit -> <IO> Int
+unitJobs () = match getEnv "MEDAKA_UNIT_JOBS"
+  Some text => max 1 (optionOr 1 (stringToInt text))
+  None => 1
+
+-- [state] once the store holds every unit of [pending] that can have a key,
+-- each recorded as stored or lowered here.  The process forks [jobs] - 1
+-- workers once, after the front end, and each of the [jobs] processes then
+-- takes units the same way (`work`): a unit is ready when the process knows the
+-- interface digest of every other unit it sees, and the process that makes its
+-- claim directory under `<dir>/claims` lowers it into the store.  The others
+-- find it there.  What a unit's files hold does not depend on the process that
+-- wrote them, so the store ends as one process would have left it, and
+-- `emitFrom` then finds every unit there.
+export
+fillStore : UnitRun ->
+  Int ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO, FFI "c"> UnitState
+fillStore run jobs pending state =
+  let claims = "\{run.runDir}/claims.\{processIdRaw ()}"
+  match makeDir claims
+    -- with nowhere to claim a unit, `emitFrom` lowers them all
+    Err _ => state
+    Ok _ =>
+      attempted (removeFile (missedPath run.runDir))
+      let started =
+        map (_ => startWorker run claims pending state) (range 1 jobs)
+      let worked = work run claims pending state
+      let joined = medakaUnitJoin ()
+      match readFile (missedPath run.runDir)
+        Ok mid => againWithBodies mid
+        Err _ => ()
+      if any (< 0) started || joined /= 0 then
+        refuse "units: a lowering process failed"
+        worked
+      else
+        each
+          (claim =>
+            -- a claim is a directory, and the key beside it a file
+            attempted (removeFile "\{claims}/\{claim}")
+            attempted (removeDir "\{claims}/\{claim}"))
+          (resultOr [] (listDir claims))
+        attempted (removeDir claims)
+        -- `emitFrom` lists every unit's file as it finds it in the store
+        { worked | stFiles = [] }
+
+-- Start a process that takes units of [pending] as `work` does and leaves;
+-- answers its pid, or a negative number when none started.
+startWorker : UnitRun ->
+  String ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO, FFI "c"> Int
+startWorker run claims pending state =
+  let pid = medakaUnitFork ()
+  if pid == 0 then
+    let _ = work run claims pending state
+    medakaUnitExit 0
+    0
+  else
+    pid
+
+-- One pass over [pending], then again over what it left, until nothing is
+-- left that this process or another can still store.  When a pass gets nowhere,
+-- the process sleeps until the store holds a unit another process claimed.
+work : UnitRun ->
+  String ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO, FFI "c"> UnitState
+work run claims pending0 state0 = go pending0 state0
+  where
+    go [] state = state
+    go pending state =
+      let pass = fold (attempt run claims) (Pass state [] [] False) pending
+      if pass.passMoved then
+        go (reverse pass.passLeft) pass.passState
+      else match pass.passWaiting
+        [] => pass.passState
+        waiting =>
+          awaitStored run claims pass.passState waiting
+          go (reverse pass.passLeft) pass.passState
+
+-- What one pass over the pending units made of them.
+data Pass = Pass {
+  passState : UnitState,
+  -- the units the pass could not settle, last first
+  passLeft : List (String, List Decl),
+  -- those of them another process claimed, with their weak keys
+  passWaiting : List (String, String),
+  -- whether the pass stored, lowered or dropped a unit
+  passMoved : Bool,
+}
+
+export
+attempt : UnitRun -> String -> Pass -> (String, List Decl) -> <IO> Pass
+attempt run claims pass (mid, decls) =
+  let state = pass.passState
+  let others =
+    filter (/= mid) (omKeys (optionOr omEmpty (omLookup mid run.runClosures)))
+  if not (all (other => omHasKey other state.stIfaces) others) then
+    { pass | passLeft = (mid, decls) :: pass.passLeft }
+  else
+    let weak = weakKey run state mid decls
+    let key = claimedKey run claims state mid weak
+    match (storedUnit run key, key, weak)
+      (_, _, None) => { pass | passMoved = True }
+      (Some (_, handed), Some k, _) => { pass |
+        passMoved = True,
+        passState = withStored mid k handed state,
+      }
+      -- A unit handed on without its bodies cannot be lowered here: the
+      -- pass drops it and says so, and the run starts again (`fillStore`).
+      (_, _, Some _) if any hasHeadBody decls =>
+        attempted (writeFile (missedPath run.runDir) mid)
+        { pass | passMoved = True }
+      -- One process lowers a unit under a weak key: the claim is the weak key.
+      (_, _, Some w) => match makeDir "\{claims}/\{w}"
+        Err _ => { pass |
+          passLeft = (mid, decls) :: pass.passLeft,
+          passWaiting = (mid, w) :: pass.passWaiting,
+        }
+        Ok _ =>
+          let visible = visibleTo run mid
+          match readFor run mid visible state
+            Err why =>
+              refuse "unit \{mid}: \{why}"
+              pass
+            Ok ready =>
+              let after = Ref ready
+              lowerOne
+                run
+                None
+                (mid, decls)
+                visible
+                weak
+                (lowered => after := lowered)
+                ready
+              match omLookup mid after.value.stStored
+                Some stored =>
+                  attempted (writeFile (claimKeyPath claims w) stored)
+                None => ()
+              { pass | passMoved = True, passState = after.value }
+
+-- Sleep until the store holds one of the [waiting] units, each claimed by
+-- another process, under a key [state] makes for it.  A process leaves when
+-- one it made has failed or the one that made it is gone, since the claim it
+-- waits on may never be stored; the one that made the others is the one that
+-- says so.
+awaitStored : UnitRun ->
+  String ->
+  UnitState ->
+  List (String, String) ->
+  <IO, FFI "c"> Unit
+awaitStored run claims state waiting = poll ()
+  where
+    poll () =
+      if any
+        ((mid, weak) =>
+          isSome (storedUnit run (claimedKey run claims state mid (Some weak))))
+        waiting then
+        ()
+      else match medakaUnitFailed ()
+        0 =>
+          sleepMs 5
+          poll ()
+        2 => medakaUnitExit 1
+        _ => refuse "units: a lowering process failed"
+
+-- Where a filling pass names a unit it was handed without its bodies and did
+-- not find in the store.
+missedPath : String -> String
+missedPath dir = "\{dir}/heads.missed"

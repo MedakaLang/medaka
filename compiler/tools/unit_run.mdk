@@ -1,0 +1,251 @@
+-- One run of an emission: what every unit of it is emitted against (`UnitRun`), where
+-- it stands (`UnitState`), and which modules each unit sees.
+
+import map as BM
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.package_identity.{PackageIdentity}
+import frontend.ast.{Decl(..), SiblingPair}
+import frontend.visibility.{useModuleIds}
+import ir.core_opt_inline.{inlineBudget}
+import ir.core_pass.{PassConfig}
+import list.{sortOn}
+import string.{join}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.stage_count.{stageExit}
+import support.util.{joinNl}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.program_facts.{ProgramFacts}
+import types.runtime_types.{addBinderRows}
+import types.target_profile.{targetProfileEnv}
+import driver.confine_profile.{confineEmitEnv}
+
+import tools.unit_out.{UnitOut(..), Kept(..)}
+import tools.unit_store.{UnitStore(..)}
+
+-- Each module of [units] with the modules it sees: itself and every module it
+-- imports, directly or not, and `core`.  The [entry] module sees them all: its
+-- `main` runs every unit's initialiser.
+export
+importClosures : String -> List (String, List Decl) -> OrdMap (OrdMap Unit)
+importClosures entry units =
+  let every = omFromNames (map fst units) omEmpty
+  fold
+    (acc (mid, decls) =>
+      let seen =
+        if mid == entry then
+          every
+        else
+          fold
+            (set dep => match omLookup dep acc
+              Some more => omFromNames (omKeys more) set
+              None => set)
+            (omFromNames [mid, "core"] omEmpty)
+            (useModuleIds decls)
+      omInsert mid seen acc)
+    omEmpty
+    units
+
+-- The most nodes an exposed body has: the inliner's budget
+-- (`ir.core_opt_inline.inlineBudget`).  A body a unit does not expose can change
+-- without the units that see it being lowered again, and the compiler built
+-- from units ran no slower with this limit than with none: 62.78 G instructions
+-- for a `check` of the CLI both ways (2026-12-23).
+-- `MEDAKA_UNIT_BODY_LIMIT` names another, and no limit when it is not a number.
+exposedBodyLimit : Int
+exposedBodyLimit = inlineBudget
+
+export
+bodyLimitOfEnv : Unit -> <IO> Option Int
+bodyLimitOfEnv () = match getEnv "MEDAKA_UNIT_BODY_LIMIT"
+  Some text => stringToInt text
+  None => Some exposedBodyLimit
+
+-- What a run's configuration says to a key.  A unit is keyed by what its IR
+-- depends on, and the record of a program by that and by whether the entry is
+-- baked with the program's profile: the entry's unit alone holds a profile,
+-- and the store keeps no entry.  So a program built to hold itself reads the
+-- units a program built without a profile left, and its record is another.
+public export data KeyConfig = KeyConfig { kcUnit : String, kcProgram : String }
+
+-- The configuration of a run whose units are keyed by [unit] and whose entry
+-- is emitted under the profile request [confine].
+keyConfigOf : String -> String -> KeyConfig
+keyConfigOf unit confine =
+  KeyConfig { kcUnit = unit, kcProgram = joinNl [unit, confine] }
+
+-- [keyConfig] for a run of the same units that bakes no profile.
+export
+unconfined : KeyConfig -> KeyConfig
+unconfined keyConfig = keyConfigOf keyConfig.kcUnit ""
+
+export
+configOf : PassConfig -> <IO> KeyConfig
+configOf config =
+  keyConfigOf (configText config) (optionOr "" (getEnv confineEmitEnv))
+
+-- What of a run's configuration a unit's IR depends on, as text.  The entry's
+-- path is not in it: the emitter names it in its own errors alone, and a key
+-- with a path in it would be one tree's.
+configText : PassConfig -> <IO> String
+configText config = joinNl [
+  debug config.interpreted,
+  debug config.jitted,
+  join "," config.noInline,
+  join "," (config.dumpAfter ++ ["region sites"] ++ config.regionFunctions),
+  optionOr "" (getEnv "MEDAKA_UNIT_BODIES"),
+  optionOr "" (getEnv "MEDAKA_UNIT_BODY_LIMIT"),
+  optionOr "" (getEnv "MEDAKA_UNIT_SITES"),
+  optionOr "" (getEnv "MEDAKA_UNIT_HIDE"),
+  optionOr "" (getEnv targetProfileEnv),
+  optionOr "" (getEnv "MEDAKA_EMISSION_DESTINATION"),
+  optionOr "" (getEnv "MEDAKA_MANIFEST_MATRIX_DIR"),
+  optionOr "" (getEnv "MEDAKA_MANIFEST_VICTIM"),
+]
+
+-- The modules each of the units [mids] is lowered against the kept part of,
+-- for those that have any: the subject of each test sibling of [pairs] the
+-- unit is, or sees among [closures], when it sees the subject too.  `core`
+-- hides nothing.
+export
+privyTo : List SiblingPair ->
+  OrdMap (OrdMap Unit) ->
+  List String ->
+  OrdMap (List String)
+privyTo pairs closures mids =
+  fold
+    (acc mid =>
+      let seen = optionOr omEmpty (omLookup mid closures)
+      let subjects =
+        filterMap
+          ((pair : SiblingPair) =>
+            if pair.spSubject /= "core"
+              && pair.spSubject /= mid
+              && omHasKey pair.spSubject seen
+              && (pair.spSibling == mid || omHasKey pair.spSibling seen) then
+              Some pair.spSubject
+            else
+              None)
+          pairs
+      if isEmpty subjects then
+        acc
+      else
+        omInsert mid (omKeys (omFromNames subjects omEmpty)) acc)
+    omEmpty
+    mids
+
+export
+subjectsOf : OrdMap (List String) -> OrdMap Unit
+subjectsOf privy = omFromNames (flatMap snd (BM.entries privy)) omEmpty
+
+-- What every unit of one emission is emitted against.
+public export data UnitRun = UnitRun {
+  runDir : String,
+  runRequirement : ManifestRequirement,
+  -- the profile the entry's unit is baked with (`driver.confine_profile`)
+  runProfile : Option String,
+  runConfig : PassConfig,
+  runDomain : RuntimeExternDomain,
+  runSource : String,
+  runUnits : List (String, List Decl),
+  runEntry : String,
+  runIdentity : PackageIdentity,
+  runClosures : OrdMap (OrdMap Unit),
+  -- The units by the size of their closure and then by id, which puts a module
+  -- after everything it imports.
+  runSorted : List (String, List Decl),
+  runStore : Option UnitStore,
+  runKeyConfig : KeyConfig,
+  runFiles : OrdMap String,
+  runBodyLimit : Option Int,
+  -- What `runIdentity` was planned over: the program's type names, and each
+  -- module's file.
+  runTypeNames : List String,
+  runFileList : List (String, String),
+  -- Each module as the loader parsed it, for the record's surface digests.
+  runParsed : List (String, List Decl),
+  -- The modules each unit is lowered against the kept part of (`privyTo`).
+  runPrivy : OrdMap (List String),
+  -- The modules some unit is.
+  runSubjects : OrdMap Unit,
+  -- What a `T(..)` member of an import brings (`broughtNames`), by the
+  -- names the units' declarations hold and by those the loader parsed.
+  runBrought : OrdMap (List String),
+  runBroughtParsed : OrdMap (List String),
+}
+
+-- Where a run stands: what each unit lowered or read back hands on, the key of
+-- each unit the store holds, served or lowered here, the interface digest of
+-- each of them, the program's facts with the binder rows of the units read
+-- back, and the IR file of each unit but the entry's, last first.
+public export data UnitState = UnitState {
+  stOuts : OrdMap UnitOut,
+  -- what each unit of `UnitRun.runSubjects` lowered or read back keeps
+  stKept : OrdMap Kept,
+  stStored : OrdMap String,
+  stIfaces : OrdMap String,
+  -- the unit and the digest of each body a unit of `stBodyUnits` exposes, by
+  -- the name a reader asks by
+  stBodies : OrdMap (String, String),
+  -- the units that answer each shared read (`isShared`), with their digests
+  stShared : OrdMap (OrdMap String),
+  stBodyUnits : OrdMap Unit,
+  stFacts : ProgramFacts,
+  stFiles : List String,
+  -- the entry's IR, once lowered, and the bodies its lowering asked for
+  stEntry : String,
+  stEntryReads : List String,
+}
+
+export
+refuse : String -> <IO> Unit
+refuse message =
+  ePutStrLn message
+  stageExit 2
+
+-- The modules the unit [mid] sees: the prelude, the others by id, then itself.
+-- The order is a function of which modules they are and of nothing else, so
+-- an import added to one of them, which a unit that already saw the module it
+-- names is not keyed on, leaves what the unit is lowered from as it was.  The
+-- entry takes the load order, which is the order the initialisers run in.
+export
+visibleTo : UnitRun -> String -> List (String, List Decl)
+visibleTo run mid =
+  let seen = optionOr omEmpty (omLookup mid run.runClosures)
+  if mid == run.runEntry then
+    filter ((other, _) => omHasKey other seen) run.runUnits
+  else
+    let others =
+      filter
+        ((other, _) => other /= mid && other /= "core" && omHasKey other seen)
+        run.runSorted
+    filter ((other, _) => other == "core" && mid /= "core") run.runSorted
+      ++ sortOn fst others
+      ++ filter ((other, _) => other == mid) run.runSorted
+
+-- [state] with the unit [mid] handing on [out], whose binders the program's
+-- facts did not hold.
+export
+withOut : String -> UnitOut -> UnitState -> UnitState
+withOut mid out state =
+  let facts = state.stFacts
+  { state |
+    stOuts = omInsert mid out state.stOuts,
+    stFacts = { facts |
+      pfBinders = map (addBinderRows out.outRows.urBinders) facts.pfBinders,
+    },
+  }
+
+-- Whether every lowered unit goes through its stored form
+-- (`MEDAKA_UNIT_ROUNDTRIP=1`), so that a run with no store hands on what a
+-- later run would read back.
+export
+isRoundTrip : Unit -> <IO> Bool
+isRoundTrip () = getEnv "MEDAKA_UNIT_ROUNDTRIP" == Some "1"

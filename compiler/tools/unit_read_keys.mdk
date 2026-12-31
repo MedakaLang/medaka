@@ -1,0 +1,132 @@
+-- The names a unit reads what another tells under.  A unit is keyed on each answer
+-- its lowering got (`tools.unit_keys.answerTo`), so what one unit tells of a name and
+-- what another asks of it have to be spelled one way: here.
+
+import string.{contains, startsWith}
+import support.symbol_encoding.{encodePair}
+import types.interface_frame.{sha256Hex}
+
+import tools.unit_store.{plainField}
+
+-- The names a unit reads, each kind under its own letter: a function's body
+-- and an instance's entries of one method (`bodyDigests`); the rows and the
+-- emitter facts of a function or value, by its Core name, and the prototype
+-- of a symbol (`namedItems`); the signature of a function, by the name its
+-- module declares it under, and the constructors of a type, by the name of
+-- each constructor and each field, as a source writes them (`typeRead`) and
+-- as a program holds them (`heldRead`) (`toldDecls`); and the unfoldings that
+-- forward to a head (`headItems`).  A line of a file holds one, so a name that
+-- is no line goes by its digest.
+export
+functionRead : String -> String
+functionRead name = "b:" ++ plainName name
+
+export
+entryRead : String -> String
+entryRead key = "e:" ++ plainName key
+
+-- A Core name some module owns is read from its owner; any other name is a
+-- copy a pass made, which several units may hold under one name.
+export
+rowRead : String -> String
+rowRead name = (if isCopyName name then "c:" else "r:") ++ plainName name
+
+export
+symbolRead : String -> String
+symbolRead symbol = "s:" ++ plainName symbol
+
+export
+signatureRead : String -> String
+signatureRead name = "t:" ++ plainName name
+
+export
+typeRead : String -> String
+typeRead name = "d:" ++ plainName name
+
+export
+heldRead : String -> String
+heldRead name = "k:" ++ plainName name
+
+export
+headRead : String -> String
+headRead head = "h:" ++ plainName head
+
+-- What the unit of module [mid] keeps to itself (`Kept`), all of it.
+export
+keptRead : String -> String
+keptRead mid = "w:" ++ plainName mid
+
+-- Whether several of the units a unit sees may answer [read].  Two modules
+-- may declare one name, a constructor or a field under one name, forward to
+-- one head, each define a copy of one worker under one symbol, and each hold
+-- a copy a pass made under one name; a Core name is one module's.
+export
+isShared : String -> Bool
+isShared read =
+  startsWith "s:" read
+    || startsWith "t:" read
+    || startsWith "d:" read
+    || startsWith "k:" read
+    || startsWith "h:" read
+    || startsWith "c:" read
+
+plainName : String -> String
+plainName text = if plainField text then text else "#" ++ sha256Hex text
+
+-- Whether [name] is a Core name of module [mid]: the module's id encoded, then
+-- the name it declares.  No other module makes such a name, so a unit that
+-- reads what is told of one reads its owner.  `core` tells nothing by name:
+-- lowering names its functions whatever the program holds
+-- (`ir.core_ir_lower.siteTrapCalls`).
+ownedBy : String -> String -> Bool
+ownedBy mid =
+  if mid == "core" then
+    _ => False
+  else
+    let prefix = encodePair mid ""
+    name => startsWith prefix name
+
+-- Whether the unit of module [mid] tells what it holds under [name] by that
+-- name (`namedItems`): a Core name of the module, and the name of a copy a
+-- pass made (`isCopyName`).  A unit that names such a copy holds it in its own
+-- program, so it reads it as it reads any other name (`namesRead`); told with
+-- the rest, a copy an edited body gains or loses would hand every unit that
+-- sees the module something else.  A row under any other name is told with
+-- the rest, and so is all `core` tells.
+export
+toldByName : String -> String -> Bool
+toldByName mid =
+  if mid == "core" then
+    _ => False
+  else
+    let own = ownedBy mid
+    name => own name || isCopyName name
+
+-- Whether [name] has the shape of the name of a copy a pass made: no source
+-- writes a `$`, and no module owns the name.  A local a pass named has the
+-- shape too, and no unit tells anything under it.
+export
+isCopyName : String -> Bool
+isCopyName name = contains "$" name && not (isOwnedName name)
+
+-- Whether [name] has the shape of a Core name some module owns.
+export
+isOwnedName : String -> Bool
+isOwnedName name = startsWith "m" name && contains "__" name
+
+-- The name a module declares, of the Core name it gives it.
+export
+bareName : String -> String
+bareName name =
+  if startsWith "m" name then match stringIndexOf "__" name
+    Some at => stringSlice (at + 2) (stringLength name) name
+    None => name
+  else
+    name
+
+-- Whether [name] starts with a capital, as a constructor's does.
+export
+capital : String -> Bool
+capital name =
+  let first = stringSlice 0 1 name
+  first >= "A" && first <= "Z"

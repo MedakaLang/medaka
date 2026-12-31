@@ -138,6 +138,28 @@ set of entries (#4141).
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
 | `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's, named or by `--stdlib` (the module list is `driver.interface_files.stdlibModulePaths`) | interface verbs |
 
+The emission of a program in units, which `emitter_cmd.mdk` starts:
+
+| Module | Owns | Entry points |
+|---|---|---|
+| `emit_units.mdk` | Emits a whole program a module at a time, each unit lowered against what the modules it sees hand on | `emitUnits` |
+| `unit_store.mdk` | The store of emitted units: its directory and compiler, the files it holds for a unit, the seal a text is read back through | `UnitStore`, `unitStoreOfEnv`, `storedFiles` |
+| `unit_run.mdk` | What every unit of one emission is emitted against, where the emission stands, and which modules each unit sees | `UnitRun`, `UnitState`, `visibleTo` |
+| `unit_emit.mdk` | One unit taken from its declarations to its files | `lowerOne` |
+| `unit_lowering.mdk` | One unit lowered: what of it is handed on, what it keeps, what it read | `Lowering`, `lowering` |
+| `unit_out.mdk` | What a unit hands on, and what it keeps for its test sibling | `UnitOut`, `Kept` |
+| `unit_told.mdk` | The digests a unit tells for the keys of the units that see it: one a name, and one over the rest | `Handed`, `restDigest` |
+| `unit_read_keys.mdk` | The names those digests are told and read under | `functionRead`, `isShared` |
+| `unit_reads.mdk` | What one lowering read, and the check that it read nothing else | `readsOf`, `readCheck` |
+| `program_names.mdk` | The names a Core program holds, for those reads | `namesRead`, `typesNamed` |
+| `unit_keys.mdk` | The key the store holds a unit under, and the units it holds | `weakKey`, `strongKey`, `heldKey` |
+| `unit_workers.mdk` | The units of a run lowered in several processes | `fillStore` |
+| `program_record.mdk` | The record a finished emission leaves for a later run to plan from | `ProgramRecord`, `saveRecord` |
+| `unit_bodies.mdk` | Which modules an emission holds the bodies of | `bodiesWanted` |
+| `part_plan.mdk` | Whether a program can be emitted from its record and the few units that changed | `PartPlan`, `partPlanOf` |
+| `part_emit.mdk` | That emission | `emitPart`, `attemptPart` |
+| `emit_again.mdk` | An emission run again with every body | `againWithBodies`, `againUnserved` |
+
 `lint_fix.mdk` applies the span edits of `Fix` values in passes of at most eight, keeping the
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output
 does not parse. `fixSource` in `tools/lint.mdk` runs that loop over the rules that emit edits, then
