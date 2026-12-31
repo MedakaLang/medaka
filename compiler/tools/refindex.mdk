@@ -284,7 +284,7 @@ public export data ImplSite = ImplSite {
 
 -- Mutable build state threaded through the whole walk.
 --   originOf : "<mid>\t<ns>\t<name>" -> originKey   (EXPORTED names, for imports)
---   modExp   : mid -> List (ns, localName, originKey)  (for wildcard enumeration)
+--   modExp   : mid -> its `NameRow`s  (for wildcard enumeration)
 --   privOrigin / modPriv : the same two tables for the NON-exported own names of a
 --              module some test sibling is the sibling of; only that sibling's
 --              imports read them (`viewFor sibs`)
@@ -310,9 +310,9 @@ data Ctx = Ctx {
   refs : HashMap String (Ref (List (String, Loc))),
   occ : HashMap String (Ref (List (Loc, String))),
   originOf : HashMap String String,
-  modExp : HashMap String (List (String, String, String)),
+  modExp : HashMap String (List NameRow),
   privOrigin : HashMap String String,
-  modPriv : HashMap String (List (String, String, String)),
+  modPriv : HashMap String (List NameRow),
   sibs : List SiblingPair,
   tyCtors : HashMap String (List String),
   tyOrigins : HashMap String (List String),
@@ -355,6 +355,14 @@ scope ctx write =
   ctx.scopeLog := write :: !ctx.scopeLog
   applyScope ctx write
 
+-- One name a module exports or an import binds: its namespace, its spelling there and
+-- the key of the declaration it stands for.
+public export data NameRow = NameRow {
+  ns : String,
+  name : String,
+  key : String,
+} deriving (Eq)
+
 -- One question a module asks of the scope tables of the modules before it.  What it
 -- records is a function of its text, the prelude's, and the answers to these.
 public export data ScopeRead =
@@ -368,7 +376,7 @@ public export data ScopeRead =
 
 public export data Answer =
   | GotKey (Option String)
-  | GotRows (List (String, String, String))
+  | GotRows (List NameRow)
   | GotPairs (List (String, String))
   | GotNames (List String)
   | GotFlag Bool
@@ -392,7 +400,7 @@ answerNow ctx (ReadRecord key) = GotFlag (isSome (hmGet key ctx.recordCtors))
 originTable : Ctx -> Bool -> HashMap String String
 originTable ctx hidden = if hidden then ctx.privOrigin else ctx.originOf
 
-memberTable : Ctx -> Bool -> HashMap String (List (String, String, String))
+memberTable : Ctx -> Bool -> HashMap String (List NameRow)
 memberTable ctx hidden = if hidden then ctx.modPriv else ctx.modExp
 
 -- Keep a question and its answer for the module being indexed.
@@ -413,7 +421,7 @@ originIn ctx hidden slot =
   found
 
 -- Every name module [mid] exports, or with [hidden] keeps to itself.
-membersIn : Ctx -> Bool -> String -> List (String, String, String)
+membersIn : Ctx -> Bool -> String -> List NameRow
 membersIn ctx hidden mid =
   let rows = optionOr [] (hmGetC ctx (memberTable ctx hidden) mid)
   if ctx.reader /= "" then noteRead ctx (ReadMembers hidden mid) (GotRows rows)
@@ -466,7 +474,11 @@ applyScope ctx (Origin hidden slot key) =
   hmSetC ctx (originTable ctx hidden) slot key
 applyScope ctx (Member hidden mid ns name key) =
   let perMod = memberTable ctx hidden
-  hmSetC ctx perMod mid ((ns, name, key) :: optionOr [] (hmGetC ctx perMod mid))
+  hmSetC
+    ctx
+    perMod
+    mid
+    (NameRow ns name key :: optionOr [] (hmGetC ctx perMod mid))
 
 -- Per-module walk bundle: the shared Ctx plus this module's identity and env.
 --   useEnv : scope slot -> BinderKey  (names in scope: own + imports)
@@ -2078,7 +2090,7 @@ registerReExports ctx mid ownDefs decls = match reExportPaths decls
     let rowsOf = reExportRows ctx mid
     let slotOf = carriedSlot ctx
     let ownSlot (DefEntry ns name key _ pub _) =
-      if pub then Some (slotOf (ns, name, key)) else None
+      if pub then Some (slotOf (NameRow ns name key)) else None
     let own = omFromNames (filterMap ownSlot ownDefs) omEmpty
     addExports
       ctx
@@ -2087,9 +2099,9 @@ registerReExports ctx mid ownDefs decls = match reExportPaths decls
         (row => not (omHasKey (slotOf row) own))
         (carriedRows slotOf (map slotOf << rowsOf) rowsOf paths))
 
-addExports : Ctx -> String -> List (String, String, String) -> Unit
+addExports : Ctx -> String -> List NameRow -> Unit
 addExports ctx mid rows =
-  each ((ns, name, key) => addExport ctx mid ns name key) rows
+  each ((NameRow ns name key) => addExport ctx mid ns name key) rows
 
 reExportPaths : List Decl -> List UsePath
 reExportPaths decls =
@@ -2101,8 +2113,8 @@ reExportPaths decls =
 
 -- The name a carried row settles: a value and a method share one namespace, and a
 -- type and an interface, both filed under `nsTy`, do not.
-carriedSlot : Ctx -> (String, String, String) -> String
-carriedSlot ctx (ns, name, key) =
+carriedSlot : Ctx -> NameRow -> String
+carriedSlot ctx (NameRow ns name key) =
   let ifaceKey = mkKey (keyModId key) nsIface name
   let space =
     if ns == nsMethod then
@@ -2113,10 +2125,10 @@ carriedSlot ctx (ns, name, key) =
       ns
   scopeSlot space name
 
--- The rows `(namespace, name, origin key)` an `export import` of [path] carries, in
+-- The rows an `export import` of [path] carries, in
 -- every namespace its source exports the name under.  Only a `T(..)` member carries a
 -- constructor.
-reExportRows : Ctx -> String -> UsePath -> List (String, String, String)
+reExportRows : Ctx -> String -> UsePath -> List NameRow
 reExportRows ctx _ (UseName ns) = match splitLast ns
   Some (pre, nm) => exportedRows ctx (joinDotL pre) nm plainNamespaces
   None => []
@@ -2127,23 +2139,15 @@ reExportRows ctx _ (UseWild srcPath) =
   surfaceRows ctx srcMod (membersIn ctx False srcMod) []
 reExportRows _ _ (UseAlias _ _) = []
 
-memberReExports : Ctx ->
-  String ->
-  String ->
-  UseMember ->
-  List (String, String, String)
+memberReExports : Ctx -> String -> String -> UseMember -> List NameRow
 memberReExports ctx mid srcMod (UseMember o True _ _) =
   exportedRows ctx srcMod o namespaces ++ typeCtorRows ctx mid srcMod o
 memberReExports ctx _ srcMod (UseMember o False _ _) =
   exportedRows ctx srcMod o plainNamespaces
 
-exportedRows : Ctx ->
-  String ->
-  String ->
-  List String ->
-  List (String, String, String)
-exportedRows ctx srcMod o = filterMap (ns =>
-  map (key => (ns, o, key)) (originIn ctx False (mkKey srcMod ns o)))
+exportedRows : Ctx -> String -> String -> List String -> List NameRow
+exportedRows ctx srcMod o =
+  filterMap (ns => map (NameRow ns o) (originIn ctx False (mkKey srcMod ns o)))
 
 namespaces : List String
 namespaces = nsCtor :: plainNamespaces
@@ -2157,19 +2161,15 @@ plainNamespaces = [nsVal, nsTy, nsIface, nsMethod, nsEffect]
 -- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
 -- the name in its namespace (docs/spec/SHADOW-SEMANTICS.md L10(a)).  Two methods both
 -- stay, unless the other came by an import the module does not re-export.
-surfaceRows : Ctx ->
-  String ->
-  List (String, String, String) ->
-  List (String, String, String) ->
-  List (String, String, String)
+surfaceRows : Ctx -> String -> List NameRow -> List NameRow -> List NameRow
 surfaceRows ctx mid exported hidden =
   let keys = hmNew ()
-  each ((_, _, key) => hmSetC ctx keys key ()) exported
-  each ((_, _, key) => hmSetC ctx keys key ()) hidden
+  each (r => hmSetC ctx keys r.key ()) exported
+  each (r => hmSetC ctx keys r.key ()) hidden
   let holds m ns name = isSome (hmGetC ctx keys (mkKey m ns name))
   -- An interface's name is filed under `nsTy` too, and there an interface and a type
   -- do not hide each other.
-  let kept hidesMethod (ns, name, key) =
+  let kept hidesMethod (NameRow ns name key) =
     let own space = holds mid space name
     key == mkKey mid ns name
       || not (if ns == nsMethod then
@@ -2199,7 +2199,7 @@ data ImportScope = ImportScope {
   impTrack : Bool,
 }
 
--- One import's rows `(namespace, local, origin key)`, bound in source order under
+-- One import's rows, each under its local name, bound in source order under
 -- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
 -- namespace is left out, so the explicit binding is the one `impEnv` keeps.
 processImports : ImportScope -> List Decl -> List Decl -> Unit
@@ -2211,28 +2211,26 @@ processImports sc decls examples =
   importAliases sc decls
   importAliases sc (qualifierAliases (decls ++ examples) decls)
 
-bindImportRows : ImportScope -> List (String, String, String) -> Unit
+bindImportRows : ImportScope -> List NameRow -> Unit
 bindImportRows sc rows =
-  each ((ns, l, originKey) => bindImported sc ns l originKey) rows
+  each ((NameRow ns l originKey) => bindImported sc ns l originKey) rows
 
 -- Any import of a module brings every effect label it exports, bare
 -- (docs/spec/SYNTAX.md's import table), behind a label an import names.
-importLabelRows : ImportScope -> Decl -> List (String, String, String)
+importLabelRows : ImportScope -> Decl -> List NameRow
 importLabelRows sc d = match importPathOf d
   Some path if useModId path /= "core" =>
     map
-      ((name, key) => (nsEffect, name, key))
+      ((name, key) => NameRow nsEffect name key)
       (labelsIn sc.impCtx (useModId path))
   _ => []
 
-unboundRows : ImportScope ->
-  List (String, String, String) ->
-  List (String, String, String)
+unboundRows : ImportScope -> List NameRow -> List NameRow
 unboundRows sc rows =
   filter (row => isNone (hmGetC sc.impCtx sc.impEnv (importRowKey row))) rows
 
-importRowKey : (String, String, String) -> String
-importRowKey (ns, l, _) = scopeSlot ns l
+importRowKey : NameRow -> String
+importRowKey row = scopeSlot row.ns row.name
 
 importAliases : ImportScope -> List Decl -> Unit
 importAliases _ [] = ()
@@ -2246,12 +2244,12 @@ importAliases sc ((DUse _ (UseAlias srcPath alias) _) :: rest) =
 importAliases sc ((DAttrib _ inner) :: rest) = importAliases sc (inner :: rest)
 importAliases sc (_ :: rest) = importAliases sc rest
 
-importRows : ImportScope -> Decl -> List (String, String, String)
+importRows : ImportScope -> Decl -> List NameRow
 importRows sc d = match importPathOf d
   Some path => importPathRows sc path
   None => []
 
-importPathRows : ImportScope -> UsePath -> List (String, String, String)
+importPathRows : ImportScope -> UsePath -> List NameRow
 importPathRows sc (UseName ns) = match splitLast ns
   Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
   None => []
@@ -2263,10 +2261,7 @@ importPathRows _ (UseAlias _ _) = []
 -- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
 -- under their own names, after the member itself; a plain member binds none
 -- (`importPlainRows`).
-importMemberRows : ImportScope ->
-  String ->
-  UseMember ->
-  List (String, String, String)
+importMemberRows : ImportScope -> String -> UseMember -> List NameRow
 importMemberRows sc srcMod m =
   let o = useMemberOrigin m
   let (own, ctors) = match m
@@ -2280,11 +2275,7 @@ importMemberRows sc srcMod m =
 -- The constructors `o(..)` brings from [srcMod] as importer [me] reads it: those of the
 -- type the name denotes there, a constructor of another declaration under one of their
 -- spellings left out.
-typeCtorRows : Ctx ->
-  String ->
-  String ->
-  String ->
-  List (String, String, String)
+typeCtorRows : Ctx -> String -> String -> String -> List NameRow
 typeCtorRows ctx me srcMod o
   | isNone (originFor ctx me srcMod nsTy o) = []
   | otherwise =
@@ -2294,24 +2285,16 @@ typeCtorRows ctx me srcMod o
     let homes = map keyModId named
     let rowOf c = do
       key <- originFor ctx me srcMod nsCtor c
-      if elem (keyModId key) homes then Some (nsCtor, c, key) else None
+      if elem (keyModId key) homes then Some (NameRow nsCtor c key) else None
     filterMap rowOf (flatMap (ctorsIn ctx) named)
 
-importOneRows : ImportScope ->
-  String ->
-  String ->
-  String ->
-  List (String, String, String)
+importOneRows : ImportScope -> String -> String -> String -> List NameRow
 importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
 
 -- The rows of a plain member or a dotted name: `importOneRows` without a
 -- constructor row, since such an import binds no constructor
 -- (docs/spec/SYNTAX.md's import table).
-importPlainRows : ImportScope ->
-  String ->
-  String ->
-  String ->
-  List (String, String, String)
+importPlainRows : ImportScope -> String -> String -> String -> List NameRow
 importPlainRows sc srcMod o l =
   flatMap (importNsRows sc srcMod o l) plainNamespaces
 
@@ -2320,9 +2303,9 @@ importNsRows : ImportScope ->
   String ->
   String ->
   String ->
-  List (String, String, String)
+  List NameRow
 importNsRows sc srcMod o l ns = match originFor sc.impCtx sc.impMe srcMod ns o
-  Some originKey => [(ns, l, originKey)]
+  Some originKey => [NameRow ns l originKey]
   None => []
 
 -- bring `<ns> <l>` into scope as `originKey`.  Every import this module binds comes
@@ -2352,7 +2335,7 @@ trackMethods sc ifaceKey =
     ((name, key) => addPrivate sc.impCtx sc.impMe nsMethod name key)
     (methodsIn sc.impCtx ifaceKey)
 
-importWildRows : ImportScope -> String -> List (String, String, String)
+importWildRows : ImportScope -> String -> List NameRow
 importWildRows sc srcMod =
   let exported = membersIn sc.impCtx False srcMod
   let private = match viewFor sc.impCtx.sibs sc.impMe srcMod
@@ -2444,19 +2427,13 @@ seedPrelude ctx mid src = match preludeParseMemo mid src
 
 -- prelude def entries WITHOUT recording (no defs/occ), keyed like real exports.
 -- `expSet` supplies sig-exported value names (same `export foo : T` idiom).
-preludeDefEntries : HashMap String Unit ->
-  String ->
-  List Decl ->
-  List (String, String, String)
+preludeDefEntries : HashMap String Unit -> String -> List Decl -> List NameRow
 preludeDefEntries expSet mid xs0 = go xs0
   where
     go [] = []
     go (d :: rest) = preludeDefsOfDecl expSet mid d ++ go rest
 
-preludeDefsOfDecl : HashMap String Unit ->
-  String ->
-  Decl ->
-  List (String, String, String)
+preludeDefsOfDecl : HashMap String Unit -> String -> Decl -> List NameRow
 preludeDefsOfDecl expSet mid x0 = go x0
   where
     go (DFunDef pub n _ _ _ _) = valEntry expSet mid pub n
@@ -2465,46 +2442,39 @@ preludeDefsOfDecl expSet mid x0 = go x0
     go (DData { dataVis = vis, dataName = n, dataCtors = variants }) =
       consIf
         (dataIsPub vis)
-        (nsTy, n, mkKey mid nsTy n)
+        (ownRow mid nsTy n)
         (flatMap (preludeVariant mid) variants)
     go (DNewtype { newtypePub = True, newtypeName = n, newtypeCtor = con }) =
-      [(nsTy, n, mkKey mid nsTy n), (nsCtor, con, mkKey mid nsCtor con)]
-    go (DTypeAlias { tyAliasPub = True, tyAliasName = n }) =
-      [(nsTy, n, mkKey mid nsTy n)]
-    go (DEffect pub n _ _ _ _) =
-      if pub then [(nsEffect, n, mkKey mid nsEffect n)] else []
+      [ownRow mid nsTy n, ownRow mid nsCtor con]
+    go (DTypeAlias { tyAliasPub = True, tyAliasName = n }) = [ownRow mid nsTy n]
+    go (DEffect pub n _ _ _ _) = if pub then [ownRow mid nsEffect n] else []
     -- A PRELUDE interface must seed `nsIface` too, or a project-local `impl Eq MyType`
     -- would find no origin for `Eq` and file its heads on `?ext` instead of joining
     -- `core<TAB>method<TAB>eq` (#1044).
     go (DInterface { pub, name, methods, ... }) =
       consIf
         pub
-        (nsTy, name, mkKey mid nsTy name)
-        (consIf
-          pub
-          (nsIface, name, mkKey mid nsIface name)
-          (map (preludeMethod mid) methods))
+        (ownRow mid nsTy name)
+        (consIf pub (ownRow mid nsIface name) (map (preludeMethod mid) methods))
     go (DAttrib _ inner) = go inner
     go _ = []
 
-valEntry : HashMap String Unit ->
-  String ->
-  Bool ->
-  String ->
-  List (String, String, String)
+valEntry : HashMap String Unit -> String -> Bool -> String -> List NameRow
 valEntry expSet mid pub n =
-  if pub || memberOfRaw expSet n then [(nsVal, n, mkKey mid nsVal n)] else []
+  if pub || memberOfRaw expSet n then [ownRow mid nsVal n] else []
 
 memberOfRaw : HashMap String Unit -> String -> Bool
 memberOfRaw s k = isSome (hmGet k s)
 
-preludeVariant : String -> Variant -> List (String, String, String)
-preludeVariant mid (Variant cn _) = [(nsCtor, cn, mkKey mid nsCtor cn)]
+preludeVariant : String -> Variant -> List NameRow
+preludeVariant mid (Variant cn _) = [ownRow mid nsCtor cn]
 
-preludeMethod : String -> IfaceMethod -> (String, String, String)
-preludeMethod mid m =
-  let n = ifName m
-  (nsMethod, n, mkKey mid nsMethod n)
+preludeMethod : String -> IfaceMethod -> NameRow
+preludeMethod mid m = ownRow mid nsMethod (ifName m)
+
+-- [name] as module [mid] declares it.
+ownRow : String -> String -> String -> NameRow
+ownRow mid ns name = NameRow ns name (mkKey mid ns name)
 
 consIf : Bool -> a -> List a -> List a
 consIf False _ xs = xs
@@ -2520,9 +2490,9 @@ bindPrelude ctx mid = match hmGetC ctx ctx.modExp mid
   None => ()
   Some rows => bindRows ctx rows
 
-bindRows : Ctx -> List (String, String, String) -> Unit
+bindRows : Ctx -> List NameRow -> Unit
 bindRows ctx rows =
-  each ((ns, l, key) => hmSetC ctx ctx.prelude (scopeSlot ns l) key) rows
+  each (row => hmSetC ctx ctx.prelude (importRowKey row) row.key) rows
 
 -- ── the per-module driver ────────────────────────────────────────────────────
 indexModule : Ctx -> String -> String -> String -> Unit

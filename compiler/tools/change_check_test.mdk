@@ -22,6 +22,7 @@ import tools.change_check.{
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
+import tools.source_edits.{Replacement(..)}
 import tools.text_edits.{editFile}
 
 export
@@ -223,7 +224,8 @@ changed dir file text limit =
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path
-    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    edit <- toOption
+      (editFile path source [Replacement 0 (stringLength source) text])
     Some (checkChange tc snap limit (_ loc => [loc]) [edit])
 
 -- The files of [found], by their names.
@@ -276,7 +278,8 @@ changedAfterFirst dir file text =
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path
-    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    edit <- toOption
+      (editFile path source [Replacement 0 (stringLength source) text])
     Some (checkAfterFirst tc snap 100000 (_ loc => [loc]) [edit])
 
 -- `base.mdk` with a function more: it checks as it did, warning included.

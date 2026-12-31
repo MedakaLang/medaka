@@ -89,6 +89,7 @@ import tools.lsp_actions.{
 }
 import tools.lsp_imports.{importActions}
 import tools.format_range.{rangeEdits}
+import tools.source_edits.{Replacement(..)}
 import tools.lsp_client.{
   Client(..), actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
 }
@@ -2744,7 +2745,7 @@ handleRangeFormatting idJson params docs =
           idJson
           (jArray
             (map
-              ((from, to, new) => jObject [
+              ((Replacement from to new) => jObject [
                 ("range", jObject [("start", place from), ("end", place to)]),
                 ("newText", JString new),
               ])

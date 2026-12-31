@@ -32,12 +32,19 @@ hasTests [] = False
 hasTests ((DTest _ _ _ _) :: _) = True
 hasTests (_ :: rest) = hasTests rest
 
--- Each `test "…" = body` as (name, line, body), in source order.
+-- One `test "…" = body`: [line] is the line of its `test` keyword.
+public export data NamedTest = NamedTest {
+  name : String,
+  line : Int,
+  body : Expr,
+}
+
+-- The declared tests, in source order.
 export
-collectTests : List Decl -> List (String, Int, Expr)
+collectTests : List Decl -> List NamedTest
 collectTests [] = []
 collectTests ((DTest _ name (Loc _ line _ _ _) body) :: rest) =
-  (name, line, body) :: collectTests rest
+  NamedTest name line body :: collectTests rest
 collectTests ((DAttrib _ d) :: rest) = collectTests (d :: rest)
 collectTests (_ :: rest) = collectTests rest
 
@@ -86,7 +93,7 @@ runOneTestEnv evalEnv body =
 export
 uncapableExterns : List Decl ->
   List (String, Value e) ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List String
 uncapableExterns corpus env tests =
   uncapableExternNames corpus (boundNameSet env) tests
@@ -96,14 +103,14 @@ uncapableExterns corpus env tests =
 export
 uncapableExternsEnv : List Decl ->
   EvalEnv (Value e) ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List String
 uncapableExternsEnv corpus env tests =
   uncapableExternNames corpus (boundFrameNameSet (envFrameCells env)) tests
 
 uncapableExternNames : List Decl ->
   HashMap String Unit ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List String
 uncapableExternNames corpus bound tests =
   let unbound = unboundExternNames corpus bound
@@ -115,12 +122,9 @@ uncapableExternNames corpus bound tests =
         (refGraph corpus)
         seen
         (flatMap
-          (t => freeRefsOf (DFunDef False "" [] (thd3 t) noDeclLoc noBinderId))
+          (t => freeRefsOf (DFunDef False "" [] t.body noDeclLoc noBinderId))
           tests)
       filterList (n => has n seen) unbound
-
-thd3 : (a, b, c) -> c
-thd3 (_, _, c) = c
 
 boundNameSet : List (String, Value e) -> HashMap String Unit
 boundNameSet env =

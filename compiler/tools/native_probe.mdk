@@ -25,7 +25,6 @@
 --     `main` runs, depending on the binding's shape, so an arm's binding that
 --     panics can end another section's run at startup.
 
-import frontend.ast.{Expr}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.build_request.{
   probeBuildPaths, BuildOptions(..), probeBuildOptions
@@ -66,6 +65,7 @@ import tools.probe_transcript.{
 import tools.doctest.{
   DoctestBatch(..), Engine, ExResult, RunResult(..), buildDetailsFrom
 }
+import tools.test_runner.{NamedTest}
 import tools.native_doctest.{
   doctestProbePrefixes,
   doctestRendered,
@@ -118,7 +118,7 @@ export type NativePropLeaf = String -> String -> List PlanModule -> List PropReq
 -- the ordinary tests and each pinned test bind distinct names in one program.
 data Arm =
   | DocArm DoctestBatch
-  | TestArm Int (List (String, Int, Expr))
+  | TestArm Int (List NamedTest)
   | PropArm NativePropPlan (List PlanModule)
 
 data ArmOut =
@@ -136,7 +136,7 @@ runMergedNativeArms : ProbeBackend ->
   String ->
   String ->
   Option DoctestBatch ->
-  Option (List (String, Int, Expr), List (String, Int, Expr)) ->
+  Option (List NamedTest, List NamedTest) ->
   (NativePropLeaf -> <IO> List PropResult) ->
   <IO> NativeArmResults
 runMergedNativeArms backend target tsrc docArm testArm props =
@@ -178,15 +178,14 @@ docArms : Option DoctestBatch -> List Arm
 docArms None = []
 docArms (Some batch) = [DocArm batch]
 
-testArms : Option (List (String, Int, Expr), List (String, Int, Expr)) ->
-  List Arm
+testArms : Option (List NamedTest, List NamedTest) -> List Arm
 testArms None = []
 testArms (Some (ordinary, pinned)) =
   TestArm 0 ordinary :: pinnedArms (listLen ordinary + 1) pinned
 
 -- An arm takes one number for each of its tests and one for the runner that
 -- ends its section, so no two arms bind the same runner.
-pinnedArms : Int -> List (String, Int, Expr) -> List Arm
+pinnedArms : Int -> List NamedTest -> List Arm
 pinnedArms _ [] = []
 pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 2) rest
 
