@@ -124,45 +124,116 @@ project = [
   ("relay.mdk", "export import lib.{scale}\n"),
   (
     "member.mdk",
-    "import lib.scale\n\nexport more : Int\nmore = scale 2\n",
+    """
+    import lib.scale
+
+    export more : Int
+    more = scale 2
+    """,
   ),
   (
     "wild.mdk",
-    "import lib.*\n\nlimitless : Int\nlimitless = scale 1\n\nexport heard : Int -> <Audit> Int\nheard n = quiet n + limitless\n",
+    """
+    import lib.*
+
+    limitless : Int
+    limitless = scale 1
+
+    export heard : Int -> <Audit> Int
+    heard n = quiet n + limitless
+    """,
   ),
   (
     "label.mdk",
-    "import lib.{quiet}\n\nexport spoken : Int -> <Audit> Int\nspoken n = quiet n\n",
+    """
+    import lib.{quiet}
+
+    export spoken : Int -> <Audit> Int
+    spoken n = quiet n
+    """,
   ),
   (
     "idle.mdk",
-    "import lib.{helper}\n\nexport useless : Int\nuseless = 1\n",
+    """
+    import lib.{helper}
+
+    export useless : Int
+    useless = 1
+    """,
   ),
   (
     "steps.mdk",
-    "export firstStep : Option Int -> Option Int\nfirstStep start = do\n  got <- start\n  Some (got + 1)\n",
+    """
+    export firstStep : Option Int -> Option Int
+    firstStep start = do
+      got <- start
+      Some (got + 1)
+    """,
   ),
   (
     "lib_test.mdk",
-    "import lib.{helper, limit}\nimport test.{expectEqual}\n\ntest \"helper\" = expectEqual limit (helper 0)\n",
+    """
+    import lib.{helper, limit}
+    import test.{expectEqual}
+
+    test "helper" = expectEqual limit (helper 0)
+    """,
   ),
   (
     "extra.mdk",
-    "import lib.{Point}\n\npublic export data Hue = Red | Green\n\nimpl Eq Hue where\n  eq Red Red = True\n  eq Green Green = True\n  eq _ _ = False\n\nshadowed : Int -> Int\nshadowed k =\n  let f = k => k + 1\n  f k\n\nexport moved : Point -> Point\nmoved p = { p | px = shadowed 3 }\n",
+    """
+    import lib.{Point}
+
+    public export data Hue = Red | Green
+
+    impl Eq Hue where
+      eq Red Red = True
+      eq Green Green = True
+      eq _ _ = False
+
+    shadowed : Int -> Int
+    shadowed k =
+      let f = k => k + 1
+      f k
+
+    export moved : Point -> Point
+    moved p = { p | px = shadowed 3 }
+    """,
   ),
   ("ffi.mdk", "extern cube : Int -> <FFI> Int\n"),
   (
     "boxed.mdk",
-    "public export data Boxed = Boxed { value : Int }\n\nexport opened : Boxed -> Int\nopened b = b.value\n",
+    """
+    public export data Boxed = Boxed { value : Int }
+
+    export opened : Boxed -> Int
+    opened b = b.value
+    """,
   ),
   (
     "noted.mdk",
-    "import io_error.{IoError(..)}\n\npublic export data Note = Note { topic : Int }\n\nexport topicOf : Note -> Int\ntopicOf n = n.topic\n",
+    """
+    import io_error.{IoError(..)}
+
+    public export data Note = Note { topic : Int }
+
+    export topicOf : Note -> Int
+    topicOf n = n.topic
+    """,
   ),
-  ("wide.mdk", "export doubled : Int\ndoubled = 2\n"),
+  ("wide.mdk", """
+    export doubled : Int
+    doubled = 2
+    """),
   (
     "both.mdk",
-    "import lib.*\nimport wide.*\n\nexport twice : Int\ntwice = doubled + 1\n",
+    """
+    import lib.*
+    import wide.*
+
+    export twice : Int
+    twice = doubled + 1
+    """,
   ),
   (
     "apart.mdk",
@@ -482,7 +553,31 @@ doctested : List (String, String)
 doctested = [
   (
     "shapes.mdk",
-    "import map.{Map, entries}\n\n-- The side of a square.\n--\n-- > side 2\n-- 2\n--\n-- > length (entries (Map.fromList [(side 1, 2)]))\n-- 1\nexport side : Int -> Int\nside n = n\n\n{- | Twice the side.\n\n   > twice\n   >   (side 2)\n   4\n\n   > Shapes.side 3\n   3\n-}\nexport twice : Int -> Int\ntwice n = side n + side n\n",
+    """
+    import map.{Map, entries}
+
+    -- The side of a square.
+    --
+    -- > side 2
+    -- 2
+    --
+    -- > length (entries (Map.fromList [(side 1, 2)]))
+    -- 1
+    export side : Int -> Int
+    side n = n
+
+    {- | Twice the side.
+
+       > twice
+       >   (side 2)
+       4
+
+       > Shapes.side 3
+       3
+    -}
+    export twice : Int -> Int
+    twice n = side n + side n
+    """,
   ),
 ]
 
@@ -521,19 +616,39 @@ prose : List (String, String)
 prose = [
   (
     "walker.mdk",
-    "-- `stepCount` is how far a walk went; stepCount is not reset.\nexport stepCount : Int -> Int\nstepCount n = n + 1\n\nexport label : String\nlabel = \"stepCount\"\n",
+    """
+    -- `stepCount` is how far a walk went; stepCount is not reset.
+    export stepCount : Int -> Int
+    stepCount n = n + 1
+
+    export label : String
+    label = "stepCount"
+    """,
   ),
   (
     "walker_test.mdk",
-    "import walker.{stepCount}\nimport test.{expectEqual}\n\ntest \"stepCount adds one\" = expectEqual 2 (stepCount 1)\n",
+    """
+    import walker.{stepCount}
+    import test.{expectEqual}
+
+    test "stepCount adds one" = expectEqual 2 (stepCount 1)
+    """,
   ),
   (
     "strider.mdk",
-    "-- This one has a stepCount of its own.\nexport stepCount : Int -> Int\nstepCount n = n\n",
+    """
+    -- This one has a stepCount of its own.
+    export stepCount : Int -> Int
+    stepCount n = n
+    """,
   ),
   (
     "square.mdk",
-    "-- The side of a square, as `side` gives it.\nexport side : Int -> Int\nside n = n\n",
+    """
+    -- The side of a square, as `side` gives it.
+    export side : Int -> Int
+    side n = n
+    """,
   ),
 ]
 
@@ -923,7 +1038,10 @@ test "a rename whose uses are not all known is refused" = expectAll [
         ),
       ]),
   inProject
-    [("lost.mdk", "export lost : Int\nlost = scale 1 + missing 2\n")]
+    [("lost.mdk", """
+      export lost : Int
+      lost = scale 1 + missing 2
+      """)]
     (dir =>
       let snap = snapshotOf dir
       [
@@ -950,7 +1068,11 @@ test "a rename whose uses are not all known is refused" = expectAll [
       ),
       (
         "below/user.mdk",
-        "import rename.lib.{scale}\n\nmain = println (scale 1)\n",
+        """
+        import rename.lib.{scale}
+
+        main = println (scale 1)
+        """,
       ),
     ]
     (dir =>
@@ -968,7 +1090,14 @@ test "a rename whose uses are not all known is refused" = expectAll [
     [
       (
         "second.mdk",
-        "import lib.{Point(..)}\n\npublic export data Pin = Pin { px : Int }\n\nexport across : Point -> Pin -> Int\nacross a b = a.px + b.px\n",
+        """
+        import lib.{Point(..)}
+
+        public export data Pin = Pin { px : Int }
+
+        export across : Point -> Pin -> Int
+        across a b = a.px + b.px
+        """,
       ),
     ]
     (dir =>
@@ -1341,7 +1470,12 @@ test "a field the types decide is not renamed in a project that has an error" =
       ("pins.mdk", pinsSource),
       (
         "wrong.mdk",
-        "import pins.{across}\n\nexport bad : Int\nbad = across 1\n",
+        """
+        import pins.{across}
+
+        export bad : Int
+        bad = across 1
+        """,
       ),
     ]
     (dir =>

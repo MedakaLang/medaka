@@ -489,11 +489,17 @@ rowOverStore cutoff = withScratchDir (dir =>
     _ <- writeFile "\{root}/cell.mdk" rowCellSrc
     _ <- writeFile "\{root}/runs.mdk" rowRunsSrc
     _ <- writeFile "\{root}/stores.mdk" rowStoresSrc
-    _ <- writeFile "\{root}/main.mdk" "import runs.{runs}\nmain = runs ()\n"
+    _ <- writeFile "\{root}/main.mdk" """
+      import runs.{runs}
+      main = runs ()
+      """
     first <- runEmit cutoff store root
     _ <- writeFile
       "\{root}/main.mdk"
-      "import stores.{stores}\nmain = stores ()\n"
+      """
+      import stores.{stores}
+      main = stores ()
+      """
     second <- runEmit cutoff store root
     Ok [first, second]
   match run
@@ -801,14 +807,28 @@ test "a stored constrained binding is judged by its declaration under every form
 stageLadder : String -> <IO> Result String Unit
 stageLadder root = do
   _ <- makeDir root
-  _ <- writeFile "\{root}/base.mdk" "export\nseed : Int\nseed = 1\n"
+  _ <- writeFile "\{root}/base.mdk" """
+    export
+    seed : Int
+    seed = 1
+    """
   _ <- writeFile "\{root}/link.mdk" (ladderLinkSrc "n + seed")
   _ <- writeFile
     "\{root}/over.mdk"
-    "import link.{step}\n\nexport\ntwice : Int -> Int\ntwice n = step (step n)\n"
+    """
+    import link.{step}
+
+    export
+    twice : Int -> Int
+    twice n = step (step n)
+    """
   writeFile
     "\{root}/main.mdk"
-    "import over.{twice}\n\nmain = println (twice 1)\n"
+    """
+    import over.{twice}
+
+    main = println (twice 1)
+    """
 
 -- `link` of `stageLadder`, [step] the body of its one function.
 ladderLinkSrc : String -> String
@@ -939,10 +959,20 @@ test "a module with an error and an interface its importers did not read has the
       _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "1" "0")
       _ <- writeFile
         "\{root}/mid.mdk"
-        "import hub.{peek}\n\nexport\nfirsts : Unit -> List Int\nfirsts u = peek u\n"
+        """
+        import hub.{peek}
+
+        export
+        firsts : Unit -> List Int
+        firsts u = peek u
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import mid.{firsts}\n\nmain = println (display (firsts ()))\n"
+        """
+        import mid.{firsts}
+
+        main = println (display (firsts ()))
+        """
       first <- checkOver store root
       clean <- checkOver "" root
       _ <- writeFile "\{root}/hub.mdk" (groundHubSrc "1" "\"x\"")
@@ -1015,13 +1045,29 @@ stageRelay root result =
       "export\nstep : Int -> \{result}\nstep n = \{if result == "Int" then "n + 1" else "debug n"}\n"
     _ <- writeFile
       "\{root}/relay.mdk"
-      "import base.{step}\n\nexport\npassed = step\n"
+      """
+      import base.{step}
+
+      export
+      passed = step
+      """
     _ <- writeFile
       "\{root}/user.mdk"
-      "import relay.{passed}\n\nexport\ntotal : Int\ntotal = passed 1\n"
+      """
+      import relay.{passed}
+
+      export
+      total : Int
+      total = passed 1
+      """
     writeFile
       "\{root}/main.mdk"
-      "import user.{total}\n\nmain : <Stdout> Unit\nmain = println (debug total)\n"
+      """
+      import user.{total}
+
+      main : <Stdout> Unit
+      main = println (debug total)
+      """
 
 -- `user`'s key holds what it reads of `relay`, whose text is the same before
 -- and after: it is `relay`'s identity, the interface its check gave, that
@@ -1080,7 +1126,13 @@ expectPrivateKindServed kind index = withScratchDir (dir =>
     _ <- later "1"
     _ <- writeFile
       "\{root}/main.mdk"
-      "import kinds\nimport later.{plain}\n\nmain : Int\nmain = plain\n"
+      """
+      import kinds
+      import later.{plain}
+
+      main : Int
+      main = plain
+      """
     _ <- checkOver store root
     _ <- later "2"
     over <- checkOver store root
@@ -1113,13 +1165,31 @@ test "an error in a kept module's interface signature is said once, under its ow
       _ <- makeDir root
       _ <- writeFile
         "\{root}/kinds.mdk"
-        "export data Later (e : Effect) a = Later (Unit -> <e> a)\n\nexport\ninterface Purify f where\n  purify : f -> Later Int Int\n"
+        """
+        export data Later (e : Effect) a = Later (Unit -> <e> a)
+
+        export
+        interface Purify f where
+          purify : f -> Later Int Int
+        """
       _ <- writeFile
         "\{root}/later.mdk"
-        "import kinds\n\nexport\nplain : Int\nplain = 1\n"
+        """
+        import kinds
+
+        export
+        plain : Int
+        plain = 1
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import kinds\nimport later.{plain}\n\nmain : Int\nmain = plain\n"
+        """
+        import kinds
+        import later.{plain}
+
+        main : Int
+        main = plain
+        """
       _ <- checkOver store root
       over <- checkOver store root
       plain <- checkOver "" root
@@ -1141,14 +1211,41 @@ test "a kept error's interface label does not change with a module the kept one 
       _ <- makeDir root
       _ <- writeFile
         "\{root}/shown.mdk"
-        "data B = B\n\ninterface Sh a where\n  sh : a -> String\n\nexport\nf : String\nf = sh B\n"
-      _ <- beside "export\nq : Int\nq = 1\n"
+        """
+        data B = B
+
+        interface Sh a where
+          sh : a -> String
+
+        export
+        f : String
+        f = sh B
+        """
+      _ <- beside """
+        export
+        q : Int
+        q = 1
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import beside\nimport shown\n\nmain : Int\nmain = 1\n"
+        """
+        import beside
+        import shown
+
+        main : Int
+        main = 1
+        """
       _ <- checkOver store root
       _ <- beside
-        "export\ninterface Sh a where\n  sh : a -> Int\n\nexport\nq : Int\nq = 1\n"
+        """
+        export
+        interface Sh a where
+          sh : a -> Int
+
+        export
+        q : Int
+        q = 1
+        """
       over <- checkOver store root
       plain <- checkOver "" root
       Ok (over, plain)
@@ -1180,9 +1277,18 @@ stageLibrary root extra = do
 test "a module stored as the stdlib's is not served where it is a program's" = withScratchDir
   (dir =>
     let store = "\{dir}/store"
-    let spare = "export\ntwice : Int -> Int\ntwice n = n * 2\n"
+    let spare = """
+      export
+      twice : Int -> Int
+      twice n = n * 2
+      """
     let main =
-      "import spare.{twice}\n\nmain : <Stdout> Unit\nmain = println (debug (twice 2))\n"
+      """
+      import spare.{twice}
+
+      main : <Stdout> Unit
+      main = println (debug (twice 2))
+      """
     let run = do
       _ <- stageLibrary "\{dir}/root" spare
       _ <- makeDir "\{dir}/owned"
@@ -1256,10 +1362,29 @@ stageChain root more =
     _ <- writeFile "\{root}/relay.mdk" "export import shapes.{Shape(..)}\n"
     _ <- writeFile
       "\{root}/hub.mdk"
-      "import relay.{Shape(..)}\n\nexport\narea : Shape -> Int\narea Circle = 1\narea Square = 2\n\nexport\ngrade : Int -> String\ngrade n\n  | n > 3 = \"big\"\n  | n < 0 = \"neg\"\n"
+      """
+      import relay.{Shape(..)}
+
+      export
+      area : Shape -> Int
+      area Circle = 1
+      area Square = 2
+
+      export
+      grade : Int -> String
+      grade n
+        | n > 3 = "big"
+        | n < 0 = "neg"
+      """
     writeFile
       "\{root}/main.mdk"
-      "import hub.{area, grade}\nimport relay.{Shape(..)}\n\nmain : <Stdout> Unit\nmain = println (grade (area Circle))\n"
+      """
+      import hub.{area, grade}
+      import relay.{Shape(..)}
+
+      main : <Stdout> Unit
+      main = println (grade (area Circle))
+      """
 
 -- How many modules [checked] ran the guard and clause pass over.
 guardPasses : Checked -> Int
@@ -1376,7 +1501,20 @@ test "an import of a private function of a served module is told what a check wi
     let store = "\{dir}/store"
     let root = "\{dir}/p"
     let libSrc =
-      "first : Int -> Int\nfirst x = x\n\nlength : Int -> Int\nlength x = x\n\nvisibl : Int -> Int\nvisibl x = x\n\nexport\nvisible : Int -> Int\nvisible x = first (length (visibl x))\n"
+      """
+      first : Int -> Int
+      first x = x
+
+      length : Int -> Int
+      length x = x
+
+      visibl : Int -> Int
+      visibl x = x
+
+      export
+      visible : Int -> Int
+      visible x = first (length (visibl x))
+      """
     let mainWith imported used =
       writeFile
         "\{root}/main.mdk"
@@ -1463,10 +1601,19 @@ test "a module kept by a check that allowed internal primitives is read whole by
     let run = do
       _ <- writeFile
         "\{root}/side.mdk"
-        "export\ngrade : Int -> String\ngrade n = intToString (intBitAnd n 1)\n"
+        """
+        export
+        grade : Int -> String
+        grade n = intToString (intBitAnd n 1)
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import side.{grade}\n\nmain : <Stdout> Unit\nmain = println (grade 3)\n"
+        """
+        import side.{grade}
+
+        main : <Stdout> Unit
+        main = println (grade 3)
+        """
       _ <- checkWith ["--allow-internal"] store root
       allowed <- checkWith ["--allow-internal"] store root
       allowedPlain <- checkWith ["--allow-internal"] "" root
@@ -1504,16 +1651,35 @@ test "resolve's reading of a module's bodies is kept under what its imports expo
     let run = do
       _ <- writeFile
         "\{root}/m.mdk"
-        "import n.*\n\nexport\nf : Int -> Int\nf x = intBitAnd x 1\n"
+        """
+        import n.*
+
+        export
+        f : Int -> Int
+        f x = intBitAnd x 1
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import m.{f}\n\nmain : <Stdout> Unit\nmain = println (intToString (f 3))\n"
+        """
+        import m.{f}
+
+        main : <Stdout> Unit
+        main = println (intToString (f 3))
+        """
       _ <- writeFile
         "\{root}/n.mdk"
-        "export\nintBitAnd : Int -> Int -> Int\nintBitAnd a _ = a\n"
+        """
+        export
+        intBitAnd : Int -> Int -> Int
+        intBitAnd a _ = a
+        """
       own <- checkOver store root
       ownPlain <- checkOver "" root
-      _ <- writeFile "\{root}/n.mdk" "export\nother : Int\nother = 1\n"
+      _ <- writeFile "\{root}/n.mdk" """
+        export
+        other : Int
+        other = 1
+        """
       _ <- checkWith ["--allow-internal"] store root
       _ <- checkWith ["--allow-internal"] store root
       refusedPlain <- checkOver "" root
@@ -1545,10 +1711,21 @@ test "resolve's reading of a module's bodies is not kept past a change to what a
     let run = do
       _ <- writeFile
         "\{root}/m.mdk"
-        "import n.*\n\nexport\nf : Int -> Int\nf x = intBitAnd x 1\n"
+        """
+        import n.*
+
+        export
+        f : Int -> Int
+        f x = intBitAnd x 1
+        """
       _ <- writeFile
         "\{root}/main.mdk"
-        "import m.{f}\n\nmain : <Stdout> Unit\nmain = println (intToString (f 3))\n"
+        """
+        import m.{f}
+
+        main : <Stdout> Unit
+        main = println (intToString (f 3))
+        """
       _ <- base "export "
       _ <- checkOver store root
       own <- checkOver store root
@@ -1639,16 +1816,43 @@ test "a served test sibling is checked again when its subject takes a name from 
     let run = do
       _ <- writeFile
         "\{root}/p.mdk"
-        "export\nx : Int\nx = 1\n\nexport\ny : Int\ny = 2\n"
+        """
+        export
+        x : Int
+        x = 1
+
+        export
+        y : Int
+        y = 2
+        """
       _ <- writeFile
         "\{root}/q.mdk"
-        "export\nx : String\nx = \"q\"\n\nexport\ny : String\ny = \"s\"\n"
+        """
+        export
+        x : String
+        x = "q"
+
+        export
+        y : String
+        y = "s"
+        """
       _ <- writeFile
         "\{root}/foo_test.mdk"
-        "import foo.*\n\nexport\nt : Int\nt = x + f 1\n"
+        """
+        import foo.*
+
+        export
+        t : Int
+        t = x + f 1
+        """
       _ <- writeFile
         "\{root}/all_test.mdk"
-        "import foo_test.{t}\n\nmain : <Stdout> Unit\nmain = println (intToString t)\n"
+        """
+        import foo_test.{t}
+
+        main : <Stdout> Unit
+        main = println (intToString t)
+        """
       _ <- subject "x" "y"
       _ <- over store
       -- The sibling is recorded against its subject once more on the second
@@ -1710,7 +1914,12 @@ test "a check of a program with no module of its own beside the entry writes no 
       _ <- makeDir root
       _ <- writeFile
         "\{root}/main.mdk"
-        "import list.{reverse}\n\nmain : <Stdout> Unit\nmain = println (debug (reverse [1, 2]))\n"
+        """
+        import list.{reverse}
+
+        main : <Stdout> Unit
+        main = println (debug (reverse [1, 2]))
+        """
       over <- checkOver store root
       plain <- checkOver "" root
       Ok (over, plain, checkedEntries store)
@@ -1967,7 +2176,10 @@ test "a check told to check edited modules first gives no report of its entry an
     let root = "\{dir}/p"
     let run = do
       _ <- makeDir root
-      _ <- writeFile "\{root}/main.mdk" "main : Int\nmain = \"not an int\"\n"
+      _ <- writeFile "\{root}/main.mdk" """
+        main : Int
+        main = "not an int"
+        """
       checkIn ["MEDAKA_NO_CHECK_STORE=1", "MEDAKA_CHECK_EDITED_FIRST=,"] [] root
     match run
       Err e => fail e

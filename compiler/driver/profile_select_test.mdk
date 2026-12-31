@@ -25,7 +25,12 @@ import types.target_profile.{lookupProfile, profileName, selectedProfile}
 -- Reads a file the program never reads under the profile `wasmgc/edge`.
 program : String
 program =
-  "main : <IO> Unit\nmain = match readFile \"x\"\n  Ok s => println s\n  Err e => println e\n"
+  """
+  main : <IO> Unit
+  main = match readFile "x"
+    Ok s => println s
+    Err e => println e
+  """
 
 manifest : String -> String
 manifest target = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" ++ target

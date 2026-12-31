@@ -75,7 +75,10 @@ test "source partitions and scanner comments preserve text" = expectEach [
   caseSource "malformed" "main = \"unterminated\n-- tail",
   caseSource "unicode" "-- 😀\r\nmain = \"é\"\rnext = 2\r",
   caseSource "interpolation" "main = \"hello \\{1}\"\n",
-  caseSource "triple" "main = \"\"\"hello\nworld\"\"\"\n",
+  caseSource "triple" """
+    main = \"\"\"hello
+    world\"\"\"
+    """,
 ]
 
 test "removed and malformed syntax cannot pass strict parse" =
@@ -271,7 +274,10 @@ test "checked and syntax modes agree on complete source details" =
           _ => expectTrue False,
       ))
       [
-        "-- 😀\r\nmain = (1, 2,)\r\n",
+        """
+        -- 😀
+        main = (1, 2,)
+        """,
         """f () = 1
 main = f ()
 """,

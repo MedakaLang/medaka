@@ -373,7 +373,10 @@ hiddenByHubErrors entry =
           public export data Only_\{mid} = Leaf Int
           """),
   )
-  let both = "export import a.*\nexport import b.*\n"
+  let both = """
+    export import a.*
+    export import b.*
+    """
   resolvedErrors
       (resolveGraph (openWalk catalogDecls scopeCore) [
         dep "a",
@@ -395,7 +398,10 @@ test "L10(a): a refusal of a name a hub hides or doubles names the import that b
         [
           "`Ta` is a constructor of the type `T` of `a`, which `hub` does not export; write `import a.{T(..)}`",
         ]
-        (hiddenByHubErrors "import hub.{Ta}\nmain = 1\n"),
+        (hiddenByHubErrors """
+          import hub.{Ta}
+          main = 1
+          """),
     ),
     (
       "a type whose only constructor the hub hides",
@@ -403,7 +409,10 @@ test "L10(a): a refusal of a name a hub hides or doubles names the import that b
         [
           "`Only_a` exports no constructors from module `hub`, whose own constructors hide them; remove `(..)`, or write `import a.{Only_a(..)}`",
         ]
-        (hiddenByHubErrors "import hub.{Only_a(..)}\nmain = 1\n"),
+        (hiddenByHubErrors """
+          import hub.{Only_a(..)}
+          main = 1
+          """),
     ),
     (
       "a label two re-exports carry",
@@ -412,14 +421,25 @@ test "L10(a): a refusal of a name a hub hides or doubles names the import that b
           "ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; name the one you mean in one import, `import a.{Audit}` or `import b.{Audit}`, and in no other",
         ]
         (hiddenByHubErrors
-          "import two.*\nf : Int -> <Audit> Int\nf x = x\nmain = 1\n"),
+          """
+          import two.*
+          f : Int -> <Audit> Int
+          f x = x
+          main = 1
+          """),
     ),
     (
       "the label named in one import",
       expectEqual
         []
         (hiddenByHubErrors
-          "import two.*\nimport a.{Audit}\nf : Int -> <Audit> Int\nf x = x\nmain = 1\n"),
+          """
+          import two.*
+          import a.{Audit}
+          f : Int -> <Audit> Int
+          f x = x
+          main = 1
+          """),
     ),
     (
       "a newtype's constructor, which no import binds",
@@ -427,7 +447,10 @@ test "L10(a): a refusal of a name a hub hides or doubles names the import that b
         [
           "unknown constructor `N`: a `newtype` constructor is always module-private; expose it with an accessor function",
         ]
-        (hiddenByHubErrors "import a.{N}\nmain = N 1\n"),
+        (hiddenByHubErrors """
+          import a.{N}
+          main = N 1
+          """),
     ),
   ]
 
@@ -1193,13 +1216,20 @@ test "a value defined twice is a duplicate, wherever the second stands" = expect
       "beside the first",
       expectEqual
         ["duplicate definition of `f`; rename or remove this one"]
-        (splitGroupMessages "f = 1\nf = 3\n"),
+        (splitGroupMessages """
+          f = 1
+          f = 3
+          """),
     ),
     (
       "after another definition",
       expectEqual
         ["duplicate definition of `f`; rename or remove this one"]
-        (splitGroupMessages "f = 1\ng = 2\nf = 3\n"),
+        (splitGroupMessages """
+          f = 1
+          g = 2
+          f = 3
+          """),
     ),
     (
       "a function's clause after another definition is a gap",
@@ -1207,7 +1237,11 @@ test "a value defined twice is a duplicate, wherever the second stands" = expect
         [
           "clauses of `f` must be contiguous; group its clauses and signature together",
         ]
-        (splitGroupMessages "f 0 = 1\ng = 2\nf n = 3\n"),
+        (splitGroupMessages """
+          f 0 = 1
+          g = 2
+          f n = 3
+          """),
     ),
   ]
 
@@ -2740,14 +2774,24 @@ test "L3: of two importing modules one of which carries two declarations, the re
     [
       "ambiguous occurrence: `pick` is bound to `pick` of `own` and to `pick` of `c` and to `pick` of `f`; import the one you mean under a name no other import binds: `import c.{pick as <alias>}` or `import f.{pick as <alias>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
     ]
-    (qualifiedMessages "import own.*\nimport f.*\n\nmain = pick 5\n")
+    (qualifiedMessages """
+      import own.*
+      import f.*
+
+      main = pick 5
+      """)
 
 test "L3: a module that carries both declarations is no remedy, though another import brings one of them too" =
   expectEqual
     [
       "ambiguous occurrence: `pick` is bound to `pick` of `c` and to `pick` of `own`; import the one you mean under a name no other import binds: `import c.{pick as <alias>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
     ]
-    (qualifiedMessages "import c.*\nimport own.*\n\nmain = pick 5\n")
+    (qualifiedMessages """
+      import c.*
+      import own.*
+
+      main = pick 5
+      """)
 
 test "L10(a): the remedy names each declaring module, and says when that module's own surface cannot separate its declaration" = expectEach
   [
@@ -3843,7 +3887,10 @@ test "a name core declares without export is unbound, under an alias unexported,
         [
           "module `core` has no export `shownGo`: `shownGo` is declared there without `export`; add `export` to its declaration to import it",
         ]
-        (helperCoreErrors "import core as C\na = C.shownGo 1\n"),
+        (helperCoreErrors """
+          import core as C
+          a = C.shownGo 1
+          """),
     ),
     (
       "a near miss of it alone",
@@ -3854,7 +3901,10 @@ test "a name core declares without export is unbound, under an alias unexported,
     ("exported", expectEqual [] (helperCoreErrors "a = shown 1\n")),
     (
       "a program's own",
-      expectEqual [] (helperCoreErrors "shownGo = 1\na = shownGo\n"),
+      expectEqual [] (helperCoreErrors """
+        shownGo = 1
+        a = shownGo
+        """),
     ),
   ]
 
@@ -3903,7 +3953,12 @@ test "the prelude's module id, and not its text, exempts it from the names it re
         ]
         (copiedCoreErrors
           ""
-          "data Ordering = Lesser | Greater\ninterface Foldable t where\n  size : t -> Int\na = Lesser\n"),
+          """
+          data Ordering = Lesser | Greater
+          interface Foldable t where
+            size : t -> Int
+          a = Lesser
+          """),
     ),
     (
       "one of its interfaces, without its shape",
@@ -3913,7 +3968,11 @@ test "the prelude's module id, and not its text, exempts it from the names it re
         ]
         (copiedCoreErrors
           ""
-          "interface Ranked a where\n  level : a -> Int\nmain = 1\n"),
+          """
+          interface Ranked a where
+            level : a -> Int
+          main = 1
+          """),
     ),
   ]
 
@@ -3982,7 +4041,10 @@ test "an unknown interface is located at its own name wherever it is written" = 
       "a constraint",
       expectEqual
         [(Some (1, 7, 1, 14), "unknown interface `Sizable`")]
-        (interfaceSpans "size : Sizable a => a -> Int\nsize _ = 1\n"),
+        (interfaceSpans """
+          size : Sizable a => a -> Int
+          size _ = 1
+          """),
     ),
     (
       "two constraints",
@@ -3991,7 +4053,10 @@ test "an unknown interface is located at its own name wherever it is written" = 
           (Some (1, 5, 1, 8), "unknown interface `Eqq`"),
           (Some (1, 12, 1, 16), "unknown interface `Ordd`"),
         ]
-        (interfaceSpans "f : (Eqq a, Ordd a) => a -> a\nf x = x\n"),
+        (interfaceSpans """
+          f : (Eqq a, Ordd a) => a -> a
+          f x = x
+          """),
     ),
     (
       "a superinterface",
@@ -4078,13 +4143,19 @@ test "a row variable a declaration's head does not bind is an error" =
       expectEqual
         []
         (codedMessages
-          "data Task (e : Effect) = Task (Unit -> <e> Int)\ntype Ap (e : Effect) = (Unit -> <e> Int) -> <e> Int\n"),
+          """
+          data Task (e : Effect) = Task (Unit -> <e> Int)
+          type Ap (e : Effect) = (Unit -> <e> Int) -> <e> Int
+          """),
     ),
     (
       "a signature binds its own",
       expectEqual
         []
-        (codedMessages "run : (Unit -> <e> Int) -> <e> Int\nrun f = f ()\n"),
+        (codedMessages """
+          run : (Unit -> <e> Int) -> <e> Int
+          run f = f ()
+          """),
     ),
   ]
 
@@ -4221,25 +4292,37 @@ test "a context is read at the start of a signature and refused anywhere else" =
       "after an arrow",
       expectEqual
         (inside "\"A\"")
-        (contextErrors "f : Int -> A a => a -> String\nf n x = \"s\"\n"),
+        (contextErrors """
+          f : Int -> A a => a -> String
+          f n x = "s"
+          """),
     ),
     (
       "a type argument",
       expectEqual
         (inside "\"A\"")
-        (contextErrors "f : Box (A a => a) -> Int\nf b = 1\n"),
+        (contextErrors """
+          f : Box (A a => a) -> Int
+          f b = 1
+          """),
     ),
     (
       "a tuple component, naming two interfaces",
       expectEqual
         (inside "\"A\" \"B\"")
-        (contextErrors "f : ((A a, B a) => a, Int) -> Int\nf p = 1\n"),
+        (contextErrors """
+          f : ((A a, B a) => a, Int) -> Int
+          f p = 1
+          """),
     ),
     (
       "a parenthesised result",
       expectEqual
         (inside "\"A\"")
-        (contextErrors "f : Int -> (A a => a -> String)\nf n x = \"s\"\n"),
+        (contextErrors """
+          f : Int -> (A a => a -> String)
+          f n x = "s"
+          """),
     ),
     (
       "an alias's argument, once",
@@ -4251,33 +4334,51 @@ test "a context is read at the start of a signature and refused anywhere else" =
       "inside an impl's head",
       expectEqual
         (inside "\"B\"")
-        (contextErrors "impl A (Box (B x => Int)) where\n  aa _ = \"s\"\n"),
+        (contextErrors """
+          impl A (Box (B x => Int)) where
+            aa _ = "s"
+          """),
     ),
     (
       "an impl head's own qualifier",
       expectEqual
         []
-        (contextErrors "impl A (B x => Int) where\n  aa _ = \"s\"\n"),
+        (contextErrors """
+          impl A (B x => Int) where
+            aa _ = "s"
+          """),
     ),
     (
       "the start of a signature",
-      expectEqual [] (contextErrors "f : A a => a -> String\nf x = aa x\n"),
+      expectEqual [] (contextErrors """
+        f : A a => a -> String
+        f x = aa x
+        """),
     ),
     (
       "chained contexts at the start",
       expectEqual
         []
-        (contextErrors "f : A a => B a => a -> String\nf x = aa x\n"),
+        (contextErrors """
+          f : A a => B a => a -> String
+          f x = aa x
+          """),
     ),
     (
       "a parenthesised signature",
-      expectEqual [] (contextErrors "f : (A a => a -> String)\nf x = aa x\n"),
+      expectEqual [] (contextErrors """
+        f : (A a => a -> String)
+        f x = aa x
+        """),
     ),
     (
       "a method's own context",
       expectEqual
         []
-        (contextErrors "interface C a where\n  cc : B b => a -> b -> String\n"),
+        (contextErrors """
+          interface C a where
+            cc : B b => a -> b -> String
+          """),
     ),
   ]
 
@@ -4329,7 +4430,11 @@ test "the refusal of a default with no signature names the line to add" =
         []
         (desugar
           (parseLocated
-            "interface G a where\n  name : a -> String\n  hello x = name x\n"))))
+            """
+            interface G a where
+              name : a -> String
+              hello x = name x
+            """))))
 
 test "a misplaced context is located at its first interface" =
   let errs =
@@ -4338,7 +4443,12 @@ test "a misplaced context is located at its first interface" =
       []
       (desugar
         (parseLocated
-          "interface Q a where\n  q : a -> a\n\ntype Sh a = Q a => a -> a\n"))
+          """
+          interface Q a where
+            q : a -> a
+
+          type Sh a = Q a => a -> a
+          """))
   expectEqual
     [
       (

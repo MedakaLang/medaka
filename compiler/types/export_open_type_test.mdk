@@ -162,7 +162,10 @@ test "the error names the binding, and its help writes no signature with a blank
         "give `cell` a type signature that says what stands at each `_`",
       ),
     ])
-    (errorsOf [("lib", "export\ncell = Ref []\n")])
+    (errorsOf [("lib", """
+      export
+      cell = Ref []
+      """)])
 
 test "a function that reads a private open cell is refused, and the help names the cell" =
   expectEqual
@@ -263,7 +266,10 @@ test "a function made by application may take a parameter instead" =
     ])
     (map
       (map ((_, _, _, help) => help))
-      (errorsOf [("lib", "export\ntotal = fold (+) 0\n")]))
+      (errorsOf [("lib", """
+        export
+        total = fold (+) 0
+        """)]))
 
 test "a private open cell nothing exported mentions is accepted" =
   expectEqual
@@ -312,11 +318,19 @@ test "a binding left open in an authority and in a type is one error" = expectAl
   [
     expectEqual
       (Ok ["T-EXPORT-UNSOLVED-AUTHORITY"])
-      (libCodes "export\nreadAll = map (p => readFile p)\n"),
+      (libCodes """
+        export
+        readAll = map (p => readFile p)
+        """),
     expectEqual
       (Ok ["T-EXPORT-UNSOLVED-AUTHORITY", open])
       (libCodes
-        "export\nreadAll = map (p => readFile p)\nexport\ncell = Ref []\n"),
+        """
+        export
+        readAll = map (p => readFile p)
+        export
+        cell = Ref []
+        """),
   ]
 
 test "a value that generalizes is no open export" =
@@ -438,7 +452,11 @@ test "a test sibling may use a private open cell" =
   expectEqual
     (Ok [])
     (errorsWith inputs [
-      ("lib", "cell = Ref []\nexport\none = 1\n"),
+      ("lib", """
+        cell = Ref []
+        export
+        one = 1
+        """),
       (
         "lib_test",
         """
@@ -459,10 +477,18 @@ test "an exported main is accepted whatever its type leaves open" =
 test "a value beside main that it reads is still refused" =
   expectEqual
     (Ok [open])
-    (libCodes "export\ncell = Ref []\nexport\nmain = cell\n")
+    (libCodes """
+      export
+      cell = Ref []
+      export
+      main = cell
+      """)
 
 test "an importer reads an open main at Unit whichever importer comes first" =
-  let lib = ("lib", "export\nmain = panic \"x\"\n")
+  let lib = ("lib", """
+    export
+    main = panic "x"
+    """)
   let user mid ty = (
     mid,
     "import lib.{main as body}\nexport\nuse : \{ty}\nuse = body\n",
@@ -487,4 +513,7 @@ test "an input of a session is left to the session" =
   let inputs = { defaultDriveInputs |
     diIncrements = omFromNames ["lib"] omEmpty,
   }
-  expectEqual (Ok []) (errorsWith inputs [("lib", "export\ncell = Ref []\n")])
+  expectEqual (Ok []) (errorsWith inputs [("lib", """
+    export
+    cell = Ref []
+    """)])

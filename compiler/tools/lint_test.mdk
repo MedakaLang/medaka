@@ -1342,7 +1342,10 @@ test "a directive above the signature stops at the first clause line" = expectEa
         (eagerIn [
           headerDirective,
           headerSig,
-          "f k xs =\n  optionOr (fresh k) (lookup k xs)\n",
+          """
+          f k xs =
+            optionOr (fresh k) (lookup k xs)
+          """,
         ]),
     ),
     (
@@ -1402,25 +1405,41 @@ test "a directive with no reason does not silence rule-directive-reason" = expec
       expectEqual
         [(1, 0), (4, 0)]
         (directiveFindings
-          "-- lint-disable-file rule-directive-reason\nexport\nfoo : Int -> Int\n-- lint-disable-next-line rule-clone-type\nfoo x = x + 1\n"),
+          """
+          -- lint-disable-file rule-directive-reason
+          export
+          foo : Int -> Int
+          -- lint-disable-next-line rule-clone-type
+          foo x = x + 1
+          """),
     ),
     (
       "file scope, naming no rule",
-      expectEqual [(1, 0)] (directiveFindings "-- lint-disable-file\nfoo = 1\n"),
+      expectEqual [(1, 0)] (directiveFindings """
+        -- lint-disable-file
+        foo = 1
+        """),
     ),
     (
       "next line",
       expectEqual
         [(1, 0), (2, 0)]
         (directiveFindings
-          "-- lint-disable-next-line rule-directive-reason\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n"),
+          """
+          -- lint-disable-next-line rule-directive-reason
+          -- lint-disable-next-line rule-clone-type
+          foo = 1
+          """),
     ),
     (
       "own line",
       expectEqual
         [(1, 0)]
         (directiveFindings
-          "-- lint-disable-line rule-directive-reason\nfoo = 1\n"),
+          """
+          -- lint-disable-line rule-directive-reason
+          foo = 1
+          """),
     ),
   ]
 
@@ -1428,7 +1447,13 @@ test "a directive that states its reason silences rule-directive-reason" =
   expectEqual
     []
     (directiveFindings
-      "-- Generated file: the generator writes the directives below.\n-- lint-disable-file rule-directive-reason\n\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n")
+      """
+      -- Generated file: the generator writes the directives below.
+      -- lint-disable-file rule-directive-reason
+
+      -- lint-disable-next-line rule-clone-type
+      foo = 1
+      """)
 
 test "a directive with no reason still silences the other rules it names" =
   expectEqual

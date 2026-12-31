@@ -12,7 +12,11 @@ import test.{expectAll, expectAtLeast, expectEqual, fail}
 -- spells it inside `length`.
 writeLenStdlib : String -> String -> <FileWrite> Result String Unit
 writeLenStdlib dir note = do
-  _ <- writeFile "\{dir}/longer.mdk" "export\nlength : Int\nlength = 1\n"
+  _ <- writeFile "\{dir}/longer.mdk" """
+    export
+    length : Int
+    length = 1
+    """
   writeFile "\{dir}/measure.mdk" "-- \{note}\nexport\nlen : Int\nlen = 1\n"
 
 test "the stdlib reader parses a module only when it spells the name as a word, and once per text" = withScratchDir

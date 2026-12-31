@@ -218,6 +218,10 @@ ruleNameTestEqualNone : String
 ruleNameTestEqualNone = "rule-test-equal-none"
 
 export
+ruleNameEscapedProgram : String
+ruleNameEscapedProgram = "rule-escaped-program"
+
+export
 ruleNameTestBoolHelper : String
 ruleNameTestBoolHelper = "rule-test-bool-helper"
 

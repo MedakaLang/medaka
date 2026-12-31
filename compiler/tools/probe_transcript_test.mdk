@@ -57,16 +57,31 @@ test "a value main becomes a unit function" =
 
 test "main takes a name the source does not hold" = expectAll [
   expectEqual
-    "__probe_user_main__ = 1\n__probe_user_main__2 () = 2\n"
-    (renameUserMain "__probe_user_main__ = 1\nmain = 2\n"),
+    """
+    __probe_user_main__ = 1
+    __probe_user_main__2 () = 2
+    """
+    (renameUserMain """
+      __probe_user_main__ = 1
+      main = 2
+      """),
   expectEqual
-    "a = __probe_user_main__2\n__probe_user_main__3 () = 2\n"
-    (renameUserMain "a = __probe_user_main__2\nmain = 2\n"),
+    """
+    a = __probe_user_main__2
+    __probe_user_main__3 () = 2
+    """
+    (renameUserMain """
+      a = __probe_user_main__2
+      main = 2
+      """),
 ]
 
 test "a main signature gains a Unit argument" =
   expectEqual
-    "__probe_user_main__ : Unit -> <Stdout> Unit\n__probe_user_main__ () = println \"hi\"\n"
+    """
+    __probe_user_main__ : Unit -> <Stdout> Unit
+    __probe_user_main__ () = println "hi"
+    """
     (renameUserMain """
 main : <Stdout> Unit
 main = println "hi"
@@ -90,11 +105,18 @@ f x =
 test "a shebang line is emptied and main still becomes a unit function" =
   expectEqual
     "\n__probe_user_main__ () = 1\n"
-    (renameUserMain "#!/usr/bin/env medaka\nmain = 1\n")
+    (renameUserMain """
+      #!/usr/bin/env medaka
+      main = 1
+      """)
 
 test "a signature continued on a later line still makes main a unit function" =
   expectEqual
-    "__probe_user_main__ : Unit ->\n  <Stdout> Unit\n__probe_user_main__ () = println \"hi\"\n"
+    """
+    __probe_user_main__ : Unit ->
+      <Stdout> Unit
+    __probe_user_main__ () = println "hi"
+    """
     (renameUserMain """
 main :
   <Stdout> Unit

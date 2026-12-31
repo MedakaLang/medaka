@@ -1166,7 +1166,10 @@ test "the keyed drive serves the prefix after a body edit and not after an orpha
       "replay-k2"
       ("import i.{Speak}\n"
         ++ instEntry
-        ++ "impl Speak Bool where\n  speak _ = \"b\"\n")
+        ++ """
+          impl Speak Bool where
+            speak _ = "b"
+          """)
   expectEach [
     ("body edit serves the three prefix modules", expectEqual 3 afterBody),
     ("orphan impl serves none", expectEqual 0 afterImpl),
@@ -1509,7 +1512,11 @@ test "#4267: the tree arm publishes the prelude's context" =
 
 -- A local constrained binding and a prelude name with a context in the seed.
 localBuffer : String
-localBuffer = "own x =\n  let g y = talk y\n  g x\n"
+localBuffer = """
+  own x =
+    let g y = talk y
+    g x
+  """
 
 locText : Option Loc -> String
 locText (Some (Loc _ l1 c1 l2 c2)) =

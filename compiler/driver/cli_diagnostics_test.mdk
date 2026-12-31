@@ -306,13 +306,19 @@ test "a record a module has no import path to owns no field of its reads" = expe
   [
     (
       "the record's module loaded before the reader",
-      checks (fieldProgram "" "import holder\nimport reader.{spare}\n") [
+      checks (fieldProgram "" """
+        import holder
+        import reader.{spare}
+        """) [
         unreachedField,
       ],
     ),
     (
       "the record's module loaded after the reader",
-      checks (fieldProgram "" "import reader.{spare}\nimport holder\n") [
+      checks (fieldProgram "" """
+        import reader.{spare}
+        import holder
+        """) [
         unreachedField,
       ],
     ),
@@ -344,7 +350,14 @@ namesakeProgram params fieldType reader = [
   ),
   (
     "main.mdk",
-    "import namesake\nimport holder\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+    """
+    import namesake
+    import holder
+    import reader.{spare}
+
+    main : <Stdout> Unit
+    main = println (debug spare)
+    """,
   ),
 ]
 
@@ -376,7 +389,13 @@ apartProgram apart reader = [
   ("reader.mdk", reader),
   (
     "main.mdk",
-    "import apart\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+    """
+    import apart
+    import reader.{spare}
+
+    main : <Stdout> Unit
+    main = println (debug spare)
+    """,
   ),
 ]
 
@@ -384,11 +403,37 @@ test "an interface a module has no import path to gives its names nothing to dis
   let files =
     (
         "shared.mdk",
-        "export interface Sized a where\n  size : a -> Int\n\nexport\nmeasure : a -> Int\nmeasure _ = 1\n",
+        """
+        export interface Sized a where
+          size : a -> Int
+
+        export
+        measure : a -> Int
+        measure _ = 1
+        """,
       )
       :: apartProgram
-        "import shared.{Sized}\n\nexport interface Weighed a requires Sized a where\n  measure : a -> Int\n"
-        "import shared.{Sized, measure}\n\ndata T = T\n\nimpl Sized T where\n  size _ = held + 1\n\nheld : Int\nheld = measure T\n\nexport\nspare : Int\nspare = held\n"
+        """
+        import shared.{Sized}
+
+        export interface Weighed a requires Sized a where
+          measure : a -> Int
+        """
+        """
+        import shared.{Sized, measure}
+
+        data T = T
+
+        impl Sized T where
+          size _ = held + 1
+
+        held : Int
+        held = measure T
+
+        export
+        spare : Int
+        spare = held
+        """
   checks files []
 
 recursiveAlias : String -> String
@@ -398,7 +443,11 @@ recursiveAlias at =
 test "a recursive alias is reported by its module and at an import that reaches it, nowhere else" = checks
   (apartProgram
     "export type Loop = List Loop\n"
-    "export\nspare : Int\nspare = 1\n")
+    """
+    export
+    spare : Int
+    spare = 1
+    """)
   [recursiveAlias "apart.mdk:1:19", recursiveAlias "main.mdk:1:0"]
 
 test "a value main that cannot be printed is one error, at its body" =
@@ -522,24 +571,61 @@ hostNamesakes : String -> Files
 hostNamesakes body = [
   (
     "fw.mdk",
-    "export effect FileWrite Prefix\nexport\nnoop : Int -> <FileWrite \"n\"> Int\nnoop n = n\n",
+    """
+    export effect FileWrite Prefix
+    export
+    noop : Int -> <FileWrite "n"> Int
+    noop n = n
+    """,
   ),
   (
     "l.mdk",
-    "export effect Net\nexport\nping : Int -> <Net> Int\nping n = n\n",
+    """
+    export effect Net
+    export
+    ping : Int -> <Net> Int
+    ping n = n
+    """,
   ),
   ("main.mdk", body),
 ]
 
 test "a report on a module's label under a host label's name says whose the label is" =
   let written =
-    "import l.{ping}\n\nf : Unit -> <Net \"a.com\"> Int\nf () = ping 1\n\nmain = println (f ())\n"
+    """
+    import l.{ping}
+
+    f : Unit -> <Net "a.com"> Int
+    f () = ping 1
+
+    main = println (f ())
+    """
   let performed =
-    "import fw.{noop}\n\nf : Unit -> <FileWrite \"out/k\"> Result String Unit\nf () = writeFile \"out/k\" \"x\"\n\nmain = f ()\n"
+    """
+    import fw.{noop}
+
+    f : Unit -> <FileWrite "out/k"> Result String Unit
+    f () = writeFile "out/k" "x"
+
+    main = f ()
+    """
   let literal =
-    "import l.{ping}\n\nhost : (String @Net \"a.com\") -> <Net> Int\nhost _ = ping 1\n\nmain = println \"x\"\n"
+    """
+    import l.{ping}
+
+    host : (String @Net "a.com") -> <Net> Int
+    host _ = ping 1
+
+    main = println "x"
+    """
   let authority =
-    "import l.{ping}\n\ndata Host (h : Authority Net) = Host\n\nmain = println (ping 1)\n"
+    """
+    import l.{ping}
+
+    data Host (h : Authority Net) = Host
+
+    main = println (ping 1)
+    """
   expectEach [
     (
       "a parameter its domain has not",
@@ -587,7 +673,14 @@ test "a report on a module's label under a host label's name says whose the labe
         [
           (
             "main.mdk",
-            "effect Own\n\nf : Unit -> <Own \"a\"> Int\nf () = 1\n\nmain = println (f ())\n",
+            """
+            effect Own
+
+            f : Unit -> <Own "a"> Int
+            f () = 1
+
+            main = println (f ())
+            """,
           ),
         ]
         [
@@ -627,7 +720,12 @@ headlines files expected = lines ["error: ", "warning: "] files expected
 
 test "a missing impl is offered where the orphan rule lets it be written" =
   let shape =
-    "export interface Desc a where\n  desc : a -> String\n\npublic export data T = MkT\n"
+    """
+    export interface Desc a where
+      desc : a -> String
+
+    public export data T = MkT
+    """
   let twoModules =
     use => [("shape.mdk", shape), ("main.mdk", "import shape.*\n\n\{use}\n")]
   expectEach [
@@ -657,7 +755,12 @@ test "a missing impl is offered where the orphan rule lets it be written" =
           ("other.mdk", "public export data Other = MkOther\n"),
           (
             "main.mdk",
-            "import shape.{desc}\nimport other.{Other(..)}\n\nmain = println (desc MkOther)\n",
+            """
+            import shape.{desc}
+            import other.{Other(..)}
+
+            main = println (desc MkOther)
+            """,
           ),
         ]
         ["write `impl Desc Other` in `shape` or `other`"],
@@ -673,7 +776,12 @@ test "a goal on a type whose stdlib module is not imported names the module" =
       ),
       (
         "main.mdk",
-        "import u8.{truncate}\nimport user.{use}\n\nmain = println (use (truncate 3) (truncate 4))\n",
+        """
+        import u8.{truncate}
+        import user.{use}
+
+        main = println (use (truncate 3) (truncate 4))
+        """,
       ),
     ]
   expectEach [
@@ -692,7 +800,12 @@ test "a goal on a type whose stdlib module is not imported names the module" =
         [
           (
             "main.mdk",
-            "three : Unit -> U32\nthree () = 3\n\nmain = println \"x\"\n",
+            """
+            three : Unit -> U32
+            three () = 3
+
+            main = println "x"
+            """,
           ),
         ]
         ["import `u32`, which declares `impl Num U32`"],
@@ -703,7 +816,12 @@ test "a goal on a type whose stdlib module is not imported names the module" =
         [
           (
             "main.mdk",
-            "three : Unit -> Bool\nthree () = 3\n\nmain = println \"x\"\n",
+            """
+            three : Unit -> Bool
+            three () = 3
+
+            main = println "x"
+            """,
           ),
         ]
         [],
@@ -725,10 +843,19 @@ export interface B a requires A a where
   fb : a -> Int
 """,
     ),
-    ("two.mdk", "export\ntwo : Int\ntwo = 2\n"),
+    ("two.mdk", """
+      export
+      two : Int
+      two = 2
+      """),
     (
       "main.mdk",
-      "import cyc\nimport two.{two}\n\nmain = println (debug two)\n",
+      """
+      import cyc
+      import two.{two}
+
+      main = println (debug two)
+      """,
     ),
   ]
   headlines files [
@@ -738,7 +865,12 @@ export interface B a requires A a where
 
 test "an overlap is not reported once an impl in scope ranks the two" =
   let shape =
-    "public export data Pair a b = Pair a b\n\nexport interface C a where\n  c : a -> Int\n"
+    """
+    public export data Pair a b = Pair a b
+
+    export interface C a where
+      c : a -> Int
+    """
   let oneModule =
     decls => [("main.mdk", "\{shape}\n\{decls}main = println \"x\"\n")]
   let intFirst = "impl C (Pair Int b) where\n  c _ = 1\n\n"
@@ -748,13 +880,24 @@ test "an overlap is not reported once an impl in scope ranks the two" =
       ("shape.mdk", shape),
       (
         "ma.mdk",
-        "import shape.*\n\npublic export data TA = TA\n\nimpl C (Pair TA b) where\n  c _ = 1\n",
+        """
+        import shape.*
+
+        public export data TA = TA
+
+        impl C (Pair TA b) where
+          c _ = 1
+        """,
       ),
       (
         "mb.mdk",
         "import shape.*\nimport ma.*\n\npublic export data TB = TB\n\nimpl C (Pair a TB) where\n  c _ = 2\n\n\{both}",
       ),
-      ("main.mdk", "import mb\n\nmain = println \"x\"\n"),
+      ("main.mdk", """
+        import mb
+
+        main = println "x"
+        """),
     ]
   let overlapping = "overlapping impls of C: neither"
   expectEach [
@@ -776,7 +919,10 @@ test "an overlap is not reported once an impl in scope ranks the two" =
     ),
     (
       "ranked across two modules",
-      headlines (twoModules "impl C (Pair TA TB) where\n  c _ = 3\n") [],
+      headlines (twoModules """
+        impl C (Pair TA TB) where
+          c _ = 3
+        """) [],
     ),
     (
       "an overlap across two modules",
@@ -790,7 +936,17 @@ test "an overlap is not reported once an impl in scope ranks the two" =
         [
           (
             "main.mdk",
-            "data Tok = Tok\n\nimpl Index (List Tok) k Tok where\n  index _ _ = Tok\n\nimpl Index (List Tok) Int Tok where\n  index _ _ = Tok\n\nmain = println \"x\"\n",
+            """
+            data Tok = Tok
+
+            impl Index (List Tok) k Tok where
+              index _ _ = Tok
+
+            impl Index (List Tok) Int Tok where
+              index _ _ = Tok
+
+            main = println "x"
+            """,
           ),
         ]
         [],
@@ -889,7 +1045,13 @@ twoSized main = [
   sizedModule "b" "100",
   (
     "c.mdk",
-    "import b.{size}\n\nexport\nuseIt : Sized x => x -> Int\nuseIt x = size x\n",
+    """
+    import b.{size}
+
+    export
+    useIt : Sized x => x -> Int
+    useIt x = size x
+    """,
   ),
   ("main.mdk", main),
 ]
@@ -936,7 +1098,13 @@ test "a remedy that writes an interface out of scope says what to import" =
       sizedModule "b" "100",
       (
         "c.mdk",
-        "import b.{Sized, size}\n\nexport\nuseIt : Sized x => x -> Int\nuseIt x = size x\n",
+        """
+        import b.{Sized, size}
+
+        export
+        useIt : Sized x => x -> Int
+        useIt x = size x
+        """,
       ),
       (
         "main.mdk",
@@ -952,7 +1120,10 @@ test "a remedy that writes an interface out of scope says what to import" =
 test "a missing requires or context names the interface as the module writes it" =
   let shows = (
     "l.mdk",
-    "export interface Show2 a where\n  show2 : a -> String\n",
+    """
+    export interface Show2 a where
+      show2 : a -> String
+    """,
   )
   let main =
     body => [
@@ -1003,7 +1174,10 @@ main = println "x"
 test "a goal of a method two interfaces declare names the impl the type has" =
   let program =
     deriv => [
-      ("d.mdk", "export interface Disp a where\n  display : a -> String\n"),
+      ("d.mdk", """
+        export interface Disp a where
+          display : a -> String
+        """),
       (
         "main.mdk",
         "import d.{Disp}\n\ndata T = T\{deriv}\n\nimpl Disp T where\n  display _ = \"t\"\n\nmain = println (display T)\n",
@@ -1028,7 +1202,10 @@ test "an interface with no impls has none for any type, and an open type prints 
   expectEach [
     (
       "a variable",
-      checks (main "f : a -> Int\nf _ = sz (panic \"x\")\n") [
+      checks (main """
+        f : a -> Int
+        f _ = sz (panic "x")
+        """) [
         "error: main.mdk:5:6: no impl of Sz for any type",
       ],
     ),
@@ -1386,7 +1563,14 @@ test "a goal at a library type is located in the program that poses it" =
     [
       (
         "main.mdk",
-        "import bytes.{Bytes}\n\nf : Bytes -> Int -> Bool\nf input pos = input[pos] == 3.5\n\nmain = println \"x\"\n",
+        """
+        import bytes.{Bytes}
+
+        f : Bytes -> Int -> Bool
+        f input pos = input[pos] == 3.5
+
+        main = println "x"
+        """,
       ),
     ]
     ["error: main.mdk:4:14: no impl of Index for Bytes Int Float"]
@@ -1442,7 +1626,12 @@ expectSameLines files expected = withScratchDir
     Ok (_, _, diags) => expectEqual (sort expected) (sort diags))
 
 test "an operator and the literal under it are one missing impl" = checks
-  (only "a : String\na = \"a\" + 1\n\nmain = println a\n")
+  (only """
+    a : String
+    a = "a" + 1
+
+    main = println a
+    """)
   ["error: main.mdk:2:4: no impl of Num for String"]
 
 test "the operators of a chain are one missing impl, however its operands are written" = checks
@@ -1488,11 +1677,21 @@ main = println "x"
   ]
 
 test "a type that holds the variable twice is one infinite type" = checks
-  (only "h x = if True then x else (x, x)\n\nmain = println \"x\"\n")
+  (only """
+    h x = if True then x else (x, x)
+
+    main = println "x"
+    """)
   ["error: main.mdk:1:19: cannot construct an infinite type involving `a`"]
 
 test "a range has two bounds and one type to disagree with" = checks
-  (only "k = match \"abc\"\n  1..=9 => 1\n  _ => 3\n\nmain = println k\n")
+  (only """
+    k = match "abc"
+      1..=9 => 1
+      _ => 3
+
+    main = println k
+    """)
   ["error: main.mdk:2:2: type mismatch: Int vs String"]
 
 test "an undetermined authority names the module's value that holds it" = expectEach
@@ -1799,12 +1998,22 @@ test "a label left after a type says what a label is followed by" = expectEach [
     "a binder's domain is read as before",
     checks
       (only
-        "f : (p : String @FileRead) -> <FileRead p> String\nf s = s\n\nmain = println 1\n")
+        """
+        f : (p : String @FileRead) -> <FileRead p> String
+        f s = s
+
+        main = println 1
+        """)
       [],
   ),
   (
     "an attribute is read as before",
-    checks (only "@inline\nx = 1\n\nmain = println x\n") [],
+    checks (only """
+      @inline
+      x = 1
+
+      main = println x
+      """) [],
   ),
 ]
 
@@ -1958,7 +2167,14 @@ swap (a, b) = (b, a)
           ("lib.mdk", lib),
           (
             "main.mdk",
-            "import lib.{Pub, swap}\n\nf : Pub -> (Int, Int)\nf p = swap p\n\nmain = println (f (1, 2))\n",
+            """
+            import lib.{Pub, swap}
+
+            f : Pub -> (Int, Int)
+            f p = swap p
+
+            main = println (f (1, 2))
+            """,
           ),
         ]
         "(2, 1)\n",
@@ -1970,7 +2186,15 @@ swap (a, b) = (b, a)
           ("lib.mdk", lib),
           (
             "lib_test.mdk",
-            "import lib.{Pair, swap}\nimport test.{expectEqual}\n\nf : Pair -> Pair\nf p = swap p\n\ntest \"swap\" = expectEqual (2, 1) (f (1, 2))\n",
+            """
+            import lib.{Pair, swap}
+            import test.{expectEqual}
+
+            f : Pair -> Pair
+            f p = swap p
+
+            test "swap" = expectEqual (2, 1) (f (1, 2))
+            """,
           ),
         ]
         "lib_test.mdk"
@@ -1983,7 +2207,11 @@ swap (a, b) = (b, a)
       checks
         [
           ("lib.mdk", lib),
-          ("main.mdk", "import lib.{Pair}\n\nmain = println 1\n"),
+          ("main.mdk", """
+            import lib.{Pair}
+
+            main = println 1
+            """),
         ]
         [
           "error: main.mdk:1:12: module `lib` has no export `Pair`: `Pair` is declared there without `export`; add `export` to its declaration to import it",
@@ -2152,11 +2380,24 @@ main = println "x"
 test "a cycle of private aliases is reported where it stands, and in no other module" =
   checks
     [
-      ("lib.mdk", "type Loop = List Loop\n\nexport one : Int\none = 1\n"),
-      ("apart.mdk", "export two : Int\ntwo = 2\n"),
+      ("lib.mdk", """
+        type Loop = List Loop
+
+        export one : Int
+        one = 1
+        """),
+      ("apart.mdk", """
+        export two : Int
+        two = 2
+        """),
       (
         "main.mdk",
-        "import lib.{one}\nimport apart.{two}\n\nmain = println (one + two)\n",
+        """
+        import lib.{one}
+        import apart.{two}
+
+        main = println (one + two)
+        """,
       ),
     ]
     [
@@ -2169,7 +2410,13 @@ test "two recursive aliases of one name are each reported in their own module" =
   checks
     [
       ("a.mdk", "export type T = T\n"),
-      ("main.mdk", "import a as A\n\ntype T = T\n\nmain = println 1\n"),
+      ("main.mdk", """
+        import a as A
+
+        type T = T
+
+        main = println 1
+        """),
     ]
     [
       recursive "a.mdk:1:16",
@@ -2182,15 +2429,37 @@ test "aliases of one name in two modules make no cycle between them" =
     [
       (
         "one.mdk",
-        "type A = Int\n\nexport type B = List A\n\nexport mkB : Int -> B\nmkB n = [n]\n",
+        """
+        type A = Int
+
+        export type B = List A
+
+        export mkB : Int -> B
+        mkB n = [n]
+        """,
       ),
       (
         "two.mdk",
-        "type B = Int\n\nexport type A = List B\n\nexport mkA : Int -> A\nmkA n = [n, n]\n",
+        """
+        type B = Int
+
+        export type A = List B
+
+        export mkA : Int -> A
+        mkA n = [n, n]
+        """,
       ),
       (
         "main.mdk",
-        "import one.{B, mkB}\nimport two.{A, mkA}\n\nf : A -> B -> Int\nf a b = length a + length b\n\nmain = println (f (mkA 1) (mkB 2))\n",
+        """
+        import one.{B, mkB}
+        import two.{A, mkA}
+
+        f : A -> B -> Int
+        f a b = length a + length b
+
+        main = println (f (mkA 1) (mkB 2))
+        """,
       ),
     ]
     "3\n"
@@ -2260,13 +2529,23 @@ test "a match and a clause name a constructor imported under an alias as the mod
 test "a call written f(a, b) c is one error with the call to write" =
   advises
     (only
-      "add3 : Int -> Int -> Int -> Int\nadd3 a b c = a + b + c\n\nmain = println (add3(1, 2) 3)\n")
+      """
+      add3 : Int -> Int -> Int -> Int
+      add3 a b c = a + b + c
+
+      main = println (add3(1, 2) 3)
+      """)
     ["error: main.mdk:4:20: type mismatch: Int vs (a, b)"]
     [
       "Medaka calls functions with spaces, not parentheses: `add3(1, 2)` passes the single tuple `(1, 2)`; did you mean `add3 1 2`?",
     ]
     (only
-      "add3 : Int -> Int -> Int -> Int\nadd3 a b c = a + b + c\n\nmain = println (add3 1 2 3)\n")
+      """
+      add3 : Int -> Int -> Int -> Int
+      add3 a b c = a + b + c
+
+      main = println (add3 1 2 3)
+      """)
 
 test "a unary operator is reported from the operator, as a binary one from its left operand" = expectEach
   [
@@ -2278,7 +2557,12 @@ test "a unary operator is reported from the operator, as a binary one from its l
     ),
     (
       "a minus apart from its operand",
-      checks (only "f : a -> a\nf x = -   x\n\nmain = println 1\n") [
+      checks (only """
+        f : a -> a
+        f x = -   x
+
+        main = println 1
+        """) [
         "error: main.mdk:2:6: the body of `f` requires `Num a`, which its signature does not declare; add `Num a =>`",
       ],
     ),
@@ -2314,7 +2598,12 @@ test "the prelude as the entry is refused for its missing main by every verb tha
 -- is told of the name it may not reuse and of nothing else.
 test "a program that declares an Ordering and a Foldable is refused for the interface alone" =
   let shaped =
-    "public export data Ordering = Lesser | Greater deriving (Eq, Debug)\nexport interface Foldable t where\n  size : t -> Int\nmain = println (debug Lesser)\n"
+    """
+    public export data Ordering = Lesser | Greater deriving (Eq, Debug)
+    export interface Foldable t where
+      size : t -> Int
+    main = println (debug Lesser)
+    """
   expectEach
     (map
       ((name, verb) => (
@@ -2357,34 +2646,66 @@ test "a remedy names a project module by the import that reads it, not by its fi
     (
       "a value",
       ownTestAdvises
-        "import test\nmain = println (shout \"x\")\n"
+        """
+        import test
+        main = println (shout "x")
+        """
         "error: main.mdk:2:16: unbound variable `shout`"
         ["add `import test.{shout}`"]
-        "import test.{shout}\nmain = println (shout \"x\")\n",
+        """
+        import test.{shout}
+        main = println (shout "x")
+        """,
     ),
     (
       "a type",
       ownTestAdvises
-        "import test\nf : Loud -> Int\nf _ = 1\nmain = ()\n"
+        """
+        import test
+        f : Loud -> Int
+        f _ = 1
+        main = ()
+        """
         "error: main.mdk:2:4: unknown type `Loud`"
         ["add `import test.{Loud}`"]
-        "import test.{Loud}\nf : Loud -> Int\nf _ = 1\nmain = ()\n",
+        """
+        import test.{Loud}
+        f : Loud -> Int
+        f _ = 1
+        main = ()
+        """,
     ),
     (
       "a constructor",
       ownTestAdvises
-        "import test\nf = Loud 1\nmain = ()\n"
+        """
+        import test
+        f = Loud 1
+        main = ()
+        """
         "error: main.mdk:2:4: unknown constructor `Loud`"
         ["add `import test.{Loud(..)}`"]
-        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+        """
+        import test.{Loud(..)}
+        f = Loud 1
+        main = ()
+        """,
     ),
     (
       "a constructor whose type is imported",
       ownTestAdvises
-        "import test.{Loud}\nf = Loud 1\nmain = ()\n"
+        """
+        import test.{Loud}
+        f = Loud 1
+        main = ()
+        """
         "error: main.mdk:2:4: unknown constructor `Loud`: importing the type `Loud` without `(..)` binds none of its constructors; write `import test.{Loud(..)}`"
         []
-        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+        """
+        import test.{Loud(..)}
+        f = Loud 1
+        main = ()
+        """,
     ),
   ]
 
@@ -2393,15 +2714,24 @@ test "a library module a project hides is no remedy, for no import reads it" = e
     (
       "imported from the module that hides it",
       ownTestAdvises
-        "import test.{expectEqual}\nmain = ()\n"
+        """
+        import test.{expectEqual}
+        main = ()
+        """
         "error: main.mdk:1:13: module `test.mdk` has no export `expectEqual`"
         []
-        "import test.{shout}\nmain = ()\n",
+        """
+        import test.{shout}
+        main = ()
+        """,
     ),
     (
       "with no import",
       ownTestAdvises
-        "f = expectEqual 1 1\nmain = ()\n"
+        """
+        f = expectEqual 1 1
+        main = ()
+        """
         "error: main.mdk:1:4: unbound variable `expectEqual`"
         []
         "main = ()\n",
@@ -2409,10 +2739,17 @@ test "a library module a project hides is no remedy, for no import reads it" = e
     (
       "hidden by nothing",
       advises
-        (only "f = expectEqual 1 1\nmain = ()\n")
+        (only """
+          f = expectEqual 1 1
+          main = ()
+          """)
         ["error: main.mdk:1:4: unbound variable `expectEqual`"]
         ["add `import test.{expectEqual}`"]
-        (only "import test.{expectEqual}\nf = expectEqual 1 1\nmain = ()\n"),
+        (only """
+          import test.{expectEqual}
+          f = expectEqual 1 1
+          main = ()
+          """),
     ),
   ]
 
@@ -2422,14 +2759,22 @@ test "a `test` body has the library's `Expectation`, not a type of the program s
       "the module's own",
       checks
         (only
-          "data Expectation = Pass String String | Fail\ntest \"t\" = Pass \"a\" \"b\"\n")
+          """
+          data Expectation = Pass String String | Fail
+          test "t" = Pass "a" "b"
+          """)
         ["error: main.mdk:2:11: type mismatch: Expectation vs test.Expectation"],
     ),
     (
       "the library's",
       checks
         (only
-          "import test.{Expectation, expectEqual}\nt : Expectation\nt = expectEqual 1 1\ntest \"t\" = t\n")
+          """
+          import test.{Expectation, expectEqual}
+          t : Expectation
+          t = expectEqual 1 1
+          test "t" = t
+          """)
         [],
     ),
   ]
@@ -2441,11 +2786,21 @@ twoUnits : String -> Files
 twoUnits body = [
   (
     "ma.mdk",
-    "public export data Unit2 = Unit2 Int Int\n\nexport mk : Int -> Unit2\nmk n = Unit2 n n\n",
+    """
+    public export data Unit2 = Unit2 Int Int
+
+    export mk : Int -> Unit2
+    mk n = Unit2 n n
+    """,
   ),
   (
     "mb.mdk",
-    "public export data Unit2 = Unit2 Int Int\n\nexport second : Unit2 -> Int\nsecond (Unit2 _ b) = b\n",
+    """
+    public export data Unit2 = Unit2 Int Int
+
+    export second : Unit2 -> Int
+    second (Unit2 _ b) = b
+    """,
   ),
   ("main.mdk", "import ma as A\nimport mb as B\n\n\{body}\n"),
 ]
@@ -2475,7 +2830,14 @@ test "a type name two modules declare is printed with its module, and any other 
       "a prelude type the module declares again",
       checks
         (only
-          "data Option = Nope | Yep Int\n\nbad : Int\nbad = find (x => True) [1]\n\nmain = println bad\n")
+          """
+          data Option = Nope | Yep Int
+
+          bad : Int
+          bad = find (x => True) [1]
+
+          main = println bad
+          """)
         ["error: main.mdk:4:6: type mismatch: Int vs core.Option a"],
     ),
   ]
@@ -2483,7 +2845,15 @@ test "a type name two modules declare is printed with its module, and any other 
 test "`check --types` prints a type the module shadows with its module" = withScratchDir
   (dir =>
     let source =
-      "data Option = Nope | Yep Int\n\nown = Yep 3\n\nfound = find (x => True) [1]\n\nmain = println 1\n"
+      """
+      data Option = Nope | Yep Int
+
+      own = Yep 3
+
+      found = find (x => True) [1]
+
+      main = println 1
+      """
     let ran = do
       _ <- writeFiles dir (only source)
       boundedVerb (medakaBin ()) ["check", "--types", "\{dir}/main.mdk"]
@@ -2530,21 +2900,41 @@ test "a number joined to a string is answered with interpolation" =
       "a variable",
       advises
         (only
-          "f : Int -> String\nf n = \"total: \" ++ n\n\nmain = println (f 1)\n")
+          """
+          f : Int -> String
+          f n = "total: " ++ n
+
+          main = println (f 1)
+          """)
         ["error: main.mdk:2:6: type mismatch: String vs Int"]
         [hint]
         (only
-          "f : Int -> String\nf n = \"total: \\{n}\"\n\nmain = println (f 1)\n"),
+          """
+          f : Int -> String
+          f n = "total: \\{n}"
+
+          main = println (f 1)
+          """),
     ),
     (
       "an argument of another function",
       advises
         (only
-          "greet : String -> String -> String\ngreet a b = a ++ b\n\nmain = println (greet \"a\" 3)\n")
+          """
+          greet : String -> String -> String
+          greet a b = a ++ b
+
+          main = println (greet "a" 3)
+          """)
         ["error: main.mdk:4:26: type mismatch: Int literal vs String"]
         []
         (only
-          "greet : String -> String -> String\ngreet a b = a ++ b\n\nmain = println (greet \"a\" \"b\")\n"),
+          """
+          greet : String -> String -> String
+          greet a b = a ++ b
+
+          main = println (greet "a" "b")
+          """),
     ),
   ]
 
@@ -2554,7 +2944,15 @@ test "a mistake in an authority annotation is one error, which leaves the body a
       "a binder used in two domains",
       checks
         (only
-          "effect Http Product (Host : Prefix, Method : Set)\nextern rq : (host : String) -> (method : String) -> <FFI \"c\", Http Host=host Method=method> Unit\n\nf : (x : String) -> <FFI \"c\", Http Host=x Method=x> Unit\nf x = rq x x\n\nmain = println 1\n")
+          """
+          effect Http Product (Host : Prefix, Method : Set)
+          extern rq : (host : String) -> (method : String) -> <FFI "c", Http Host=host Method=method> Unit
+
+          f : (x : String) -> <FFI "c", Http Host=x Method=x> Unit
+          f x = rq x x
+
+          main = println 1
+          """)
         [
           "error: main.mdk:4:9: authority `x` is used at labels from different domains, and one authority has one domain; name a second binder for the other label",
         ],
@@ -2563,7 +2961,14 @@ test "a mistake in an authority annotation is one error, which leaves the body a
       "a set beside a name that ranges over patterns",
       headlines
         (only
-          "extern req : (u : String) -> <FFI \"c\", Net u> Unit\n\nf : (p : String) -> String @(p | {\"evil.net/x\"}) -> <FFI \"c\", Net p> Unit\nf _ s = req s\n\nmain = println 1\n")
+          """
+          extern req : (u : String) -> <FFI "c", Net u> Unit
+
+          f : (p : String) -> String @(p | {"evil.net/x"}) -> <FFI "c", Net p> Unit
+          f _ s = req s
+
+          main = println 1
+          """)
         [
           "error: main.mdk:3:27: invalid authority in the qualifier `@(p | {\"evil.net/x\"})`: `p` ranges over patterns; write one such as `\"example.com/*\"`",
         ],
@@ -2572,7 +2977,11 @@ test "a mistake in an authority annotation is one error, which leaves the body a
       "a constructor that names its authority only in a join",
       checks
         (only
-          "public export data H (p : Authority Net) = H (String @(p | \"b.com/*\"))\n\nmain = println 1\n")
+          """
+          public export data H (p : Authority Net) = H (String @(p | "b.com/*"))
+
+          main = println 1
+          """)
         [
           "error: main.mdk:1:43: constructor `H` of public type `H` names its authority parameter `p` only inside a join, which carries none of its terms, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p` alone",
         ],
@@ -2581,7 +2990,11 @@ test "a mistake in an authority annotation is one error, which leaves the body a
       "a constructor that carries its authority nowhere",
       checks
         (only
-          "public export data H (p : Authority Net) = H String\n\nmain = println 1\n")
+          """
+          public export data H (p : Authority Net) = H String
+
+          main = println 1
+          """)
         [
           "error: main.mdk:1:43: constructor `H` of public type `H` carries its authority parameter `p` in no field, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p`",
         ],
@@ -2590,7 +3003,11 @@ test "a mistake in an authority annotation is one error, which leaves the body a
       "a constructor that carries it alone beside the join",
       checks
         (only
-          "public export data H (p : Authority Net) = H (String @p) (String @(p | \"b.com/*\"))\n\nmain = println 1\n")
+          """
+          public export data H (p : Authority Net) = H (String @p) (String @(p | "b.com/*"))
+
+          main = println 1
+          """)
         [],
     ),
   ]
@@ -2661,7 +3078,11 @@ held source policy args judge = withScratchDir (dir =>
 
 test "a direction override in a path is escaped in every report" =
   let source =
-    "main : <FileRead \"a\u{202e}b\", Stdout> Unit\nmain = match readFile \"a\u{202e}b\"\n  _ => println 1\n"
+    """
+    main : <FileRead "a\u{202e}b", Stdout> Unit
+    main = match readFile "a\u{202e}b"
+      _ => println 1
+    """
   let policy = "[agent.capabilities]\nStdout = true\n"
   let escapes ran = match ran
     Err e => fail e
@@ -2694,7 +3115,11 @@ test "a direction override in a path is escaped in every report" =
 -- and the escape among them is seven longer than the one it stands for.
 test "an escaped excerpt keeps the caret under what it marks" =
   let source =
-    "main : <Stdout> Unit\nmain = match (let s = \"a\u{202e}b\" in readFile s)\n  _ => ()\n"
+    """
+    main : <Stdout> Unit
+    main = match (let s = "a\u{202e}b" in readFile s)
+      _ => ()
+    """
   let marks ran = match ran
     Err e => fail e
     Ok (code, _, err) =>
@@ -2745,21 +3170,33 @@ test "a reserved name declared twice is one error at each declaration" = expectE
   [
     (
       "effect IO",
-      checks (only "effect IO\neffect IO\nmain = println 1\n") [
+      checks (only """
+        effect IO
+        effect IO
+        main = println 1
+        """) [
         "error: main.mdk:1:7: duplicate definition of `IO`; rename this built-in effect label",
         "error: main.mdk:2:7: duplicate definition of `IO`; rename this built-in effect label",
       ],
     ),
     (
       "a built-in type",
-      checks (only "data Int = A\ndata Int = B\nmain = println 1\n") [
+      checks (only """
+        data Int = A
+        data Int = B
+        main = println 1
+        """) [
         "error: main.mdk:1:5: `Int` is a built-in type; rename the declaration",
         "error: main.mdk:2:5: `Int` is a built-in type; rename the declaration",
       ],
     ),
     (
       "a program's own",
-      checks (only "effect Foo\neffect Foo\nmain = println 1\n") [
+      checks (only """
+        effect Foo
+        effect Foo
+        main = println 1
+        """) [
         "error: main.mdk:2:7: duplicate definition of `Foo`; rename this effect",
       ],
     ),
@@ -2771,7 +3208,10 @@ test "a kind error on a head whose field carries no position is at the declarati
       "a data head",
       checks
         (only
-          "data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)\nmain = println 1\n")
+          """
+          data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)
+          main = println 1
+          """)
         [
           "error: main.mdk:1:5: type parameter `m` of `Wrap` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind",
           "error: main.mdk:1:5: type parameter `e` of `Wrap` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
@@ -2780,7 +3220,10 @@ test "a kind error on a head whose field carries no position is at the declarati
     (
       "a newtype head",
       checks
-        (only "newtype N m (e : Effect) a = N (m e a)\nmain = println 1\n")
+        (only """
+          newtype N m (e : Effect) a = N (m e a)
+          main = println 1
+          """)
         [
           "error: main.mdk:1:8: type parameter `e` of `N` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
         ],
@@ -2793,7 +3236,10 @@ test "a kind error on a head whose field carries no position is at the declarati
     ),
     (
       "a field that carries a position keeps it",
-      checks (only "data W (e : Effect) a = W (Int -> e)\nmain = println 1\n") [
+      checks (only """
+        data W (e : Effect) a = W (Int -> e)
+        main = println 1
+        """) [
         "error: main.mdk:1:27: type parameter `e` of `W` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
       ],
     ),
@@ -2914,7 +3360,12 @@ test "a qualifier no import binds names the module that would bind it" = expectE
         [
           (
             "main.mdk",
-            "f s = String.trim s\ng : Set.Set Int -> Int\ng _ = 1\nmain = println (f \"a\")\n",
+            """
+            f s = String.trim s
+            g : Set.Set Int -> Int
+            g _ = 1
+            main = println (f "a")
+            """,
           ),
         ]
         [
@@ -2954,73 +3405,151 @@ test "a mistake carried from another language names what to write, and writing i
       ]
       "main = println (\"a\" ++ \"b\")\n",
     advice
-      "half : Int -> Float\nhalf n = intToFloat n * n\nmain = println (half 3)\n"
+      """
+      half : Int -> Float
+      half n = intToFloat n * n
+      main = println (half 3)
+      """
       "2:9: type mismatch: Float vs Int"
       [
         "an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction",
       ]
-      "half : Int -> Float\nhalf n = intToFloat n * intToFloat n\nmain = println (half 3)\n",
+      """
+      half : Int -> Float
+      half n = intToFloat n * intToFloat n
+      main = println (half 3)
+      """,
     advice
-      "f : String -> IO Unit\nf s = println s\nmain = f \"a\"\n"
+      """
+      f : String -> IO Unit
+      f s = println s
+      main = f "a"
+      """
       "1:14: unknown type `IO`"
       [
         "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`",
       ]
-      "f : String -> <IO> Unit\nf s = println s\nmain = f \"a\"\n",
+      """
+      f : String -> <IO> Unit
+      f s = println s
+      main = f "a"
+      """,
     advice
-      "f : List<Int> -> Int\nf xs = sum xs\nmain = println (f [1])\n"
+      """
+      f : List<Int> -> Int
+      f xs = sum xs
+      main = println (f [1])
+      """
       "1:9: unknown effect `Int`"
       [
         "`Int` is a type, and a type's arguments follow its name with a space, as in `List Int`",
       ]
-      "f : List Int -> Int\nf xs = sum xs\nmain = println (f [1])\n",
+      """
+      f : List Int -> Int
+      f xs = sum xs
+      main = println (f [1])
+      """,
     advice
-      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println (name p)\n"
+      """
+      data P = P { name : String }
+      p = P { name = "a" }
+      main = println (name p)
+      """
       "3:16: unbound variable `name`"
       [
         "`name` is a field of `P`, and a field is read from its record, as in `x.name`",
       ]
-      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println p.name\n",
+      """
+      data P = P { name : String }
+      p = P { name = "a" }
+      main = println p.name
+      """,
     advice
-      "main =\n  map println [1, 2]\n  println 3\n"
+      """
+      main =
+        map println [1, 2]
+        println 3
+      """
       "2:2: this statement's value (`List Unit`) is discarded; only a `Unit` expression may stand alone as a statement"
       [
         "to run a function on each element for its effect, write `each f xs`, which has type Unit",
       ]
-      "main =\n  each println [1, 2]\n  println 3\n",
+      """
+      main =
+        each println [1, 2]
+        println 3
+      """,
     advice
-      "main =\n  println \"n is \" + 3\n"
+      """
+      main =
+        println "n is " + 3
+      """
       "2:2: no impl of Num for Unit"
       [
         "a call takes its argument before an operator does; write `println (a ++ b)`",
       ]
-      "main =\n  println (\"n is \" ++ \"3\")\n",
+      """
+      main =
+        println ("n is " ++ "3")
+      """,
     advice
-      "main =\n  let x = 5\n    println x\n"
+      """
+      main =
+        let x = 5
+          println x
+      """
       "3:12: `x` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec x = ...` with a lambda on the right"
       []
-      "main =\n  let x = 5\n  println x\n",
+      """
+      main =
+        let x = 5
+        println x
+      """,
     advice
-      "main = println (lenght [1])\nlenght xs = length xs\nimport List\n"
+      """
+      main = println (lenght [1])
+      lenght xs = length xs
+      import List
+      """
       "3:0: unknown module: List; did you mean `list`?"
       []
-      "main = println (lenght [1])\nlenght xs = length xs\nimport list\n",
+      """
+      main = println (lenght [1])
+      lenght xs = length xs
+      import list
+      """,
   ]
 
 test "a form of another language that parses here as a call is named" = expectEach
   [
     advice
-      "main =\n  let n = \"x\"\n  println f\"hi {n}\"\n"
+      """
+      main =
+        let n = "x"
+        println f"hi {n}"
+      """
       "3:10: unbound variable `f`: a string has no `f` before it; any string holds the value of a name written as `\\{name}`"
       []
-      "main =\n  let n = \"x\"\n  println \"hi \\{n}\"\n",
+      """
+      main =
+        let n = "x"
+        println "hi \\{n}"
+      """,
     advice
-      "add : Int -> Int -> Int\nadd(a, b) = a + b\nmain = println (add 1 2)\n"
+      """
+      add : Int -> Int -> Int
+      add(a, b) = a + b
+      main = println (add 1 2)
+      """
       "2:3: this definition takes one tuple, and its signature takes 2 parameters one after another"
       [
         "write the parameters with spaces between them and no parentheses, as in `f x y = ...`",
       ]
-      "add : Int -> Int -> Int\nadd a b = a + b\nmain = println (add 1 2)\n",
+      """
+      add : Int -> Int -> Int
+      add a b = a + b
+      main = println (add 1 2)
+      """,
     advice
       "main = println (Float(3))\n"
       "1:16: unbound variable `Float`: `Float` is a type, not a function; `intToFloat n` converts an `Int`, and `Float.parse s` of `import float` reads a `String`"
@@ -3032,20 +3561,40 @@ test "a form of another language that parses here as a call is named" = expectEa
       []
       "main = println (1 == 1 && 2 == 2)\n",
     advice
-      "import list as L\nmain = println (List.sort [2, 1])\n"
+      """
+      import list as L
+      main = println (List.sort [2, 1])
+      """
       "2:16: unbound variable `List`: `list` is imported as `L`; write `L.sort`"
       []
-      "import list as L\nmain = println (L.sort [2, 1])\n",
+      """
+      import list as L
+      main = println (L.sort [2, 1])
+      """,
     advice
-      "main =\n  x = 5\n  println x\n"
+      """
+      main =
+        x = 5
+        println x
+      """
       "2:6: no `x` is defined here to assign to; a definition inside a block starts with `let`, as in `let x = ...`"
       []
-      "main =\n  let x = 5\n  println x\n",
+      """
+      main =
+        let x = 5
+        println x
+      """,
     advice
       "f : Option Int -> Option Int\nf m = do\n  let x <- m\n  Some x\nmain = println (f (Some 1))\n"
       "3:2: a line that binds with `<-` takes no `let`; in a `do` block write `x <- e`"
       []
-      "f : Option Int -> Option Int\nf m = do\n  x <- m\n  Some x\nmain = println (f (Some 1))\n",
+      """
+      f : Option Int -> Option Int
+      f m = do
+        x <- m
+        Some x
+      main = println (f (Some 1))
+      """,
     advice
       "main = println ([1, 2, 3].[1..])\n"
       "1:30: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
@@ -3065,11 +3614,23 @@ twoStdouts : Files
 twoStdouts = [
   (
     "lib.mdk",
-    "export effect Stdout\n\nexport\nact : Unit -> <Stdout> Unit\nact () = ()\n",
+    """
+    export effect Stdout
+
+    export
+    act : Unit -> <Stdout> Unit
+    act () = ()
+    """,
   ),
   (
     "main.mdk",
-    "import lib.{act}\n\nmain =\n  println \"x\"\n  act ()\n",
+    """
+    import lib.{act}
+
+    main =
+      println "x"
+      act ()
+    """,
   ),
 ]
 
@@ -3077,7 +3638,16 @@ twoStdouts = [
 ownStdout : Files
 ownStdout =
   only
-    "effect Stdout\n\ntick : Unit -> <Stdout> Unit\ntick () = ()\n\nmain =\n  println \"x\"\n  tick ()\n"
+    """
+    effect Stdout
+
+    tick : Unit -> <Stdout> Unit
+    tick () = ()
+
+    main =
+      println "x"
+      tick ()
+    """
 
 -- `medaka` with [args] on [files] exits [code] and prints [shown] on a stream.
 says : Files ->
@@ -3142,11 +3712,30 @@ test "a row that holds two effects of one name prints the module of the one a mo
 test "every verb calls the module a row clash is reported in this program" =
   let files =
     only
-      "effect Stdout\n\ngo : Unit -> <Stdout> Unit\ngo () = println \"x\"\n\nmain = go ()\n"
+      """
+      effect Stdout
+
+      go : Unit -> <Stdout> Unit
+      go () = println "x"
+
+      main = go ()
+      """
   let importing =
-    ("lib.mdk", "export\ntwice : Int -> Int\ntwice x = x * 2\n")
+    ("lib.mdk", """
+      export
+      twice : Int -> Int
+      twice x = x * 2
+      """)
       :: only
-        "import lib.{twice}\neffect Stdout\n\ngo : Unit -> <Stdout> Unit\ngo () = println \"x\"\n\nmain = go ()\n"
+        """
+        import lib.{twice}
+        effect Stdout
+
+        go : Unit -> <Stdout> Unit
+        go () = println "x"
+
+        main = go ()
+        """
   let clash =
     "performs <Stdout> where only <Stdout> is allowed; two different effects share the name `Stdout`: the performed one comes from the language itself, the allowed one from this program"
   let refused verb = (
@@ -3214,7 +3803,12 @@ test "a performing local used at two types says why it keeps one" =
       "a local of one type in any case",
       helps
         (only
-          "main =\n  let held = getEnv \"A\"\n  println (held == Some \"x\")\n  println (stringLength held)\n")
+          """
+          main =
+            let held = getEnv "A"
+            println (held == Some "x")
+            println (stringLength held)
+          """)
         [
           "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
         ],
@@ -3226,7 +3820,10 @@ test "a performing local used at two types says why it keeps one" =
 test "an error in an impl's head or `requires` is reported at the impl, once" =
   let lib requires' =
     "export data Lz (e : Effect) a = Lz a\nexport interface V a where\n  v : a -> Int\nexport impl V Int where\n  v x = 1\nexport impl V (List a)\{requires'} where\n  v xs = 2\n"
-  let user = "import lib.{V, v}\nmain = println (v [1])\n"
+  let user = """
+    import lib.{V, v}
+    main = println (v [1])
+    """
   let bad = " requires V (Lz Int a)"
   let kind =
     "the type `Int` is written at a row-kinded type-argument position; write an effect row here, such as `<>`, `<Stdout>` or `<IO | e>`"
@@ -3244,11 +3841,20 @@ test "an error in an impl's head or `requires` is reported at the impl, once" =
           ("lib.mdk", lib bad),
           (
             "mid.mdk",
-            "import lib.{V, v}\nexport\nn : Int\nn = v [2]\n",
+            """
+            import lib.{V, v}
+            export
+            n : Int
+            n = v [2]
+            """,
           ),
           (
             "main.mdk",
-            "import lib.{V, v}\nimport mid.{n}\nmain = println (v [1] + n)\n",
+            """
+            import lib.{V, v}
+            import mid.{n}
+            main = println (v [1] + n)
+            """,
           ),
         ]
         ["error: lib.mdk:6:38: \{kind}"],
@@ -3263,14 +3869,26 @@ test "an error in an impl's head or `requires` is reported at the impl, once" =
       "in the head",
       headlines
         (only
-          "data Lz (e : Effect) a = Lz a\ninterface V a where\n  v : a -> Int\nimpl V (Lz Int a) where\n  v x = 1\nmain = println (v (Lz 1 : Lz <> Int))\n")
+          """
+          data Lz (e : Effect) a = Lz a
+          interface V a where
+            v : a -> Int
+          impl V (Lz Int a) where
+            v x = 1
+          main = println (v (Lz 1 : Lz <> Int))
+          """)
         ["error: main.mdk:4:11: \{kind}"],
     ),
     (
       "a type for an authority in the head",
       headlines
         (only
-          "data Handle (p : Authority FileRead) = Handle Int\nimpl Eq (Handle Int) where\n  eq _ _ = True\nmain = println 1\n")
+          """
+          data Handle (p : Authority FileRead) = Handle Int
+          impl Eq (Handle Int) where
+            eq _ _ = True
+          main = println 1
+          """)
         [
           "error: main.mdk:2:16: `Int` is a type, but this slot is `Authority FileRead`; write an authority here: a binder's name, a literal of the label's domain, or `*`",
         ],
@@ -3354,7 +3972,11 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
 -- ── a flag after the file ─────────────────────────────────────────────────
 
 test "a flag of run after the file is noted, and the program still gets it" =
-  let program = "main =\n  println (args ())\n  exit 3\n"
+  let program = """
+    main =
+      println (args ())
+      exit 3
+    """
   let ran before after judge =
     held
       program
@@ -3409,7 +4031,17 @@ test "each declaration that does not parse is one error, and the good ones none"
         [
           (
             "main.mdk",
-            "f = x => x\n\ng x = match x\n  1 => 2\n  _ => x\n\nh = 3\n\nk xs = map (x => x) xs\n",
+            """
+            f = x => x
+
+            g x = match x
+              1 => 2
+              _ => x
+
+            h = 3
+
+            k xs = map (x => x) xs
+            """,
           ),
         ],
     ),
@@ -3467,7 +4099,11 @@ test "the errors beside a syntax error are the same from each verb, and nothing 
 test "the errors beside a syntax error of an imported module are that module's" =
   checks
     [
-      ("main.mdk", "import lib.{g}\n\nmain = println (g 1)\n"),
+      ("main.mdk", """
+        import lib.{g}
+
+        main = println (g 1)
+        """),
       ("lib.mdk", "f x = x $ 1\n\nexport\ng x = nosuch x\n"),
     ]
     [
@@ -3505,7 +4141,10 @@ test "what this language writes in another way is named, and writing it so is ac
       "main : IO ()\nmain = println 1\n"
       "1:10: `()` is a value, not a type; its type is written `Unit`, and what a function performs goes before its result, as in `main : <Stdout> Unit`"
       []
-      "main : <Stdout> Unit\nmain = println 1\n",
+      """
+      main : <Stdout> Unit
+      main = println 1
+      """,
     advice
       "prop \"p\" (x : Int, y : Int) = x + y == y + x\n"
       "1:17: each parameter of a property has parentheses of its own, as in `prop \"name\" (x : Int) (y : Int) = ...`"
@@ -3515,89 +4154,225 @@ test "what this language writes in another way is named, and writing it so is ac
       "f : Option Int -> Int\nf x = x ?? 0\n"
       "2:8: Medaka has no `??`; write `optionOr default x`"
       []
-      "f : Option Int -> Int\nf x = optionOr 0 x\n",
+      """
+      f : Option Int -> Int
+      f x = optionOr 0 x
+      """,
     advice
       "f xs =\n  let n = Ref 0\n  each (x => n = !n + x) xs\n  !n\n"
       "3:15: `=` defines a name and cannot stand in a lambda's body; to change a variable, make it a `Ref` and write `n := !n + 1`"
       []
-      "f xs =\n  let n = Ref 0\n  each (x => n := !n + x) xs\n  !n\n",
+      """
+      f xs =
+        let n = Ref 0
+        each (x => n := !n + x) xs
+        !n
+      """,
     advice
       "f n =\n  let g i =\n    i + 1\n  in g n\n"
       "4:2: a `let` with its definition on lines of its own takes no `in`; delete it, and indent the body as far as the `let`"
       []
-      "f n =\n  let g i =\n    i + 1\n  g n\n",
+      """
+      f n =
+        let g i =
+          i + 1
+        g n
+      """,
     advice
       "interface C a where\n  c : a -> Int\n\nimpl C Int where\n  c x = go x\n    where go y = y\n"
       "6:10: the definitions of a `where` start on the line below it, indented"
       []
-      "interface C a where\n  c : a -> Int\n\nimpl C Int where\n  c x = go x\n    where\n      go y = y\n",
+      """
+      interface C a where
+        c : a -> Int
+
+      impl C Int where
+        c x = go x
+          where
+            go y = y
+      """,
     advice
-      "import list.{foldl}\n\nf = foldl (a b => a + b) 0 [1]\n"
+      """
+      import list.{foldl}
+
+      f = foldl (a b => a + b) 0 [1]
+      """
       "1:13: module `list` has no export `foldl`: it is `fold` in Medaka, which is in the prelude and needs no import"
       []
       "f = fold (a b => a + b) 0 [1]\n",
     advice
-      "f : Int -> Option Int\nf x = foldM (a b => Some (a + b)) 0 [x]\n"
+      """
+      f : Int -> Option Int
+      f x = foldM (a b => Some (a + b)) 0 [x]
+      """
       "2:6: unbound variable `foldM`"
       ["did you mean `foldThen`? (Haskell's `foldM` is `foldThen` in Medaka)"]
-      "f : Int -> Option Int\nf x = foldThen (a b => Some (a + b)) 0 [x]\n",
+      """
+      f : Int -> Option Int
+      f x = foldThen (a b => Some (a + b)) 0 [x]
+      """,
     advice
-      "f : Option Int -> Int\nf x = match x\n  Ok n => n\n  _ => 0\n"
+      """
+      f : Option Int -> Int
+      f x = match x
+        Ok n => n
+        _ => 0
+      """
       "3:2: type mismatch: Result a b vs Option Int"
       [
         "one side is an `Option`, `Some x` or `None`, and the other a `Result`, `Ok x` or `Err e`; `okOr e` makes a `Result` of an `Option`, and `toOption` an `Option` of a `Result`",
       ]
-      "f : Option Int -> Int\nf x = match x\n  Some n => n\n  _ => 0\n",
+      """
+      f : Option Int -> Int
+      f x = match x
+        Some n => n
+        _ => 0
+      """,
     advice
-      "import string\nimport char.{toUpperAscii}\n\nf : String -> String\nf s = map toUpperAscii s\n"
+      """
+      import string
+      import char.{toUpperAscii}
+
+      f : String -> String
+      f s = map toUpperAscii s
+      """
       "5:23: `map` expects a container such as `List` here but got `String`"
       [
         "a `String` is not a container: `string.chars` gives the list of its characters, and `string.fromChars` makes a string of such a list",
       ]
-      "import string\nimport char.{toUpperAscii}\n\nf : String -> String\nf s = String.fromChars (map toUpperAscii (String.chars s))\n",
+      """
+      import string
+      import char.{toUpperAscii}
+
+      f : String -> String
+      f s = String.fromChars (map toUpperAscii (String.chars s))
+      """,
     advice
-      "import list.{sort}\n\nf : List Int -> List Int\nf = sort . map (+ 1)\n"
+      """
+      import list.{sort}
+
+      f : List Int -> List Int
+      f = sort . map (+ 1)
+      """
       "4:4: no field `map` in `List a -> List a`: a function has no fields; to compose functions write `f << g` or `g >> f`, and to use a name a module exports, import it (`import m.{map}`) or qualify it through an alias (`import m as M`, then `M.map`)"
       []
-      "import list.{sort}\n\nf : List Int -> List Int\nf = sort << map (+ 1)\n",
+      """
+      import list.{sort}
+
+      f : List Int -> List Int
+      f = sort << map (+ 1)
+      """,
     advice
-      "data P = { name : String }\n\nf : P -> Int\nf p = p.size\n"
+      """
+      data P = { name : String }
+
+      f : P -> Int
+      f p = p.size
+      """
       "4:6: no field `size` in `P`"
       ["`P` has one field, `name`"]
-      "data P = { name : String }\n\nf : P -> String\nf p = p.name\n",
+      """
+      data P = { name : String }
+
+      f : P -> String
+      f p = p.name
+      """,
     advice
-      "data P = { name : String, age : Int }\n\nf : P -> P\nf p = { p | nam = \"x\" }\n"
+      """
+      data P = { name : String, age : Int }
+
+      f : P -> P
+      f p = { p | nam = "x" }
+      """
       "4:6: unknown field `nam`"
       ["did you mean `name`?"]
-      "data P = { name : String, age : Int }\n\nf : P -> P\nf p = { p | name = \"x\" }\n",
+      """
+      data P = { name : String, age : Int }
+
+      f : P -> P
+      f p = { p | name = "x" }
+      """,
     advice
-      "data P = { name : String, age : Int }\n\nf = P { name = \"x\", size = 3 }\n"
+      """
+      data P = { name : String, age : Int }
+
+      f = P { name = "x", size = 3 }
+      """
       "3:4: unknown field `size`"
       ["`P` has the fields `age`, `name`"]
-      "data P = { name : String, age : Int }\n\nf = P { name = \"x\", age = 3 }\n",
+      """
+      data P = { name : String, age : Int }
+
+      f = P { name = "x", age = 3 }
+      """,
     advice
-      "data V = V Int deriving (Eq)\n\nimpl Num V where\n  add (V a) (V b) = V (a + b)\n  sub (V a) (V b) = V (a - b)\n  mul (V a) (V b) = V (a * b)\n  div (V a) (V b) = V (a / b)\n  rem (V a) (V b) = V (a % b)\n  negate (V a) = V (negate a)\n"
+      """
+      data V = V Int deriving (Eq)
+
+      impl Num V where
+        add (V a) (V b) = V (a + b)
+        sub (V a) (V b) = V (a - b)
+        mul (V a) (V b) = V (a * b)
+        div (V a) (V b) = V (a / b)
+        rem (V a) (V b) = V (a % b)
+        negate (V a) = V (negate a)
+      """
       "3:5: `impl Num V` is missing the methods `abs`, `signum`, `fromInt`; define them in the impl"
       []
-      "data V = V Int deriving (Eq)\n\nimpl Num V where\n  add (V a) (V b) = V (a + b)\n  sub (V a) (V b) = V (a - b)\n  mul (V a) (V b) = V (a * b)\n  div (V a) (V b) = V (a / b)\n  rem (V a) (V b) = V (a % b)\n  negate (V a) = V (negate a)\n  abs (V a) = V (abs a)\n  signum (V a) = V (signum a)\n  fromInt n = V n\n",
+      """
+      data V = V Int deriving (Eq)
+
+      impl Num V where
+        add (V a) (V b) = V (a + b)
+        sub (V a) (V b) = V (a - b)
+        mul (V a) (V b) = V (a * b)
+        div (V a) (V b) = V (a / b)
+        rem (V a) (V b) = V (a % b)
+        negate (V a) = V (negate a)
+        abs (V a) = V (abs a)
+        signum (V a) = V (signum a)
+        fromInt n = V n
+      """,
   ]
 
 test "a bound lost on a named path is answered with the type that keeps it" = expectEach
   [
     advice
-      "store = \"todo.json\"\n\nload : Unit -> <FileRead \"todo.json\"> Result String String\nload () = readFile store\n\nmain = println (debug (load ()))\n"
+      """
+      store = "todo.json"
+
+      load : Unit -> <FileRead "todo.json"> Result String String
+      load () = readFile store
+
+      main = println (debug (load ()))
+      """
       "4:19: performs <FileRead> where only <FileRead \"todo.json\"> is allowed"
       [
         "`load`'s signature declares <FileRead \"todo.json\">, and a signature names every effect its body performs; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it, as in `name : String @(FileRead \"todo.json\")`",
       ]
-      "store : String @(FileRead \"todo.json\")\nstore = \"todo.json\"\n\nload : Unit -> <FileRead \"todo.json\"> Result String String\nload () = readFile store\n\nmain = println (debug (load ()))\n",
+      """
+      store : String @(FileRead "todo.json")
+      store = "todo.json"
+
+      load : Unit -> <FileRead "todo.json"> Result String String
+      load () = readFile store
+
+      main = println (debug (load ()))
+      """,
   ]
 
 test "a type exported abstractly is one error, for its constructors and its fields" =
   let lib vis =
     "\{vis} data E = Bad Int | Worse Int\n\n\{vis} data R = { size : Int }\n\nexport r : R\nr = R { size = 1 }\n"
   let main =
-    "import lib.*\n\nf = Bad 1\ng = Worse 2\nh : R -> R\nh x = { x | size = 2 }\n"
+    """
+    import lib.*
+
+    f = Bad 1
+    g = Worse 2
+    h : R -> R
+    h x = { x | size = 2 }
+    """
   advises
     [("lib.mdk", lib "export"), ("main.mdk", main)]
     [
@@ -3612,7 +4387,18 @@ test "a grammar that refers to itself is one error, answered with `recursive`" =
     [
       (
         "main.mdk",
-        "import parser.*\n\ncount : Parser Int\ncount = choice [leaf, items]\n\nleaf : Parser Int\nleaf = deferMap (_ => 1) (char 'x')\n\nitems : Parser Int\nitems = deferMap sum (many count)\n",
+        """
+        import parser.*
+
+        count : Parser Int
+        count = choice [leaf, items]
+
+        leaf : Parser Int
+        leaf = deferMap (_ => 1) (char 'x')
+
+        items : Parser Int
+        items = deferMap sum (many count)
+        """,
       ),
     ]
     [
@@ -3624,7 +4410,18 @@ test "a grammar that refers to itself is one error, answered with `recursive`" =
     [
       (
         "main.mdk",
-        "import parser.*\n\ncount : Parser Int\ncount = recursive grammar\n\ngrammar : Parser Int -> Parser Int\ngrammar count = choice [leaf, items]\n  where\n    leaf = deferMap (_ => 1) (char 'x')\n    items = deferMap sum (many count)\n",
+        """
+        import parser.*
+
+        count : Parser Int
+        count = recursive grammar
+
+        grammar : Parser Int -> Parser Int
+        grammar count = choice [leaf, items]
+          where
+            leaf = deferMap (_ => 1) (char 'x')
+            items = deferMap sum (many count)
+        """,
       ),
     ]
 
@@ -3633,7 +4430,14 @@ test "a `defer` block names itself, and what runs an effect in it" =
     [
       (
         "main.mdk",
-        "import async.{Async, liftIO, runMain, yield}\n\nmain : <Stdout> Unit\nmain = runMain defer\n  println \"a\"\n  yield\n",
+        """
+        import async.{Async, liftIO, runMain, yield}
+
+        main : <Stdout> Unit
+        main = runMain defer
+          println "a"
+          yield
+        """,
       ),
     ]
     [
@@ -3645,7 +4449,14 @@ test "a `defer` block names itself, and what runs an effect in it" =
     [
       (
         "main.mdk",
-        "import async.{Async, liftIO, runMain, yield}\n\nmain : <Stdout> Unit\nmain = runMain defer\n  liftIO (() => println \"a\")\n  yield\n",
+        """
+        import async.{Async, liftIO, runMain, yield}
+
+        main : <Stdout> Unit
+        main = runMain defer
+          liftIO (() => println "a")
+          yield
+        """,
       ),
     ]
 
@@ -3654,7 +4465,14 @@ test "an argument in the place of another is one mismatch, not one for each read
     [
       (
         "main.mdk",
-        "port : String -> Option Int\nport s = if s == \"\" then None else Some 1\n\nf : String -> Option Int\nf s = Some (+ 1)\n  |> ap (port s)\n",
+        """
+        port : String -> Option Int
+        port s = if s == "" then None else Some 1
+
+        f : String -> Option Int
+        f s = Some (+ 1)
+          |> ap (port s)
+        """,
       ),
     ]
     [
@@ -3666,6 +4484,12 @@ test "an argument in the place of another is one mismatch, not one for each read
     [
       (
         "main.mdk",
-        "port : String -> Option Int\nport s = if s == \"\" then None else Some 1\n\nf : String -> Option Int\nf s = ap (Some (+ 1)) (port s)\n",
+        """
+        port : String -> Option Int
+        port s = if s == "" then None else Some 1
+
+        f : String -> Option Int
+        f s = ap (Some (+ 1)) (port s)
+        """,
       ),
     ]

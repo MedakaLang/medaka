@@ -57,10 +57,20 @@ test "a parse-error source is Err through parseTargetResult, even after a hit" =
   ]
 
 exSrcA : String
-exSrcA = "-- > 1 + 1\n-- 2\nx = 1\n"
+exSrcA = """
+  -- > 1 + 1
+  -- 2
+  x = 1
+  """
 
 exSrcB : String
-exSrcB = "-- > 2 + 2\n-- 4\n-- > 3 + 3\n-- 6\ny = 1\n"
+exSrcB = """
+  -- > 2 + 2
+  -- 4
+  -- > 3 + 3
+  -- 6
+  y = 1
+  """
 
 test "targetExamples switches its key with the source" = expectAll [
   expectEqual ["1 + 1"] (map exampleInput (targetExamples exSrcA)),
@@ -93,4 +103,9 @@ test "each property is listed with its line, under an attribute too" =
   expectEqual
     [("a", 1), ("b", 4)]
     (targetPropLines
-      "prop \"a\" (x : Int) = x == x\n\n@inline\nprop \"b\" (x : Int) = x == x\n")
+      """
+      prop "a" (x : Int) = x == x
+
+      @inline
+      prop "b" (x : Int) = x == x
+      """)

@@ -393,7 +393,12 @@ test "a program passes on its own loader variables and sets no others" = withScr
         Err e => fail e
         Ok (_, out, err) =>
           expectEqual
-            "same value: started\nother value: refused\nnot its own: refused\ninherited: started\n"
+            """
+            same value: started
+            other value: refused
+            not its own: refused
+            inherited: started
+            """
             (out ++ err),
     ])
 

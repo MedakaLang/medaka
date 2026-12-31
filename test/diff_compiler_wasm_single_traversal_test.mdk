@@ -734,11 +734,19 @@ internalExternRefused dir =
     ],
     answers
       "internal-importing"
-      "import array.{sortBy}\n\nmain = println (arrayGetUnsafe 0 (sortBy compare [|1|]))\n"
+      """
+      import array.{sortBy}
+
+      main = println (arrayGetUnsafe 0 (sortBy compare [|1|]))
+      """
       ["__MEDAKA_DIAGNOSTICS__", "R-INTERNAL-EXTERN", refusal],
     answers
       "library-alone"
-      "import array.{sortBy}\n\nmain = println (sortBy compare [|2, 1|])\n"
+      """
+      import array.{sortBy}
+
+      main = println (sortBy compare [|2, 1|])
+      """
       ["__MEDAKA_ANALYZE__"],
   ]
 
@@ -748,7 +756,10 @@ declaredRowRefused : String -> <IO, Exec, FileWrite> Expectation
 declaredRowRefused dir =
   let path = "\{dir}/playground-declared.mdk"
   let source =
-    "main : <Exec> Result String (Int, String, String)\nmain = runCommand \"ls\" []\n"
+    """
+    main : <Exec> Result String (Int, String, String)
+    main = runCommand "ls" []
+    """
   let ran = do
     _ <- writeFile path source
     boundedVerbSeconds

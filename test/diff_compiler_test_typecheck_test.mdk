@@ -1702,7 +1702,11 @@ test "a compiled run of a clean test file is judged by `medaka check` over the c
       without <- timedTest ["MEDAKA_NO_CHECK_STORE=1"] target
       _ <- writeFile
         "\{dir}/stored/lib.mdk"
-        "export\ntwice : Int -> Int\ntwice n = n + \"n\"\n"
+        """
+        export
+        twice : Int -> Int
+        twice n = n + "n"
+        """
       broken <- timedTest store target
       Ok (first, again, without, broken)
     match ran

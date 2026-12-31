@@ -246,7 +246,11 @@ detail_lines = ["native test run ended (probe exit 1) — lib/helper.mdk:3:10: r
 failure = "error"
 """,
   ),
-  ("lib/helper.mdk", "export\nshare : Int -> Int\nshare n = 10 / n\n"),
+  ("lib/helper.mdk", """
+    export
+    share : Int -> Int
+    share n = 10 / n
+    """),
   (
     "lib/located_test.mdk",
     """import lib.helper.{share}

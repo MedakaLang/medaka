@@ -1313,7 +1313,11 @@ test "a fresh evaluator serves marked trees from independent writers with overla
       ]
       writeFile
         target
-        "import doubles.{showList}\nimport pairs.{showPair}\nmain = println (showList [1] ++ showPair \"y\")\n"
+        """
+        import doubles.{showList}
+        import pairs.{showPair}
+        main = println (showList [1] ++ showPair "y")
+        """
     let arg = underCheckRoot root
     match staged
       Err e => fail e
@@ -1372,7 +1376,10 @@ test "check and run reparse a torn syntax file and run resolves a shadowing sour
       _ <- stageRoot root None
       _ <- traverse (copyInto stdlib) ["core.mdki", "core.mdke", "core.mdkd"]
       _ <- writeFile lib twiceSrc
-      writeFile target "import a.{twice}\nmain = println (debug (twice 3))\n"
+      writeFile target """
+        import a.{twice}
+        main = println (debug (twice 3))
+        """
     let arg = underCheckRoot root
     match staged
       Err e => fail e
@@ -1391,7 +1398,11 @@ test "check and run reparse a torn syntax file and run resolves a shadowing sour
             let shadow = do
               _ <- writeFile
                 "\{dir}/a.mdk"
-                "export\ntwice : Int -> Int\ntwice x = 7 * x\n"
+                """
+                export
+                twice : Int -> Int
+                twice x = 7 * x
+                """
               writeFile "\{dir}/a.mdkd" "("
             expectAll [
               checks,
@@ -1445,7 +1456,10 @@ mismatchedCompanion root stdlib target output =
 test "resolve failure in an importer still writes the clean module's trees" = withStagedStdlib
   (dir => match stageModules dir [
     ("good", twiceSrc),
-    ("bad", "import good.{absent}\nwrong = absent 1\n"),
+    ("bad", """
+      import good.{absent}
+      wrong = absent 1
+      """),
   ]
     Err e => fail e
     Ok _ => match runCommandBatch "env" 1 [

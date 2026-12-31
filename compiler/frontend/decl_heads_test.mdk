@@ -193,7 +193,11 @@ test "a module's heads leave out its private functions, their signatures, its te
     (rows (headsFor (parse moduleSrc)))
 
 test "the first declaration a module's heads leave out stays, with a replaced body" =
-  let onlyPrivate = headsFor (parse "f : Int -> Int\nf x = x\ng y = y\n")
+  let onlyPrivate = headsFor (parse """
+    f : Int -> Int
+    f x = x
+    g y = y
+    """)
   let onlyTests = headsFor (parse (testSrc ++ testSrc))
   let onlyProps = headsFor (parse (propSrc ++ testSrc))
   expectEqual
@@ -233,7 +237,13 @@ test "a module's heads keep a private declaration under an attribute and a funct
 
 test "a module with nothing private has the heads `declHeads` gives" =
   let decls =
-    parse "export\nf : Int -> Int\nf x = x\n\npublic export data T = A | B\n"
+    parse """
+      export
+      f : Int -> Int
+      f x = x
+
+      public export data T = A | B
+      """
   expectEqual
     (renderSExp (declsSExp (declHeads (_ => False) decls)))
     (renderSExp (declsSExp (headsFor decls)))

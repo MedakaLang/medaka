@@ -730,7 +730,10 @@ test "a hub that names what its source exports from two modules carries both, in
   let known = chainKnown [
     ("pa", namespaceSrc "pa" True ++ valueSrc),
     ("pb", namespaceSrc "pb" True ++ ifaceSrc),
-    ("h", "export import pa.*\nexport import pb.*\n"),
+    ("h", """
+      export import pa.*
+      export import pb.*
+      """),
     ("h2", "export import h.{T(..), R(..), I, E, foo}\n"),
   ]
   expectAll [
@@ -778,7 +781,10 @@ test "`R(..)` on a hub brings the constructor of the type it names, with that on
     let known = chainKnown [
       ("pa", record "x"),
       ("pb", record "y"),
-      ("q", "export import pa.{R}\nexport import pb.*\n"),
+      ("q", """
+        export import pa.{R}
+        export import pb.*
+        """),
       ("h", hubLines),
     ]
     match omLookup "h" known
@@ -792,8 +798,14 @@ test "`R(..)` on a hub brings the constructor of the type it names, with that on
     [("x", ("R", "pa")), ("y", ("R", "pb"))],
   )
   expectAll [
-    expectEqual want (boundAt "export import pa.*\nexport import q.*\n"),
-    expectEqual want (boundAt "export import q.*\nexport import pa.*\n"),
+    expectEqual want (boundAt """
+      export import pa.*
+      export import q.*
+      """),
+    expectEqual want (boundAt """
+      export import q.*
+      export import pa.*
+      """),
   ]
 
 test "a plain re-export of a type keeps the constructors the wildcard of its own module carries, and loses another module's" =

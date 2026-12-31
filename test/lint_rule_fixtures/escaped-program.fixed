@@ -1,0 +1,69 @@
+import test.{expectEqual, expectTrue}
+
+lineCount : String -> Int
+lineCount _ = 0
+
+-- expect-next-line rule-escaped-program
+twoLines = """
+  f x = x
+  main = f 1
+  """
+
+test "a program is reported in a test body, and its layout kept" =
+  -- expect-next-line rule-escaped-program
+  expectEqual 5 (lineCount """
+    f x =
+      x + 1
+
+    main =
+      f 1
+    """)
+
+test "a piece of a program is left alone" =
+  expectTrue
+    (all
+      (text => lineCount text == 0)
+      ["x = 1\ny = 2", " x = 1\n y = 2\n", "\nx = 1\ny = 2\n", "x = 1\ny = 2\n\n"])
+
+test "quotes, a backslash and a tab keep their value" =
+  -- expect-next-line rule-escaped-program
+  expectEqual 2 (lineCount """
+    x = "a\\n"
+    y = 'b' --\tend
+    """)
+
+test "one line, text that is no program, a hole and a block are left alone" =
+  expectTrue
+    (all
+      (text => lineCount text == 0)
+      [
+        "main = 1\n",
+        "expected 1\n  but got 2\n",
+        "x = \{lineCount "a"}\ny = 2\n",
+        r"x = 1\ny = 2",
+        """
+        x = 1
+        y = 2
+        """,
+      ])
+
+test "a directive silences it" =
+  -- The spelling itself is the subject.
+  -- lint-disable-next-line rule-escaped-program
+  expectEqual 2 (lineCount "x = 1\ny = 2\n")
+
+test "a literal that starts its line keeps its column" =
+  expectEqual
+    ""
+    -- expect-next-line rule-escaped-program
+    """
+    x = 1
+    y = 2
+    """
+
+test "a character nobody can see stays an escape" =
+  -- expect-next-line rule-escaped-program
+  expectEqual 2 (lineCount """
+    x = "\u{202e}"
+    y = 2
+    """)

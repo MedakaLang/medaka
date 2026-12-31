@@ -571,30 +571,72 @@ heldObjectCases = [
   ("bytes", "readFileBytes: Err ENOTCAPABLE\n"),
   ("hash", "hashFile: Err ENOTCAPABLE\n"),
   ("stream", "openReader: Err\n"),
-  ("write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
-  ("write-bytes", "writeFileBytes: Err ENOTCAPABLE\noutside: outside\n"),
-  ("write-mode", "writeFileMode: Err ENOTCAPABLE\noutside: outside\n"),
-  ("append", "appendFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("write", """
+    writeFile: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("write-bytes", """
+    writeFileBytes: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("write-mode", """
+    writeFileMode: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("append", """
+    appendFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   (
     "append-except",
-    "appendFileExceptStdout: Err ENOTCAPABLE\noutside: outside\n",
+    """
+    appendFileExceptStdout: Err ENOTCAPABLE
+    outside: outside
+    """,
   ),
   ("fsync", "fsync: Err ENOTCAPABLE\n"),
-  ("copy-from", "copyFile: Err ENOTCAPABLE\ncopy: unreadable\n"),
-  ("copy-to", "copyFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("copy-from", """
+    copyFile: Err ENOTCAPABLE
+    copy: unreadable
+    """),
+  ("copy-to", """
+    copyFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   ("list", "listDir: Err ENOTCAPABLE\n"),
   ("bound-read", "readFile: Err ENOTCAPABLE\n"),
-  ("bound-write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("bound-write", """
+    writeFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   ("steady-read", "readFile: Ok inside\n"),
-  ("steady-write", "writeFile: Ok\noutside: outside\ninside: written\n"),
+  ("steady-write", """
+    writeFile: Ok
+    outside: outside
+    inside: written
+    """),
   (
     "steady-write-bytes",
-    "writeFileBytes: Ok\noutside: outside\ninside: hi\n",
+    """
+    writeFileBytes: Ok
+    outside: outside
+    inside: hi
+    """,
   ),
-  ("steady-write-mode", "writeFileMode: Ok\noutside: outside\ninside: moded\n"),
+  ("steady-write-mode", """
+    writeFileMode: Ok
+    outside: outside
+    inside: moded
+    """),
   ("steady-fsync", "fsync: Ok\n"),
-  ("steady-append", "appendFile: Ok\noutside: outside\n"),
-  ("steady-copy-to", "copyFile: Ok\noutside: outside\n"),
+  ("steady-append", """
+    appendFile: Ok
+    outside: outside
+    """),
+  ("steady-copy-to", """
+    copyFile: Ok
+    outside: outside
+    """),
   ("steady-list", "listDir: Ok inner\n"),
   ("steady-stream", "openReader: Ok\n"),
   ("open-read", "readFile: Ok outside\n"),
@@ -605,7 +647,11 @@ heldObjectCases = [
   ("filtered-steady-read", "readFile: Ok inside\n"),
   (
     "filtered-steady-write",
-    "writeFile: Ok\noutside: outside\ninside: written\n",
+    """
+    writeFile: Ok
+    outside: outside
+    inside: written
+    """,
   ),
   ("filtered-steady-list", "listDir: Ok inner\n"),
   ("filtered-steady-stream", "openReader: Ok\n"),
@@ -720,7 +766,11 @@ heldEntryCases = [
   ),
   (
     "early-mkdir",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-mkdir",
@@ -728,20 +778,36 @@ heldEntryCases = [
   ),
   (
     "early-mkdir-slash",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "between-mkdir-slash",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-mkdir-slash",
     "makeDir: Ok\ninside: a directory, mode 755\noutside: absent\n",
   ),
-  ("mid-mkdir", "makeDir: Err EAGAIN\ninside: absent\noutside: absent\n"),
+  ("mid-mkdir", """
+    makeDir: Err EAGAIN
+    inside: absent
+    outside: absent
+    """),
   (
     "early-private",
-    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createPrivateEntryRaw: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-private",
@@ -749,7 +815,11 @@ heldEntryCases = [
   ),
   (
     "early-private-dir",
-    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createPrivateEntryRaw: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-private-dir",
@@ -757,7 +827,11 @@ heldEntryCases = [
   ),
   (
     "early-symlink",
-    "createSymlink: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createSymlink: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-symlink",

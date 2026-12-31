@@ -93,7 +93,10 @@ test "an application goes on in the lines that are further in" =
 
 test "columns are characters, whatever is before them" =
   expectEach
-    (map (at "-- é😀\r\na = \"é😀\\t\"\r\n") [
+    (map (at """
+      -- é😀
+      a = "é😀\\t"
+      """) [
       ("b = f \"😀\" ¦", f 1),
       ("b = f x\t¦", f 1),
       ("b = f x ¦\r", f 1),

@@ -25,7 +25,10 @@ import tools.run_cache.{
 sample : CachedRun
 sample = CachedRun {
   entry = 7,
-  warnings = "warning: one\nwarning: two\n",
+  warnings = """
+    warning: one
+    warning: two
+    """,
   object = B.encodeUtf8 "not an object, only bytes",
 }
 

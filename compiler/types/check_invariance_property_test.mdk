@@ -459,7 +459,11 @@ splitModules blocks cut =
     ("a", baseBlock ++ join "" (map snd first)),
     (
       "b",
-      "import a.*\nexport\nentryMark x = x\n" ++ join "" (map snd second),
+      """
+      import a.*
+      export
+      entryMark x = x
+      """ ++ join "" (map snd second),
     ),
   ]
 

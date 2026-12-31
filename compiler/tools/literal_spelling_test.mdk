@@ -29,3 +29,8 @@ test "a rewrite that removes a block string, or has none, is left as it is" = ex
     expectEqual (Some "x") (respell "const x \{block}" "x"),
     expectEqual (Some "g \"a\"") (respell "f \"a\"" "g \"a\""),
   ]
+
+test "a block that a rewrite chose is not written back as it was" =
+  expectEqual
+    (Some "f \"\"\"\n\\u{202E}a\n\"\"\"")
+    (respell "f \"\\u{202e}a\\n\"" "f \"\"\"\n\\u{202E}a\n\"\"\"")

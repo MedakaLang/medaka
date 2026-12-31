@@ -34,13 +34,21 @@ test "probe namespaces avoid occupied bindings and aliases without rewriting sou
       (freshProbeNonce
         "123"
         ["__np_", "NpCore_"]
-        "__np_123_state = 0\nimport core as NpCore_123_1\n__np_123_2_state = 0\n"),
+        """
+        __np_123_state = 0
+        import core as NpCore_123_1
+        __np_123_2_state = 0
+        """),
     expectEqual
       "123"
       (freshProbeNonce
         "123"
         ["__np_", "NpCore_"]
-        "-- __np_123_state\nmessage = \"NpCore_123\"\n__np_1234_state = 0\n"),
+        """
+        -- __np_123_state
+        message = "NpCore_123"
+        __np_1234_state = 0
+        """),
     expectEqual
       "123_1"
       (freshProbeNonce
@@ -460,7 +468,11 @@ prop "shape" (left : List (Tree Int)) (right : Tree Int) = left == left && right
 
 test "native source salts helper globals without rewriting user globals" =
   let text =
-    "__np_state : Int\n__np_state = 77\nprop \"shape\" (n : Int) = __np_state == 77 && n == n\n"
+    """
+    __np_state : Int
+    __np_state = 77
+    prop "shape" (n : Int) = __np_state == 77 && n == n
+    """
   match rendered text
     Err message => fail message
     Ok probe => match parse probe
@@ -569,7 +581,11 @@ test "native source prints a reference write as `:=`, which no program binds" = 
 
 test "native source spells a section after a b-prime binder" = expectProbeRelexes
   "a b-prime binder beside a section"
-  "prop \"shape\" (n : Int) =\n  let b' = n\n  (+ 1) b' == b' + 1\n"
+  """
+  prop "shape" (n : Int) =
+    let b' = n
+    (+ 1) b' == b' + 1
+  """
   (probe => expectAll [
     expectEqual 0 (countOccurrences "$" probe),
     expectTrue (contains "(__pt0 => __pt0 + 1) b'" probe),

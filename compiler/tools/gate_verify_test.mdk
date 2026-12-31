@@ -253,7 +253,13 @@ readerTree = [
   ("test/shared.sh", "true\n"),
   (
     "test/module_test.mdk",
-    "import helper.{h}\n\nfiles = [\"medaka.toml\", h]\n-- underRoot \"test/other.tab\"\nledger = underRoot \"test/ledger.tab\"\n",
+    """
+    import helper.{h}
+
+    files = ["medaka.toml", h]
+    -- underRoot "test/other.tab"
+    ledger = underRoot "test/ledger.tab"
+    """,
   ),
   ("test/helper.mdk", "export h = \"x\"\n"),
   ("compiler/driver/loader.mdk", "x = 1\n"),

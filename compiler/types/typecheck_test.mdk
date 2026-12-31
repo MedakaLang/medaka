@@ -332,8 +332,14 @@ attributeSpellings = [
 
 attributedSigCases : List String
 attributedSigCases = [
-  "f : Int -> Int\nf x = \"s\"\n",
-  "g : Num a => a -> a\ng x = \"s\"\n",
+  """
+  f : Int -> Int
+  f x = "s"
+  """,
+  """
+  g : Num a => a -> a
+  g x = "s"
+  """,
 ]
 
 test "an attribute above a signature keeps the signature binding the definition" =
@@ -684,7 +690,10 @@ test "finalized scheme queries drain numeric predicates on cold and keyed calls"
   let keyed = numericSchemeObserved (Some (977, 983)) source
   let repeated = numericSchemeObserved (Some (977, 983)) source
   let (failedErrors, _) =
-    numericCheckObserved "value : Int\nvalue = \"wrong\"\n"
+    numericCheckObserved """
+      value : Int
+      value = "wrong"
+      """
   let afterFailure = numericSchemeObserved (Some (977, 983)) source
   expectEach [
     (
@@ -825,7 +834,10 @@ test "declared and inferred arithmetic retain one Num slot at finalized queries"
     arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
   let repeated =
     arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
-  let failed = arithmeticErrorCodes "bad : Int\nbad = \"wrong\"\n"
+  let failed = arithmeticErrorCodes """
+    bad : Int
+    bad = "wrong"
+    """
   let afterFailure =
     arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
   expectEach [
@@ -893,7 +905,10 @@ arithmeticTraceObserved source =
 
 test "operator events correlate by whole span scope and exact prelude Num predicate" =
   let (errors, trace, assumptions) =
-    arithmeticTraceObserved "value : Num a => a -> a\nvalue x = x + 0\n"
+    arithmeticTraceObserved """
+      value : Num a => a -> a
+      value x = x + 0
+      """
   let operator = filter (view => view.ntvOrigin == (2, 10, 2, 15)) trace
   let literal = filter (view => view.ntvOrigin == (2, 14, 2, 15)) trace
   expectAll [
@@ -930,7 +945,10 @@ test "operator events correlate by whole span scope and exact prelude Num predic
 
 test "generic remainder uses the same scoped Num evidence route" =
   let (errors, trace, assumptions) =
-    arithmeticTraceObserved "value : Num a => a -> a -> a\nvalue x y = x % y\n"
+    arithmeticTraceObserved """
+      value : Num a => a -> a -> a
+      value x y = x % y
+      """
   let operator = filter (view => view.ntvOrigin == (2, 12, 2, 17)) trace
   expectAll [
     expectEqual [] errors,
@@ -1135,15 +1153,24 @@ test "arithmetic keeps missing Num and explicit result mismatches loud" = expect
   [
     expectEqual
       ["T-MISSING-CONSTRAINT"]
-      (arithmeticErrorCodes "bad : a -> a -> a\nbad x y = x + y\n"),
+      (arithmeticErrorCodes """
+        bad : a -> a -> a
+        bad x y = x + y
+        """),
     expectEqual
       ["T-TYPE-TOO-GENERAL", "T-NO-IMPL"]
       (arithmeticErrorCodes
-        "bad : Num a => a -> a -> (a, Bool)\nbad x y = (x + y, x)\n"),
+        """
+        bad : Num a => a -> a -> (a, Bool)
+        bad x y = (x + y, x)
+        """),
   ]
 
 declaredNumHelperSource : String
-declaredNumHelperSource = "value : Num a => Int -> a\nvalue n = fromInt n\n"
+declaredNumHelperSource = """
+  value : Num a => Int -> a
+  value n = fromInt n
+  """
 
 schemeVariableCount : Scheme -> Int
 schemeVariableCount (Forall variables _ _ _ _ _) = listLen variables
@@ -1198,7 +1225,10 @@ test "declared numeric result retains its quantifier and given at finalized quer
     declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
   let repeated =
     declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
-  let failed = declaredNumErrorCodes "value : Int\nvalue = \"wrong\"\n"
+  let failed = declaredNumErrorCodes """
+    value : Int
+    value = "wrong"
+    """
   let afterFailure =
     declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
   expectEach [
@@ -1311,13 +1341,22 @@ test "declared result protection preserves missing-context and value-restriction
   [
     expectEqual
       ["T-MISSING-CONSTRAINT"]
-      (declaredNumErrorCodes "value : Int -> a\nvalue n = fromInt n\n"),
+      (declaredNumErrorCodes """
+        value : Int -> a
+        value n = fromInt n
+        """),
     expectEqual
       ["T-SIG-OVER-EXPANSIVE"]
-      (declaredNumErrorCodes "value : Num a => a\nvalue = fromInt 0\n"),
+      (declaredNumErrorCodes """
+        value : Num a => a
+        value = fromInt 0
+        """),
     -- A literal is a syntactic value (DICT-SEMANTICS 4.1 G2), so its declared
     -- type quantifies.
-    expectEqual [] (declaredNumErrorCodes "value : Num a => a\nvalue = 0\n"),
+    expectEqual [] (declaredNumErrorCodes """
+      value : Num a => a
+      value = 0
+      """),
   ]
 
 handlerDecls : String
@@ -2318,7 +2357,10 @@ superSource = joinNl [
 ]
 
 failedSource : String
-failedSource = "bad : Int\nbad = True\n"
+failedSource = """
+  bad : Int
+  bad = True
+  """
 
 conflictingSource : String
 conflictingSource = joinNl [
@@ -3433,7 +3475,13 @@ test "every goal that writes a method cell notes into that cell's summary" =
 
 ioJoinPrelude : String
 ioJoinPrelude =
-  "export effect Audit\nexport extern runIt : String -> <Exec> Unit\nexport extern say : String -> <Stdout> Unit\nexport extern emitAudit : Unit -> <Audit> Unit\nexport extern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit\n"
+  """
+  export effect Audit
+  export extern runIt : String -> <Exec> Unit
+  export extern say : String -> <Stdout> Unit
+  export extern emitAudit : Unit -> <Audit> Unit
+  export extern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit
+  """
 
 -- The drive inputs under the profile `name` names, selected the way
 -- `check --target` selects it.
@@ -3593,7 +3641,11 @@ noImplMessages inputs entry =
         ])))
 
 libEntry : String
-libEntry = "import lib.{LibT(..)}\n\nmain = add LibT LibT\n"
+libEntry = """
+  import lib.{LibT(..)}
+
+  main = add LibT LibT
+  """
 
 test "a missing impl of the prelude's interface for a stdlib module's type offers nothing to write" =
   expectEqual
@@ -3615,7 +3667,10 @@ nodeJoinClause : String
 nodeJoinClause = "; `IO` on `wasmgc/node` is \{nodeJoin}"
 
 test "an <IO> entry performing only granted labels is admitted on wasm" =
-  let source = "main : <IO> Unit\nmain = say \"hi\"\n"
+  let source = """
+    main : <IO> Unit
+    main = say "hi"
+    """
   expectEach [
     ("none", expectEqual [] (ioJoinCheck None [("entry", source)])),
     ("wasm", expectEqual [] (ioJoinCheck (Some "wasm") [("entry", source)])),
@@ -3623,7 +3678,13 @@ test "an <IO> entry performing only granted labels is admitted on wasm" =
 
 test "an <IO> function running a command is refused on wasm at the call" =
   let source =
-    "listDir : Unit -> <IO> Unit\nlistDir _ = runIt \"ls\"\n\nmain : <IO> Unit\nmain = listDir ()\n"
+    """
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+
+    main : <IO> Unit
+    main = listDir ()
+    """
   expectEach [
     ("none", expectEqual [] (ioJoinCheck None [("entry", source)])),
     (
@@ -3647,8 +3708,21 @@ test "an <IO> function running a command is refused on wasm at the call" =
 
 test "an unused <IO> library function running a command is refused on wasm" =
   let lib =
-    "export\ndouble : Int -> Int\ndouble x = x * 2\n\nexport\nlistDir : Unit -> <IO> Unit\nlistDir _ = runIt \"ls\"\n"
-  let entry = "import lib.{double}\n\nmain : <Stdout> Unit\nmain = say \"hi\"\n"
+    """
+    export
+    double : Int -> Int
+    double x = x * 2
+
+    export
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+    """
+  let entry = """
+    import lib.{double}
+
+    main : <Stdout> Unit
+    main = say "hi"
+    """
   let sources = [("lib", lib), ("entry", entry)]
   expectEach [
     ("none", expectEqual [] (ioJoinCheck None sources)),
@@ -3668,7 +3742,10 @@ test "an unused <IO> library function running a command is refused on wasm" =
   ]
 
 test "a leak past an <IO> bound names what IO joins on a narrowed target only" =
-  let source = "audit : Unit -> <IO> Unit\naudit _ = emitAudit ()\n"
+  let source = """
+    audit : Unit -> <IO> Unit
+    audit _ = emitAudit ()
+    """
   let bare = "performs <Audit> where only <IO> is allowed"
   expectEach [
     (
@@ -3740,7 +3817,10 @@ test "a nested let group that itself leaks is reported once, beside the enclosin
 -- An extern's row names its labels, so it is the same on `wasmgc/wasi-p2`,
 -- where a written `IO` stands for no label at all.
 test "an extern of every host label in a pure function is refused on every profile" =
-  let source = "measure : Unit -> Unit\nmeasure _ = touchAll ()\n"
+  let source = """
+    measure : Unit -> Unit
+    measure _ = touchAll ()
+    """
   let bare = "performs <IO> where only <> is allowed"
   let listed =
     "performs <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> where only <> is allowed"
@@ -3774,8 +3854,17 @@ test "an extern of every host label in a pure function is refused on every profi
 -- profile must not be served under another.
 ioJoinKeyedCheck : Option String -> List (String, Int, String, String)
 ioJoinKeyedCheck name =
-  let lib = "export\nlistDir : Unit -> <IO> Unit\nlistDir _ = runIt \"ls\"\n"
-  let entry = "import lib.{listDir}\n\nmain : <IO> Unit\nmain = say \"hi\"\n"
+  let lib = """
+    export
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+    """
+  let entry = """
+    import lib.{listDir}
+
+    main : <IO> Unit
+    main = say "hi"
+    """
   ioJoinErrors
     (checkModulesDiagsChain
       (inputsUnder name)
@@ -6290,12 +6379,21 @@ test "ordinary return traces are fresh while cache hits replay no events" =
       (resolveFile
         (openWalk [] [])
         "return_failed"
-        (desugar (parseLocated "value : Int\nvalue = \"wrong\"\n")))
+        (desugar (parseLocated """
+          value : Int
+          value = "wrong"
+          """)))
   let afterFailure = freshMethodReturnStages "return_fresh"
-  let success = "import return_cache_prefix.{cached}\nentry = cached\n"
+  let success = """
+    import return_cache_prefix.{cached}
+    entry = cached
+    """
   let cold = cachedMethodReturnObserved success
   let hit = cachedMethodReturnObserved success
-  let failedHit = cachedMethodReturnObserved "entry : Int\nentry = \"wrong\"\n"
+  let failedHit = cachedMethodReturnObserved """
+    entry : Int
+    entry = "wrong"
+    """
   let afterFailedHit = cachedMethodReturnObserved success
   expectEach [
     (
@@ -6366,7 +6464,10 @@ returnMemoPrefix useBool =
 
 returnMemoEntry : String
 returnMemoEntry =
-  "import return_memo_prefix.{cached, useHidden}\nentry = cached\n"
+  """
+  import return_memo_prefix.{cached, useHidden}
+  entry = cached
+  """
 
 returnMemoConflictPrefix : String
 returnMemoConflictPrefix = joinNl [
@@ -6431,7 +6532,10 @@ test "a served prefix reports as the checked one across requests" =
   let cold = returnMemoObserved pSource returnMemoEntry pSource
   let hit = returnMemoObserved pSource returnMemoEntry pSource
   let failed =
-    returnMemoObserved pSource "entry : Int\nentry = \"wrong\"\n" pSource
+    returnMemoObserved pSource """
+      entry : Int
+      entry = "wrong"
+      """ pSource
   let afterFailed = returnMemoObserved pSource returnMemoEntry pSource
   let conflict =
     returnMemoObserved
@@ -6573,7 +6677,10 @@ accPrefix useBool =
   ]
 
 accEntry : String
-accEntry = "import acc_prefix.{cached, useHidden, useNeed}\nentry = cached\n"
+accEntry = """
+  import acc_prefix.{cached, useHidden, useNeed}
+  entry = cached
+  """
 
 accConflict : String
 accConflict = joinNl [
@@ -6657,7 +6764,10 @@ accQs = [
       accDrive
         "acc-q"
         (accPrefix False)
-        "entry : Int\nentry = \"wrong\"\n"
+        """
+        entry : Int
+        entry = "wrong"
+        """
         (accPrefix False)
     0),
   QKind "conflicting" (_ =>
@@ -6730,7 +6840,10 @@ test "P -> Q -> P: P rendered after Q equals cold P, for every kind of Q" =
 test "the keyed chain's report: withheld on an ill-typed graph, checked on a clean one" =
   let pSrc2 = accPrefix False
   let (bad, _) =
-    accDrive "acc-chain-bad" pSrc2 "entry : Int\nentry = \"wrong\"\n" pSrc2
+    accDrive "acc-chain-bad" pSrc2 """
+      entry : Int
+      entry = "wrong"
+      """ pSrc2
   let (good, _) = accDrive "acc-chain-good" pSrc2 accEntry pSrc2
   expectEach [
     ("ill-typed: withheld", expectTrue (isNone bad.trChecked)),
@@ -6746,7 +6859,10 @@ test "a graph-visible instance added to the prefix: warm P' equals cold P'" =
     "export useSpeak x = speak x",
   ]
   let withInst = joinNl [noInst, "impl Speak Int where", "  speak _ = \"int\""]
-  let entry = "import acc_prefix.{useSpeak}\nentry = useSpeak 1\n"
+  let entry = """
+    import acc_prefix.{useSpeak}
+    entry = useSpeak 1
+    """
   let _ = accDrive "acc-inst" noInst entry noInst
   let warm = accRender (accDrive "acc-inst" withInst entry withInst)
   let _ = accDrive "acc-inst-other" (accPrefix False) accEntry (accPrefix False)

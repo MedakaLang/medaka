@@ -1499,7 +1499,11 @@ test "a directory given or imported as a source file is named in the refusal" = 
     let entry = "\{dir}/entry.mdk"
     let files = [
       ("folder.mdk/inner.txt", ""),
-      ("entry.mdk", "import folder.{a}\n\nmain = println a\n"),
+      ("entry.mdk", """
+        import folder.{a}
+
+        main = println a
+        """),
     ]
     match writeTree dir files
       Err e => fail e

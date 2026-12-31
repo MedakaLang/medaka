@@ -303,19 +303,29 @@ tupL n = (n, "t")
 sameEntry : Kind -> Order -> String
 sameEntry KType o =
   join "" (ordered o ["import base.{T(..)}\n", "import left.{T(..), mkL}\n"])
-    ++ "extern same : a -> a -> a\nextern anInt : Int\n"
+    ++ """
+      extern same : a -> a -> a
+      extern anInt : Int
+      """
     ++ "probe = same (mkL anInt) T\n"
 sameEntry KIface o =
   join
       ""
       (ordered o ["import base.{T(..), Sh, sh}\n", "import left.{Sh, useL}\n"])
-    ++ "g : Sh a => a -> Int\ng x = useL x\nprobe = (g T, sh T)\n"
+    ++ """
+      g : Sh a => a -> Int
+      g x = useL x
+      probe = (g T, sh T)
+      """
 sameEntry KBinding o =
   join "" (ordered o ["import base.{T(..), f}\n", "import left.{f}\n"])
     ++ "probe = f T\n"
 sameEntry KTuple o =
   join "" (ordered o ["import base.{tupB}\n", "import left.{tupL}\n"])
-    ++ "extern same : a -> a -> a\nextern anInt : Int\n"
+    ++ """
+      extern same : a -> a -> a
+      extern anInt : Int
+      """
     ++ "probe = same (tupB anInt) (tupL anInt)\n"
 
 -- Module `m<i>`'s own declaration of the kind's name.

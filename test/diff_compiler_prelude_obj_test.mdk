@@ -432,7 +432,10 @@ wholeInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 wholeInitRow w =
   let hello = "\{w}/hello_init.mdk"
   let source =
-    "greeting = stringConcat [\"hel\", \"lo\"]\nmain = if otherwise then println greeting else ()\n"
+    """
+    greeting = stringConcat ["hel", "lo"]
+    main = if otherwise then println greeting else ()
+    """
   match writeFile hello source
     Err e => fail "could not write the hello probe: \{e}"
     Ok _ =>

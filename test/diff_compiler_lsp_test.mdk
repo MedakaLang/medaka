@@ -772,18 +772,42 @@ rejectedSrcs : List (Int, String)
 rejectedSrcs = [
   (
     2,
-    "ok = 1\ndata T = T Int\nimpl D T where\n  display (T x) = \"B\" ++ display x\n",
+    """
+    ok = 1
+    data T = T Int
+    impl D T where
+      display (T x) = "B" ++ display x
+    """,
   ),
   (
     3,
-    "ok = 1\ntwice : Thenable m => (Int -> m Int) -> Int\nmain = println (twice (x => [x]))\n",
+    """
+    ok = 1
+    twice : Thenable m => (Int -> m Int) -> Int
+    main = println (twice (x => [x]))
+    """,
   ),
   (
     4,
-    "ok = 1\ninterface Named a where\n  named : a -> String\n  named : a -> String\nimpl Named Int where\n  named _ = \"int\"\n",
+    """
+    ok = 1
+    interface Named a where
+      named : a -> String
+      named : a -> String
+    impl Named Int where
+      named _ = "int"
+    """,
   ),
-  (5, "ok = 1\nb = 2\nu = (b | b)\n"),
-  (6, "ok = 1\nb = 2\nu = [w@(b)]\n"),
+  (5, """
+    ok = 1
+    b = 2
+    u = (b | b)
+    """),
+  (6, """
+    ok = 1
+    b = 2
+    u = [w@(b)]
+    """),
 ]
 
 -- # A name two imports bind
@@ -858,10 +882,21 @@ x = H.pick 1
 bindingFiles : List (String, String)
 bindingFiles = [
   manifest,
-  ("values.mdk", "export pick : Int\npick = 1\n"),
+  ("values.mdk", """
+    export pick : Int
+    pick = 1
+    """),
   (
     "hub.mdk",
-    "export import values.*\n\nexport interface Pick a where\n  pick : a -> Int\n\nimpl Pick Int where\n  pick n = n\n",
+    """
+    export import values.*
+
+    export interface Pick a where
+      pick : a -> Int
+
+    impl Pick Int where
+      pick n = n
+    """,
   ),
   ("main.mdk", bindingUserSrc),
 ]
@@ -1678,9 +1713,18 @@ probes = [
     name = "hover-ambiguous-import",
     files = [
       manifest,
-      ("a.mdk", "export n : Int\nn = 1\n"),
-      ("b.mdk", "export n : Bool\nn = True\n"),
-      ("h.mdk", "export import a.*\nexport import b.*\n"),
+      ("a.mdk", """
+        export n : Int
+        n = 1
+        """),
+      ("b.mdk", """
+        export n : Bool
+        n = True
+        """),
+      ("h.mdk", """
+        export import a.*
+        export import b.*
+        """),
       ("main.mdk", ambiguousSrc),
     ],
     requests =
@@ -4708,9 +4752,17 @@ detailsOf id label objs =
 
 test "completion offers a private name of core only where an import binds it" = withScratchDir
   (dir =>
-    let plain = "import list\n\nmain = 1\n"
+    let plain = """
+      import list
+
+      main = 1
+      """
     let importing =
-      "import names.{floatSignBit, identity}\n\nmain = identity 1\n"
+      """
+      import names.{floatSignBit, identity}
+
+      main = identity 1
+      """
     match layOut dir [
       manifest,
       (
@@ -5365,7 +5417,10 @@ test "a resolve diagnostic's fix is a quick fix on its range" =
   let uri = "file:///unbound.mdk"
   let (errors, out) = drive [
     initCaps,
-    didOpenMsg uri "-- 😀\nmain = println (lenght [1, 2])\n",
+    didOpenMsg uri """
+      -- 😀
+      main = println (lenght [1, 2])
+      """,
     codeActionsOn 2 uri (coordRange 1 18 18) [],
     codeActionsOn 3 uri (coordRange 1 22 22) ["quickfix"],
     codeActionsOn 4 uri (coordRange 1 2 2) [],
@@ -5527,7 +5582,10 @@ test "a lint fix is a quick fix, and one action makes every safe one" = withScra
     (Ok _, Ok _, Ok _, Ok _) =>
       let uri = "file://" ++ dir ++ "/a.mdk"
       let pinned = "file://" ++ dir ++ "/pinned.mdk"
-      let src = "import list.{sort}\nmain = println (not (1 == 2))\n"
+      let src = """
+        import list.{sort}
+        main = println (not (1 == 2))
+        """
       let every = Some "source.fixAll.medaka"
       let (errors, out) = drive [
         initCaps,
@@ -6077,7 +6135,10 @@ test "each request answers from the text sent last, of its own buffer and of an 
   (dir => match layOut dir [
     ("medaka.toml", "[package]\nname = \"fresh\"\n"),
     ("lib.mdk", "export value = 1\n"),
-    ("main.mdk", "import lib.{value}\nshown = value\n"),
+    ("main.mdk", """
+      import lib.{value}
+      shown = value
+      """),
   ]
     Err e => fail e
     Ok _ =>
@@ -6092,13 +6153,21 @@ test "each request answers from the text sent last, of its own buffer and of an 
       ]
       let (errors, out) =
         drive
-          ([didOpenMsg main "import lib.{value}\nshown = value\n"]
+          ([didOpenMsg main """
+            import lib.{value}
+            shown = value
+            """]
             ++ ask 10 1 8
             ++ ask 20 1 8
             ++ [
               didChangeMsg
                 main
-                "-- moved\nimport lib.{value}\n\nshown = value\n",
+                """
+                -- moved
+                import lib.{value}
+
+                shown = value
+                """,
             ]
             ++ ask 30 3 8
             ++ [didOpenMsg lib "\nexport value = \"s\"\n"]
@@ -8263,7 +8332,11 @@ test "a rename edits the texts the editor has open, and on disk the files it doe
     let uri = "file://\{dir}/main.mdk"
     -- the open text is a line longer than the file on disk, and its use of `area`
     -- comes after two characters that UTF-16 writes as three units
-    let onDisk = "import lib.{Shape(..), area}\n\nmain = println (area Dot)\n"
+    let onDisk = """
+      import lib.{Shape(..), area}
+
+      main = println (area Dot)
+      """
     let (text, line, column) =
       cursorIn
         "import lib.{Shape(..), area}\n\n-- `area`\r\nmain = println \"é😀 \\{ar¦ea (Disk 2)}\"\n"
@@ -8271,7 +8344,11 @@ test "a rename edits the texts the editor has open, and on disk the files it doe
       manifest,
       ("lib.mdk", renamedLib),
       ("main.mdk", onDisk),
-      ("other.mdk", "import lib as L\n\ntwo = L.area (L.Disk 2)\n"),
+      ("other.mdk", """
+        import lib as L
+
+        two = L.area (L.Disk 2)
+        """),
     ]
       Err e => fail e
       Ok _ =>
@@ -8350,7 +8427,16 @@ test "a rename that would be wrong is refused, and says why" = withScratchDir
         renameTo (id + 1) uri (line, column) new,
       ]
     let text =
-      "import lib.{Shape(..), area as size}\nimport string.{trim}\n\ntwice count =\n  let wide = count * 2\n  size Dot + wide + count\n\nmain = println (trim \"a\")\n"
+      """
+      import lib.{Shape(..), area as size}
+      import string.{trim}
+
+      twice count =
+        let wide = count * 2
+        size Dot + wide + count
+
+      main = println (trim "a")
+      """
     let at old new = replaceFirst old new text
     match layOut dir [manifest, ("lib.mdk", renamedLib), ("main.mdk", text)]
       Err e => fail e
@@ -8419,10 +8505,26 @@ test "a missing name is imported from the project or the library" = withScratchD
   (dir => match layOut dir [
     manifest,
     ("shapes/kinds.mdk", renamedLib),
-    ("user.mdk", "import main.{main}\n\nexport\nlocalOnly = main\n"),
-    ("hidden.mdk", "export data Token = Token Int\n\nexport\ngirth = 1\n"),
-    ("other.mdk", "export\ngirth = 2\n"),
-    ("shapes_test.mdk", "export\ngirth = 3\n"),
+    ("user.mdk", """
+      import main.{main}
+
+      export
+      localOnly = main
+      """),
+    ("hidden.mdk", """
+      export data Token = Token Int
+
+      export
+      girth = 1
+      """),
+    ("other.mdk", """
+      export
+      girth = 2
+      """),
+    ("shapes_test.mdk", """
+      export
+      girth = 3
+      """),
   ]
     Err e => fail e
     Ok _ =>
@@ -8846,7 +8948,11 @@ test "a module that comes to be ends the error of its import" = withScratchDir
       let (errors, out) =
         driveEditing
           "\{dir}/session.out"
-          [didOpenMsg uri "import late.{f}\n\nmain = println f\n"]
+          [didOpenMsg uri """
+            import late.{f}
+
+            main = println f
+            """]
           1
           "printf 'export\\nf = 1\\n' > '\{dir}/late.mdk'"
           [
@@ -8928,7 +9034,14 @@ test "formatting a range formats its declarations and nothing else" =
         ("options", jObject []),
       ])
   let (errors, out) = drive [
-    didOpenMsg uri "a=\"é😀\"\n\nf x=\n  x+1 -- one\n\nc=3\n",
+    didOpenMsg uri """
+      a="é😀"
+
+      f x=
+        x+1 -- one
+
+      c=3
+      """,
     ask 2 3 3,
     ask 3 1 1,
     didChangeMsg uri "a=1\nb = (\n",
