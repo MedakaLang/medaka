@@ -54,8 +54,7 @@ isBad b = b < 32 && b /= 9 && b /= 10
 firstBad : Array Int -> Option (Int, Int)
 firstBad bs = match A.findIndex isBad bs
   None => None
-  Some i =>
-    map (b => (1 + length (filter (== 10) (A.take i bs)), b)) (A.get i bs)
+  Some i => map (b => (1 + count (== 10) (A.take i bs), b)) (A.get i bs)
 
 -- Prepend a report line for one file when it holds a bad byte.
 addBad : String -> Array Int -> List String -> List String

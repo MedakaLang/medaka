@@ -48,7 +48,7 @@
 import compiler_cli_test_support.{chompNewlines, fixtureStems}
 import fs.{expectUnitCount}
 import json as J
-import list.{head, last, reverse, somes, sort}
+import list.{head, last, reverse, sort}
 import string.{
   contains, endsWith, lines, replaceAll, split, startsWith, trim, unlines
 }
@@ -145,7 +145,7 @@ test "eval_json: `medaka run --json` agrees with the committed goldens, byte for
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok names =>
-      let failures = somes (map (gradeOne marker) names)
+      let failures = filterMap (gradeOne marker) names
       match failures
         [] => pass
         _ =>

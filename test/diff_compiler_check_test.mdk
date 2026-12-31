@@ -95,9 +95,9 @@ import compiler_cli_test_support.{
 }
 import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
-import list.{dropWhile, reverse, somes, sort, takeWhile}
+import list.{dropWhile, reverse, sort, takeWhile}
 import path.{basename, dirname, stem}
-import probe_runner.{processFailure, stderrTail}
+import probe_runner.{processFailure}
 import string.{
   contains,
   drop,
@@ -545,7 +545,7 @@ perFixture : Row -> List LegFixtures -> <Exec, FileRead, IO> List String
 perFixture r units = flatMap (sweepLeg r) units
 
 sweepLeg : Row -> LegFixtures -> <Exec, FileRead, IO> List String
-sweepLeg r u = somes (map (oneFixture r u.leg) u.entries)
+sweepLeg r u = filterMap (oneFixture r u.leg) u.entries
 
 oneFixture : Row -> Leg -> String -> <Exec, FileRead, IO> Option String
 oneFixture r leg path =
@@ -579,7 +579,7 @@ unitEntries u = u.entries
 legSections : String -> LegFixtures -> <FileRead, IO> List String
 legSections all u =
   let cut = p => chompNewlines (batchSection "===SELFHOST-FIX=== " p all)
-  somes (map (p => valueFailure u.leg p (cut p)) u.entries)
+  filterMap (p => valueFailure u.leg p (cut p)) u.entries
 
 gradeRow : String -> Row -> <Exec, FileRead, IO> Outcome
 gradeRow _ r = match unitsOf r.legs []
@@ -715,7 +715,7 @@ cycleSiteRun () = match cycleSiteScratch ()
             "b.mdk:1:0: cyclic dependency: a → b → a",
             "1 | import a.{foo}",
           ]
-      let _ = cleanupScratchBestEffort dir
+      cleanupScratchBestEffort dir
       result
 
 test "a two-module import cycle is located at the import that closes it" =
@@ -744,7 +744,7 @@ cycleTreeRun tag files args needles = match scratchDir ()
               (a => if startsWith "@" a then "\{dir}/\{drop 1 a}" else a)
               args)
             needles
-        let _ = cleanupScratchBestEffort dir
+        cleanupScratchBestEffort dir
         result
 
 test "a cycle located by check --json names the importer file with a range" =
@@ -1113,7 +1113,7 @@ selfNamedRun () = match selfNamedScratch ()
           (medakaBin ())
           ["check", "\{dir}/use_nt.mdk"]
           ["unknown constructor `NT`"]
-      let _ = cleanupScratchBestEffort dir
+      cleanupScratchBestEffort dir
       result
 
 test "a self-named newtype imports as a type and its ctor spelling stays an unknown constructor" =
@@ -1202,7 +1202,7 @@ parseErrorsRun () = match parseErrorFixtures ()
     if length paths /= expected then
       fail
         "test/parse_error_fixtures: expected \{intToString expected} fixtures, found \{intToString (length paths)}"
-    else match somes (map parseErrorVerdict paths)
+    else match filterMap parseErrorVerdict paths
       [] => pass
       fs =>
         fail
@@ -1327,7 +1327,7 @@ parseResultVerdict path = match oracleLocatedOrAbsent path
 parseResultRun : Unit -> <Exec, FileRead, IO> Expectation
 parseResultRun () = match parseResultFixtures ()
   Err e => fail "test/parse_error_fixtures: \{e}"
-  Ok paths => match somes (map parseResultVerdict paths)
+  Ok paths => match filterMap parseResultVerdict paths
     [] => pass
     fs =>
       fail
@@ -1587,7 +1587,7 @@ stringEofRun () = match scratchDir ()
                 ))
                 [("check", []), ("run", []), ("build", [])])
             stringEofCases)
-      let _ = cleanupScratchBestEffort dir
+      cleanupScratchBestEffort dir
       result
 
 test "unterminated string EOF fails strict CLI verbs" = stringEofRun ()
@@ -1615,7 +1615,7 @@ after = 2
                   ["expected an expression"],
               ))
               ["check", "run", "build"])
-        let _ = cleanupScratchBestEffort dir
+        cleanupScratchBestEffort dir
         result
 
 test "recovered declarations never enter strict CLI verbs" =

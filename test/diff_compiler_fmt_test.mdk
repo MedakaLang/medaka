@@ -194,7 +194,7 @@ onlyRows : String -> <FileRead, IO> Result String (List (String, String))
 onlyRows dir = match readFile "\{medakaRoot ()}/\{dir}/ONLY.txt"
   Err e => Err "\{dir}/ONLY.txt: \{e}"
   Ok raw =>
-    Ok (somes (map onlyRow (filter (l => not (startsWith "#" l)) (lines raw))))
+    Ok (filterMap onlyRow (filter (l => not (startsWith "#" l)) (lines raw)))
 
 onlyRow : String -> Option (String, String)
 onlyRow l = match split " " (trim l)
@@ -258,7 +258,7 @@ narrowedGrade np want stems table =
       ["\{np.dir}: fixtures \{debug stems} are not the tabled \{debug tabled}"]
   countFloor np.dir want stems
     ++ uncovered
-    ++ somes (map (narrowedFailure np) table)
+    ++ filterMap (narrowedFailure np) table
 
 test "diff_compiler_lint fixtures reproduce their one-rule goldens" =
   report
@@ -1051,7 +1051,7 @@ fileDiagFailure name f want got =
   if wantKeys /= gotKeys then
     Some
       "\{name}/\{f}: (severity, message) mismatch: oracle=\{debug wantKeys} self=\{debug gotKeys}"
-  else match somes (map (startFailure name f want) got)
+  else match filterMap (startFailure name f want) got
     [] => None
     m :: _ => Some m
 
@@ -1067,8 +1067,7 @@ startFailure : String ->
 startFailure name f want d = match d.start
   None => None
   Some at =>
-    let starts =
-      somes (map (w => if w.key == d.key then w.start else None) want)
+    let starts = filterMap (w => if w.key == d.key then w.start else None) want
     if elem at starts then
       None
     else
@@ -1531,7 +1530,7 @@ testBatteryFailures () =
   countFloor "test-battery cases" 12 battery
     ++ countFloor "two-module collision entries" 4 twoModuleCollisionEntries
     ++ somes battery
-    ++ somes (map twoModuleCollisionFailure twoModuleCollisionEntries)
+    ++ filterMap twoModuleCollisionFailure twoModuleCollisionEntries
 
 {- | `test_main` launches evaluator properties in a child process. These are
    deliberately nongolden controls: a stale launcher can make a whole corpus
@@ -1593,7 +1592,7 @@ captureCorpusFailures () = match readFile (underRoot "test/capture_goldens.sh")
   Ok raw =>
     let ls = lines raw
     let rootPaths =
-      marker => somes (map (stripPrefix "$ROOT/") (shStatementWords ls marker))
+      marker => filterMap (stripPrefix "$ROOT/") (shStatementWords ls marker)
     corpusAgreement
         "lextok arm vs lexCorpus"
         lexCorpus
@@ -1692,7 +1691,7 @@ test "reference-index dumps match binders, not strings" =
   report
     "references-correctness"
     (countFloor "references_fixtures" 13 referencesFixtures
-      ++ somes (map referencesFixtureFailure referencesFixtures))
+      ++ filterMap referencesFixtureFailure referencesFixtures)
 
 test "the parameterized effect surface typechecks through the real front-end" =
   report "effect-param" (effectParamFailures ())
@@ -1721,7 +1720,7 @@ test "`medaka test`'s corpus reproduces its committed reports" =
   report
     "test-report"
     (countFloor "test-report corpus" 25 testReportCorpus
-      ++ somes (map testGoldenFailure testReportCorpus))
+      ++ filterMap testGoldenFailure testReportCorpus)
 
 test "`medaka test`'s exit code and its pinned reports still discriminate" =
   report "test-battery" (testBatteryFailures ())

@@ -2222,9 +2222,7 @@ gradeOne vms r (_, binPath) (Ok a) =
   let diagNote = match diagFailure r a
     Some msg => Some msg
     None => retiredWarningFailure a
-  let diagOk = match diagNote
-    None => True
-    Some _ => False
+  let diagOk = isNone diagNote
   let diagText = match diagNote
     None => ""
     Some msg => "\n\{msg}"
@@ -2294,9 +2292,7 @@ sweep () =
 -- (`<dir>/order-swapped.mdk`), which grades that directory a second way;
 -- only `<dir>/main.mdk` names the unit itself.
 unitOf : String -> String
-unitOf e = match stripSuffix "/main.mdk" e
-  Some d => d
-  None => e
+unitOf e = optionOr e (stripSuffix "/main.mdk" e)
 
 rowEntry : Row -> String
 rowEntry r = r.entry

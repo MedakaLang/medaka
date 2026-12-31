@@ -394,9 +394,7 @@ namesOf : List String -> List String
 namesOf ids = map mdName ids ++ ["index.md", "inventory.json"]
 
 dropMdk : String -> String
-dropMdk s = match stripSuffix ".mdk" s
-  Some x => x
-  None => s
+dropMdk s = optionOr s (stripSuffix ".mdk" s)
 
 moduleIdOf : String -> String
 moduleIdOf rel = replaceAll "/" "." (dropMdk rel)

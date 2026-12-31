@@ -19,7 +19,7 @@ import compiler_cli_test_support.{
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectEqualText, expectFalse, expectSatisfies, expectTextContainsAll, fail,
-  labelFail, pass
+  labelFail, pass, expectTrue
 }
 import fs.{makeDirAll}
 import env
@@ -197,11 +197,11 @@ test "build_cmd: a link that reports success and leaves no program fails the bui
     Err e => fail e
     Ok (code, text, present) => expectAll [
       expectEqual 1 code,
-      expectEqual False present,
+      expectFalse present,
       expectTextContainsAll
         ["error: linking", "exited 0 and left no program at", "out.missing"]
         text,
-      expectEqual False (contains "built " text),
+      expectFalse (contains "built " text),
     ])
 
 test "build_cmd: a link that reports success and leaves an empty file fails the build" = withScratchDir
@@ -212,7 +212,7 @@ test "build_cmd: a link that reports success and leaves an empty file fails the 
       expectTextContainsAll
         ["error: linking", "exited 0 and left", "out.empty empty (0 bytes)"]
         text,
-      expectEqual False (contains "built " text),
+      expectFalse (contains "built " text),
     ])
 
 test "build_cmd: each top-level fixture builds natively and matches its golden" = withScratchDir
@@ -1815,7 +1815,7 @@ test "a probe the builder emits is forecast from the record its tree was handed"
           "with every body held"
           (expectAll [
             expectTextContainsAll ["2 passed"] whole,
-            expectEqual False (contains "without their bodies" whole),
+            expectFalse (contains "without their bodies" whole),
           ]),
         labelFail
           "a body the subject keeps is read as it now stands"
@@ -3571,8 +3571,7 @@ lostRow work jobs =
         labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
         labelFail
           "emitted again"
-          (expectEqual
-            True
+          (expectTrue
             (contains "the program is emitted again with every body" err)),
         labelFail "the entry's IR" (expectEqual allOut out),
         labelFail "the manifest" (expectEqual allListed listed),
@@ -3669,10 +3668,7 @@ test "unit emit: an emission that reads the heads of the modules the store holds
             "neither is emitted again"
             (expectEqual
               (False, False)
-              (
-                contains "emitted again" err,
-                contains "emitted again" allErr,
-              )),
+              (contains "emitted again" err, contains "emitted again" allErr)),
           labelFail "the entry's IR" (expectEqual allOut out),
           labelFail "the manifest" (expectEqual allListed listed),
           labelFail
@@ -3680,8 +3676,7 @@ test "unit emit: an emission that reads the heads of the modules the store holds
             (expectEqual (saidOf allErr) (saidOf err)),
           labelFail
             "the warning of a module read as its heads"
-            (expectEqual
-              True
+            (expectTrue
               (contains "nums.mdk:12:12: guards may not be exhaustive" err)),
           labelFail "the units" (sameUnits heads whole listed),
         ])
@@ -3709,8 +3704,7 @@ test "unit emit: a module read as its heads that the module store does not serve
           labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
           labelFail
             "emitted again"
-            (expectEqual
-              True
+            (expectTrue
               (contains
                 "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
                 err)),
@@ -3811,8 +3805,7 @@ test "unit emit: a part that reads a module as its heads which the module store 
           labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
           labelFail
             "emitted again"
-            (expectEqual
-              True
+            (expectTrue
               (contains
                 "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
                 err)),
@@ -3897,12 +3890,10 @@ test "unit emit: a stored module that comes to share a C symbol is read whole, a
         (expectEqual (allCode, True) (code, code /= 0)),
       labelFail
         "the refusal"
-        (expectEqual
-          True
-          (contains "binds the C symbol `abs` as `Int -> Int`" err)),
+        (expectTrue (contains "binds the C symbol `abs` as `Int -> Int`" err)),
       labelFail
         "no module is read as its heads"
-        (expectEqual False (contains "emit.heads" err)),
+        (expectFalse (contains "emit.heads" err)),
       labelFail "the entry's IR" (expectEqual allOut out),
       labelFail "the diagnostics" (expectEqual (saidOf allErr) (saidOf err)),
     ])

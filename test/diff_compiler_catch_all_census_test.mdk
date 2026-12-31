@@ -313,7 +313,7 @@ clauseGroup r =
   if hasGap r then Some (groupPrefix r) else if tailOk r then Some [] else None
 
 hasGap : List Char -> Bool
-hasGap r = startsSpace r && length (dropWhile isSpace r) > 0
+hasGap r = startsSpace r && not (isEmpty (dropWhile isSpace r))
 
 groupPrefix : List Char -> List Char
 groupPrefix r = takeWhile isSpace r ++ firstThen (dropWhile isSpace r)
@@ -352,7 +352,7 @@ splitTop : String -> List String
 splitTop s = topParts 0 [] [] (toList (toChars s))
 
 topParts : Int -> List Char -> List String -> List Char -> List String
-topParts depth cur acc [] = flushTop cur acc
+topParts _depth cur acc [] = flushTop cur acc
 topParts depth cur acc (c :: rest) =
   if isSpace c && depth == 0 then
     topParts (depth + bracketDelta c) [] (flushTop cur acc) rest
@@ -360,7 +360,7 @@ topParts depth cur acc (c :: rest) =
     topParts (depth + bracketDelta c) (cur ++ [c]) acc rest
 
 flushTop : List Char -> List String -> List String
-flushTop cur acc = if length cur == 0 then acc else acc ++ [fromChars cur]
+flushTop cur acc = if isEmpty cur then acc else acc ++ [fromChars cur]
 
 -- split_tuple: a parenthesised, top-level comma split with more than one part.
 tupleParts : String -> Option (List String)
@@ -377,7 +377,7 @@ commaParts : List Char -> List String
 commaParts cs = commaGo 0 [] [] cs
 
 commaGo : Int -> List Char -> List String -> List Char -> List String
-commaGo depth cur acc [] = acc ++ [trim (fromChars cur)]
+commaGo _depth cur acc [] = acc ++ [trim (fromChars cur)]
 commaGo depth cur acc (c :: rest) =
   if c == ',' && depth == 0 then
     commaGo depth [] (acc ++ [trim (fromChars cur)]) rest
@@ -393,7 +393,7 @@ tailChars (_ :: rest) = rest
 
 initChars : List Char -> List Char
 initChars [] = []
-initChars [x] = []
+initChars [_x] = []
 initChars (x :: rest) = x :: initChars rest
 
 -- head_of: the constructor head, "_" for a wildcard/variable, None otherwise.
@@ -422,7 +422,7 @@ classifyHead p = if p == "_" || isVarName p then Some "_" else upperName p
 isVarName : String -> Bool
 isVarName p =
   startsLower (toList (toChars p))
-    && length (dropWhile isNameChar (toList (toChars p))) == 0
+    && isEmpty (dropWhile isNameChar (toList (toChars p)))
 
 -- Positions: (param index, tuple index or -1, head). Tuple params expand per component.
 positionsOf : List String -> List (Int, Int, Option String)
@@ -437,7 +437,7 @@ paramPos : Int ->
   Option (List String) ->
   List (Int, Int, Option String)
 paramPos i p None = [(i, 0 - 1, headOf p)]
-paramPos i p (Some comps) = compPos i 0 comps
+paramPos i _p (Some comps) = compPos i 0 comps
 
 compPos : Int -> Int -> List String -> List (Int, Int, Option String)
 compPos _ _ [] = []
@@ -455,7 +455,7 @@ collect : Option String ->
   List (String, List (List String)) ->
   List (String, List (List String))
 collect _ [] acc = acc
-collect prev (IReset :: rest) acc = collect None rest acc
+collect _prev (IReset :: rest) acc = collect None rest acc
 collect prev ((IClause n ps) :: rest) acc =
   if isPrev prev n then
     collect (Some n) rest (addClause acc ps)
@@ -625,7 +625,7 @@ siteFor : String ->
   Option String
 siteFor _ _ _ _ [] _ _ = None
 siteFor name lastIdx hs named (s :: more) exprs decls =
-  if length more == 0 then
+  if isEmpty more then
     sumSite name lastIdx hs named s (sumCtors s exprs decls)
   else
     None
@@ -648,7 +648,7 @@ sitePick : String ->
   List String ->
   Option String
 sitePick name s lastIdx hs namedIn total =
-  if length namedIn == 0 then
+  if isEmpty namedIn then
     None
   else if not (lastWild lastIdx hs) then
     None

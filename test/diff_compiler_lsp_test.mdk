@@ -182,14 +182,8 @@ import string.{
 }
 import percent.{encodeString}
 import test.{
-  Expectation,
-  fail,
-  pass,
-  expectAll,
-  expectTrue,
-  expectEach,
-  expectEqual,
-  expectTextContainsAll,
+  Expectation, fail, pass, expectAll, expectTrue, expectEach, expectEqual,
+  expectTextContainsAll, expectFalse
 }
 import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
 
@@ -1648,7 +1642,7 @@ probes = [
           ++ map (hoverRow uri) ctorHovers
           ++ [bye],
     oracle = NoOracle,
-    grade = s => somes (map ((n, _, _, want) => hoverIs s n want) ctorHovers),
+    grade = s => filterMap ((n, _, _, want) => hoverIs s n want) ctorHovers,
   },
   Probe {
     name = "hover-rejected-program",
@@ -1663,7 +1657,7 @@ probes = [
             rejectedSrcs
           ++ [bye],
     oracle = NoOracle,
-    grade = s => somes (map ((n, _) => hoverIs s n "ok : Int") rejectedSrcs),
+    grade = s => filterMap ((n, _) => hoverIs s n "ok : Int") rejectedSrcs,
   },
   Probe {
     name = "highlight-one-binding",
@@ -1698,8 +1692,7 @@ probes = [
           ++ map (hoverRow uri) ambiguousHovers
           ++ [bye],
     oracle = NoOracle,
-    grade =
-      s => somes (map ((n, _, _, want) => hoverIs s n want) ambiguousHovers),
+    grade = s => filterMap ((n, _, _, want) => hoverIs s n want) ambiguousHovers,
   },
   Probe {
     name = "definition-by-binding",
@@ -1822,12 +1815,10 @@ gradeInitialize s = match replyTo 1 s.objs
 gradeProviders : List (String, Option Json) -> Seen -> List String
 gradeProviders wanted s = match dig ["result", "capabilities"] (initReply s)
   None => ["the initialize reply carries no capabilities"]
-  Some caps => somes (map (advertised caps) wanted)
+  Some caps => filterMap (advertised caps) wanted
 
 initReply : Seen -> Json
-initReply s = match replyTo 1 s.objs
-  Some init => init
-  None => JNull
+initReply s = optionOr JNull (replyTo 1 s.objs)
 
 advertised : Json -> (String, Option Json) -> Option String
 advertised caps (key, want) = match get key caps
@@ -2223,7 +2214,7 @@ gradeInlay s =
 
 gradeShadowedLocal : Seen -> List String
 gradeShadowedLocal s =
-  somes (map (localIsInt s) [(7, "the use"), (8, "the binder")])
+  filterMap (localIsInt s) [(7, "the use"), (8, "the binder")]
 
 localIsInt : Seen -> (Int, String) -> Option String
 localIsInt s (idn, which) =
@@ -3990,43 +3981,43 @@ test "a buffer that does not parse is judged against its package graph" = withSc
 
 -- The code and first line of each diagnostic of the last publication on [uri].
 codesAndLines : List Json -> String -> List (Option Json, Option Json)
-codesAndLines objs uri = map
-  (d => (
-    get "code" d,
-    andThen (andThen (get "range" d) (get "start")) (get "line"),
-  ))
-  (onUri objs uri)
+codesAndLines objs uri =
+  map
+    (d => (
+      get "code" d,
+      andThen (andThen (get "range" d) (get "start")) (get "line"),
+    ))
+    (onUri objs uri)
 
-test "a buffer that does not parse shows each syntax error, and the errors of the rest" =
-  withScratchDir
-    (dir =>
-      let uri = "file://\{realDir dir}/main.mdk"
-      let body = "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
-      let shown text =
-        let (errors, out) = drive [didOpenMsg uri text, bye]
-        map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
-      let expected line =
-        let at code n = (Some (JString code), Some (JInt (line + n)))
-        Ok
-          (
-            [],
-            [
-              at "L-HS-DOLLAR" 0,
-              at "L-HS-DOLLAR" 4,
-              at "R-UNBOUND" 2,
-              at "T-TYPE-MISMATCH" 7,
-            ],
-          )
-      expectEach [
-        (
-          "a buffer without imports",
-          expectEqual (expected 0) (shown body),
-        ),
-        (
-          "a buffer with one",
-          expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
-        ),
-      ])
+test "a buffer that does not parse shows each syntax error, and the errors of the rest" = withScratchDir
+  (dir =>
+    let uri = "file://\{realDir dir}/main.mdk"
+    let body =
+      "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
+    let shown text =
+      let (errors, out) = drive [didOpenMsg uri text, bye]
+      map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
+    let expected line =
+      let at code n = (Some (JString code), Some (JInt (line + n)))
+      Ok (
+        [],
+        [
+          at "L-HS-DOLLAR" 0,
+          at "L-HS-DOLLAR" 4,
+          at "R-UNBOUND" 2,
+          at "T-TYPE-MISMATCH" 7,
+        ],
+      )
+    expectEach [
+      (
+        "a buffer without imports",
+        expectEqual (expected 0) (shown body),
+      ),
+      (
+        "a buffer with one",
+        expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
+      ),
+    ])
 
 -- An importer of `dep`'s module `m`.
 depMMain : String
@@ -4811,7 +4802,7 @@ test "malformed editor sources do not crash semantic token requests" =
       ("process", expectEqual [] errors),
       (
         "responses",
-        expectEqual 3 (length (filter (obj => isSome (get "id" obj)) objs)),
+        expectEqual 3 (count (obj => isSome (get "id" obj)) objs),
       ),
     ]
 
@@ -5201,7 +5192,7 @@ isName l = l /= "" && not (startsWith "#" l)
 -- | The goldens the rows above read, each once. Three rows share the B.10.3
 -- session dump, so the list is deduplicated before it is compared.
 ownGoldens : List String
-ownGoldens = sort (unique (somes (map oracleName probes)))
+ownGoldens = sort (unique (filterMap oracleName probes))
 
 oracleName : Probe -> Option String
 oracleName p = match p.oracle
@@ -6656,6 +6647,7 @@ test "an open link into another package keeps its URI for diagnostics, hover and
 test "an open link whose import resolves in the package it points into loads clean" = withScratchDir
   (dir => match crossLinkedProject dir
     Err e => fail e
+
     Ok _ =>
       let link = "file://\{dir}/a/src/lz.mdk"
       let (errors, objs) = crossLinkedSession link crossLinkedUse 3 26
@@ -6665,7 +6657,7 @@ test "an open link whose import resolves in the package it points into loads cle
         ("no diagnostic on the link", expectEqual [] (onUri objs link)),
         (
           "no module-load fault anywhere",
-          expectEqual False (elem "R-MODULE-LOAD" codes),
+          expectFalse (elem "R-MODULE-LOAD" codes),
         ),
         (
           "hover",

@@ -234,9 +234,7 @@ lspRows dir name want msgs =
   (rows, clean)
 
 readText : String -> <FileRead> String
-readText path = match readFile path
-  Ok t => t
-  Err _ => ""
+readText path = resultOr "" (readFile path)
 
 uriOf : String -> <Env "MEDAKA_ROOT"> String
 uriOf rel = "file://\{fixture rel}"

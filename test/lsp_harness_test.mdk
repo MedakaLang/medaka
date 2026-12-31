@@ -21,9 +21,9 @@ verdict text =
   let fails = filter (startsWith "FAIL ") ls
   let summaries =
     filter (l => startsWith "HARNESS: " l && endsWith " 0 failed" l) ls
-  if length fails > 0 then
+  if not (isEmpty fails) then
     fail "LSP harness reported \{intToString (length fails)} FAIL line(s)"
-  else if length summaries == 0 then
+  else if isEmpty summaries then
     fail "LSP harness printed no `HARNESS: ... 0 failed` summary line"
   else
     pass

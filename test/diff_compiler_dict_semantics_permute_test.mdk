@@ -48,8 +48,8 @@ import compiler_cli_test_support.{
 }
 import fs.{fixtureFiles}
 import io.{runVerb}
-import list.{chunks, dropWhile, unique, somes, takeWhile}
-import string.{contains, endsWith, lines, replaceAll, split, startsWith, trim}
+import list.{chunks, dropWhile, unique, takeWhile}
+import string.{contains, endsWith, lines, replaceAll, split, startsWith}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, fail, pass
 }
@@ -152,7 +152,7 @@ importTag l =
     ""
 
 importCount : String -> Int
-importCount text = length (filter (l => importTag l == "import") (lines text))
+importCount text = count (l => importTag l == "import") (lines text)
 
 permuteImports : String -> String
 permuteImports text =
@@ -165,7 +165,7 @@ qualifying text = qualifyingIn (lines text)
 qualifyingIn : List String -> List String
 qualifyingIn ls =
   filter
-    (n => length (filter (l => implIface l == n) ls) >= 2)
+    (n => count (l => implIface l == n) ls >= 2)
     (unique (filter (/= "") (map implIface ls)))
 
 pairsIn : String -> List String -> <FileRead> Result String (List Pair)
@@ -217,9 +217,9 @@ filePart r = match split "/" r
 
 dirPairs : List (String, String) -> String -> List Pair
 dirPairs texts d =
-  let files = somes (map (inDir d) texts)
-  let reordered = somes (map reorderedFile files)
-  map (f => ImportPair d f reordered) (somes (map entryName files))
+  let files = filterMap (inDir d) texts
+  let reordered = filterMap reorderedFile files
+  map (f => ImportPair d f reordered) (filterMap entryName files)
 
 inDir : String -> (String, String) -> Option (String, String)
 inDir d (r, t) = if dirPart r == d then Some (filePart r, t) else None
@@ -516,8 +516,8 @@ finishBins : TestRec ->
   Result String String ->
   Result String String ->
   Result Expectation Expectation
-finishBins t (Err e) _ = Err (fail "could not run a built binary: \{e}")
-finishBins t (Ok oo) (Err e) = Err (fail "could not run a built binary: \{e}")
+finishBins _t (Err e) _ = Err (fail "could not run a built binary: \{e}")
+finishBins _t (Ok _oo) (Err e) = Err (fail "could not run a built binary: \{e}")
 finishBins t (Ok oo) (Ok po) =
   let b = t.testBuild
   let rs = b.buildRun
@@ -613,7 +613,7 @@ groupRows bin fixDir pairs =
   let dirs = map freshDirFor pairs
   let prepared = prepAll fixDir pairs dirs
   let settled = runGroup bin prepared
-  let _ = map (d => runVerb "rm" ["-rf", d]) (somes (map okDir dirs))
+  let _ = map (d => runVerb "rm" ["-rf", d]) (filterMap okDir dirs)
   labelGrades (map rowLabel pairs) settled
 
 groupedRows : String ->

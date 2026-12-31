@@ -71,7 +71,7 @@ import compiler_cli_test_support.{
 }
 import fs.{expectUnitCount, fixtureDirs}
 import json.{Json(..), get, parse}
-import list.{indexed, lookup, somes, sort, zip}
+import list.{indexed, lookup, sort, zip}
 import path.{basename}
 import regex.{Regex, compile, find, findAll, isMatch, compileOrPanic}
 import string.{
@@ -8552,7 +8552,7 @@ codeFailures : List CodeAssert ->
   Result String (List String)
 codeFailures [] _ = Ok []
 codeFailures _ (Err e) = Err "could not run `medaka check --json`: \{e}"
-codeFailures cs (Ok (_, json)) = Ok (somes (map (codeProblem json) cs))
+codeFailures cs (Ok (_, json)) = Ok (filterMap (codeProblem json) cs)
 
 entryPath : Row -> <IO> String
 entryPath r = "\{corpus ()}/\{r.entry}"
@@ -8653,9 +8653,7 @@ sweep outs = sweepAgreements table planOne (gradeOne outs) rowFailure summarize
 -- (`<dir>/control.mdk`), which grades that directory a second way; only
 -- `<dir>/main.mdk` names the unit itself.
 unitOf : String -> String
-unitOf e = match stripSuffix "/main.mdk" e
-  Some d => d
-  None => e
+unitOf e = optionOr e (stripSuffix "/main.mdk" e)
 
 rowEntry : Row -> String
 rowEntry r = r.entry
@@ -10344,7 +10342,7 @@ diagCodes doc = match get "files" doc
 
 fileDiagCodes : Json -> List String
 fileDiagCodes f = match get "diagnostics" f
-  Some (JArray diags) => somes (map diagCode (toList diags))
+  Some (JArray diags) => filterMap diagCode (toList diags)
   _ => []
 
 diagCode : Json -> Option String

@@ -57,7 +57,7 @@ import compiler_cli_test_support.{
   rosterAgreement,
 }
 import io.{runVerb}
-import list.{somes, zipWith}
+import list.{zipWith}
 import string.{contains, trim}
 import test.{
   Expectation,
@@ -187,7 +187,7 @@ gradeOrderRow (name, _, code) (Ok a) = (
 
 -- Every row's program written first, then all of them run side by side.
 orderExpectations : String -> <Exec, FileWrite, IO> List (String, Expectation)
-orderExpectations dir = match somes (map (orderWriteFailure dir) orderRows)
+orderExpectations dir = match filterMap (orderWriteFailure dir) orderRows
   [] =>
     zipWith
       gradeOrderRow

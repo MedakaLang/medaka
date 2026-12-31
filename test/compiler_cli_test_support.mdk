@@ -10,7 +10,7 @@ import env
 import io.{runVerb}
 import json.{Json(..), get, parse}
 import list.{
-  chunks, dropWhile, group, head, lookup, unique, reverse, somes, sort, splitAt,
+  chunks, dropWhile, group, head, lookup, unique, reverse, sort, splitAt,
   takeWhile, unsnoc
 }
 import path.{dirname, stem}
@@ -458,7 +458,7 @@ spawnPhase : List (Result String ((String, String), Agreement)) ->
   (Agreement -> (Int, String, String) -> Agreement) ->
   <Exec, IO> List (Result String ((String, String), Agreement))
 spawnPhase states spawnOf what fill =
-  let wanted = somes (map (st => flatMap spawnOf (toOption st)) states)
+  let wanted = filterMap (st => flatMap spawnOf (toOption st)) states
   settle
     spawnOf
     what
@@ -517,7 +517,7 @@ sweepUnits units gradeOne rowFailure summarize =
   inFreshDirOf
     (scratch =>
       let graded = map (gradeOne scratch) units
-      let failures = somes (map rowFailure graded)
+      let failures = filterMap rowFailure graded
       summarize (length graded) failures)
     (msg => fail msg)
 
@@ -543,10 +543,10 @@ sweepAgreements : List unit ->
 sweepAgreements units plan grade rowFailure summarize = inFreshScratch
   (scratch =>
     let plans = map (u => (u, plan scratch u)) units
-    match sharedPaths (map snd (somes (map (p => toOption (snd p)) plans)))
+    match sharedPaths (map snd (filterMap (p => toOption (snd p)) plans))
       [] =>
         let graded = flatMap (gradePlanned grade) (chunks (testJobs ()) plans)
-        summarize (length graded) (somes (map rowFailure graded))
+        summarize (length graded) (filterMap rowFailure graded)
       shared =>
         fail "more than one unit builds to each of: \{join ", " shared}")
 
@@ -554,7 +554,7 @@ gradePlanned : (unit -> (String, String) -> Result String Agreement -> <Exec, Fi
   List (unit, Result row (String, String)) ->
   <Exec, FileRead, IO> List row
 gradePlanned grade batch =
-  let spawned = checkRunBuildAll (somes (map (p => toOption (snd p)) batch))
+  let spawned = checkRunBuildAll (filterMap (p => toOption (snd p)) batch)
   gradeEach grade batch spawned
 
 gradeEach : (unit -> (String, String) -> Result String Agreement -> <Exec, FileRead, IO> row) ->
@@ -592,7 +592,7 @@ sweepSpawns units spawnsOf grade rowFailure summarize = inFreshScratch
       flatMap
         (gradeSpawned (spawnsOf scratch) grade)
         (chunks (testJobs ()) units)
-    summarize (length graded) (somes (map rowFailure graded)))
+    summarize (length graded) (filterMap rowFailure graded))
 
 -- | `sweepSpawns` for a corpus whose rows each grade exactly one spawn.
 export
@@ -750,7 +750,7 @@ stageRun : (List s -> <Exec, IO> List (List (Result String (Int, String, String)
   List (Result e s) ->
   <Exec, FileRead, IO> List (Result e t)
 stageRun spawn mismatch grade states =
-  let live = somes (map liveOf states)
+  let live = filterMap liveOf states
   mergeStage mismatch states (gradeLive mismatch grade live (spawn live))
 
 {- | Pairs each `Ok` state with the next graded result, and keeps each `Err`
@@ -774,7 +774,7 @@ labelGrades [] [] = []
 labelGrades (l :: ls) (e :: es) = (l, e) :: labelGrades ls es
 labelGrades (l :: ls) [] =
   (l, fail "internal: no grade was produced for this row") :: labelGrades ls []
-labelGrades [] (e :: es) =
+labelGrades [] (_e :: es) =
   ("(no row)", fail "internal: a grade was produced for no row")
     :: labelGrades [] es
 

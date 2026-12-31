@@ -114,7 +114,7 @@ libPages tmp = do
   libExit tmp res
 
 libExit : String -> (Int, String, String) -> Result String String
-libExit tmp (code, out, err) =
+libExit tmp (code, _out, err) =
   if code /= 0 then
     Err "library-mode doc exited \{intToString code}: \{err}"
   else

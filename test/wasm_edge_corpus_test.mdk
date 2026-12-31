@@ -578,12 +578,11 @@ count xs = intToString (length xs)
 
 test "wasm edge corpus: the admitted set and the refused set are both non-empty, and every probe answered" = withSweep
   (sweep =>
-    let _ =
-      println
-        "wasm edge corpus: \{count sweep.swept} swept, \{count (admittedOf sweep)} admitted, \{count (refusedOf sweep)} refused on the edge"
+    println
+      "wasm edge corpus: \{count sweep.swept} swept, \{count (admittedOf sweep)} admitted, \{count (refusedOf sweep)} refused on the edge"
     expectAll [
-      expectTrue (length (admittedOf sweep) > 0),
-      expectTrue (length (refusedOf sweep) > 0),
+      expectTrue (not (isEmpty (admittedOf sweep))),
+      expectTrue (not (isEmpty (refusedOf sweep))),
       expectEqual [] sweep.unprobed,
     ])
 
@@ -682,7 +681,7 @@ test "wasm edge corpus: a refused program built for node and run under the edge 
           (_, Contained) => True
           _ => False)
         sweep.verdicts
-    expectAll [expectEqual [] escaped, expectTrue (length stopped > 0)])
+    expectAll [expectEqual [] escaped, expectTrue (not (isEmpty stopped))])
 
 -- A program that prints all its output, then dies on the edge (a deep non-tail
 -- recursion the native stack holds) agrees on stdout alone.

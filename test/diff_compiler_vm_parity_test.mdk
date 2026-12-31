@@ -35,8 +35,8 @@ import test.{
   expectTextContainsAll, fail, labelFail, pass
 }
 import string.{
-  lines, words, trim, startsWith, endsWith, join, contains, take, drop, indexOf,
-  stripPrefix, splitOnce
+  lines, words, startsWith, endsWith, join, contains, take, stripPrefix,
+  splitOnce
 }
 import json as J
 import list as L

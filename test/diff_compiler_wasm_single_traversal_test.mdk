@@ -306,9 +306,8 @@ emit dir route source =
 
 watPayload : String -> String -> String
 watPayload route out =
-  if route == "playground" then match stripPrefix "__MEDAKA_WAT__\n" out
-    Some wat => wat
-    None => ""
+  if route == "playground" then
+    optionOr "" (stripPrefix "__MEDAKA_WAT__\n" out)
   else
     out
 
@@ -463,7 +462,7 @@ slotFunctionRow wat name localCount needles =
     expectEqual 1 (length chunks),
     expectEqual
       localCount
-      (length (filter (== "  (local i64)") (lines (join "" chunks)))),
+      (count (== "  (local i64)") (lines (join "" chunks))),
     expectTextContainsAll needles (join "" chunks),
   ]
 

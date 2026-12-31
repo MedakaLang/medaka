@@ -76,7 +76,7 @@ import string.{
 import int
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
-  expectTextContainsAll, fail, labelFail, pass
+  expectTextContainsAll, fail, labelFail, pass, expectTrue
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnOk, makeSymlink, medakaBin,
@@ -239,7 +239,7 @@ expectTwoProbesPassed : String -> String -> <Exec, IO> Expectation
 expectTwoProbesPassed verbDesc script = match relativeProbeRun script
   Err e => fail "could not spawn `\{verbDesc} \{probeRelPath}`: \{e}"
   Ok (code, out) =>
-    let okCount = length (filter (contains "1/1 passed") (lines out))
+    let okCount = count (contains "1/1 passed") (lines out)
     if code == 0 && okCount == 2 then
       pass
     else
@@ -2596,7 +2596,7 @@ test "forms: a line with no name is faulted by its form alone" = expectAll [
       (out =>
         labelFail
           "no shadow"
-          (expectEqual False (contains "has the name of the directory" out))))),
+          (expectFalse (contains "has the name of the directory" out))))),
 ]
 
 -- The fault of a `json5` whose value [value] is not a double-quoted string.
@@ -2763,8 +2763,7 @@ unimportedRejected manifest line text = withScratchDir
               verb
               (expectAll [
                 expectTextContainsAll [said] out,
-                expectEqual
-                  False
+                expectFalse
                   (any (startsWith "./medaka.toml:1: fake") (lines out)),
               ])))
         ["check", "run", "build"]))))
@@ -2936,10 +2935,10 @@ test "reader: a dependency line inside a multi-line string is not read" =
       labelFail "opener" (expectTextContainsAll [said] out),
       labelFail
         "no fault at line 4"
-        (expectEqual False (contains "medaka.toml:4:" out)),
+        (expectFalse (contains "medaka.toml:4:" out)),
       labelFail
         "no fault at line 5"
-        (expectEqual False (contains "medaka.toml:5:" out)),
+        (expectFalse (contains "medaka.toml:5:" out)),
     ])
 
 test "reader: an unquoted foreign-library value is refused at its line" =
@@ -2970,8 +2969,7 @@ readerSays probe needles absent =
     ["check", entry]
     (out => expectAll [
       labelFail "says" (expectTextContainsAll needles out),
-      expectAll
-        (map (a => labelFail a (expectEqual False (contains a out))) absent),
+      expectAll (map (a => labelFail a (expectFalse (contains a out))) absent),
     ])
 
 test "reader: a quoted header is the table it spells" =
@@ -3554,7 +3552,7 @@ test "sources: medaka test reads the cache entry, or says to fetch it" =
           out,
         labelFail
           "runner prefix"
-          (expectEqual False (contains "scratch manifest" out)),
+          (expectFalse (contains "scratch manifest" out)),
       ]),
     labelFail "cached" (match runMedakaWith (cacheEnv "cache") ["test", target]
       Err e => fail "could not run `medaka test \{target}`: \{e}"
@@ -4694,9 +4692,8 @@ needs (Ok a) k = k a
 thenAll : Expectation ->
   (Unit -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-thenAll first rest = match first
-  Pass _ _ => rest ()
-  failed => failed
+thenAll (Pass _ _) rest = rest ()
+thenAll failed _rest = failed
 
 -- `medaka fetch [args]` with [env] set exits [wanted] and prints each of
 -- [needles].
@@ -4769,8 +4766,8 @@ test "fetch: a git dependency is fetched, and check, run and build then read it"
         ["\{dir}/app"]
         0
         ["fetched 1 into \{cache}/pkg"]) (_ => expectAll [
-        labelFail "no .git" (expectEqual False (fileExists "\{made}/.git")),
-        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "no .git" (expectFalse (fileExists "\{made}/.git")),
+        labelFail "tree" (expectTrue (fileExists "\{made}/core.mdk")),
         labelFail "scratch" (expectEqual [] (leftovers cache)),
         labelFail
           "check"
@@ -4835,7 +4832,7 @@ hello = "json5 over " ++ I.hello
       ["fetched 2 into \{cache}/pkg"]) (_ => expectAll [
       labelFail
         "inner"
-        (expectEqual True (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
+        (expectTrue (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
       labelFail "run" (runPrints env entry "json5 over inner-value"),
       labelFail "build" (builtPrints env entry "json5 over inner-value"),
     ])))))
@@ -4855,7 +4852,7 @@ test "fetch: a commit that no branch tip points at is fetched" = withScratchDir
         labelFail "run" (runPrints env entry "old-value"),
         labelFail
           "the other commit is not in the cache"
-          (expectEqual False (fileExists "\{cache}/pkg/json5/\{new}")),
+          (expectFalse (fileExists "\{cache}/pkg/json5/\{new}")),
       ]))))
 
 -- Protocol version 0 serves only the commits a repository advertises, so the
@@ -4919,7 +4916,7 @@ test "fetch: a commit the repository lacks is named, and no entry is left behind
       ]) (_ => expectAll [
       labelFail
         "entry"
-        (expectEqual False (fileExists "\{cache}/pkg/json5/\{absent}")),
+        (expectFalse (fileExists "\{cache}/pkg/json5/\{absent}")),
       labelFail "scratch" (expectEqual [] (leftovers cache)),
     ]))))
 
@@ -5007,7 +5004,7 @@ test "fetch: a fetched package's path dependency that leaves its repository is a
       let text =
         "\{made}/medaka.toml:5: dependency `escape` names `../../../..` (as written), `\{made}/../../../..` (resolved), outside the fetched repository `\{made}` that declares it. A path dependency of a fetched package stays inside its repository."
       thenAll (fetchGrades env [entry] 1 [text]) (_ => expectAll [
-        labelFail "fetched" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "fetched" (expectTrue (fileExists "\{made}/core.mdk")),
         rejectsOn env [text] entry "check",
       ]))))
 
@@ -5031,7 +5028,7 @@ test "fetch: an empty directory at an entry's path is not fetched, and a fetch f
         [entry]
         0
         ["fetched 1"]) (_ => expectAll [
-        labelFail "tree" (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "tree" (expectTrue (fileExists "\{made}/core.mdk")),
         labelFail "run" (runPrints env entry "fetched-value"),
       ]))))))
 
@@ -5077,9 +5074,7 @@ test "fetch: an entry reached through a symbolic link is refused as a link" = wi
       needs linked (_ => expectAll [
         rejectsOn env [text] entry "check",
         fetchGrades env [entry] 1 [text],
-        labelFail
-          "the link stays"
-          (expectEqual True (fileExists "\{made}/core.mdk")),
+        labelFail "the link stays" (expectTrue (fileExists "\{made}/core.mdk")),
       ]))))
 
 -- The files of an entry are the commit's bytes, whatever git configuration the
@@ -5106,7 +5101,7 @@ test "fetch: a filter and a line-end conversion the user configured are not appl
         ["fetched 1"]) (_ => expectAll [
         labelFail
           "the filter did not run"
-          (expectEqual False (fileExists "\{dir}/ran")),
+          (expectFalse (fileExists "\{dir}/ran")),
         labelFail
           "the bytes"
           (expectEqual
@@ -5130,7 +5125,7 @@ test "fetch: a working copy's .git names its entry by the directory that holds i
       ["fetched 1"]) (_ => expectAll [
       labelFail
         "entry"
-        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+        (expectTrue (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
       labelFail "run" (runPrints env entry "fetched-value"),
     ]))))
 
@@ -5257,7 +5252,7 @@ name = "json5"
           (out =>
             labelFail
               "reads the file outside"
-              (expectEqual False (contains "OUTSIDE-FILE" out))),
+              (expectFalse (contains "OUTSIDE-FILE" out))),
       ])))))
 
 -- A module that is a symlink into another cache entry made the verdict depend
@@ -5442,9 +5437,7 @@ test "fetch: a relative cache directory is read from the working directory" = wi
         expectAll [
           labelFail
             "entry"
-            (expectEqual
-              True
-              (fileExists "\{dir}/relcache/pkg/json5/\{c}/core.mdk")),
+            (expectTrue (fileExists "\{dir}/relcache/pkg/json5/\{c}/core.mdk")),
           labelFail
             "check"
             (exitsZeroText
@@ -5484,7 +5477,7 @@ test "fetch: a submodule is not fetched" = withScratchDir (dir =>
       ["fetched 1"]) (_ => expectAll [
       labelFail
         "the tree names the submodule"
-        (expectEqual True (fileExists "\{made}/.gitmodules")),
+        (expectTrue (fileExists "\{made}/.gitmodules")),
       labelFail
         "the submodule is empty"
         (expectEqual [] (namesIn "\{made}/libsub")),
@@ -5523,7 +5516,7 @@ test "fetch: a hook of the user's git configuration does not run" = withScratchD
       "fetched-value") (c => needs (appOn dir "json5" c) (entry =>
       let env = fetchEnv cache ++ ["GIT_CONFIG_GLOBAL=\{config}"]
       thenAll (fetchGrades env [entry] 0 ["fetched 1"]) (_ =>
-        labelFail "hook" (expectEqual False (fileExists "\{dir}/hook-ran")))))))
+        labelFail "hook" (expectFalse (fileExists "\{dir}/hook-ran")))))))
 
 -- Two fetches of one project at once make one entry between them.
 test "fetch: two fetches at once make the entry once" = withScratchDir (dir =>
@@ -5542,7 +5535,7 @@ test "fetch: two fetches at once make the entry once" = withScratchDir (dir =>
           (map (r => exitText (map ((code, _, _) => (code, "")) r)) results)),
       labelFail
         "entry"
-        (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+        (expectTrue (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
       labelFail "scratch" (expectEqual [] (leftovers cache)),
     ])))
 
@@ -5587,7 +5580,7 @@ test "fetch: only medaka fetch runs a networked git" = withScratchDir (dir =>
       expectAll [
         labelFail
           "fetch runs a networked git"
-          (expectEqual True (any networked (callsIn fetchLog))),
+          (expectTrue (any networked (callsIn fetchLog))),
         labelFail
           "the others do not"
           (expectEqual [] (filter networked (callsIn readLog))),
@@ -5667,7 +5660,7 @@ name = "other"
               (expectTextContainsAll ["fetched 1 into \{cache}/pkg"] out),
             labelFail
               "entry"
-              (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+              (expectTrue (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
           ])))))
 
 -- # project root: an entry named relative to a directory below its project
@@ -5921,10 +5914,10 @@ test "add: HEAD is pinned at its commit, fetched, and run" = withScratchDir
         (pinnedApp dir c)) (_ => expectAll [
         labelFail
           "entry"
-          (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+          (expectTrue (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
         labelFail
           "the shim logged ls-remote"
-          (expectEqual True (any (contains "ls-remote") (callsIn log))),
+          (expectTrue (any (contains "ls-remote") (callsIn log))),
         labelFail "run" (runPrints (fetchEnv cache) entry "added-value"),
       ])))))
 
@@ -5966,7 +5959,7 @@ test "add: an annotated tag is peeled to the commit it tags" = withScratchDir
       "rev-parse", "v1"
     ]) (tagObject => thenAll (labelFail
       "the tag object is not the commit"
-      (expectEqual False (tagObject == old))) (_ =>
+      (expectFalse (tagObject == old))) (_ =>
       addGrades
         dir
         "\{dir}/app"
@@ -6207,7 +6200,7 @@ hello = "json5 over " ++ I.hello
       (pinnedApp dir c)) (_ => expectAll [
       labelFail
         "inner"
-        (expectEqual True (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
+        (expectTrue (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
       labelFail
         "run"
         (runPrints (fetchEnv cache) entry "json5 over inner-value"),
@@ -6285,8 +6278,7 @@ appLock : String -> String
 appLock dir = "\{dir}/app/medaka.toml.lock"
 
 lockGone : String -> <IO> Expectation
-lockGone dir =
-  labelFail "lock gone" (expectEqual False (fileExists (appLock dir)))
+lockGone dir = labelFail "lock gone" (expectFalse (fileExists (appLock dir)))
 
 -- A lock that an `add` killed mid-write left behind: `add` refuses, writes
 -- nothing and keeps the lock; once the lock is deleted, `add` writes the line
@@ -6306,9 +6298,7 @@ test "add: a lock left in place refuses the add, naming the manifest and the loc
       ["another medaka add is writing", "medaka.toml.lock"]
       appManifest) (_ => thenAll (labelFail
       "lock kept"
-      (expectEqual
-        True
-        (fileExists (appLock dir)))) (_ => needs (spawnOut "rmdir" [
+      (expectTrue (fileExists (appLock dir)))) (_ => needs (spawnOut "rmdir" [
       appLock dir,
     ]) (_ => thenAll (addGrades
       dir
@@ -6760,9 +6750,7 @@ test "add: a rejected line's message does not advise fetching what the restored 
             labelFail
               "reason"
               (expectTextContainsAll ["`list`", "taken back"] out),
-            labelFail
-              "no advice"
-              (expectEqual False (contains "medaka fetch" out)),
+            labelFail "no advice" (expectFalse (contains "medaka fetch" out)),
             labelFail "manifest" (expectEqualText appManifest (appToml dir)),
           ]))))
 
@@ -6775,8 +6763,7 @@ test "add: a refused tail names the line and the tail, though an entry is not fe
       "other = \"git+file://\{dir}/nowhere#0123456789012345678901234567890123456789\"\n"
     let tailed = "json5 = \"./old\" junk\n"
     needs (json5At dir "v") (_ => needs (writeApp dir [
-      unfetched,
-      tailed,
+      unfetched, tailed
     ]) (_ => match runFrom "\{dir}/app" (fetchEnv "\{dir}/cache") [
       "add",
       "file://\{dir}/json5",
@@ -6797,7 +6784,7 @@ test "add: a refused tail names the line and the tail, though an entry is not fe
                 out),
             labelFail
               "no fetch advice"
-              (expectEqual False (contains "medaka fetch" out)),
+              (expectFalse (contains "medaka fetch" out)),
             labelFail
               "manifest"
               (expectEqualText
@@ -6822,30 +6809,28 @@ test "add: a fault only the cache fill can see takes the line back" = withScratc
         gitLine "q" "\{dir}/q" q,
       ])) (_ => needs (writeApp
       dir
-      []) (_ => match runFrom "\{dir}/app" (fetchEnv cache) [
-      "add",
-      "file://\{dir}/json5",
-    ]
-      Err e => fail "could not run `medaka add`: \{e}"
-      Ok (code, out) =>
-        if code /= 1 then
-          exitFailure 1 "add" code out
-        else
-          expectAll [
-            labelFail
-              "reason"
-              (expectTextContainsAll ["`list`", "taken back"] out),
-            labelFail
-              "printed once"
-              (expectEqual
-                1
-                (count (contains "has the name of a module") (lines out))),
-            labelFail "manifest" (expectEqualText appManifest (appToml dir)),
-            labelFail
-              "entry stays cached"
-              (expectEqual True (fileExists "\{cache}/pkg/q/\{q}/medaka.toml")),
-            lockGone dir,
-          ]))))
+      []) (_ =>
+      match runFrom "\{dir}/app" (fetchEnv cache) ["add", "file://\{dir}/json5"]
+        Err e => fail "could not run `medaka add`: \{e}"
+        Ok (code, out) =>
+          if code /= 1 then
+            exitFailure 1 "add" code out
+          else
+            expectAll [
+              labelFail
+                "reason"
+                (expectTextContainsAll ["`list`", "taken back"] out),
+              labelFail
+                "printed once"
+                (expectEqual
+                  1
+                  (count (contains "has the name of a module") (lines out))),
+              labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+              labelFail
+                "entry stays cached"
+                (expectTrue (fileExists "\{cache}/pkg/q/\{q}/medaka.toml")),
+              lockGone dir,
+            ]))))
 
 -- A lock left in place is refused before `git` runs, and the refusal says how
 -- to remove a directory.
@@ -6867,7 +6852,7 @@ test "add: a held lock is refused before any git call, naming rmdir" = withScrat
       appManifest) (_ => thenAll (labelFail
       "no git call"
       (expectEqual [] (callsIn log))) (_ =>
-      labelFail "lock kept" (expectEqual True (fileExists (appLock dir))))))))))
+      labelFail "lock kept" (expectTrue (fileExists (appLock dir))))))))))
 
 -- # doors: the entry's package, whichever door reads it
 --
@@ -8175,7 +8160,7 @@ test "key rule: a git line under another name than its package's is refused, and
       thenAll (fetchGrades env ["\{dir}/app"] 1 [said]) (_ => expectAll [
         labelFail
           "the entry stays"
-          (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+          (expectTrue (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
         labelFail "check" (rejectsOn env [said] entry "check"),
         labelFail "run" (rejectsOn env [said] entry "run"),
       ]))))

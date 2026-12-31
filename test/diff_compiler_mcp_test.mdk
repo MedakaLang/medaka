@@ -153,8 +153,8 @@ callContent _ = fail "tools/call record: expected exactly one record"
 expectLogRecords : List String -> Expectation
 expectLogRecords rs = expectAll [
   expectEqual 4 (length rs),
-  expectEqual 0 (length (filter (r => length (split "\t" r) /= 4) rs)),
-  expectEqual 1 (length (filter isCall rs)),
+  expectEqual 0 (count (r => length (split "\t" r) /= 4) rs),
+  expectEqual 1 (count isCall rs),
   callContent (filter isCall rs),
 ]
 
@@ -1333,7 +1333,7 @@ wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   Err e => fail e
   Ok (code, _, err) =>
     if code == 0 then
-      expectEqual False (contains "no built binary" err)
+      expectFalse (contains "no built binary" err)
     else
       fail "wrapper failed or created a default log: \{err}"
 
@@ -2852,8 +2852,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
-            "greet (value) in lib",
-            "doc: Greets a visitor by name.",
+            "greet (value) in lib", "doc: Greets a visitor by name."
           ]
           (resultText described),
       ),
@@ -2863,11 +2862,10 @@ wordSearchRun dir =
           expectTextContainsAll
             [
               "2 declarations with `visitor` in the name",
-              "greet (value) in lib",
-              "capacity (value) in lib",
+              "greet (value) in lib", "capacity (value) in lib"
             ]
             (resultText oneWord),
-          expectEqual False (contains "tally" (resultText oneWord)),
+          expectFalse (contains "tally" (resultText oneWord)),
         ],
       ),
       (
@@ -2887,7 +2885,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
-            "greet (value) in lib",
+            "greet (value) in lib"
           ]
           (resultText half),
       ),
@@ -2901,8 +2899,7 @@ wordSearchRun dir =
       ),
       (
         "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
-        expectEqual
-          False
+        expectFalse
           (contains "greet (value)" (resultText whole)
             || contains "timed (value)" (resultText whole)),
       ),
@@ -2962,9 +2959,8 @@ importHintRun dir =
         "an exported value, type and constructor",
         expectTextContainsAll
           [
-            "add `import lib.{shout}`",
-            "add `import lib.{Shape}`",
-            "add `import lib.{Shape(..)}`",
+            "add `import lib.{shout}`", "add `import lib.{Shape}`",
+            "add `import lib.{Shape(..)}`"
           ]
           (resultText checked),
       ),
@@ -2973,7 +2969,7 @@ importHintRun dir =
         expectTextContainsAll
           [
             "`helper` is declared in `lib` at ./lib.mdk:4, and is not exported",
-            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported",
+            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported"
           ]
           (resultText checked),
       ),
@@ -2985,8 +2981,7 @@ importHintRun dir =
       ),
       (
         "a name nothing declares has no help",
-        expectEqual
-          False
+        expectFalse
           (contains "`nowhere` is declared" (resultText checked)
             || contains "{nowhere}" (resultText checked)),
       ),

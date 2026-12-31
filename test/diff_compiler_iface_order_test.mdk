@@ -195,9 +195,7 @@ lastOf xs = match head (reverse xs)
   None => panic "lastOf: empty list"
 
 firstOr : a -> List a -> a
-firstOr d xs = match head xs
-  Some x => x
-  None => d
+firstOr d xs = optionOr d (head xs)
 
 upto : Int -> List Int
 upto n = if n <= 0 then [] else upto (n - 1) ++ [n - 1]
@@ -311,7 +309,7 @@ flatLists xss = fold (++) [] xss
 -- All permutations of xs, in the script's perl order.
 permsOf : List Int -> List (List Int)
 permsOf xs =
-  if length xs == 0 then
+  if isEmpty xs then
     [[]]
   else
     flatLists
@@ -429,7 +427,7 @@ runOrders cdir base entry chunks (o :: rest) k = do
 -- The verdict for a case with at least one ordering. Returns the built count too.
 judge : List LedgerRow -> String -> String -> List OrdSig -> (Int, Expectation)
 judge rows name what xs =
-  if length xs == 0 then
+  if isEmpty xs then
     (0, fail "\{name}: produced ZERO orderings — the permuter ran nothing")
   else
     judgeOrdered
@@ -437,7 +435,7 @@ judge rows name what xs =
       name
       what
       xs
-      (length (filter builtOf xs))
+      (count builtOf xs)
       (sortUnique (map sigOf xs))
 
 judgeOrdered : List LedgerRow ->
@@ -509,11 +507,11 @@ caseChunks : List LedgerRow ->
   List (List String) ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
 caseChunks rows base name cdir entry what chunks =
-  if length (filter isIfaceChunk chunks) < 2 then
+  if count isIfaceChunk chunks < 2 then
     (
       0,
       fail
-        "\{name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (length (filter isIfaceChunk chunks))}",
+        "\{name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (count isIfaceChunk chunks)}",
     )
   else
     caseOrders
@@ -524,7 +522,7 @@ caseChunks rows base name cdir entry what chunks =
       entry
       what
       chunks
-      (orderSet (length (filter isIfaceChunk chunks)))
+      (orderSet (count isIfaceChunk chunks))
 
 caseEntry : List LedgerRow ->
   String ->
@@ -615,7 +613,7 @@ specCheck dir = match isFile "\{dir}/case.txt"
 
 zeroCheck : List String -> Expectation
 zeroCheck names =
-  if length names == 0 then
+  if isEmpty names then
     fail
       "graded ZERO cases — the corpus derivation found nothing. This is not a pass."
   else
@@ -640,7 +638,7 @@ rowLines rows = S.join "\n" (map rowLine rows)
 -- of an always-true check, so it is named on every run.
 ledgerBanner : List LedgerRow -> Expectation
 ledgerBanner rows =
-  if length rows == 0 then
+  if isEmpty rows then
     pass
   else
     expectSatisfies

@@ -25,9 +25,9 @@ import compiler_cli_test_support.{
 }
 import fs.{isFile}
 import io.{runVerb}
-import list.{chunks, unique, somes}
+import list.{chunks, unique}
 import regex.{Regex, compile, isMatch}
-import string.{lines, replaceAll, split, trim}
+import string.{lines, replaceAll, split}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEach, fail, pass
 }
@@ -628,7 +628,7 @@ expectHitsRejected kind hits =
     (kind, hits)
 
 countHits : Regex -> String -> Int
-countHits re ir = length (filter (l => isMatch re l) (lines ir))
+countHits re ir = count (l => isMatch re l) (lines ir)
 
 -- Grading -----------------------------------------------------------------------
 
@@ -693,11 +693,11 @@ groupEntries group =
   let bin = medakaBin ()
   let dirs = map freshDirFor group
   let prepared = prepEntries group dirs
-  let live = somes (map liveOf prepared)
+  let live = filterMap liveOf prepared
   let graded =
     gradeBuilts live (spawnEach spawnTimeoutSeconds (buildSpawn bin) live)
   let settled = mergeStage fail prepared (map (g => Ok g) graded)
-  let _ = map (d => runVerb "rm" ["-rf", d]) (somes (map okDir dirs))
+  let _ = map (d => runVerb "rm" ["-rf", d]) (filterMap okDir dirs)
   labelGrades group (map finalOf settled)
 
 entries : List String

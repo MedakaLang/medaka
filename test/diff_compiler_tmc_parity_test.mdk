@@ -126,7 +126,7 @@ summaryRows rows = expectAll [
   expectNoFindings
     "DIFF rows (the backends TMC different function sets)"
     (Ok (filter isDiff rows)),
-  corpusFloor (length (filter isRow rows)),
+  corpusFloor (count isRow rows),
 ]
 
 summary : String -> <IO, FileRead> Expectation

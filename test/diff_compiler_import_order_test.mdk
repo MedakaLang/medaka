@@ -124,7 +124,7 @@ import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{
   chunks, drop, errs, indexed, lookup, mapWithIndex, unique, oks, permutations,
-  range, reverse, somes, sort, zip
+  range, reverse, sort, zip
 }
 import path.{basename}
 import string.{
@@ -445,10 +445,9 @@ signatureOf w =
 -- A build's exit code, then the exit code and stdout of what it built, `-` when it
 -- built nothing.
 builtCell : Int -> Option (Int, String) -> String
-builtCell built exec = match exec
-  Some (code, out) =>
-    "\{intToString built}/\{intToString code}:\{escapeCell out}"
-  None => "\{intToString built}/-:"
+builtCell built (Some (code, out)) =
+  "\{intToString built}/\{intToString code}:\{escapeCell out}"
+builtCell built None = "\{intToString built}/-:"
 
 -- The emitter's verdict is read only when the emitter ran at all.
 gradeEmitted : Work ->
@@ -559,7 +558,7 @@ brokenCase unit why = Case {
 }
 
 specField : String -> String -> String
-specField key spec = match somes (map (stripPrefix "\{key}:") (lines spec))
+specField key spec = match filterMap (stripPrefix "\{key}:") (lines spec)
   v :: _ => trim v
   [] => ""
 
@@ -681,7 +680,7 @@ ledgerRows : Int -> String -> Result String (List Row)
 ledgerRows pinAt text =
   let candidates = filter (l => not (ledgerComment l)) (lines text)
   match filter (l => isNone (rowOf pinAt l)) candidates
-    [] => Ok (somes (map (rowOf pinAt) candidates))
+    [] => Ok (filterMap (rowOf pinAt) candidates)
     bad :: _ =>
       Err
         "malformed row (a row needs at least 3 `|`-separated fields): \{debug bad}"
@@ -750,7 +749,7 @@ gradeOrder rows c =
 
 -- The `codes=` cell of a signature.
 codesCell : String -> String
-codesCell sig = match somes (map (stripPrefix "codes=") (split ";" sig))
+codesCell sig = match filterMap (stripPrefix "codes=") (split ";" sig)
   v :: _ => v
   [] => ""
 
@@ -815,9 +814,7 @@ emitDisagrees sig = match split ";" sig
   _ => False
 
 fieldAfter : String -> String -> String
-fieldAfter prefix s = match stripPrefix prefix s
-  Some rest => rest
-  None => s
+fieldAfter prefix s = optionOr s (stripPrefix prefix s)
 
 upToColon : String -> String
 upToColon s = match split ":" s
@@ -931,7 +928,7 @@ readLedger path pinAt = match readFile path
 test "every case declares an entry with at least two import clauses" =
   match corpusUnits ()
     Err e => fail "\{corpus ()}: \{e}"
-    Ok units => match somes (map declarationFailure units)
+    Ok units => match filterMap declarationFailure units
       [] => pass
       failures =>
         fail
@@ -1029,11 +1026,11 @@ gradeCorpus scratch units orderRows emitRows =
     cases
     (section
         "the answer depends on import-clause order"
-        (somes (map (gradeOrder orderRows) cases))
+        (filterMap (gradeOrder orderRows) cases)
       ++ section
         "a case's declared diagnostic codes are not what it produced"
-        (somes (map gradeCodes cases))
+        (filterMap gradeCodes cases)
       ++ section
         "the emitter's verdict is not what the sidecar ledger pins"
-        (somes (map (gradeEmit emitRows) cases))
+        (filterMap (gradeEmit emitRows) cases)
       ++ section "an arm graded nothing" (witnessFailures cases))

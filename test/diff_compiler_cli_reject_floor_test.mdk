@@ -282,7 +282,7 @@ withFiles k = match compilerFiles "\{medakaRoot ()}/compiler"
 -- D: every spec handed to requireArgs resolved to a verb name.
 dFails : List String -> List String -> List String
 dFails specs verbs =
-  if length specs == 0 then
+  if isEmpty specs then
     [
       "D no `requireArgs <name>ArgSpec` call found anywhere under compiler/ — the shared parse helper has been removed or renamed. Update this gate's step-1 pattern in the same commit if that was deliberate.",
     ]

@@ -94,7 +94,7 @@ gradeExit what (Ok (code, _, _)) =
 
 gradeWrite : String -> Result String a -> Expectation
 gradeWrite what (Err e) = fail "\{what}: \{e}"
-gradeWrite what (Ok _) = pass
+gradeWrite _what (Ok _) = pass
 
 sameBytes : String -> String -> <Exec, IO, FileRead> Expectation
 sameBytes a b = match boundedVerb "cmp" ["-s", a, b]
@@ -157,7 +157,7 @@ definesMain victim = match boundedVerb "nm" [victim]
     if code /= 0 then
       Err "nm exited \{intToString code} on \{victim}"
     else
-      Ok (length (filter (isMatch mainRe) (lines out)) > 0)
+      Ok (not (isEmpty (filter (isMatch mainRe) (lines out))))
 
 noMainCheck : String -> <Exec, IO, FileRead> Expectation
 noMainCheck victim = match definesMain victim

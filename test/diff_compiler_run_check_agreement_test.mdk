@@ -215,7 +215,7 @@ test "every fixture pins exactly one of ACCEPT or REJECT" = match mdkFixtures ()
     summarizeAgreement
       "do not pin a verdict"
       (length entries)
-      (somes (map pinnedVerdict entries))
+      (filterMap pinnedVerdict entries)
 
 {- | The declared size of the corpus. This is the WEAKER floor — the corpus
    has no roster naming its fixtures one by one, so a count is all there is

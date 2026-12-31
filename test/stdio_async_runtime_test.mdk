@@ -24,7 +24,7 @@ import int
 import string as S
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse,
-  expectGreaterThan, expectLessThan, expectTextContainsAll, fail
+  expectGreaterThan, expectLessThan, expectTextContainsAll, fail, expectTrue
 }
 import test_process.{
   underRoot, withScratchDir, expectSpawnOk, expectSpawnFails,
@@ -460,7 +460,7 @@ expectStray dir mode needle exitOk =
     Ok ((out, err), status) => expectAll [
       expectEqual 0 (B.length out),
       expectTextContainsAll ["STRAY-PRINTLN", needle] err,
-      expectEqual True (exitOk status),
+      expectTrue (exitOk status),
       expectDone err,
     ]
 

@@ -88,8 +88,7 @@ import string.{contains, endsWith, join, lines, split, startsWith, unlines}
 import regex.{escape, compileOrPanic, isFullMatch}
 import test.{Expectation, fail, pass}
 import test_process.{
-  boundedVerb, medakaBin, medakaRoot, scratchDir, spawnTimeoutSeconds,
-  withScratchDir
+  boundedVerb, medakaRoot, scratchDir, spawnTimeoutSeconds, withScratchDir
 }
 
 {- | What one fixture of a row's corpus IS, and where its expected value
@@ -528,7 +527,7 @@ valueFailure r path actual =
    twelve retired scripts had, and the reference the `_batch` rows are
    compared against. -}
 perFixture : Row -> List String -> <Exec, FileRead, IO> List String
-perFixture r paths = somes (map (oneFixture r) paths)
+perFixture r paths = filterMap (oneFixture r) paths
 
 oneFixture : Row -> String -> <Exec, FileRead, IO> Option String
 oneFixture r path =
@@ -565,7 +564,7 @@ batchedRow r paths =
       let all = chompNewlines (stripUnitAutoPrint out)
       let section =
         p => chompNewlines (batchSection "===SELFHOST-FIX=== " p all)
-      let values = somes (map (p => valueFailure r p (section p)) paths)
+      let values = filterMap (p => valueFailure r p (section p)) paths
       match processFailurePinned r.oracle r.corpus code err
         Some m => m :: values
         None => values
@@ -786,6 +785,6 @@ refusal scratch (name, src, needle) =
           "\{name}: expected exit 1 and \{needle} on stderr, got exit \{intToString code}: \{debug (out, err)}"
 
 test "the typed oracle refuses a program check rejects, and does not run it" = withScratchDir
-  (dir => match somes (map (refusal dir) rejectedPrograms)
+  (dir => match filterMap (refusal dir) rejectedPrograms
     [] => pass
     fs => fail (unlines fs))

@@ -5,9 +5,7 @@
    Runs under `medaka test --native`: it spawns `medaka build`, clang, ar and ld,
    and runs the binaries it links. -}
 
-import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
-}
+import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{boundedInTree, writeTree}
 import fs.{makeDirAll, fixtureFiles}
 import string.{contains, endsWith, lines, trimRight, words}

@@ -99,7 +99,7 @@ import compiler_cli_test_support.{
   wasmBuildArgv,
 }
 import fs.{expectUnitCount}
-import list.{somes, sort}
+import list.{sort}
 import string.{
   contains,
   lines,
@@ -240,8 +240,7 @@ netUser name = match readFile "\{corpus ()}/\{name}.mdk"
     if contains "Net" src || contains "import net" src then Some name else None
 
 test "diff_async: no wasm-roster fixture uses Net" =
-  let bad =
-    somes (map netUser (wasmRoster ++ ioPollTrapRoster ++ [manyFixture]))
+  let bad = filterMap netUser (wasmRoster ++ ioPollTrapRoster ++ [manyFixture])
   match bad
     [] => pass
     _ =>
@@ -367,7 +366,7 @@ buildAndRunWasm scratch name want =
 
 -- A new empty directory per call, which the caller removes.
 freshDir : Unit -> <Exec> Result String String
-freshDir u = match boundedVerbSeconds 10 "mktemp" ["-d"]
+freshDir _u = match boundedVerbSeconds 10 "mktemp" ["-d"]
   Err e => Err "mktemp -d: \{e}"
   Ok (0, out, _) => Ok (trim out)
   Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
@@ -414,7 +413,7 @@ gradeAll : String ->
 gradeAll what grade names = match freshDir ()
   Err e => fail "could not make a scratch directory: \{e}"
   Ok scratch =>
-    let failures = somes (map (grade scratch) names)
+    let failures = filterMap (grade scratch) names
     let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
     match failures
       [] => pass
@@ -711,9 +710,8 @@ test "diff_async: overlap_sleeps without JSPI prints the same stdout through Ato
 
 test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Suspending sleep" =
   if not (nodeHasJspi ()) then
-    let _ =
-      println
-        "SKIP diff_async JSPI arm: node --experimental-wasm-jspi exposes no WebAssembly.Suspending"
+    println
+      "SKIP diff_async JSPI arm: node --experimental-wasm-jspi exposes no WebAssembly.Suspending"
     pass
   else match (freshDir (), wantOutput "overlap_sleeps")
     (Err e, _) => fail "could not make a scratch directory: \{e}"

@@ -98,9 +98,7 @@ loadOne root path =
 
 modId : String -> String -> String
 modId root path =
-  let rel = match stripPrefix "\{root}/" path
-    Some r => r
-    None => path
+  let rel = optionOr path (stripPrefix "\{root}/" path)
   replaceFirst "/" "." (replaceFirst ".mdk" "" rel)
 
 -- A column-0 line that is neither blank, indented, nor a `--` comment.
@@ -235,7 +233,7 @@ countRows prefix countFn mods =
 astRefFields : List (String, List String) -> Int
 astRefFields mods = match filter (p => fst p == "frontend.ast") mods
   [] => -1
-  (_, ls) :: _ => length (filter hasRefLine ls)
+  (_, ls) :: _ => count hasRefLine ls
 
 hasRefLine : String -> Bool
 hasRefLine l =
@@ -533,7 +531,7 @@ isCodeLine l = trimLeft l /= "" && not (isCommentLine l)
 oversizeRows : List (String, List String) -> List String
 oversizeRows mods =
   filterMap
-    ((m, ls) => if length (filter isCodeLine ls) > 3000 then Some m else None)
+    ((m, ls) => if count isCodeLine ls > 3000 then Some m else None)
     mods
 
 test "arch_boundaries: modules over 3,000 code lines match oversize.golden" =
@@ -716,7 +714,7 @@ splitAtArrows : String -> List String
 splitAtArrows s = arrowGo 0 [] (toList (toChars s))
 
 arrowGo : Int -> List Char -> List Char -> List String
-arrowGo depth cur [] = [fromChars (reverse cur)]
+arrowGo _depth cur [] = [fromChars (reverse cur)]
 arrowGo depth cur ('-' :: '>' :: rest) =
   if depth == 0 then
     fromChars (reverse cur) :: arrowGo depth [] rest
@@ -1047,7 +1045,7 @@ nameAtStart l = match toList (toChars l)
   '(' :: more =>
     let op = takeWhile (x => x /= ')' && not (isSpace x)) more
     match dropWhile (x => x /= ')' && not (isSpace x)) more
-      ')' :: _ if length op > 0 => Some (fromChars op)
+      ')' :: _ if not (isEmpty op) => Some (fromChars op)
       _ => None
   _ => None
 
@@ -1820,7 +1818,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 108 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 108 (count (startsWith "ModuleCells.") fields),
       expectEqual
         []
         (symmetricDifference
