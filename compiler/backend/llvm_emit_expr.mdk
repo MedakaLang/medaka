@@ -52,7 +52,7 @@ import backend.llvm_emit_ctors.{
   switchDiscRep, ctag
 }
 import backend.llvm_emit_dest.{
-  emitDestCell, gDispIsFn, gDispFnArity, trmcStoreParamSlots, gDispLabel,
+  emitDestCell, gDispHooks, gDispFnArity, trmcStoreParamSlots, gDispLabel,
   gDispSpine
 }
 import backend.llvm_emit_dicts.{
@@ -3329,13 +3329,7 @@ emitGDispBase : Emit ->
   String ->
   Unit
 emitGDispBase e env members ex destSlot exitL =
-  if not
-    (dispIsBaseLeaf
-      (canonFnName e)
-      (gDispIsFn e)
-      (gDispFnArity e)
-      members
-      ex) then
+  if not (dispIsBaseLeaf (gDispHooks e) members ex) then
     gapU e "a group call is left inside the loop that replaces it"
   emitTrmcBase e env ex destSlot exitL
 

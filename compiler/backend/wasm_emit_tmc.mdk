@@ -4,8 +4,8 @@
 import backend.wasm_symbol_names as WN
 import backend.trmc_analysis.{
   DispGroup(..), SelfRef(..), armBody, clauseBodyOf, ctorTailIsCons,
-  ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts, isCtorTail,
-  lastStmtExpr
+  FnHooks(..), ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts,
+  isCtorTail, lastStmtExpr
 }
 import frontend.ast.{Pat(..), Route(..)}
 import ir.core_ir.{CClause(..), CExpr(..)}
@@ -307,13 +307,15 @@ wDispSpineParts : Prog ->
   (String -> Bool) ->
   CExpr ->
   Option (List CExpr, String, List Route, List CExpr)
-wDispSpineParts prog ok e =
-  dispSpineParts
-    (n => canonFn prog n)
-    (n => progFnMemberW prog n)
-    (n => fnParamCountW prog n)
-    ok
-    e
+wDispSpineParts prog = dispSpineParts (progFnHooks prog)
+
+export
+progFnHooks : Prog -> FnHooks
+progFnHooks prog = FnHooks {
+  canonical = canonFn prog,
+  isFn = progFnMemberW prog,
+  arityOf = fnParamCountW prog,
+}
 
 export
 wDispIsRoot : DispGroup -> String -> Bool

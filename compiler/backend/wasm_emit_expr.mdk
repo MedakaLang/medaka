@@ -119,7 +119,7 @@ import backend.wasm_emit_externs.{
   isRefSetW, isWasmEtaExtern, jsImportForW, jsffiWrapperW, runtimeNameW
 }
 import backend.wasm_emit_tmc.{
-  emitFtSentinel, ftSentinelInstrs, isWDispWrapper, isWTrmcWrapper,
+  emitFtSentinel, ftSentinelInstrs, isWDispWrapper, isWTrmcWrapper, progFnHooks,
   trmcCellOrdinal, trmcCellStruct, wDispDestL, wDispEdgeTarget, wDispFirstL,
   wDispHeadL, wDispLoopName, wDispSpineParts, wTrmcDestL, wTrmcFirstL,
   wTrmcHeadL, wTrmcLinkParent, wTrmcRecordDctor, wTrmcStoreSlots, wTrmcTempL
@@ -1607,12 +1607,7 @@ emitWDispCell prog env root head =
 -- where there is no cell
 emitWDispBase : Prog -> Env -> String -> List String -> CExpr -> List String
 emitWDispBase prog env root members e =
-  if dispIsBaseLeaf
-    (canonFn prog)
-    (progFnMemberW prog)
-    (fnParamCountW prog)
-    members
-    e then
+  if dispIsBaseLeaf (progFnHooks prog) members e then
     closeWDispDest prog env root e
   else
     [missOr prog "a group call is left inside the loop that replaces it" "0"]

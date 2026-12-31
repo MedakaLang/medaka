@@ -62,6 +62,7 @@ import backend.trmc_analysis.{
   SelfRef(..),
   DispGroup,
   trmcEligible,
+  FnHooks(..),
   detectDispatchGroups,
   dictUniformClauses,
   methodSelf,
@@ -533,11 +534,11 @@ planDispatchGroups ctors fns groups impls =
   let arities =
     omFromPairs (reverseL (map (b => (bindName b, bindArity b)) fns)) omEmpty
   detectDispatchGroups
-    (n => canonFnIn arities n)
-    (n => omHasKey n arities)
-    (n => match omLookup n arities
-      Some a => a
-      None => 0 - 1)
+    FnHooks {
+      canonical = n => canonFnIn arities n,
+      isFn = n => omHasKey n arities,
+      arityOf = n => optionOr (0 - 1) (omLookup n arities),
+    }
     (nm _ cs => clausesTrmc ctors (SelfByVar nm) cs)
     fns
     groups
