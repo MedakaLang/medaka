@@ -300,47 +300,16 @@ import types.tc_mono.{
   tconBuiltin,
 }
 import types.tc_state.{
-  builtinCtors,
-  callUOblsWindow,
-  checkRunResidue,
-  currentScopeStore,
-  emptyDataEnv,
-  freshGraphRun,
-  graphLineageRun,
-  initialGraphCtx,
-  initialModuleCtx,
-  interners,
-  internersOf,
-  mctxAt,
-  tcConfigOf,
-  mintGraphCtx,
-  noteHighWater,
-  noteInterners,
-  raiseToHighWater,
-  wMark,
+  builtinCtors, callUOblsWindow, checkRunResidue, currentScopeStore,
+  emptyDataEnv, freshGraphRun, graphLineageRun, initialGraphCtx,
+  initialModuleCtx, interners, internersOf, mctxAt, tcConfigOf, mintGraphCtx,
+  noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
 }
 import types.tc_env.{
-  aliasOwnAt,
-  aliasUniverseAt,
-  ceLookupAt,
-  ceRowMethodNames,
-  ceRowRequired,
-  declEnvModule,
-  emptyDeclEnvAcc,
-  funDefs,
-  ieRowInst,
-  ieRowMethodNames,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowTriple,
-  ifaceNamedMethodRows,
-  ifaceTabKey,
-  instRefMid,
-  instRefSeq,
-  importerMethodRows,
-  namesToSet,
-  ordOfIndex,
-  publicDataDecls,
+  aliasOwnAt, aliasUniverseAt, ceLookupAt, ceRowMethodNames, ceRowRequired,
+  funDefs, ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple,
+  ifaceNamedMethodRows, ifaceTabKey, instRefMid, instRefSeq, importerMethodRows,
+  namesToSet, ordOfIndex, publicDataDecls
 }
 import types.tc_diag_text.{
   prependConflict,
@@ -364,18 +333,10 @@ import types.tc_decls_types.{
   populateEffectDomainsGraph,
 }
 import types.tc_decls.{
-  buildDeclEnvs,
-  dataEnvFromDeclsGo,
-  declEnvAccOf,
-  declEnvModulesFrom,
-  importerDefiners,
-  noExportsSeen,
-  privateModuleExports,
-  publicModuleExports,
-  siblingDepEnv,
-  stampGraphDecls,
-  tagModuleExports,
-  withDeclParamKinds,
+  buildDeclEnvs, dataEnvFromDeclsGo, declEnvAccOf, declEnvModulesFrom,
+  importerDefiners, noExportsSeen, privateModuleExports, publicModuleExports,
+  siblingDepEnv, stampGraphDecls, tagModuleExports, withDeclParamKinds,
+  declEnvModule
 }
 import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{

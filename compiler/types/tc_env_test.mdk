@@ -25,22 +25,25 @@ import frontend.ast.{
   TyConOrigin(..),
   tyConBuiltin,
 }
+import types.tc_decls.{declEnvModule}
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
 import types.tc_test_support_test.{noCtorOrigin, envFor}
 import types.tc_env.{
   addCtor, aliasRow, aliasTable, aliasTableWith, buildClassEnvGo,
   buildImplEnvGo, builtinClassName, ceLookupAt, ceLookupGraph, ceRowIfaceName,
-  ceRowOrd, ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, declEnvModule,
-  declEnvVisibleAt, declEnvVisibleTo, emptyDeclEnvAcc, extendLocalVar,
-  extendTermBindings, extendVar, extendVars, ieDefinesReqMethodAt, ieHeadRows,
-  ieIfaceHeadRows, ieRowInst, ieRowsAll, ieRowsOwnedBy, ifaceTabKey,
-  implAccFinish, implScopesOf, importedBindings, instRefMid, lookupCtor,
-  lookupLocalFlag, lookupStandaloneValue, lookupVar, ordOfIndex, removeAllS,
-  tyTabKey, hasImportDefiner, implRowsOf, implDeclFacts, ieSeatRows, ieIndexRows
+  ceRowOrd, ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, declEnvVisibleAt,
+  declEnvVisibleTo, extendLocalVar, extendTermBindings, extendVar, extendVars,
+  ieDefinesReqMethodAt, ieHeadRows, ieIfaceHeadRows, ieRowInst, ieRowsAll,
+  ieRowsOwnedBy, ifaceTabKey, implAccFinish, implScopesOf, importedBindings,
+  instRefMid, lookupCtor, lookupLocalFlag, lookupStandaloneValue, lookupVar,
+  ordOfIndex, removeAllS, tyTabKey, hasImportDefiner, implRowsOf, implDeclFacts,
+  ieSeatRows, ieIndexRows
 }
 import types.tc_mono.{monoScheme, tconBuiltin}
-import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
+import types.tc_state.{
+  blankModuleCtx, emptyClassEnv, probeGraphCtx, emptyDeclEnvAcc
+}
 import types.tc_types.{
   ClassEnv,
   DeclEnvAcc(..),

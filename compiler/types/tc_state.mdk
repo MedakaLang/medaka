@@ -24,12 +24,12 @@ import types.tc_types.{
   emptyMethodRowUniverse, noLiveMembers, qualEmpty, MethodRowUniverse(..),
   AliasTable(..), AssumptionTraceEntry(..), BuiltinClasses(..),
   CheckRunSeed(..), ClassEnv(..), CrossRun(..), DataEnv(..), DeclEnvs(..),
-  DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..), GrantState(..), GraphCtx(..),
-  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
-  InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
-  MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
-  NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..), TcEnv(..),
-  TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  DeclEnvAcc(..), ImplAcc(..), DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..),
+  GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..), ImplScope(..),
+  ImplUniverse(..), Interners(..), InvocationBasis(..), InvocationView(..),
+  Lineage(..), LocalAbsState(..), MethodEnv(..), ModuleCells(..), ModuleCtx(..),
+  ModuleSeed(..), NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..),
+  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
   funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
@@ -295,6 +295,28 @@ emptyMethodEnv = MethodEnv {
   meCoreIfaceSet = omEmpty,
   meSubjectExports = omEmpty,
   meSubjectIfaceExports = omEmpty,
+}
+
+emptyImplAcc : ImplAcc
+emptyImplAcc = ImplAcc {
+  iaEnv = emptyImplEnv,
+  iaSeq = 0,
+}
+
+-- The fold of the declaration envelopes before its first module.
+export
+emptyDeclEnvAcc : DeclEnvAcc
+emptyDeclEnvAcc = DeclEnvAcc {
+  daOrdIndex = omEmpty,
+  daDefiners = omEmpty,
+  daAmbig = omEmpty,
+  daData = emptyDataEnv,
+  daImpls = emptyImplAcc,
+  daIfaces = emptyClassEnv,
+  daMethods = emptyMethodEnv,
+  daSeeds = emptyDeclEnvSeedAcc,
+  daPolarity = (([], omEmpty), omEmpty),
+  daOwnerModules = omEmpty,
 }
 
 -- The configuration before any drive has built one: no IO join, no profile, nothing

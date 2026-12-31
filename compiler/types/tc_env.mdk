@@ -22,11 +22,7 @@ import types.tc_mono.{
   tyVarNames
 }
 import types.tc_state.{
-  emptyClassEnv,
-  emptyDataEnv,
-  emptyDeclEnvSeedAcc,
   emptyImplEnv,
-  emptyMethodEnv,
 }
 import frontend.ast.{
   methodLevelConstraints, ImplSource, implIfaceLoc, Constraint(..), DataVis(..),
@@ -325,38 +321,6 @@ ifaceTabKey o n = tabKeyOf NsIface o n
 -- separately so the fold can be RESUMED from it -- see `buildDeclEnvs` below and
 -- `DeclEnvAcc`.
 
-export
-emptyDeclEnvAcc : DeclEnvAcc
-emptyDeclEnvAcc = DeclEnvAcc {
-  daOrdIndex = omEmpty,
-  daDefiners = omEmpty,
-  daAmbig = omEmpty,
-  daData = emptyDataEnv,
-  daImpls = emptyImplAcc,
-  daIfaces = emptyClassEnv,
-  daMethods = emptyMethodEnv,
-  daSeeds = emptyDeclEnvSeedAcc,
-  daPolarity = (([], omEmpty), omEmpty),
-  daOwnerModules = omEmpty,
-}
-
--- The only way to build a row, so that what it computes in advance agrees with
--- `demDecls`, which holds every declaration of the module: `demPubDecls` is the public
--- ones, and `demKindEntries` the kinds that a reader may see (`kindPublicDataDecl`), each
--- worked out once for the run.  `declEnvRowVisible` picks which one a reader gets.
--- They are the entries against no imported head: a reader that sees an imported
--- head with a constructor parameter recomputes them (`declEnvRowKindEntries`).
-export
-declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule
-declEnvModule gctx k mid decls = DeclEnvModule {
-  demOrd = k,
-  demId = mid,
-  demDecls = decls,
-  demPubDecls = publicDataDecls decls,
-  demKindEntries = declKindEntriesPublicIn gctx [] decls,
-  demSiblingOrd = None,
-}
-
 -- Whether the reader at ordinal [cur] is row [m]'s test sibling, which sees the row
 -- as the row's own module does (`docs/design/TEST-SIBLING-ACCESS-DESIGN.md` §3.1).
 -- The ordinal conjunct still holds: a sibling imports its subject, so it comes later.
@@ -580,12 +544,6 @@ ieRowMethodNames (ImplRow _ _ _ _ _ ms _) = ms
 export
 ieRowLoc : ImplRow -> Option Loc
 ieRowLoc (ImplRow _ _ _ _ _ _ source) = implIfaceLoc source
-
-emptyImplAcc : ImplAcc
-emptyImplAcc = ImplAcc {
-  iaEnv = emptyImplEnv,
-  iaSeq = 0,
-}
 
 -- `ieRows` is built newest-first and reversed once here.
 export

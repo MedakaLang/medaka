@@ -15,6 +15,7 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
+import types.tc_state.{emptyDeclEnvAcc}
 import types.tc_types.{emptyMethodRowUniverse}
 import frontend.route.{instanceRoute}
 import frontend.ast.{
@@ -26,8 +27,9 @@ import frontend.parser.{parse, parseWithPositionsLocated}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
-import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom, publicModuleExports}
-import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
+import types.tc_decls.{
+  buildDeclEnvs, declEnvModulesFrom, publicModuleExports, declEnvModule
+}
 import types.stored_reads.{StoredTable, emptyStored}
 import types.tc_init.{
   InitEdgeKind(..),

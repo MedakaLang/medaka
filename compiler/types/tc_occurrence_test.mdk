@@ -17,7 +17,7 @@
 -- clauses.
 
 import types.tc_scheme.{instantiateMethodTracked}
-import types.tc_decls.{ifaceMethodSchemeRows}
+import types.tc_decls.{ifaceMethodSchemeRows, declEnvModule}
 import test.{
   expectAll,
   expectEqual,
@@ -56,7 +56,10 @@ import types.repr.{
   VecObl(..),
   ppMono,
 }
-import types.tc_env.{extendBindings, ordinaryEnvBinding, ieUniverse}
+import types.tc_env.{
+  extendBindings, ordinaryEnvBinding, ieUniverse, extendMethodRow, extendVar,
+  methodEnvGo, methodSlotKey
+}
 import types.tc_mono.{monoScheme, argMentions, stripTyConstraints}
 import types.tc_mark.{
   markGroupClauses,
@@ -110,9 +113,6 @@ import types.tc_mono.{
   schemeMono, schemeIds, stripArrows, tconBuiltin, tupleMono
 }
 import types.tc_state.{emptyMethodEnv, freshGraphRun}
-import types.tc_env.{
-  declEnvModule, extendMethodRow, extendVar, methodEnvGo, methodSlotKey
-}
 import types.tc_unify.{unify}
 import types.tc_solve.{methodReturnArgs}
 import types.tc_env_test.{buildFlatImplEnv}

@@ -36,17 +36,16 @@ import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin, monoTyvarIds}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
-import types.tc_decls.{kindIsDeclared, registerAllData}
+import types.tc_decls.{kindIsDeclared, registerAllData, declEnvModule}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
-  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declEnvModule,
-  declParamKinds, emptyDeclEnvAcc, implAccFinish, methodEnvGo, tabNameIndexOnto,
-  tyTabKey, withCtors
+  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declParamKinds,
+  implAccFinish, methodEnvGo, tabNameIndexOnto, tyTabKey, withCtors
 }
 import types.scopes.{ScopeOwner(..), freshScope, openScopeCursor}
 import types.tc_state.{
   blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,
-  probeGraphCtx, wAll, builtinCtors
+  probeGraphCtx, wAll, builtinCtors, emptyDeclEnvAcc
 }
 import types.evidence.{ScopeId(..)}
 import types.tc_types.{
