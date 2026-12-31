@@ -28,8 +28,8 @@ import support.util.{
 }
 import backend.wasm_demand_plan.{WasmDemandPlan(..), wasmFamilyTag}
 import backend.wasm_helper_demand.{
-  HelperAcc(..), HelperWalk(..), closeHelpers, emptyHelpers, hBind, hImpl,
-  implFailureRoots, need, printRoots, sourceRoots
+  HelperAcc(..), HelperWalk(..), bodyHelpers, closeHelpers, emptyHelpers, need,
+  programHelpers, sourceRoots
 }
 import backend.wasm_helper_manifest.{
   closPhysicalTypes, helperHostKeys, helperTypes
@@ -85,15 +85,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       (omFromPairs (reverseL (requirementHostRows req)) omEmpty)
       groups
       impls
-  let js =
-    map
-      ((symbol, (host, (params, result))) => JsImport {
-        medakaName = symbol,
-        jsName = host,
-        params = params,
-        result = result,
-      })
-      (requirementHostRows req)
+  let js = map jsImportOf (requirementHostRows req)
   let str =
     programUsesStr facts.factExterns groups
       || hasUse source UseStr
@@ -102,51 +94,26 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
   let clos = anyList (bindUsesClosures ctx.fnNames ctorArs) groups
   let refMode =
     clos
-      || programUsesAdt groups ctorArs
-      || isNonEmptyL impls
       || str
-      || source.refBox
-      || isNonEmptyL source.tupleArities
-      || any (hasUse source) [
-        UseList, UseArray, UseRng, UseHash, UseFloat, UseU64, UseI64,
-        UseStrSearch, UseCharClass, UseReadJob
-      ]
+      || holdsReferences source cp
       || isNonEmptyL hostKeys
       || isNonEmptyL js
-      || any bindCallsMethod groups
-  let roots = need emptyHelpers "ioRuntimeLines"
-  let roots =
-    if refMode then
-      (if clos then need roots "closApplyLines" else roots)
-        |> sourceRoots source str hostKeys js
-    else
-      roots
   let walk = HelperWalk { types = ctx, refMode = refMode, strings = str }
-  let roots = fold (hBind walk envEmpty) roots groups
-  let roots = fold (hImpl walk) roots impls
-  let roots = if refMode then implFailureRoots roots impls else roots
+  let wide = hasUse source UseI64
+  let roots = need emptyHelpers "ioRuntimeLines"
+  let roots = if clos then need roots "closApplyLines" else roots
   let roots =
-    if refMode then
-      printRoots ctx facts.factEntryOutcome groups roots
-    else
-      roots
-  let families = catalogFamilies req
-  let selected = selectedFallthroughSymbols req families
-  let values = fnValueUses selected cp
-  let closed = closeHelpers (hasUse source UseI64) roots
+    if refMode then sourceRoots source str hostKeys js roots else roots
+  let closed = closeHelpers wide (programHelpers walk cp roots)
+  -- the census walks a scalar program's bodies as if its values were references
   let census =
     if refMode then
       closed
     else
-      closeHelpers
-        (hasUse source UseI64)
-        (fold
-          (hImpl { walk | refMode = True })
-          (fold (hBind { walk | refMode = True } envEmpty) closed groups)
-          impls)
-  let renderClos = clos || omHasKey "closApplyLines" closed.helpers
+      closeHelpers wide (bodyHelpers { walk | refMode = True } cp closed)
+  let families = catalogFamilies req
+  let renderClos = omHasKey "closApplyLines" closed.helpers
   let representation = representationOf source str closed
-  let imports = physicalImports closed hostKeys js
   WasmDemandPlan {
     sourceDemand = source,
     sourceHostKeys = hostKeys,
@@ -166,12 +133,34 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
     censusIntHelpers = omKeys census.ints,
     siteRuntime = closed.site,
     nonexhaustiveRuntime = closed.nonexh,
-    imports = imports,
+    imports = physicalImports closed hostKeys js,
     catalogFamilies = families,
-    fnValues = values,
+    fnValues = fnValueUses (selectedFallthroughSymbols req families) cp,
     methodSlotTypes = map slotTypeName (slotTypeArities cp),
     closureUse = everyClosureUse,
   }
+
+jsImportOf : (String, (String, (List String, String))) -> JsImport
+jsImportOf (symbol, (host, (params, result))) = JsImport {
+  medakaName = symbol,
+  jsName = host,
+  params = params,
+  result = result,
+}
+
+-- whether some value of the program is a reference whatever its strings and closures:
+-- heap data, a dictionary, or a cell the source demand names
+holdsReferences : WasmDemand -> CProgram -> Bool
+holdsReferences source (CProgram groups ctorArs _ impls _ _) =
+  programUsesAdt groups ctorArs
+    || isNonEmptyL impls
+    || source.refBox
+    || isNonEmptyL source.tupleArities
+    || any (hasUse source) [
+      UseList, UseArray, UseRng, UseHash, UseFloat, UseU64, UseI64,
+      UseStrSearch, UseCharClass, UseReadJob
+    ]
+    || any bindCallsMethod groups
 
 -- The gap census walks reference bodies even for a scalar module. Its checks
 -- use this planned allowance only after the ordinary module gateway succeeds.
@@ -291,9 +280,7 @@ physicalImports : HelperAcc ->
 physicalImports acc sourceKeys js =
   let keys =
     omKeys
-      (omFromNames
-        (sourceKeys ++ flatMap helperHostKeys (omKeys acc.helpers))
-        omEmpty)
+      (omFromNames (sourceKeys ++ helperHostKeys (omKeys acc.helpers)) omEmpty)
   let first =
     ["mdk_write_byte"]
       ++ (if contains "mdk_float_fmt" keys then
@@ -325,87 +312,59 @@ validateWasmDemand : ConstructorFacts ->
   List String
 validateWasmDemand constructors inputs cp requirements actual =
   let expected = planWasmDemand constructors inputs cp requirements
-  let actualTypes = omFromNames actual.representationTypes omEmpty
-  let expectedKeys = map (i => "\{i.namespace}:\{i.field}") expected.imports
-  let actualKeys = map (i => "\{i.namespace}:\{i.field}") actual.imports
-  let expectedSet = omFromNames expectedKeys omEmpty
-  let actualSet = omFromNames actualKeys omEmpty
-  (if omKeys expected.fnValues /= omKeys actual.fnValues then
-      ["wasm-function-value-demand-mismatch"]
-    else
-      [])
-    ++ (if expected.useRef /= actual.useRef
-      || expected.useClos /= actual.useClos
-      || expected.stringOps /= actual.stringOps then
-      ["wasm-mode-mismatch"]
-    else
-      [])
-    ++ (if expected.sourceDemand /= actual.sourceDemand
-      || expected.representation /= actual.representation
-      || expected.intHelpers /= actual.intHelpers
-      || expected.siteRuntime /= actual.siteRuntime
-      || expected.nonexhaustiveRuntime /= actual.nonexhaustiveRuntime then
-      ["missing-wasm-helper-prerequisite: physical branches"]
-    else
-      [])
-    ++ (if expected.censusHelpers /= actual.censusHelpers
-      || expected.censusIntHelpers /= actual.censusIntHelpers then
-      ["wasm-census-demand-mismatch"]
-    else
-      [])
-    ++ flatMap
-      (name =>
-        if omHasKey name actualTypes then
-          []
-        else
-          ["missing-wasm-type-prerequisite: " ++ name])
-      expected.representationTypes
-    ++ (if expected.representationTypes == actual.representationTypes then
-      []
-    else
-      ["wasm-representation-types-mismatch"])
-    ++ flatMap
-      (h =>
-        if contains h actual.helpers then
-          []
-        else
-          ["missing-wasm-helper-prerequisite: " ++ h])
-      expected.helpers
-    ++ (if expected.helpers == actual.helpers then
-      []
-    else if all (h => contains h actual.helpers) expected.helpers then
-      ["unexpected-wasm-helper"]
-    else
-      [])
-    ++ (if map
-        ((key, family) => (key, wasmFamilyTag family))
-        expected.catalogFamilies
-      /= map
-        ((key, family) => (key, wasmFamilyTag family))
-        actual.catalogFamilies then
-      ["wasm-catalog-disposition-mismatch"]
-    else
-      [])
-    ++ flatMap
-      (key =>
-        if omHasKey key actualSet then
-          []
-        else
-          ["missing-wasm-host-key: " ++ key])
-      expectedKeys
-    ++ flatMap
-      (key =>
-        if omHasKey key expectedSet then
-          []
-        else
-          ["unexpected-wasm-host-key: " ++ key])
-      actualKeys
-    ++ (if expected.imports == actual.imports then
-      []
-    else
-      ["wasm-import-order"])
-    ++ (if expected.sourceHostKeys == actual.sourceHostKeys
-      && expected.jsImports == actual.jsImports then
-      []
-    else
-      ["wasm-source-demand-mismatch"])
+  let importKeys plan = map (i => "\{i.namespace}:\{i.field}") plan.imports
+  let families plan =
+    map ((key, family) => (key, wasmFamilyTag family)) plan.catalogFamilies
+  let missingHelpers = notIn actual.helpers expected.helpers
+  mismatch
+      (omKeys expected.fnValues /= omKeys actual.fnValues)
+      "wasm-function-value-demand-mismatch"
+    ++ mismatch
+      (expected.useRef /= actual.useRef
+        || expected.useClos /= actual.useClos
+        || expected.stringOps /= actual.stringOps)
+      "wasm-mode-mismatch"
+    ++ mismatch
+      (expected.sourceDemand /= actual.sourceDemand
+        || expected.representation /= actual.representation
+        || expected.intHelpers /= actual.intHelpers
+        || expected.siteRuntime /= actual.siteRuntime
+        || expected.nonexhaustiveRuntime /= actual.nonexhaustiveRuntime)
+      "missing-wasm-helper-prerequisite: physical branches"
+    ++ mismatch
+      (expected.censusHelpers /= actual.censusHelpers
+        || expected.censusIntHelpers /= actual.censusIntHelpers)
+      "wasm-census-demand-mismatch"
+    ++ map
+      ("missing-wasm-type-prerequisite: " ++ _)
+      (notIn actual.representationTypes expected.representationTypes)
+    ++ mismatch
+      (expected.representationTypes /= actual.representationTypes)
+      "wasm-representation-types-mismatch"
+    ++ map ("missing-wasm-helper-prerequisite: " ++ _) missingHelpers
+    ++ mismatch
+      (isEmptyL missingHelpers && expected.helpers /= actual.helpers)
+      "unexpected-wasm-helper"
+    ++ mismatch
+      (families expected /= families actual)
+      "wasm-catalog-disposition-mismatch"
+    ++ map
+      ("missing-wasm-host-key: " ++ _)
+      (notIn (importKeys actual) (importKeys expected))
+    ++ map
+      ("unexpected-wasm-host-key: " ++ _)
+      (notIn (importKeys expected) (importKeys actual))
+    ++ mismatch (expected.imports /= actual.imports) "wasm-import-order"
+    ++ mismatch
+      (expected.sourceHostKeys /= actual.sourceHostKeys
+        || expected.jsImports /= actual.jsImports)
+      "wasm-source-demand-mismatch"
+
+mismatch : Bool -> String -> List String
+mismatch differs code = if differs then [code] else []
+
+-- the names of [wanted] that [held] does not have
+notIn : List String -> List String -> List String
+notIn held wanted =
+  let heldNames = omFromNames held omEmpty
+  filterList (name => not (omHasKey name heldNames)) wanted

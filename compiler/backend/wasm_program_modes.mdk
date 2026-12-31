@@ -14,7 +14,7 @@ import backend.trmc_analysis.{clauseBodyOf, flattenApp}
 import backend.emit_support.{appParts, isExactCall}
 import ir.core_walk as CW
 import support.ordmap.{OrdMap, omHasKey}
-import support.util.{listLen, anyList, lookupAssoc}
+import support.util.{anyList, isNonEmptyL, lookupAssoc}
 import backend.wasm_core_shapes.{multiOrPatternClauses}
 import backend.wasm_scope.{Env, envEmpty, envExtendUnstamped, envHas}
 
@@ -44,7 +44,7 @@ exprUsesStr facts (CVar symbol AGlobal) =
 exprUsesStr _ (CVar symbol _) = isStrModeNameW symbol
 exprUsesStr facts (app@(CApp _ _ _)) =
   let (hd, args) = flattenApp app []
-  headUsesStr facts hd || anyList (exprUsesStr facts) args
+  exprUsesStr facts hd || anyList (exprUsesStr facts) args
 exprUsesStr facts (CLam _ b) = exprUsesStr facts b
 exprUsesStr facts (CBinPrim _ l r _ _) =
   exprUsesStr facts l || exprUsesStr facts r
@@ -83,9 +83,6 @@ armsUseStr : OrdMap ExternDeclFact -> List CArm -> Bool
 armsUseStr facts arms =
   anyList (exprUsesStr facts) (flatMap CW.armChildren arms)
 
-headUsesStr : OrdMap ExternDeclFact -> CExpr -> Bool
-headUsesStr facts h = exprUsesStr facts h
-
 isStrModeNameW : String -> Bool
 isStrModeNameW name = match wasmFamily name
   Some WasmStr => True
@@ -118,7 +115,7 @@ exprUsesClosures fnNames ctorArs locals0 app0 = go locals0 app0
   where
     go _locals (CLam _ _) = True
     go locals (app@(CApp _ _ _)) = appUsesClosures fnNames ctorArs locals app
-    go locals (CVar x _) = not (envHas x locals) && fnMemberIndexW fnNames x
+    go locals (CVar x _) = not (envHas x locals) && omHasKey x fnNames
     go _locals (CLit _) = False
     go locals (CStatic e) = go locals e
     go locals (CBinPrim _ l r _ _) = go locals l || go locals r
@@ -177,7 +174,7 @@ appUsesClosures fnNames ctorArs locals app =
     CVar f _ =>
       if envHas f locals then
         True  -- a shadowing local/param head → indirect (closure) call
-      else if fnMemberIndexW fnNames f then
+      else if omHasKey f fnNames then
         not (isExactCall mode) || argsClos
       else if isSome (lookupAssoc f ctorArs) || isReservedCtor f then
         argsClos
@@ -192,17 +189,11 @@ appUsesClosures fnNames ctorArs locals app =
 export
 programUsesAdt : List CBind -> List (String, Int) -> Bool
 programUsesAdt groups ctorArs =
-  listLen ctorArs /= 0 || anyBindHasDecision groups
-
-anyBindHasDecision : List CBind -> Bool
-anyBindHasDecision [] = False
-anyBindHasDecision ((CBind _ clauses _ _) :: rest) =
-  if anyClauseHasDecision clauses then True else anyBindHasDecision rest
-
-anyClauseHasDecision : List CClause -> Bool
-anyClauseHasDecision [] = False
-anyClauseHasDecision ((CClause _ body) :: rest) =
-  if exprHasDecision body then True else anyClauseHasDecision rest
+  isNonEmptyL ctorArs
+    || anyList
+      ((CBind _ clauses _ _) =>
+        anyList (c => exprHasDecision (clauseBodyOf c)) clauses)
+      groups
 
 exprHasDecision : CExpr -> Bool
 exprHasDecision (CDecision _ _ _) = True
@@ -223,9 +214,6 @@ stmtHasDecision : CStmt -> Bool
 stmtHasDecision (CSExpr e) = exprHasDecision e
 stmtHasDecision (CSLet _ _ e) = exprHasDecision e
 stmtHasDecision _ = False
-
-fnMemberIndexW : OrdMap Unit -> String -> Bool
-fnMemberIndexW names n = omHasKey n names
 
 export
 isReservedCtor : String -> Bool

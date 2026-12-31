@@ -1071,8 +1071,7 @@ manifestProbe = join "\n" [
   "  let cp = lowerProgramEmitWith emptyFacts (annotateProgram (desugar (parse \"main = 1\")))",
   "  let (plan, _) = prepareWasmPlan PreludeFreeRuntime omEmpty cp",
   "  let physical = optionOrPanic \"missing plan\" plan.wasmPhysical",
-  "  match helperManifest physical \"notAHelper\"",
-  "    HelperManifest defs _ _ => length defs",
+  "  length (helperManifest physical \"notAHelper\").defines",
 ]
 
 test "unknown helper manifests refuse by name" = withScratchDir

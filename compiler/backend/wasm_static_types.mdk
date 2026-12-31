@@ -261,6 +261,26 @@ export
 isCmpOp : String -> Bool
 isCmpOp op = contains op ["==", "/=", "<", ">", "<=", ">="]
 
+-- How a binary operator computes, which its tag and its operands' types decide.
+public export data WasmBin =
+  -- over raw i64s, an `Int` or another type whose order and equality are its word's
+  | BinInt
+  -- as `BinInt`, and brought back into the range of its fixed width
+  | BinFixed
+  | BinU64
+  | BinI64
+  | BinFloat
+  -- a comparison of two strings
+  | BinString
+  -- a comparison the runtime makes by the shape of the left operand
+  | BinValueCmp
+  -- the same in a program that has no strings: the operands are numbers
+  | BinNumberCmp
+  -- arithmetic the runtime does by the shape of the left operand
+  | BinValueArith
+  deriving (Eq)
+
+-- [str] is whether the program has strings.
 export
 selectWasmBin : WasmTypeContext ->
   Bool ->
@@ -269,41 +289,29 @@ selectWasmBin : WasmTypeContext ->
   CExpr ->
   CExpr ->
   String ->
-  String
-selectWasmBin ctx str env op l r tag =
-  if isArithOp op && isTaggedFixedHead tag then
-    "int-fixed"
-  else if (isArithOp op || isCmpOp op) && tag == "U64" then
-    "u64"
-  else if (isArithOp op || isCmpOp op) && tag == "I64" then
-    "i64"
-  else if (isArithOp op || isCmpOp op) && tag == "Int"
-    || isCmpOp op && isWordTag tag then
-    -- the stamp decides, whatever the operands' own binders say
-    "int"
-  else if isCmpOp op && tag == "String" then
-    "string"
-  else if (isArithOp op || isCmpOp op)
-    && (tag == "Float"
-      || cexprStamp ctx env l == RTFloat
-      || cexprStamp ctx env r == RTFloat) then
-    "float"
-  else if isCmpOp op && str then
-    "compare"
-  else if isCmpOp op && isPolyNumBinop ctx env l r then
-    "compare-number"
-  else if isArithOp op && isPolyNumBinop ctx env l r then
-    "value-" ++ op
-  else
-    "int"
+  WasmBin
+selectWasmBin ctx str env op l r tag
+  | not cmp && not arith = BinInt
+  | arith && isTaggedFixedHead tag = BinFixed
+  | tag == "U64" = BinU64
+  | tag == "I64" = BinI64
+  -- the stamp decides, whatever the operands' own binders say
+  | tag == "Int" || cmp && isWordTag tag = BinInt
+  | cmp && tag == "String" = BinString
+  | tag == "Float"
+    || cexprStamp ctx env l == RTFloat
+    || cexprStamp ctx env r == RTFloat = BinFloat
+  | cmp && str = BinValueCmp
+  | isPolyNumBinop ctx env l r = if cmp then BinNumberCmp else BinValueArith
+  | otherwise = BinInt
+  where
+    cmp = isCmpOp op
+    arith = isArithOp op
 
 -- A comparison stamped with one of these reads both operands as machine integers:
 -- an `Int`-shaped value whose order and equality are its word's.
 isWordTag : String -> Bool
 isWordTag tag = tag == "Char" || tag == "Bool" || isTaggedFixedHead tag
-
-ctorToFloatIdxs : (String, List String) -> (String, List Int)
-ctorToFloatIdxs (ctor, typeNames) = (ctor, floatFieldIndices typeNames 0)
 
 -- collect the 0-based indices of "Float" fields from a type-head list.
 floatFieldIndices : List String -> Int -> List Int
@@ -311,7 +319,11 @@ floatFieldIndices [] _ = []
 floatFieldIndices ("Float" :: rest) i = i :: floatFieldIndices rest (i + 1)
 floatFieldIndices (_ :: rest) i = floatFieldIndices rest (i + 1)
 
+-- the positions of each constructor's `Float` fields, from its fields' type heads
 export
 ctorFloatFieldIndex : List (String, List String) -> OrdMap (List Int)
 ctorFloatFieldIndex fields =
-  omFromPairs (reverseL (map ctorToFloatIdxs fields)) omEmpty
+  omFromPairs
+    (reverseL
+      (map ((ctor, typeNames) => (ctor, floatFieldIndices typeNames 0)) fields))
+    omEmpty

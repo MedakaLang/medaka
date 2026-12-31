@@ -241,8 +241,8 @@ for required in \
   'planWasmDemand : ConstructorFacts -> WasmDemandInputs -> CProgram -> ExternRequirements -> WasmDemandPlan' \
   'validateWasmDemand : ConstructorFacts -> WasmDemandInputs -> CProgram -> ExternRequirements -> WasmDemandPlan -> List String' \
   'representationTypes : List String' \
-  'let closed = closeHelpers (hasUse source UseI64) roots' \
-  'let imports = physicalImports closed hostKeys js' \
+  'let closed = closeHelpers wide (programHelpers walk cp roots)' \
+  'imports = physicalImports closed hostKeys js,' \
   'noteBinop acc "/" = { acc | seenDivGuard = True }' \
   'noteBinop acc "%" = { acc | seenDivGuard = True }'; do
   has_demand_pin "$required" || {

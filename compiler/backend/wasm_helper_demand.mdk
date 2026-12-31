@@ -4,26 +4,27 @@
 import backend.package_identity.{sitePackable}
 import frontend.ast.{Lit(..), Pat(..), Loc(..), noDeclLoc, isTaggedFixedHead}
 import ir.core_ir.{
-  EntryFact(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
-  CImplEntry(..), CImplBody(..), CStmt(..), CArm(..), CHead(..), CTree(..),
-  CTBranch(..), CallSite(..), FailSite(..)
+  CProgram(..), DeclFacts(..), EntryFact(..), CBind(..), CClause(..), CExpr(..),
+  CField(..), CGuard(..), CImplEntry(..), CImplBody(..), CStmt(..), CArm(..),
+  CHead(..), CTree(..), CTBranch(..), CallSite(..), FailSite(..)
 }
 import ir.extern_lower.{externRuntimeKey}
 import backend.extern_catalog.{WasmUse(..), wasmFamily, isWasmExternFamily}
 import backend.trmc_analysis.{clauseBodyOf}
 import types.runtime_types.{RuntimeType(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys}
-import support.util.{listLen, contains, startsWith, lenKey}
+import support.util.{contains, filterList, lenKey, listLen}
 import backend.wasm_core_shapes.{
   exprHasFallthrough, isPlainParam, multiOrPatternClauses
 }
-import backend.wasm_helper_manifest.{helperDependencies}
+import backend.wasm_helper_manifest.{helperBlockIndex, helperDependencies}
 import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_program_modes.{appUsesClosures}
 import backend.wasm_scope.{Env, envBindGroups, envBindPat, envEmpty, envHas}
 import backend.wasm_source_demand.{WasmDemand(..), hasUse}
 import backend.wasm_static_types.{
-  WasmTypeContext(..), cexprStamp, negationStamp, selectWasmBin, varStamp
+  WasmBin(..), WasmTypeContext(..), cexprStamp, negationStamp, selectWasmBin,
+  varStamp
 }
 
 public export data HelperAcc = HelperAcc {
@@ -68,6 +69,8 @@ needInt acc name = { needSite (need acc "intRuntimeLines") |
   ints = omInsert name () acc.ints,
 }
 
+-- [acc] with the blocks the source demand names: [str] is whether the program has
+-- strings, [keys] the host functions its externs call and [js] its `js` bindings.
 export
 sourceRoots : WasmDemand ->
   Bool ->
@@ -76,104 +79,65 @@ sourceRoots : WasmDemand ->
   HelperAcc ->
   HelperAcc
 sourceRoots source str keys js acc =
-  let acc = if str then need acc "ioStrRuntimeLines" else acc
-  let acc =
-    fold
-      (a (u, block) => if hasUse source u then need a block else a)
-      acc
-      [
-        (UseStrLeaf, "strLeafRuntimeLines"),
-        (UseRng, "rngRuntimeLines"),
-        (UseHash, "hashRuntimeLines"),
-        (UseFloatHash, "hashFloatRuntimeLines"),
-        (UseFloatRng, "randomFloatRuntimeLines"),
-        (UseFloat, "floatRuntimeLines"),
-        (UseU64, "u64RuntimeLines"),
-        (UseI64, "i64RuntimeLines"),
-        (UseStrSearch, "strSearchRuntimeLines"),
-        (UseStrToInt, "strToIntRuntimeLines"),
-        (UseStrReverse, "strReverseRuntimeLines"),
-        (UseStrJoin, "strJoinRuntimeLines"),
-        (UseStrCodec, "strCodecRuntimeLines"),
-        (UseByteBlock, "byteBlockRuntimeLines"),
-        (UseCharFromCode, "charFromCodeRuntimeLines"),
-        (UseCharClass, "charClassRuntimeLines"),
-        (UseEPut, "stderrRuntimeLines"),
-        (UseStdinBytes, "ioReadAllBytesLines"),
-        (UseReadJob, "readJobRuntimeLines"),
-      ]
-  let acc =
-    if hasUse source UseStrLeaf && hasUse source UseList then
-      needMany acc ["strConcatRuntimeLines", "appendRuntimeLines"]
-    else
-      acc
-  let acc =
-    if hasUse source UseHash && str then
-      need acc "hashStringRuntimeLines"
-    else
-      acc
-  let acc =
-    if hasUse source UseFloat then need acc "floatRemRuntimeLines" else acc
-  let acc =
-    fold
-      (a (key, block) => if contains key keys then need a block else a)
-      acc
-      hostHelperRoots
-  let acc =
-    if contains "mdk_file_exists" keys
-      || contains "mdk_path_entry_exists" keys
-      || contains "mdk_os_entropy" keys then
-      need acc "ioRefusedPanicLines"
-    else
-      acc
-  let acc =
-    if contains "mdk_os_entropy" keys then need acc "osEntropyLines" else acc
-  let acc =
-    if contains "mdk_read_file" keys && hasUse source UseFileBytes then
-      need acc "readFileBytesLines"
-    else
-      acc
-  let acc =
-    if contains "mdk_write_file_commit" keys then
-      need acc "writeFileBytesLines"
-    else
-      acc
-  let acc =
-    if contains "mdk_read_file" keys
-      && contains "mdk_write_file_commit" keys
-      && hasUse source UseFileBytes then
-      need acc "copyFileLines"
-    else
-      acc
+  let used = hasUse source
+  let calls key = contains key keys
   let heads = flatMap (imp => imp.params) js
-  let acc =
-    if any (h => h == "String" || h == "Array") heads then
-      need acc "ioPushPathMoreLines"
-    else
-      acc
-  let acc = if contains "Array" heads then need acc "jsffiArrayLines" else acc
-  let acc =
-    if any (imp => imp.result == "String") js then
-      need acc "jsffiResultStrLines"
-    else
-      acc
-  let acc =
-    if any
-      (imp =>
-        imp.result == "Int"
-          || imp.result == "Char"
-          || contains "Array" imp.params)
-      js then
-      needTrap acc
-    else
-      acc
-  if contains "mdk_write_err_byte" keys then
-    need acc "stderrByteImportLines"
-  else
-    acc
+  let results = map (imp => imp.result) js
+  let readsBytes = calls "mdk_read_file" && used UseFileBytes
+  let writesBytes = calls "mdk_write_file_commit"
+  [
+        (str, "ioStrRuntimeLines"),
+        (used UseStrLeaf && used UseList, "strConcatRuntimeLines"),
+        (used UseStrLeaf && used UseList, "appendRuntimeLines"),
+        (used UseHash && str, "hashStringRuntimeLines"),
+        (readsBytes, "readFileBytesLines"),
+        (writesBytes, "writeFileBytesLines"),
+        (readsBytes && writesBytes, "copyFileLines"),
+        (
+          contains "String" heads || contains "Array" heads,
+          "ioPushPathMoreLines",
+        ),
+        (contains "Array" heads, "jsffiArrayLines"),
+        (contains "String" results, "jsffiResultStrLines"),
+        (
+          contains "Array" heads
+            || contains "Int" results
+            || contains "Char" results,
+          "stderrWordLines",
+        ),
+      ]
+      ++ map ((use, block) => (used use, block)) useBlocks
+      ++ map ((key, block) => (calls key, block)) hostKeyBlocks
+    |> fold (a (wanted, block) => if wanted then need a block else a) acc
 
-hostHelperRoots : List (String, String)
-hostHelperRoots = [
+-- the block each demand of the source brings in
+useBlocks : List (WasmUse, String)
+useBlocks = [
+  (UseStrLeaf, "strLeafRuntimeLines"),
+  (UseRng, "rngRuntimeLines"),
+  (UseHash, "hashRuntimeLines"),
+  (UseFloatHash, "hashFloatRuntimeLines"),
+  (UseFloatRng, "randomFloatRuntimeLines"),
+  (UseFloat, "floatRuntimeLines"),
+  (UseFloat, "floatRemRuntimeLines"),
+  (UseU64, "u64RuntimeLines"),
+  (UseI64, "i64RuntimeLines"),
+  (UseStrSearch, "strSearchRuntimeLines"),
+  (UseStrToInt, "strToIntRuntimeLines"),
+  (UseStrReverse, "strReverseRuntimeLines"),
+  (UseStrJoin, "strJoinRuntimeLines"),
+  (UseStrCodec, "strCodecRuntimeLines"),
+  (UseByteBlock, "byteBlockRuntimeLines"),
+  (UseCharFromCode, "charFromCodeRuntimeLines"),
+  (UseCharClass, "charClassRuntimeLines"),
+  (UseEPut, "stderrRuntimeLines"),
+  (UseStdinBytes, "ioReadAllBytesLines"),
+  (UseReadJob, "readJobRuntimeLines"),
+]
+
+-- the blocks a host function of the source brings in
+hostKeyBlocks : List (String, String)
+hostKeyBlocks = [
   ("mdk_path_push", "ioPushPathLines"),
   ("mdk_rename", "ioPushPathMoreLines"),
   ("mdk_create_symlink", "ioPushPathMoreLines"),
@@ -212,6 +176,10 @@ hostHelperRoots = [
   ("mdk_str_to_float", "floatStrLines"),
   ("mdk_float_fixed", "floatFixedLines"),
   ("mdk_float_sig", "floatSigLines"),
+  ("mdk_os_entropy", "osEntropyLines"),
+  ("mdk_write_err_byte", "stderrByteImportLines"),
+  ("mdk_os_entropy", "osEntropyLines"),
+  ("mdk_write_err_byte", "stderrByteImportLines"),
 ]
 
 -- What the walk for runtime helpers knows of the program: its types, whether its values
@@ -222,7 +190,28 @@ public export data HelperWalk = HelperWalk {
   strings : Bool,
 }
 
+-- [acc] with the blocks the bodies of [program] need
 export
+bodyHelpers : HelperWalk -> CProgram -> HelperAcc -> HelperAcc
+bodyHelpers walk (CProgram groups _ _ impls _ _) acc =
+  fold (hImpl walk) (fold (hBind walk envEmpty) acc groups) impls
+
+-- `bodyHelpers`, and in a program whose values are references what no expression of a
+-- body shows: the trap of a method no clause of which matched, and the printing of
+-- `main`'s value
+export
+programHelpers : HelperWalk -> CProgram -> HelperAcc -> HelperAcc
+programHelpers walk (program@(CProgram groups _ _ impls _ facts)) acc =
+  let acc = bodyHelpers walk program acc
+  if walk.refMode then
+    printRoots
+      walk.types
+      facts.factEntryOutcome
+      groups
+      (implFailureRoots acc impls)
+  else
+    acc
+
 hBind : HelperWalk -> Env -> HelperAcc -> CBind -> HelperAcc
 hBind walk env acc (CBind name clauses loc _) =
   let acc =
@@ -243,13 +232,11 @@ hClause walk env acc (CClause pats body) =
     (fold (flip envBindPat) env pats)
     body
 
-export
 hImpl : HelperWalk -> HelperAcc -> CImplEntry -> HelperAcc
 hImpl walk acc (CImplEntry _ _ _ body) = match body
   CImplTagged _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
   CImplDefault _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
 
-export
 implFailureRoots : HelperAcc -> List CImplEntry -> HelperAcc
 implFailureRoots acc entries =
   let groups =
@@ -324,38 +311,12 @@ hExpr : HelperWalk -> HelperAcc -> Env -> CExpr -> HelperAcc
 hExpr walk acc0 env0 ex0 = go acc0 env0 ex0
   where
     go acc env (CBinPrim op l r tag loc) =
-      let branch =
+      let bin =
         if walk.refMode then
           selectWasmBin walk.types walk.strings env op l r tag
         else
-          "int"
-      let acc =
-        if branch == "compare" then
-          need acc "valueEqRuntimeLines"
-        else if branch == "compare-number" then
-          need acc "valueCmpNumRuntimeLines"
-        else if branch == "string" then
-          need acc "strSearchRuntimeLines"
-        else
-          acc
-      let acc =
-        if startsWith "value-" branch then
-          need acc ("value" ++ valueOpBlock op ++ "RuntimeLines")
-        else
-          acc
-      let acc =
-        if (branch == "int" && not (isTaggedFixedHead tag)
-            || startsWith "value-" branch)
-          && contains op ["+", "-", "*", "/"] then
-          needInt acc (intOpName op)
-        else
-          acc
-      let acc =
-        if (op == "/" || op == "%") && branch /= "float" then
-          locatedTrap acc loc
-        else
-          acc
-      go (go acc env l) env r
+          BinInt
+      go (go (hBinop acc bin op tag loc) env l) env r
     go acc env (CUnOp "-" x tag _) =
       let acc =
         if walk.refMode && negationStamp walk.types env tag x == RTFloat then
@@ -448,6 +409,26 @@ hExpr walk acc0 env0 ex0 = go acc0 env0 ex0
     go acc env (CUnOp _ x _ _) = go acc env x
     go acc env (CStatic e) = go acc env e
     go acc _ (CLit _ | CMethod _ _ | CDict _ _) = acc
+-- what the operator [op] with the tag [tag] needs besides its operands
+hBinop : HelperAcc -> WasmBin -> String -> String -> Loc -> HelperAcc
+hBinop acc bin op tag loc =
+  let acc = match bin
+    BinValueCmp => need acc "valueEqRuntimeLines"
+    BinNumberCmp => need acc "valueCmpNumRuntimeLines"
+    BinString => need acc "strSearchRuntimeLines"
+    BinValueArith => need acc "value\{valueOpBlock op}RuntimeLines"
+    BinInt | BinFixed | BinU64 | BinI64 | BinFloat => acc
+  let checked =
+    bin == BinValueArith || bin == BinInt && not (isTaggedFixedHead tag)
+  let acc =
+    if checked && contains op ["+", "-", "*", "/"] then
+      needInt acc (intOpName op)
+    else
+      acc
+  if (op == "/" || op == "%") && bin /= BinFloat then
+    locatedTrap acc loc
+  else
+    acc
 
 externNeedsClosure : WasmTypeContext -> String -> Bool
 externNeedsClosure ctx symbol = match omLookup symbol ctx.externFacts
@@ -611,7 +592,6 @@ valueOpBlock "*" = "Mul"
 valueOpBlock "/" = "Div"
 valueOpBlock _ = "Mod"
 
-export
 printRoots : WasmTypeContext ->
   Option EntryFact ->
   List CBind ->
@@ -638,15 +618,16 @@ mainBodyD : CBind -> Option CExpr
 mainBodyD (CBind "main" [CClause [] e] _ _) = Some e
 mainBodyD _ = None
 
+-- [acc] with the blocks its blocks call into, and those they call into in turn
 export
 closeHelpers : Bool -> HelperAcc -> HelperAcc
-closeHelpers wide acc =
-  let next =
-    fold
-      (a h => needMany a (helperDependencies wide h))
-      acc
-      (omKeys acc.helpers)
-  if omKeys next.helpers == omKeys acc.helpers then
-    next
-  else
-    closeHelpers wide next
+closeHelpers wide acc0 = go acc0 (omKeys acc0.helpers)
+  where
+    blocks = helperBlockIndex ()
+    go acc [] = acc
+    go acc (name :: rest) =
+      let called =
+        filterList
+          (block => not (omHasKey block acc.helpers))
+          (helperDependencies blocks wide name)
+      go (needMany acc called) (called ++ rest)

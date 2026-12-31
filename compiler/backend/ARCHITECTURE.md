@@ -61,7 +61,7 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_emit_lines.mdk` | Leaf of the family. Lines of WAT and the names written in them | `indent`, `userFnW`, `syntheticLocalName` |
 | `wasm_demand.mdk` | The making of a program's plan, and the check that a plan still fits its program | `planWasmDemand`, `validateWasmDemand` |
 | `wasm_demand_plan.mdk` | The plan of a Wasm module: the modes, representations, types, helper blocks and imports it has | `WasmDemandPlan`, `hasWasmHelper` |
-| `wasm_helper_demand.mdk` | The helper blocks a program needs: those its bodies and its source demand need, and those those blocks need in turn | `HelperAcc`, `hBind`, `closeHelpers` |
+| `wasm_helper_demand.mdk` | The helper blocks a program needs: those its bodies and its source demand need, and those those blocks need in turn | `HelperAcc`, `programHelpers`, `closeHelpers` |
 | `wasm_helper_manifest.mdk` | The helper blocks: their order in a module, and what each defines, calls, depends on and names | `HelperManifest`, `helperManifest`, `helperOrder` |
 | `wasm_source_demand.mdk` | What a program's source names of the runtime, found in one walk of every body | `WasmDemand`, `wasmDemandOf` |
 | `wasm_program_modes.mdk` | Which representations a program uses at all: strings, closures, heap data | `programUsesStr`, `bindUsesClosures`, `programUsesAdt` |

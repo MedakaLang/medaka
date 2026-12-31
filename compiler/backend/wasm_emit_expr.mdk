@@ -11,7 +11,7 @@ import backend.wasm_scope.{
   Env, envBind, envBindFunction, envBindGroups, envBindUnstamped, envEmpty,
   envHas, envRestrict, paramEnvOver
 }
-import backend.wasm_static_types.{isCmpOp}
+import backend.wasm_static_types.{WasmBin(..), isCmpOp}
 import backend.wasm_host_imports.{JsImport(..)}
 import backend.trmc_analysis.{
   SelfRef(..), clauseArityOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields,
@@ -793,10 +793,10 @@ emitBinRef prog env d b
 
 boxedBinW : Prog -> Env -> Int -> BinopW -> List String
 boxedBinW prog env d b = match binBranchW prog env b.op b.l b.r b.tag
-  "u64" => emitU64BinRef prog env d b
-  "i64" => emitI64BinRef prog env d b
-  "float" => emitFloatBinRef prog env d b
-  branch if startsWith "value-" branch =>
+  BinU64 => emitU64BinRef prog env d b
+  BinI64 => emitI64BinRef prog env d b
+  BinFloat => emitFloatBinRef prog env d b
+  BinValueArith =>
     emitRefExpr prog env d b.l
       ++ emitRefExpr prog env d b.r
       ++ [rtCallW prog ("mdk_value_" ++ valueArithName b.op) 2]
@@ -805,19 +805,20 @@ boxedBinW prog env d b = match binBranchW prog env b.op b.l b.r b.tag
 -- A comparison in a ref-mode program, as an i32 0 or 1.
 compareI32W : Prog -> Env -> Int -> BinopW -> List String
 compareI32W prog env d b = match binBranchW prog env b.op b.l b.r b.tag
-  "u64" => both (e => emitRefExpr prog env d e ++ unboxU64W) ++ [wasmU64Op b.op]
-  "i64" =>
+  BinU64 =>
+    both (e => emitRefExpr prog env d e ++ unboxU64W) ++ [wasmU64Op b.op]
+  BinI64 =>
     both (e => emitRefExpr prog env d e ++ unboxI64W) ++ [wasmBinOp64 prog b.op]
-  "float" => both (emitFloatRawW prog env d) ++ [wasmFloatCmp b.op]
-  "string" =>
+  BinFloat => both (emitFloatRawW prog env d) ++ [wasmFloatCmp b.op]
+  BinString =>
     let code = both (e => emitRefExpr prog env d e ++ ["ref.cast (ref $str)"])
     match b.op
       "==" => code ++ [rtCallW prog "mdk_str_eq" 2]
       "/=" => code ++ [rtCallW prog "mdk_str_eq" 2, "i32.eqz"]
       op =>
         code ++ [rtCallW prog "mdk_str_cmp" 2, "i32.const 0", wasmBinOp32 op]
-  "compare" => emitValueCmpW prog env d "" b
-  "compare-number" => emitValueCmpW prog env d "_num" b
+  BinValueCmp => emitValueCmpW prog env d "" b
+  BinNumberCmp => emitValueCmpW prog env d "_num" b
   _ => both (emitIntRawW prog env d) ++ [wasmBinOp64 prog b.op]
   where
     both operand =
