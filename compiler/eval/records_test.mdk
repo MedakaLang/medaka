@@ -1,0 +1,16 @@
+-- Sibling tests for records and named-field constructors (records.mdk).
+
+import test.{expectAll, expectEqual}
+import eval.eval.{Value(..), ppValue, installCtorFieldOrders, recordCreateValue}
+import frontend.parser.{parse}
+
+test "a constructor's field order is its first declaration's" =
+  installCtorFieldOrders
+    (parse
+      "data A = Point { x : Int, y : Int } | Plain Int\ndata B = Point { y : Int, x : Int }\n")
+  let build name =
+    ppValue (recordCreateValue name [("y", VInt 2), ("x", VInt 1)])
+  expectAll [
+    expectEqual "Point { x = 1, y = 2 }" (build "Point"),
+    expectEqual "Other { y = 2, x = 1 }" (build "Other"),
+  ]

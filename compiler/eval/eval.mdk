@@ -454,6 +454,7 @@ isInheritedEntry mname word = match omLookup mname !inheritedEntryRef
   Some words => omHasKey word words
   None => False
 
+export
 buildMethodReqCounts : Option DispositionTable ->
   List Decl ->
   List ((String, String), Int)
@@ -585,6 +586,7 @@ lookupRuntimeBindingFrames (frame :: rest) name found =
 -- The non-panicking form.  `lookupEnv` on a missing name is a hard panic, which is
 -- right for a program identifier (resolve already proved it bound) and wrong for a
 -- synthetic cell whose absence is a normal answer (`withCallFile`'s file tag).
+export
 lookupEnvOpt : EvalEnv (Value e) -> String -> <e> Option (Value e)
 lookupEnvOpt (EvalEnv _ frames) name = lookupFramesOpt frames name
 
@@ -697,6 +699,7 @@ lookupCells ((n, cell) :: rest) name =
 -- list: switching to array frames for true O(1) slot indexing was measured a
 -- clear regression under the tree-walker (per-frame `arrayFromList` cost > the
 -- by-name scan it saves), so the rep is unchanged — see PERF-NOTES.
+export
 lookupAtAddr : EvalEnv (Value e) -> String -> Addr -> <e> Value e
 lookupAtAddr env name AGlobal = lookupEnv env name
 lookupAtAddr (EvalEnv _ frames) name (ALocal depth slot) =
@@ -1050,6 +1053,7 @@ refusingLast [] = []
 refusingLast [_] = [POr []]
 refusingLast (_ :: ps) = PWild :: refusingLast ps
 
+export
 applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
 applyOpt (VClosureF env pats f) arg = applyClosureF env pats f arg
@@ -1454,6 +1458,7 @@ withCallFile env thunk =
   currentEvalLoc := loc
   value
 
+export
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
   Expr ->
@@ -3366,6 +3371,7 @@ modulePathMap = Ref []
 -- (#1542).  `$`-prefixed names are already a used sentinel space (see `$eta`
 -- below) — unparseable as a surface identifier, so this can never collide
 -- with or be shadowed by user code.
+export
 evalFileTagName : String
 evalFileTagName = "$__evalFile__"
 

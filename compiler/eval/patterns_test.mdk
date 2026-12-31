@@ -1,0 +1,55 @@
+-- Sibling tests for pattern matching (patterns.mdk).
+
+import test.{expectAll, expectEqual}
+import frontend.ast.{noBinderId, unplaced, Lit(..), Pat(..), TyConOrigin(..)}
+import eval.eval.{matchPat, ppValue, Value(..)}
+
+-- Render bindings so these assertions also pin their left-to-right order.
+matchedBindings : Pat -> Value e -> Option (List (String, String))
+matchedBindings pat value =
+  map (map (pair => (fst pair, ppValue (snd pair)))) (matchPat pat value)
+
+test "sequence patterns require exact arity and preserve bindings" =
+  let x = PVar "x" unplaced noBinderId
+  let y = PVar "y" unplaced noBinderId
+  expectAll [
+    expectEqual (Some []) (matchedBindings (PList []) (VList [])),
+    expectEqual None (matchedBindings (PList []) (VList [VInt 1])),
+    expectEqual None (matchedBindings (PList [x]) (VList [])),
+    expectEqual None (matchedBindings (PList [x]) (VList [VInt 1, VInt 2])),
+    expectEqual None (matchedBindings (PList [x, y]) (VList [VInt 1])),
+    expectEqual
+      (Some [("x", "1"), ("y", "2")])
+      (matchedBindings (PList [x, y]) (VList [VInt 1, VInt 2])),
+    expectEqual
+      None
+      (matchedBindings (PList [PLit (LInt 9), y]) (VList [VInt 1, VInt 2])),
+    expectEqual
+      (Some [("x", "1"), ("y", "2")])
+      (matchedBindings (PTuple [x, y]) (VTuple [VInt 1, VInt 2])),
+    expectEqual None (matchedBindings (PTuple [x]) (VTuple [VInt 1, VInt 2])),
+    expectEqual None (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
+    expectEqual
+      (Some [("x", "1")])
+      (matchedBindings (PCon "Box" OriginUnresolved [x]) (VCon "Box" [VInt 1])),
+    expectEqual
+      None
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x])
+        (VCon "Other" [VInt 1])),
+    expectEqual
+      None
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x])
+        (VCon "Box" [VInt 1, VInt 2])),
+    expectEqual
+      None
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x, y])
+        (VCon "Box" [VInt 1])),
+    expectEqual
+      (Some [("x", "[1, 2]")])
+      (matchedBindings
+        (PList [PList [], x])
+        (VList [VList [], VList [VInt 1, VInt 2]])),
+  ]

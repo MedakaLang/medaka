@@ -320,7 +320,7 @@ originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
 compiler/backend/package_identity_sexp_test.mdk
 compiler/backend/wasm_fn_values_test.mdk
 compiler/entries/fuzz_gen_main.mdk
-compiler/eval/eval_test.mdk
+compiler/eval/patterns_test.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/ast_codec.mdk
 compiler/frontend/ast_codec_test.mdk

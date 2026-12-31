@@ -1,0 +1,65 @@
+-- Sibling tests for the extern tables (externs.mdk).
+
+import test.{expectAll, expectEqual, expectNotEqual}
+import eval.eval.{
+  Value(..), ppValue, externBindings, ioExternBindings, testCapableExterns,
+  seedRunRng
+}
+import list.{lookup}
+
+applyPrim : Value <IO> -> Value <IO> -> <IO> Value <IO>
+applyPrim (VPrim f) v = f v
+applyPrim other _ = other
+
+bindingOf : String -> List (String, Value <IO>) -> Value <IO>
+bindingOf name binds = optionOr VUnit (lookup name binds)
+
+-- `medaka run` draws from its own stream, so seeding or drawing it never moves
+-- the differential oracle's state, and a given seed gives the same draws in both.
+test "run's random externs use a stream separate from the oracle's" =
+  let oracle = externBindings ()
+  let run = ioExternBindings ()
+  let draw =
+    binds =>
+      applyPrim
+        (applyPrim (bindingOf "randomInt" binds) (VInt 0))
+        (VInt 1000000000)
+  let seed = binds => applyPrim (bindingOf "setSeed" binds) (VInt 42)
+  let state = binds => applyPrim (bindingOf "randomState" binds) VUnit
+  let _ = seed run
+  let fromRun = draw run
+  let oracleState = state oracle
+  let _ = seed oracle
+  let fromOracle = draw oracle
+  expectAll [
+    expectEqual "0" (ppValue oracleState),
+    expectEqual (ppValue fromRun) (ppValue fromOracle),
+    expectEqual "803958421" (ppValue fromOracle),
+  ]
+
+-- `medaka test` and `medaka repl` draw from the same seeded program stream as
+-- `medaka run`: one seed gives one draw sequence, another seed another, and the
+-- oracle table's state does not move. The prop runner's custom draws call
+-- `randomState` on this stream, which is already seeded by then, so they do not
+-- reach OS entropy.
+test "test and repl random externs draw from the seeded program stream" =
+  let oracle = externBindings ()
+  let oracleBefore = ppValue (applyPrim (bindingOf "randomState" oracle) VUnit)
+  let capable = testCapableExterns ()
+  let draw =
+    binds =>
+      applyPrim
+        (applyPrim (bindingOf "randomInt" binds) (VInt 0))
+        (VInt 1000000000)
+  let drawSeeded =
+    binds n =>
+      seedRunRng n
+      ppValue (draw binds)
+  expectAll [
+    expectEqual (drawSeeded capable 7) (drawSeeded capable 7),
+    expectEqual (drawSeeded capable 7) (drawSeeded (ioExternBindings ()) 7),
+    expectNotEqual (drawSeeded capable 7) (drawSeeded capable 8),
+    expectEqual
+      oracleBefore
+      (ppValue (applyPrim (bindingOf "randomState" oracle) VUnit)),
+  ]
