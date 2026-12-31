@@ -7,7 +7,7 @@
 import frontend.ast.{Decl(..)}
 import frontend.parser.{parseWithPositions}
 import string.{countOccurrences, lines}
-import test.{expectAll, expectEqual, expectTextContainsAll}
+import test.{expectAll, expectEqual, expectNone, expectTextContainsAll}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
   expandBlockLines, ppTyP, renderIndex, renderInventory, renderModulePage
@@ -232,7 +232,7 @@ test "a parse failure is reported with the file path" =
     None => expectEqual "a parse error" "no error"
 
 test "a parsing source reports no error" =
-  expectEqual None (docParseError "pkg/ok.mdk" "x = 1\n")
+  expectNone (docParseError "pkg/ok.mdk" "x = 1\n")
 
 -- A section heading renders only when an entry the page renders follows it
 -- before the next section or the end of the main run.

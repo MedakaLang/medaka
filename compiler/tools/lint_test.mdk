@@ -31,8 +31,8 @@
 -- target line does this).
 
 import test.{
-  expectSatisfies, Expectation, expectEqual, expectFalse, expectTrue,
-  expectEach, expectNotEqual, fail
+  expectSatisfies, Expectation, expectEqual, expectNone, expectFalse,
+  expectTrue, expectEach, expectNotEqual, fail
 }
 import tools.lint_index.{Answer(..)}
 import tools.lint_cache.{
@@ -312,31 +312,24 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
     ),
     (
       "json shard",
-      expectEqual None (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" old)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" old)),
     ),
     (
       "other version",
-      expectEqual
-        None
+      expectNone
         (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" nextVersion)),
     ),
     (
       "other content",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "s" "k" noAnswers "p" "other" shard)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "p" "other" shard)),
     ),
     (
       "other stamp",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "other" "k" noAnswers "p" "h" shard)),
+      expectNone (loadedPath (decodeEntry "other" "k" noAnswers "p" "h" shard)),
     ),
     (
       "other path",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "s" "k" noAnswers "other" "h" shard)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "other" "h" shard)),
     ),
     (
       "other index key",
@@ -346,15 +339,13 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
     ),
     (
       "truncated",
-      expectEqual
-        None
+      expectNone
         (loadedPath
           (decodeEntry "s" "k" noAnswers "p" "h" (stringSlice 0 40 shard))),
     ),
     (
       "trailing text",
-      expectEqual
-        None
+      expectNone
         (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" (shard ++ " x"))),
     ),
   ]
@@ -473,7 +464,7 @@ test "a re-keyed shard hits through the key against the same index" =
 
 test "a shard from before answers were stored is a miss" =
   let old = "(3 \"s\" \"p\" \"h\" \"k\" () () () ())"
-  expectEqual None (loadedPath (decodeEntry "s" "k" (_ => True) "p" "h" old))
+  expectNone (loadedPath (decodeEntry "s" "k" (_ => True) "p" "h" old))
 
 -- ── 4. the generated rules page ─────────────────────────────────────────────
 -- `docs/ops/LINT-RULES.md` is `medaka lint --list-rules --markdown`.  A rule's
@@ -521,7 +512,7 @@ test "the registry rows are the distinct registered rule names and filters parti
         Some ns => elem "rule-duplicate-body" ns
         None => False),
     ),
-    ("bad value", expectEqual None (names (Some "nope") None None)),
+    ("bad value", expectNone (names (Some "nope") None None)),
   ]
 
 test "--explain names a known rule and rejects an unknown one" = expectEach [
@@ -913,14 +904,12 @@ test "naming an internal rule where internal is off is reported" = expectEach [
   ),
   (
     "the flag",
-    expectEqual
-      None
+    expectNone
       (inactiveInternalRuleUse True ["rule-match-on-param"] ["stdlib/list.mdk"]),
   ),
   (
     "an active project",
-    expectEqual
-      None
+    expectNone
       (inactiveInternalRuleUse
         False
         ["rule-match-on-param"]
@@ -928,8 +917,7 @@ test "naming an internal rule where internal is off is reported" = expectEach [
   ),
   (
     "a universal rule",
-    expectEqual
-      None
+    expectNone
       (inactiveInternalRuleUse False ["rule-not-eq"] ["stdlib/list.mdk"]),
   ),
 ]

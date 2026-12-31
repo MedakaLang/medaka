@@ -1,6 +1,6 @@
 -- Sibling tests for the evaluator's method-dispatch tables.
 
-import test.{expectAll, expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNone, expectNotEqual}
 import frontend.ast.{
   ImplSource(..),
   noBinderId,
@@ -100,10 +100,10 @@ test "method requires counts are keyed by the canonical route word only" =
     [
       -- A dictionary word names one instance row, so the type's bare word
       -- answers nothing: two interfaces' rows at one head stay apart.
-      expectEqual None (lookup ("fromInt", "fixture.Box") counts),
+      expectNone (lookup ("fromInt", "fixture.Box") counts),
       expectEqual (Some 1) (lookup ("fromInt", numKey) counts),
       expectEqual (Some 2) (lookup ("fromInt", forgeKey) counts),
-      expectEqual None (lookup ("missing", numKey) counts),
+      expectNone (lookup ("missing", numKey) counts),
     ]
 
 -- The REPL printer parenthesizes nested payloads the way `Debug`/`Display`
@@ -316,36 +316,32 @@ test "sequence patterns require exact arity and preserve bindings" =
   let y = PVar "y" testLoc noBinderId
   expectAll [
     expectEqual (Some []) (matchedBindings (PList []) (VList [])),
-    expectEqual None (matchedBindings (PList []) (VList [VInt 1])),
-    expectEqual None (matchedBindings (PList [x]) (VList [])),
-    expectEqual None (matchedBindings (PList [x]) (VList [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PList [x, y]) (VList [VInt 1])),
+    expectNone (matchedBindings (PList []) (VList [VInt 1])),
+    expectNone (matchedBindings (PList [x]) (VList [])),
+    expectNone (matchedBindings (PList [x]) (VList [VInt 1, VInt 2])),
+    expectNone (matchedBindings (PList [x, y]) (VList [VInt 1])),
     expectEqual
       (Some [("x", "1"), ("y", "2")])
       (matchedBindings (PList [x, y]) (VList [VInt 1, VInt 2])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings (PList [PLit (LInt 9), y]) (VList [VInt 1, VInt 2])),
     expectEqual
       (Some [("x", "1"), ("y", "2")])
       (matchedBindings (PTuple [x, y]) (VTuple [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PTuple [x]) (VTuple [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
+    expectNone (matchedBindings (PTuple [x]) (VTuple [VInt 1, VInt 2])),
+    expectNone (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
     expectEqual
       (Some [("x", "1")])
       (matchedBindings (PCon "Box" OriginUnresolved [x]) (VCon "Box" [VInt 1])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x])
         (VCon "Other" [VInt 1])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x])
         (VCon "Box" [VInt 1, VInt 2])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x, y])
         (VCon "Box" [VInt 1])),
@@ -398,7 +394,7 @@ test "file attribution lookup skips ordinary indexed frames" =
     expectEqual (Some "module.mdk") file,
     expectEqual 1 ops,
     expectEqual (Some "7") (map ppValue (lookupEnvOpt env "x")),
-    expectEqual None (map ppValue (lookupEnvOpt env "missing")),
+    expectNone (map ppValue (lookupEnvOpt env "missing")),
   ]
 
 test "variable parameters keep curried frames and independent partial applications" =
@@ -424,8 +420,7 @@ test "variable parameters keep curried frames and independent partial applicatio
     expectEqual "(3, 20)" (ppValue right),
     expectEqual "(4, 5)" (ppValue hostResult),
     expectEqual "99" (ppValue (lookupEnv env "x")),
-    expectEqual
-      None
+    expectNone
       (map
         ppValue
         (applyClosure env [PLit (LInt 7)] (ELit LUnit) testLoc (VInt 8))),
@@ -450,7 +445,7 @@ test "selecting an instance keeps its partial method clauses together" =
   expectAll [
     expectEqual "11" (ppValue (applyValue selected (VInt 1))),
     expectEqual "12" (ppValue (applyValue selected (VInt 2))),
-    expectEqual None (map ppValue (applyOpt selected (VInt 3))),
+    expectNone (map ppValue (applyOpt selected (VInt 3))),
     expectEqual "99" (ppValue (applyValue (partial "other") (VInt 3))),
   ]
 

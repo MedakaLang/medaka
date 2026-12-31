@@ -8,7 +8,7 @@ import env as Env
 import fs.{canonicalizePath, writeFile}
 import hex as Hex
 import json.{Json(..), asArray, asInt, get, parse}
-import test.{Expectation, expectAll, expectEqual, fail}
+import test.{Expectation, expectAll, expectEqual, expectNone, fail}
 import test_process.{boundedVerbSeconds, medakaBin, withScratchDir}
 
 helperText : String
@@ -114,7 +114,7 @@ test "a filter that matches nothing selects nothing, and so does an empty file" 
   ]
 
 test "a file that does not parse has no selection" =
-  recording "one = = 1\n" [] (_ told => expectEqual None told.selected)
+  recording "one = = 1\n" [] (_ told => expectNone told.selected)
 
 test "the sources are the test file and what it imports, as they were read" = recording
   subjectText
@@ -126,7 +126,7 @@ test "the sources are the test file and what it imports, as they were read" = re
     expectEqual
       (Some (JString (digestOf helperText)))
       (digestFor "\{dir}/helper.mdk" told),
-    expectEqual None (digestFor "\{dir}/unrelated.mdk" told),
+    expectNone (digestFor "\{dir}/unrelated.mdk" told),
   ])
 
 test "the prelude is among the sources" = recording subjectText [] (_ told =>

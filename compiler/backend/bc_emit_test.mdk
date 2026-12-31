@@ -43,7 +43,7 @@ import string.{join, contains}
 import list.{sort}
 import map as M
 import test.{
-  Expectation, expectAll, expectEqual, expectTrue, expectFalse,
+  Expectation, expectAll, expectEqual, expectNone, expectTrue, expectFalse,
   expectErrContains, expectOk, expectOkThen, expectSatisfies, fail
 }
 import ir.core_pass.{defaultPassConfig}
@@ -123,7 +123,7 @@ test "bytecode reads parameters from incoming slots and emits exact tail calls" 
       [op "CONST" [0], op "CALL_EXACT" [1, 1], op "RETURN" []]
       (instructions object 2),
     expectEqual [NumberConstant IntBits 42] (object : BytecodeObject).constants,
-    expectEqual None object.initializer,
+    expectNone object.initializer,
   ])
 
 test "list recursion uses a private builder and completes base calls" = withObject
@@ -1002,7 +1002,7 @@ test "a function reading a module value uses the global cell" = withObject
 test "module initialization never substitutes the main value entry" = withObject
   "main = 42\n"
   (object => expectAll [
-    expectEqual None (object : BytecodeObject).initializer,
+    expectNone (object : BytecodeObject).initializer,
     expectEqual 1 (length object.functions),
     expectEqual [BytecodeFunction 0] object.references,
   ])

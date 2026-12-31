@@ -518,9 +518,7 @@ test "an interface written as a type is said to be one" = expectAll [
   expectEqual
     "unknown type `Ord`\n  help: `Ord` is an interface, not a type: write a type variable and constrain it, as in `Ord a => …`"
     (resErrorText (InterfaceAsType "Ord" "Ord" None)),
-  expectEqual
-    None
-    (resErrorDidYouMean (InterfaceAsType "Monad" "Thenable" None)),
+  expectNone (resErrorDidYouMean (InterfaceAsType "Monad" "Thenable" None)),
 ]
 
 test "a type of a module the file does not import is answered with its import" =

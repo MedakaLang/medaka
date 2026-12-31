@@ -3,8 +3,8 @@
 -- was seeded with and records nothing.  Each test uses module ids of its own: the
 -- module cache is keyed by module id and lives for the process.
 import test.{
-  Expectation, fail, expectAll, expectEach, expectEqual, expectFalse,
-  expectGreaterThan, expectSome, expectTrue, labelFail
+  Expectation, fail, expectAll, expectEach, expectEqual, expectNone,
+  expectFalse, expectGreaterThan, expectSome, expectTrue, labelFail
 }
 import frontend.ast.{Decl, SiblingPair(..)}
 import frontend.desugar.{desugar}
@@ -349,7 +349,7 @@ test "a read-only drive looks up no module in the capture set and no test subjec
   expectEach [
     (
       "captured, read-only",
-      expectEqual None (stepSource (stateOf (ReadOnly [Some "s"])) prev "st_a"),
+      expectNone (stepSource (stateOf (ReadOnly [Some "s"])) prev "st_a"),
     ),
     (
       "captured, recording",
@@ -359,9 +359,7 @@ test "a read-only drive looks up no module in the capture set and no test subjec
     ),
     (
       "a subject, read-only",
-      expectEqual
-        None
-        (stepSource (stateOf (ReadOnly [Some "s"])) subjectPrev "st_b"),
+      expectNone (stepSource (stateOf (ReadOnly [Some "s"])) subjectPrev "st_b"),
     ),
     (
       "a subject, recording",
@@ -437,8 +435,7 @@ test "a read-only tree drive serves a tree-less interface without its binder row
         ),
         (
           "recording tree drive: not served without trees",
-          expectEqual
-            None
+          expectNone
             (map
               (_ => ())
               (servable (stateOf (Recording []) True) False (Some mi))),

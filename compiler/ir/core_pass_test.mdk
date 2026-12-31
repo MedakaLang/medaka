@@ -1,4 +1,6 @@
-import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
+}
 import string.{contains}
 import frontend.ast.{Addr(..), Decl, noBinderId, noDeclLoc}
 import frontend.parser.{parse}
@@ -269,7 +271,7 @@ fault : String -> String -> PassFault
 fault which message = PassFault { faultPass = which, faultMessage = message }
 
 test "a fault report holds every finding of the first faulty pass" = expectAll [
-  expectEqual None (faultReport []),
+  expectNone (faultReport []),
   expectEqual
     (Some "core lint after inline: one\ntwo")
     (faultReport [

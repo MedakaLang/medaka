@@ -3,7 +3,7 @@
 -- target's `main` into a unit function.
 
 import frontend.lexer.{Token, tokenizeWithOffsetPairs, tokenToString}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import tools.probe_transcript.{
   Region(..),
   Splice(..),
@@ -18,8 +18,8 @@ test "a value decodes every escape the runtime writes" = expectAll [
   expectEqual
     (Some "\u{1b}[1m a\n\t\r\0\"\\ \u{85}")
     (decodeValue [r#""\u{1b}[1m a\n\t\r\0\"\\ \u{85}""#]),
-  expectEqual None (decodeValue [r#""\u{1b""#]),
-  expectEqual None (decodeValue [r#""\u{zz}""#]),
+  expectNone (decodeValue [r#""\u{1b""#]),
+  expectNone (decodeValue [r#""\u{zz}""#]),
 ]
 
 srcA : String
@@ -120,5 +120,5 @@ test "a probe line inside a region names its declaration's line and kind" = expe
     expectEqual
       (Some (30, "property"))
       (regionLine (Splice 1 5 [Region 12 2 30 "property"]) 13),
-    expectEqual None (regionLine (Splice 1 5 [Region 12 2 30 "property"]) 14),
+    expectNone (regionLine (Splice 1 5 [Region 12 2 30 "property"]) 14),
   ]

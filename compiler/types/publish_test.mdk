@@ -7,7 +7,7 @@ import list.{take, drop}
 -- shadowing binding's context (#2054); published schemes holding no Link; and
 -- the partial analysis a drive returns (locals, seed, module).
 import test.{
-  expectEqual, expectNotEqual, expectEach, expectTrue, expectFalse,
+  expectEqual, expectNone, expectNotEqual, expectEach, expectTrue, expectFalse,
   expectGreaterThan, Expectation, fail
 }
 import frontend.ast.{TyConOrigin(..), EvEntry(..), Loc(..), Decl, EvTable}
@@ -1201,20 +1201,20 @@ test "graphReport: a clean graph is checked and lists its weak variables" =
     (checkedWeak [modOf [("f", weakScheme)] []] [])
 
 test "graphReport: a module error withholds the checked program" =
-  expectEqual None (checkedWeak [modOf [("f", weakScheme)] [someDiag]] [])
+  expectNone (checkedWeak [modOf [("f", weakScheme)] [someDiag]] [])
 
 test "graphReport: a residual diagnostic withholds the checked program" =
-  expectEqual None (checkedWeak [modOf [] []] [("m", someDiag)])
+  expectNone (checkedWeak [modOf [] []] [("m", someDiag)])
 
 test "graphReport: a left LinkCell withholds the checked program" =
   let linked = pub (plainScheme (TFun (TVar (Ref (Link intM))) pureRow intM))
-  expectEqual None (checkedWeak [modOf [("f", linked)] []] [])
+  expectNone (checkedWeak [modOf [("f", linked)] []] [])
 
 test "graphReport: an open summary withholds the checked program" =
   let unsolved =
     pub
       (plainScheme (TFun intM (EffRow [] (Some (Ref (ESummary 12 0 0)))) intM))
-  expectEqual None (checkedWeak [modOf [("f", unsolved)] []] [])
+  expectNone (checkedWeak [modOf [("f", unsolved)] []] [])
 
 -- ── checkModules freezes its result ────────────────────────────────────────
 

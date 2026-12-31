@@ -22,6 +22,7 @@ import test.{
   expectAll,
   expectAtLeast,
   expectEqual,
+  expectNone,
   expectGreaterThan,
   expectLessThan,
 }
@@ -291,7 +292,7 @@ test "a record owner key lists every module that declares a record of that name"
   expectAll [
     expectEqual (Some ["a", "b"]) (map sort (omLookup "P" envs.deOwnerModules)),
     expectEqual (Some ["b"]) (omLookup "Q" envs.deOwnerModules),
-    expectEqual None (omLookup "x" envs.deOwnerModules),
+    expectNone (omLookup "x" envs.deOwnerModules),
   ]
 
 test "a later module's kind seed holds the earlier modules' kinds, and not its own" =
@@ -350,7 +351,7 @@ test "registerAllData gives each constructor a scheme the environment can look u
     expectEqual
       (Some "Int -> Int -> Shape")
       (map ppScheme (lookupCtor env noCtorOrigin "Square")),
-    expectEqual None (map ppScheme (lookupCtor env noCtorOrigin "Triangle")),
+    expectNone (map ppScheme (lookupCtor env noCtorOrigin "Triangle")),
   ]
 
 test "registerAllData records a record's fields and registers it by name" =
@@ -1588,9 +1589,9 @@ test "a numeric literal's anchor is the built-in Num's fromInt" =
   let fromString = Some ("Num", "String -> a", "String -> a")
   let fromInt = Some ("Num", "Int -> a", "Int -> a")
   expectAll [
-    expectEqual None (numAnchorOf [attributed] [attributed]),
+    expectNone (numAnchorOf [attributed] [attributed]),
     expectEqual fromString (numAnchorOf [direct] [direct]),
-    expectEqual None (numAnchorOf [attributed, direct] [attributed, direct]),
+    expectNone (numAnchorOf [attributed, direct] [attributed, direct]),
     expectEqual
       fromString
       (numAnchorOf [direct, attributed] [direct, attributed]),

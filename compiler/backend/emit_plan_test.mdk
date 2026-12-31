@@ -33,6 +33,7 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
+  expectNone,
   expectNotEqual,
   expectFalse,
   expectTrue,
@@ -1919,11 +1920,8 @@ test "method result plan index preserves qualified interface identity on both ba
           expectEqual
             (Some right)
             (lookupMethodResult plan.methodResults "right::Shared" "pick"),
-          expectEqual
-            None
-            (lookupMethodResult plan.methodResults "Shared" "pick"),
-          expectEqual
-            None
+          expectNone (lookupMethodResult plan.methodResults "Shared" "pick"),
+          expectNone
             (lookupMethodResult plan.methodResults "left::Shared" "missing"),
         ])
       [LlvmBackend, WasmBackend])

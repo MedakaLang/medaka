@@ -1025,7 +1025,7 @@ main = 1
           "entry on failure",
           expectEqual (Some good) (omLookup entry missingSources),
         ),
-        ("no stale dependency", expectEqual None (omLookup dep missingSources)),
+        ("no stale dependency", expectNone (omLookup dep missingSources)),
         ("parse failure", expectTrue (isErr bad)),
         ("broken source", expectEqual (Some broken) (omLookup entry badSources)),
       ]
@@ -1108,7 +1108,7 @@ main = 1
         ),
         (
           "no previous dependency",
-          expectEqual None (omLookup dep failedLoad.saSources),
+          expectNone (omLookup dep failedLoad.saSources),
         ),
       ]
     _ => fail "could not write analysis snapshot fixture"

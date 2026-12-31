@@ -5,7 +5,7 @@
 -- Runs native: `medaka test compiler/driver/emitter_stamp_test.mdk`.
 
 import list.{replicate}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import test_process.{withScratchDir}
 import driver.emitter_stamp.{
   compareStamps, emitterSources, emittersHeard, hearingEmitter,
@@ -59,5 +59,5 @@ test "only emitters that all carry the live stamp match" =
 test "a root that cannot be fingerprinted proves nothing" = withScratchDir
   (dir => expectAll [
     expectEqual (Some UnknownSources) (emitterSources dir [digest "a"]),
-    expectEqual None (emitterSources dir []),
+    expectNone (emitterSources dir []),
   ])

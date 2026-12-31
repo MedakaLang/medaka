@@ -1,15 +1,15 @@
 -- Tests of `compiler/tools/vm_test_probe.mdk`: the token a probe build hands
 -- its runner, and what a run makes of one.
 
-import test.{expectAll, expectEqual, expectErrContains}
+import test.{expectAll, expectEqual, expectNone, expectErrContains}
 import tools.vm_test_probe.{executeVmProbe, tokenParts}
 
 test "a token is an entry index and a digest" = expectAll [
   expectEqual (Some (4, "ab12")) (tokenParts "4-ab12"),
   expectEqual (Some (0, "")) (tokenParts "0-"),
-  expectEqual None (tokenParts "ab12"),
-  expectEqual None (tokenParts "-1-ab12"),
-  expectEqual None (tokenParts "x-ab12"),
+  expectNone (tokenParts "ab12"),
+  expectNone (tokenParts "-1-ab12"),
+  expectNone (tokenParts "x-ab12"),
 ]
 
 -- The entry comes from the token and never from a file, and a token that

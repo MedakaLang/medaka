@@ -6,7 +6,9 @@ import types.runtime_grants.{fileGrantExterns}
 import support.ordmap.{omLookup, omFromPairs, omEmpty, omKeys}
 import support.util.{listLen}
 import test_process.{underRoot}
-import test.{expectEqual, expectAll, expectSome, expectOkThen, expectAtLeast}
+import test.{
+  expectEqual, expectNone, expectAll, expectSome, expectOkThen, expectAtLeast
+}
 
 test "the complete generated ABI is the runtime source projection in both directions" =
   expectOkThen
@@ -37,7 +39,7 @@ test "runtime ABI keeps written and lowered arities and callback signatures dist
         (s => (s.writtenValueArity, s.loweredCoreArity))
         (runtimeAbi "rename")),
     expectEqual (Some (1, 1)) (omLookup "statFile" fileGrantExterns),
-    expectEqual None (omLookup "println" fileGrantExterns),
+    expectNone (omLookup "println" fileGrantExterns),
     expectEqual
       (Some (["Int", ""], "Array"))
       (map

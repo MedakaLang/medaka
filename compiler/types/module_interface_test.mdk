@@ -5,8 +5,8 @@
 -- by module id and lives for the process.
 import types.tc_types.{StepKeys(..)}
 import test.{
-  expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
-  expectSatisfies, expectFalse, expectTrue, fail
+  expectAtMost, expectEach, expectEqual, expectNone, expectGreaterThan,
+  expectNotEqual, expectSatisfies, expectFalse, expectTrue, fail
 }
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
@@ -981,7 +981,7 @@ test "tree validation requires each marked operator to have exactly one matching
               expectEach [
                 (
                   "the recording is usable",
-                  expectEqual None (treeIdProblem mi trees),
+                  expectNone (treeIdProblem mi trees),
                 ),
                 (
                   "duplicate",

@@ -6,8 +6,8 @@
 -- The writer's rows, where a fresh process gives core its promised ordinals,
 -- are in `compiler/tools/interface_cmd_test.mdk`.
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
-  labelFail
+  Expectation, expectAll, expectEqual, expectNone, expectNotEqual, expectTrue,
+  fail, labelFail
 }
 import test_process.{underRoot}
 import frontend.ast.{Decl}
@@ -81,7 +81,7 @@ test "the file round-trips byte for byte and equals the desugar of each source" 
                 (expectEqual text (encodeDeclsFile key back)),
               labelFail
                 "the key is the one written"
-                (expectEqual None (keysMatch testKey key)),
+                (expectNone (keysMatch testKey key)),
               labelFail
                 "runtime declarations"
                 (expectEqual

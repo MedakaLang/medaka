@@ -5,7 +5,9 @@
 -- refusals and the cache, not the counter values.  The writer's rows, where a
 -- fresh process gives core's counters their promised values, are in
 -- `compiler/tools/interface_cmd_test.mdk`.
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail, labelFail}
+import test.{
+  Expectation, expectAll, expectEqual, expectNone, expectTrue, fail, labelFail
+}
 import test_process.{underRoot}
 import frontend.ast.{
   OpPlace(..), ImplSource(..), Addr(..), Arm(..), BinderId(..), Decl(..),
@@ -108,7 +110,7 @@ test "the real core value round-trips byte for byte and keeps what it holds" =
             (expectEqual text (encodeElabFile key back)),
           labelFail
             "the key is the one written"
-            (expectEqual None (keysMatch (elabKeyOf testKey) key)),
+            (expectNone (keysMatch (elabKeyOf testKey) key)),
           labelFail
             "the counters"
             (expectEqual
@@ -370,7 +372,7 @@ test "the process cache hits only on its own generation" =
   expectAll [
     labelFail
       "empty before a seed"
-      (expectEqual None (map (p => p.peLocalCounter) before)),
+      (expectNone (map (p => p.peLocalCounter) before)),
     labelFail
       "same generation"
       (expectEqual
@@ -378,7 +380,7 @@ test "the process cache hits only on its own generation" =
         (map (p => p.peLocalCounter) (preludeElabHit (1, 2)))),
     labelFail
       "other generation"
-      (expectEqual None (map (p => p.peLocalCounter) (preludeElabHit (1, 3)))),
+      (expectNone (map (p => p.peLocalCounter) (preludeElabHit (1, 3)))),
   ]
 
 test "a value whose rows do not fit its counter is not held" =
@@ -393,7 +395,7 @@ test "a value whose rows do not fit its counter is not held" =
     peBinderBase = 0,
   }
   seedPreludeElab (7, 8) bad
-  expectEqual None (map (p => p.peLocalCounter) (preludeElabHit (7, 8)))
+  expectNone (map (p => p.peLocalCounter) (preludeElabHit (7, 8)))
 
 -- A property parameter is minted a binder id but typechecking records no row
 -- for it, so the counters have to describe the trees' ids, not the rows.
@@ -665,7 +667,7 @@ test "a tree whose minted binder ordinals have a gap is refused on read" =
       []
       []
   expectAll [
-    labelFail "no run" (expectEqual None (binderSpan pe.peDecls)),
+    labelFail "no run" (expectNone (binderSpan pe.peDecls)),
     labelFail
       "the file is refused"
       (expectEqual
@@ -715,7 +717,7 @@ test "a duplicated binder id is refused with occurrence references present" =
   expectAll [
     labelFail
       "two sites of one id leave no run"
-      (expectEqual None (binderSpan [sameRun])),
+      (expectNone (binderSpan [sameRun])),
     labelFail
       "two sites of one id are not the one-binder run"
       (expectTrue

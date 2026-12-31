@@ -12,6 +12,7 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectNone,
   expectFalse,
   expectTrue,
 }
@@ -309,15 +310,11 @@ test "givenFor answers with the given built at the goal's vector" =
     ),
     (
       "sibling scope",
-      expectEqual
-        None
-        (map length (givenVectorAt gctx (ifaceOf "A") [intM] other)),
+      expectNone (map length (givenVectorAt gctx (ifaceOf "A") [intM] other)),
     ),
     (
       "other args",
-      expectEqual
-        None
-        (map length (givenVectorAt gctx (ifaceOf "A") [boolM] outer)),
+      expectNone (map length (givenVectorAt gctx (ifaceOf "A") [boolM] outer)),
     ),
     (
       "goalGivenAt is the same answer",
@@ -350,7 +347,7 @@ test "of two givens at two authorities the goal's own answers it, whichever came
       expectEqual (Some (map ppMono plain)) (heldTo [plain, bounded] plain),
       expectEqual (Some (map ppMono plain)) (heldTo [bounded, plain] plain),
       -- a given at another authority is another predicate
-      expectEqual None (heldTo [plain] [boundedString "b.com/*"]),
+      expectNone (heldTo [plain] [boundedString "b.com/*"]),
     ]
 
 test "a stated context is read inside its scope before its givens are registered" =
@@ -413,8 +410,7 @@ test "projectedGivenOf finds the projection recorded under a binder and path, no
     expectEqual
       (Some "Base")
       (map (g => g.geSlot.psIface.irName) (projectedGivenOf gctx parent [0])),
-    expectEqual
-      None
+    expectNone
       (map (g => g.geSlot.psIface.irName) (projectedGivenOf gctx parent [1])),
   ]
 

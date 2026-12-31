@@ -7,7 +7,7 @@
 -- check are in `typecheck_test`.
 
 import types.tc_mono.{tconBuiltin}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.ast.{Loc(..), TyConOrigin(..)}
 import frontend.parser.{parse}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
@@ -284,7 +284,7 @@ test "the whole-table writer keeps the first-wins index in step with the list" =
     expectEqual ["f", "g", "f"] (map fst m.mcCells.funPredicateSlotsRef.value),
     expectEqual (Some ["A"]) (ifacesOf "f"),
     expectEqual (Some ["B"]) (ifacesOf "g"),
-    expectEqual None (ifacesOf "h"),
+    expectNone (ifacesOf "h"),
   ]
 
 test "a context that writes a predicate twice declares one slot, and one per vector otherwise" =

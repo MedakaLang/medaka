@@ -5,8 +5,8 @@
 -- `check` serving its stdlib modules from their files, through the built binary.
 
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
-  labelFail
+  Expectation, expectAll, expectEqual, expectNone, expectNotEqual, expectTrue,
+  fail, labelFail
 }
 import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
@@ -75,7 +75,7 @@ test "saved module syntax uses the caller's exact text and source spans" = withS
           expectEqual
             (Some (treeText (parseLocated edited)))
             (map treeText (toOption (parser path edited))),
-          expectEqual None (map treeText (toOption (parser path "answer = ("))),
+          expectNone (map treeText (toOption (parser path "answer = ("))),
           expectEqual
             (Some "module")
             (moduleDeclsGate "b" digest "test-compiler" key),
@@ -288,12 +288,9 @@ test "heads a load read are the heads a whole load is handed on as, or the load 
           ((_, _, decls) => any hasHeadBody decls)
           (servedHeads inputs serving whole)),
       -- Read as heads and checked: the load is to be taken again.
-      expectEqual
-        None
-        (map texts (servedFromHeads inputs nothing ["lib.mdk"] heads)),
+      expectNone (map texts (servedFromHeads inputs nothing ["lib.mdk"] heads)),
       -- The entry is never served.
-      expectEqual
-        None
+      expectNone
         (map texts (servedFromHeads inputs serving ["entry.mdk"] whole)),
     ]
 
@@ -441,7 +438,7 @@ seededAt sh dir shift = match loadedAt sh dir (marked sh) shift
     labelFail
       "the counter moves by the file's count"
       (expectEqual (before + sh.shDecls.pdCore.ptBinders) after),
-    labelFail "no stale line" (expectEqual None line),
+    labelFail "no stale line" (expectNone line),
   ]
 
 -- A file the digest passes that cannot be taken: the text is desugared instead,
@@ -502,7 +499,7 @@ test "a module's file is named beside its source, and its id is its path below t
         (moduleIdUnder "/s" "/s/crypto/hmac.mdk")),
     labelFail
       "a module outside the root"
-      (expectEqual None (moduleIdUnder "/s" "/t/map.mdk")),
+      (expectNone (moduleIdUnder "/s" "/t/map.mdk")),
   ]
 
 -- [dir] holding the real prelude texts and [mods] as `<name>.mdk`.
@@ -550,7 +547,7 @@ test "the stdlib root of a module is the nearest directory holding the prelude, 
         (expectEqual (Some dir) (stdlibRootOf "\{dir}/sub/hmac.mdk")),
       labelFail
         "in no stdlib"
-        (expectEqual None (stdlibRootOf "/nonexistent/x/y.mdk")),
+        (expectNone (stdlibRootOf "/nonexistent/x/y.mdk")),
     ])
 
 test "the stdlib module list is the prelude, then every other module by id, tests and other files apart" = withScratchDir

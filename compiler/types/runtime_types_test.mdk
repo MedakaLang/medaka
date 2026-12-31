@@ -11,7 +11,9 @@
 -- Rows are compared by type after sorting, never by ordinal order: mint order is a
 -- traversal detail no reader may depend on.
 
-import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
+import test.{
+  Expectation, expectAll, expectEqual, expectNone, expectNotEqual, fail
+}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
@@ -263,8 +265,7 @@ test "a lookup answers by id, and an unminted id has no row" =
               (found => found.brType)
               (binderRowIn (Some (tableOf rows)) r.brId))
           (named "main" "n" rows)),
-      expectEqual
-        None
+      expectNone
         (map
           (found => found.brType)
           (binderRowIn (Some (tableOf rows)) (BinderId "main" (0 - 1)))),

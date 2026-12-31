@@ -13,6 +13,7 @@ import list.{last}
 import test.{
   expectAll,
   expectEqual,
+  expectNone,
   expectFalse,
   expectTrue,
 }
@@ -216,7 +217,7 @@ test "a single visible declaration decides without any import" =
 test "a spelling no module declares has no declaration" =
   let m = readTwo ""
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "nothing")),
+    expectNone (originOf (methodIfaceHere m "nothing")),
     expectEqual [] (admitted m "nothing"),
     expectTrue (isNone (methodAdmissionHere m "nothing")),
   ]
@@ -266,7 +267,7 @@ import mb.{IB}
 test "a path that names neither the method nor an interface of it admits nothing" =
   let m = readTwo "import mb.{other}\n"
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "mth")),
+    expectNone (originOf (methodIfaceHere m "mth")),
     expectEqual [] (admitted m "mth"),
   ]
 
@@ -280,7 +281,7 @@ import mb.*
 import ma.*
 """
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "mth")),
+    expectNone (originOf (methodIfaceHere m "mth")),
     expectEqual ["ma::IA", "mb::IB"] (admitted m "mth"),
     expectEqual (admitted m "mth") (admitted swapped "mth"),
     expectEqual (Some []) (map (map ifaceSortKey) (methodAdmissionHere m "mth")),

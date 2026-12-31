@@ -3,7 +3,7 @@
 -- module after stamping it, so a module's own use of `main` reaches the walk as
 -- a stamped occurrence `ERef`, and the diagnostic stays at that reference.
 
-import test.{expectAll, expectEqual, labelFail}
+import test.{expectAll, expectEqual, expectNone, labelFail}
 import frontend.ast.{
   Decl(..), Expr(..), Ident(..), Loc(..), NameRef(..), Ns(..),
   identOriginBuiltin, noBinderId
@@ -48,8 +48,7 @@ test "a stamped occurrence of the module's own main is located at the reference"
   ]
 
 test "a declaration that does not use main is no use" =
-  expectEqual
-    None
+  expectNone
     (useAt (ERef "other" (Global (Ident NsValue identOriginBuiltin "other"))))
 
 -- A tuple of a local `main`'s occurrence and the top-level one's.
@@ -63,7 +62,7 @@ test "a local of that name is no use, and does not hide a use beside it" = expec
   [
     labelFail
       "the local alone"
-      (expectEqual None (useAt (ERef "main" (Local noBinderId)))),
+      (expectNone (useAt (ERef "main" (Local noBinderId)))),
     labelFail
       "the local, then the top-level main"
       (expectEqual (Some (Some "5:2")) (useAt shadowThenUse)),
@@ -94,5 +93,5 @@ test "main's own body is a user of main, told apart from another binding" = expe
         (userIn [declUsing stampedMain])),
     labelFail
       "a local named main inside main"
-      (expectEqual None (userIn [mainUsing (ERef "main" (Local noBinderId))])),
+      (expectNone (userIn [mainUsing (ERef "main" (Local noBinderId))])),
   ]
