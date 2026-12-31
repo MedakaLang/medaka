@@ -1,10 +1,13 @@
 driver.diagnostics DUse	2
 driver.errors_beside DUse	1
-driver.loader DUse	13
+driver.import_edges DUse	8
+driver.import_faults DUse	2
 driver.main_autoprint DUse	2
 driver.main_autoprint UseMember	2
 driver.main_shape DUse	1
 driver.main_shape UseMember	6
+driver.missing_module DUse	1
+driver.module_path DUse	1
 entries.entry_support DUse	2
 eval.module_frames DUse	1
 eval.module_frames UseMember	4
