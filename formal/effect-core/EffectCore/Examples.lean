@@ -18,7 +18,8 @@ def showEv : Ev → String
 def showATm : ATm → String
   | .lit a => "{" ++ ", ".intercalate (a.map fun
       | .exact t => "\"" ++ String.ofList t ++ "\""
-      | .pre t => "\"" ++ String.ofList t ++ "*\"") ++ "}"
+      | .pre t => "\"" ++ String.ofList t ++ "*\""
+      | .dir t => "\"" ++ String.ofList t ++ "/*\"") ++ "}"
   | .var k => "κ" ++ toString k
   | .join a b => showATm a ++ " ⊔ " ++ showATm b
 

@@ -1,0 +1,6 @@
+-- The control of MedakaLang/medaka#6027: the appended text begins with `/`.
+sibling : (dir : String @FileRead "a/*") ->
+  <FileRead "a/*"> Result String String
+sibling dir = readFile (dir ++ "/b/secret")
+
+main = println (sibling "a")

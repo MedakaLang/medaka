@@ -29,5 +29,18 @@ elab "#standard_axioms " ids:ident+ : command => do
   EffectCore.iprogram_sound
   EffectCore.dprogram_sound
   EffectCore.catKeep_unsound
+  EffectCore.text_prefix_not_beneath
+  EffectCore.dots_append_not_beneath
+  EffectCore.bare_append_not_within
+  EffectCore.Path.within_admits
+  EffectCore.Path.under_admits
+  EffectCore.Path.admits_admitsAt
+  EffectCore.Path.admitsAt_beneath
+  EffectCore.Path.admits_beneath
+  EffectCore.Path.within_beneath
+  EffectCore.Path.admits_append
+  EffectCore.Pat.covers_sound
+  EffectCore.Pat.close_sound
+  EffectCore.Pat.dir_beneath
   EffectCore.Frames.program_sound
   EffectCore.Frames.call_frames_in_force

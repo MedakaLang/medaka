@@ -1,15 +1,18 @@
 /-
-  Effect Core.  The authority domain: patterns over texts, in the text
-  order (no path normal form), the order check and the abstraction of `++`.
+  Effect Core.  The authority domain: patterns over texts, the order check and
+  the abstraction of `++`.  A pattern is of the text order (an exact text, every
+  text that begins with one) or of the path order (`d/*`, `EffectCore/Path.lean`).
 -/
+import EffectCore.Path
+
 namespace EffectCore
 
-abbrev Str := List Char
-
-/-- One element of the `Prefix` domain: an exact text, or every text that begins with one. -/
+/-- One element of the domain: an exact text, every text that begins with one,
+    or every path at or beneath a directory. -/
 inductive Pat where
   | exact (s : Str)
   | pre (s : Str)
+  | dir (d : Str)
   deriving DecidableEq, Repr
 
 /-- A concrete authority: what any member admits. `[]` admits nothing. -/
@@ -18,6 +21,7 @@ abbrev Auth := List Pat
 def Pat.den : Pat → Str → Prop
   | .exact s, t => t = s
   | .pre s, t => s <+: t
+  | .dir d, t => Path.admits d t = true
 
 def Auth.den (a : Auth) (t : Str) : Prop := ∃ p, p ∈ a ∧ p.den t
 
@@ -37,18 +41,66 @@ theorem Auth.den_append (a b : Auth) (t : Str) : (a ++ b).den t ↔ a.den t ∨ 
     · exact ⟨p, List.mem_append.mpr (Or.inl hp), hd⟩
     · exact ⟨p, List.mem_append.mpr (Or.inr hp), hd⟩
 
-/-- `covers q p`: everything `p` admits, `q` admits. -/
+/-- `covers q p`: everything `p` admits, `q` admits.  A path pattern holds an
+    exact text the checker sees to be within it, and a path pattern the
+    checker takes to be within it (`Path.under`).  It holds no pattern
+    of the text order, and only the whole domain of that order holds one of
+    the path order. -/
 def Pat.covers : Pat → Pat → Bool
   | .pre s, .pre t => s.isPrefixOf t
   | .pre s, .exact t => s.isPrefixOf t
+  | .pre s, .dir _ => s == []
   | .exact s, .exact t => s == t
   | .exact _, .pre _ => false
+  | .exact _, .dir _ => false
+  | .dir d, .exact t => Path.within d t
+  | .dir _, .pre _ => false
+  | .dir d, .dir d' => Path.under d d'
 
 theorem Pat.covers_sound {q p : Pat} (h : q.covers p = true) (t : Str) (hp : p.den t) : q.den t := by
-  cases q <;> cases p <;> simp [Pat.covers] at h <;> simp [Pat.den] at hp ⊢
-  · subst h; exact hp
-  · subst hp; exact List.isPrefixOf_iff_prefix.mp (by simpa using h)
-  · exact List.IsPrefix.trans (List.isPrefixOf_iff_prefix.mp (by simpa using h)) hp
+  cases q with
+  | exact s =>
+    cases p with
+    | exact s' =>
+      simp only [Pat.covers, beq_iff_eq] at h
+      simp only [Pat.den] at hp ⊢
+      subst h
+      exact hp
+    | pre _ => simp [Pat.covers] at h
+    | dir _ => simp [Pat.covers] at h
+  | pre s =>
+    cases p with
+    | exact s' =>
+      simp only [Pat.covers] at h
+      simp only [Pat.den] at hp ⊢
+      subst hp
+      exact List.isPrefixOf_iff_prefix.mp h
+    | pre s' =>
+      simp only [Pat.covers] at h
+      simp only [Pat.den] at hp ⊢
+      exact List.IsPrefix.trans (List.isPrefixOf_iff_prefix.mp h) hp
+    | dir _ =>
+      simp only [Pat.covers, beq_iff_eq] at h
+      subst h
+      simp [Pat.den]
+  | dir d =>
+    cases p with
+    | exact s' =>
+      simp only [Pat.covers] at h
+      simp only [Pat.den] at hp ⊢
+      subst hp
+      exact Path.within_admits h
+    | pre _ => simp [Pat.covers] at h
+    | dir d' =>
+      simp only [Pat.covers] at h
+      simp only [Pat.den] at hp ⊢
+      exact Path.under_admits h hp
+
+/-- What a path pattern admits names a place at or beneath its directory, where no
+    component is a link, whatever the working directory is. -/
+theorem Pat.dir_beneath {cwd : List Str} (hc : Path.hasDots cwd = false) {d t : Str}
+    (h : (Pat.dir d).den t) : Path.beneath cwd d t :=
+  Path.admits_beneath hc h
 
 def Auth.le (a b : Auth) : Bool := a.all (fun p => b.any (fun q => q.covers p))
 
@@ -65,6 +117,13 @@ def Pat.inter : Pat → Pat → Option Pat
   | .pre s, .exact t => if s.isPrefixOf t then some (.exact t) else none
   | .pre s, .pre t =>
     if s.isPrefixOf t then some (.pre t) else if t.isPrefixOf s then some (.pre s) else none
+  | .exact t, .dir d => if Path.within d t then some (.exact t) else none
+  | .dir d, .exact t => if Path.within d t then some (.exact t) else none
+  | .pre s, .dir d => if s = [] then some (.dir d) else none
+  | .dir d, .pre s => if s = [] then some (.dir d) else none
+  | .dir d, .dir d' =>
+    if (Pat.dir d).covers (.dir d') then some (.dir d')
+    else if (Pat.dir d').covers (.dir d) then some (.dir d) else none
 
 theorem Pat.inter_sound {p q r : Pat} (h : p.inter q = some r) {x : Str} (hx : r.den x) :
     p.den x ∧ q.den x := by
@@ -87,6 +146,15 @@ theorem Pat.inter_sound {p q r : Pat} (h : p.inter q = some r) {x : Str} (hx : r
         simp only [Pat.den] at hx ⊢
         subst hx
         exact ⟨rfl, List.isPrefixOf_iff_prefix.mp e⟩
+      · cases h
+    | dir d =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        simp only [Pat.den] at hx ⊢
+        subst hx
+        exact ⟨rfl, Path.within_admits e⟩
       · cases h
   | pre s =>
     cases q with
@@ -112,6 +180,44 @@ theorem Pat.inter_sound {p q r : Pat} (h : p.inter q = some r) {x : Str} (hx : r
           simp only [Pat.den] at hx ⊢
           exact ⟨hx, List.IsPrefix.trans (List.isPrefixOf_iff_prefix.mp e) hx⟩
         · cases h
+    | dir d =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        subst e
+        exact ⟨by simp [Pat.den], hx⟩
+      · cases h
+  | dir d =>
+    cases q with
+    | exact t =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        simp only [Pat.den] at hx ⊢
+        subst hx
+        exact ⟨Path.within_admits e, rfl⟩
+      · cases h
+    | pre s =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        subst e
+        exact ⟨hx, by simp [Pat.den]⟩
+      · cases h
+    | dir d' =>
+      simp only [Pat.inter] at h
+      split at h
+      · rename_i e
+        cases h
+        exact ⟨Pat.covers_sound e x hx, hx⟩
+      · split at h
+        · rename_i e
+          cases h
+          exact ⟨hx, Pat.covers_sound e x hx⟩
+        · cases h
 
 /-- What two authorities both admit. -/
 def Auth.inter (a b : Auth) : Auth := a.flatMap fun p => b.filterMap fun q => p.inter q
@@ -123,29 +229,85 @@ theorem Auth.inter_sound {a b : Auth} {x : Str} (h : (Auth.inter a b).den x) : a
   have := Pat.inter_sound hpq hx
   exact ⟨⟨p, hp, this.1⟩, ⟨q, hq, this.2⟩⟩
 
-/-- What a text within `p`, followed by a text nothing is known of, is within. -/
+/-- What a text within `p`, followed by a text nothing is known of, is within.
+    For a path pattern that is the whole domain: the text may be the
+    directory's own name, which the next characters would lengthen. -/
 def Pat.open : Pat → Pat
   | .exact s => .pre s
   | .pre s => .pre s
+  | .dir _ => .pre []
 
 theorem Pat.open_sound {p : Pat} {x : Str} (h : p.den x) (y : Str) : p.open.den (x ++ y) := by
-  cases p <;> simp [Pat.den, Pat.open] at h ⊢
-  · subst h; exact List.prefix_append _ _
-  · exact List.IsPrefix.trans h (List.prefix_append _ _)
+  cases p with
+  | exact s =>
+    simp only [Pat.den] at h
+    subst h
+    exact List.prefix_append _ _
+  | pre s => exact List.IsPrefix.trans h (List.prefix_append _ _)
+  | dir _ => simp [Pat.open, Pat.den]
 
-/-- A text within `p` followed by a text within `q`. -/
+/-- A text within `p` followed by a text within `q`.  A path pattern keeps a
+    text the checker sees whole that begins with `/` and holds no `..`: the
+    `/` ends the last component of what is before it, whatever that is. -/
 def Pat.cat : Pat → Pat → Pat
   | .exact s, .exact t => .exact (s ++ t)
   | .exact s, .pre t => .pre (s ++ t)
+  | .exact s, .dir _ => .pre s
   | .pre s, _ => .pre s
+  | .dir d, .exact t => if Path.ledNoDots t then .dir d else .pre []
+  | .dir _, _ => .pre []
 
 theorem Pat.cat_sound {p q : Pat} {x y : Str} (hx : p.den x) (hy : q.den y) :
     (p.cat q).den (x ++ y) := by
-  cases p <;> cases q <;> simp [Pat.den, Pat.cat] at hx hy ⊢
-  · subst hx; subst hy; rfl
-  · subst hx; exact (List.prefix_append_right_inj _).mpr hy
-  · exact List.IsPrefix.trans hx (List.prefix_append _ _)
-  · exact List.IsPrefix.trans hx (List.prefix_append _ _)
+  cases p with
+  | exact s =>
+    simp only [Pat.den] at hx
+    subst hx
+    cases q with
+    | exact t =>
+      simp only [Pat.den] at hy
+      subst hy
+      rfl
+    | pre t => exact (List.prefix_append_right_inj _).mpr hy
+    | dir _ => exact List.prefix_append _ _
+  | pre s =>
+    have hp : (Pat.pre s).den (x ++ y) := List.IsPrefix.trans hx (List.prefix_append _ _)
+    cases q <;> exact hp
+  | dir d =>
+    cases q with
+    | exact t =>
+      simp only [Pat.den] at hy
+      subst hy
+      simp only [Pat.cat]
+      split
+      · rename_i e
+        obtain ⟨z, rfl, hz⟩ := Path.ledNoDots_iff.mp e
+        exact Path.admits_append hx hz
+      · simp [Pat.den]
+    | pre _ => simp [Pat.cat, Pat.den]
+    | dir _ => simp [Pat.cat, Pat.den]
+
+/-- What an exact text stands for where a pattern is asked: the pattern of the
+    text itself and everything beneath it, spelled from the text as written, a
+    `..` included.  The empty text names no directory and stands for the whole
+    domain. -/
+def Pat.close : Pat → Pat
+  | .exact e => if e != [] then .dir e else .pre []
+  | p => p
+
+theorem Pat.close_sound {p : Pat} {t : Str} (h : p.den t) : p.close.den t := by
+  cases p with
+  | exact e =>
+    simp only [Pat.den] at h
+    subst h
+    simp only [Pat.close]
+    split
+    · rename_i c
+      simp only [bne_iff_ne, ne_eq] at c
+      exact Path.admits_self c
+    · simp [Pat.den]
+  | pre _ => exact h
+  | dir _ => exact h
 
 def Auth.cat (a b : Auth) : Auth := a.flatMap (fun p => b.map (fun q => p.cat q))
 

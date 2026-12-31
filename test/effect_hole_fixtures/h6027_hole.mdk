@@ -1,0 +1,8 @@
+-- MedakaLang/medaka#6027: an append to a value typed at a declared path bound
+-- took the bound's spelling for the value's, which may be the directory's own
+-- name.
+sibling : (dir : String @FileRead "a/*") ->
+  <FileRead "a/*"> Result String String
+sibling dir = readFile (dir ++ "b/secret")
+
+main = println (sibling "a")
