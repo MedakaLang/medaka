@@ -1,0 +1,232 @@
+-- Unary and binary operators and ranges, on operands already evaluated.
+
+import eval.abort.{updateEvalLoc, runtimePanic}
+import eval.compare.{valueEq, valueCompare, u64ShapeMismatch, ordLt, ordGt}
+import eval.records.{evalValueField}
+import eval.u64_halves as H
+import eval.value.{Value(..), u64Value, i64Value}
+import frontend.ast.{Loc, fixedWidthMask}
+import support.diag_codes.{DiagCode(..)}
+import u64 as U64
+
+-- ── small helpers ─────────────────────────────────────────────────────────
+intSeq : Int -> Int -> List Int
+intSeq lo end
+  | lo >= end = []
+  | otherwise = lo :: intSeq (lo + 1) end
+
+-- `lo ..= hi` without computing `hi + 1`, which traps at `intMaxBound`.
+intSeqIncl : Int -> Int -> List Int
+intSeqIncl lo hi
+  | lo > hi = []
+  | lo == hi = [lo]
+  | otherwise = lo :: intSeqIncl (lo + 1) hi
+
+export
+evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
+evalRange (VInt lo) (VInt hi) True mk = mk (intSeqIncl lo hi)
+evalRange (VInt lo) (VInt hi) False mk = mk (intSeq lo hi)
+evalRange _ _ _ _ = panic "range bound must be Int"
+
+export
+rangeListMk : List Int -> Value e
+rangeListMk ns = VList (map VInt ns)
+
+export
+rangeArrayMk : List Int -> Value e
+rangeArrayMk ns = VArray (arrayFromList (map VInt ns))
+
+-- Negation flips the sign bit, as the native `fneg` and Wasm `f64.neg` do.
+-- `0.0 - f` gives `+0.0` for a zero.
+negFloatIEEE : Float -> Float
+negFloatIEEE f =
+  let bs = floatToBytes64 f
+  arraySetUnsafe 0 (bitXor (arrayGetUnsafe 0 bs) 128) bs
+  bytesToFloat64 bs 0
+
+export
+evalUnopAt : Loc -> String -> Value e -> Value e
+evalUnopAt site op value =
+  updateEvalLoc site
+  evalUnop op value
+
+export
+evalUnop : String -> Value e -> Value e
+evalUnop "-" (VInt n)
+  | n == intMinBound = intOverflow ("-" ++ overflowOperand n)
+  | otherwise = VInt (0 - n)
+evalUnop "-" (VFloat f) = VFloat (negFloatIEEE f)
+evalUnop "-" (VU64 hi lo) = u64Value (H.sub (0, 0) (hi, lo))
+evalUnop "-" (VI64 hi lo) = i64Value (H.negate64 (hi, lo))
+evalUnop "-" _ = panic "unary minus on non-number"
+-- #1739 half A: `!x` DEREFERENCES a Ref (it was boolean-not).  Routed to the very
+-- function `x.value` uses, because the two spellings are the same operation — a
+-- separate arm here would be a second answer to "what does reading a cell do".
+evalUnop "!" v = evalValueField v
+evalUnop "not" (VBool b) = VBool (not b)
+evalUnop "not" _ = panic "'!' on non-Bool"
+evalUnop op _ = panic ("unknown unary op: " ++ op)
+
+export
+consVal : Value e -> Value e -> Value e
+consVal hv (VList xs) = VList (hv :: xs)
+consVal _ _ = panic "cons (::) rhs is not a list"
+
+export
+appendVal : Value e -> Value e -> Value e
+appendVal (VList a) (VList b) = VList (a ++ b)
+appendVal (VString a) (VString b) = VString (a ++ b)
+appendVal _ _ =
+  panic "`++` requires Semigroup: a List, a String or a type with `append`"
+
+export
+evalArith : String -> Value e -> Value e -> Value e
+evalArith "+" (VInt a) (VInt b)
+  | b > 0 && a > intMaxBound - b || b < 0 && a < intMinBound - b =
+    intOverflow (overflowOperands "+" a b)
+  | otherwise = VInt (a + b)
+evalArith "-" (VInt a) (VInt b)
+  | b < 0 && a > intMaxBound + b || b > 0 && a < intMinBound + b =
+    intOverflow (overflowOperands "-" a b)
+  | otherwise = VInt (a - b)
+evalArith "*" (VInt a) (VInt b) = checkedInt "*" a b (checkedMul a b)
+evalArith "/" (VInt a) (VInt b)
+  | b == 0 = runtimePanic EDivZero "division by zero"
+  | a == intMinBound && b == -1 = intOverflow (overflowOperands "/" a b)
+  | otherwise = VInt (a / b)
+evalArith "%" (VInt a) (VInt b)
+  | b == 0 = runtimePanic EModZero "modulo by zero"
+  | otherwise = VInt (a % b)
+-- An `Int` comparison is answered here, ahead of the boxed-shape arms below that
+-- every other operand pair has to pass; it is `valueCompare`'s `VInt` answer.
+evalArith "==" (VInt a) (VInt b) = VBool (a == b)
+evalArith "/=" (VInt a) (VInt b) = VBool (a /= b)
+evalArith "<" (VInt a) (VInt b) = VBool (a < b)
+evalArith ">" (VInt a) (VInt b) = VBool (a > b)
+evalArith "<=" (VInt a) (VInt b) = VBool (a <= b)
+evalArith ">=" (VInt a) (VInt b) = VBool (a >= b)
+evalArith "+" (VFloat a) (VFloat b) = VFloat (a + b)
+evalArith "-" (VFloat a) (VFloat b) = VFloat (a - b)
+evalArith "*" (VFloat a) (VFloat b) = VFloat (a * b)
+evalArith "/" (VFloat a) (VFloat b) = VFloat (a / b)
+evalArith "%" (VFloat a) (VFloat b) = VFloat (floatRem a b)
+evalArith op (VU64 ah al) (VU64 bh bl) = evalArithU64 op (ah, al) (bh, bl)
+evalArith _ (VU64 _ _) _ = u64ShapeMismatch ()
+evalArith _ _ (VU64 _ _) = u64ShapeMismatch ()
+evalArith op (VI64 ah al) (VI64 bh bl) = evalArithI64 op (ah, al) (bh, bl)
+evalArith _ (VI64 _ _) _ = u64ShapeMismatch ()
+evalArith _ _ (VI64 _ _) = u64ShapeMismatch ()
+evalArith "==" a b = VBool (valueEq a b)
+evalArith "/=" a b = VBool (not (valueEq a b))
+-- Float comparisons use IEEE ordered semantics directly (these compile to native
+-- `fcmp o*`).  They MUST precede the generic `valueCompare` arms below: on a NaN
+-- operand `valueCompare` yields neither LT nor GT, so `not (ordGt …)` / `not (ordLt …)`
+-- would wrongly report `nan <= nan` etc. as True (#288).  IEEE: every ordered
+-- relational compare against NaN is False; only `/=` is True (handled above).
+evalArith "<" (VFloat a) (VFloat b) = VBool (a < b)
+evalArith ">" (VFloat a) (VFloat b) = VBool (a > b)
+evalArith "<=" (VFloat a) (VFloat b) = VBool (a <= b)
+evalArith ">=" (VFloat a) (VFloat b) = VBool (a >= b)
+evalArith "<" a b = VBool (ordLt (valueCompare a b))
+evalArith ">" a b = VBool (ordGt (valueCompare a b))
+evalArith "<=" a b = VBool (not (ordGt (valueCompare a b)))
+evalArith ">=" a b = VBool (not (ordLt (valueCompare a b)))
+evalArith op _ _ = panic ("unknown op '" ++ op ++ "'")
+
+-- `U64` arithmetic and comparison, modulo 2^64 and unsigned.  The value shape
+-- alone selects it, so an unstamped operator on two `U64` values is right too.
+evalArithU64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalArithU64 "+" a b = u64Value (H.add a b)
+evalArithU64 "-" a b = u64Value (H.sub a b)
+evalArithU64 "*" a b = u64Value (H.mul a b)
+evalArithU64 "/" a b
+  | H.isZero b = runtimePanic EDivZero "division by zero"
+  | otherwise = u64Value (fst (H.divMod a b))
+evalArithU64 "%" a b
+  | H.isZero b = runtimePanic EModZero "modulo by zero"
+  | otherwise = u64Value (snd (H.divMod a b))
+evalArithU64 "==" a b = VBool (H.compareU64 a b == Eq)
+evalArithU64 "/=" a b = VBool (H.compareU64 a b /= Eq)
+evalArithU64 "<" a b = VBool (H.compareU64 a b == Lt)
+evalArithU64 ">" a b = VBool (H.compareU64 a b == Gt)
+evalArithU64 "<=" a b = VBool (H.compareU64 a b /= Gt)
+evalArithU64 ">=" a b = VBool (H.compareU64 a b /= Lt)
+evalArithU64 op _ _ = panic ("unknown op '" ++ op ++ "' on U64")
+
+-- `I64` arithmetic and comparison, modulo 2^64 and signed: `+`, `-` and `*` are
+-- the unsigned operations bit for bit, `/` and `%` truncate toward zero, and
+-- `minBound / -1` wraps to `minBound`.
+evalArithI64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalArithI64 "+" a b = i64Value (H.add a b)
+evalArithI64 "-" a b = i64Value (H.sub a b)
+evalArithI64 "*" a b = i64Value (H.mul a b)
+evalArithI64 "/" a b
+  | H.isZero b = runtimePanic EDivZero "division by zero"
+  | otherwise = i64Value (fst (H.divModI64 a b))
+evalArithI64 "%" a b
+  | H.isZero b = runtimePanic EModZero "modulo by zero"
+  | otherwise = i64Value (snd (H.divModI64 a b))
+evalArithI64 "==" a b = VBool (H.compareI64 a b == Eq)
+evalArithI64 "/=" a b = VBool (H.compareI64 a b /= Eq)
+evalArithI64 "<" a b = VBool (H.compareI64 a b == Lt)
+evalArithI64 ">" a b = VBool (H.compareI64 a b == Gt)
+evalArithI64 "<=" a b = VBool (H.compareI64 a b /= Gt)
+evalArithI64 ">=" a b = VBool (H.compareI64 a b /= Lt)
+evalArithI64 op _ _ = panic ("unknown op '" ++ op ++ "' on I64")
+
+-- `Int` arithmetic traps: a result outside `intMinBound .. intMaxBound` is the
+-- located E-INT-OVERFLOW runtime error, never a wrapped value.  The check comes
+-- first because the interpreter's own `Int` arithmetic traps too, and that
+-- would be the host's unlocated panic.  `+` and `-` compare against the bounds
+-- in place (the prelude's `checkedAdd` test, without its `Option`), since they
+-- run on every interpreted loop step; `*` goes through `checkedMul`.  The
+-- message is the native runtime's (mdk_int_overflow): the operation, with a
+-- negative operand parenthesized.
+checkedInt : String -> Int -> Int -> Option Int -> Value e
+checkedInt _ _ _ (Some n) = VInt n
+checkedInt op a b None = intOverflow (overflowOperands op a b)
+
+overflowOperands : String -> Int -> Int -> String
+overflowOperands op a b = "\{overflowOperand a} \{op} \{overflowOperand b}"
+
+overflowOperand : Int -> String
+overflowOperand n = if n < 0 then "(\{n})" else intToString n
+
+intOverflow : String -> Value e
+intOverflow operation = runtimePanic EIntOverflow "\{operation} overflows Int"
+
+-- An arithmetic operator whose operands typecheck grounded to the scalar head
+-- [tag].  At a fixed-width head (`U8`/`U16`/`U32`) the `Int` result is reduced
+-- modulo 2^n: `+`, `-` and `*` wrap, and `/`/`%` of two in-range values are
+-- already in range.  At `I32` the result is reduced the same way and read back
+-- sign-extended, which also makes `minBound / -1` wrap to `minBound`.  Every other
+-- tag is plain `evalArith`.
+export
+evalArithAt : String -> String -> Value e -> Value e -> Value e
+evalArithAt tag op l r = match fixedWidthMask tag
+  Some mask => match (op, l, r)
+    -- A `U32` product reaches 2^64, past `Int`, which traps: multiply in `U64`,
+    -- whose low 32 bits are the true product's.
+    ("*", VInt a, VInt b) =>
+      VInt (bitAnd (U64.toIntTruncating (U64.truncate a * U64.truncate b)) mask)
+    _ => match evalArith op l r
+      VInt n => VInt (bitAnd n mask)
+      v => v
+  None =>
+    if tag == "I32" then match (op, l, r)
+      -- `-2^31 * -2^31` is 2^62, past `Int`: multiply in `U64` as `U32` does.
+      ("*", VInt a, VInt b) =>
+        VInt
+          (signExtend32 (U64.toIntTruncating (U64.truncate a * U64.truncate b)))
+      _ => match evalArith op l r
+        VInt n => VInt (signExtend32 n)
+        v => v
+    else
+      evalArith op l r
+
+-- The low 32 bits of an `Int`, read in two's complement: an `I32`'s word.
+export
+signExtend32 : Int -> Int
+signExtend32 n =
+  let m = bitAnd n 4294967295
+  if m >= 2147483648 then m - 4294967296 else m
