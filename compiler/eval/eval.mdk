@@ -43,6 +43,11 @@ import eval.module_frames.{
   foreignCells, ModExports, importFrameOf
 }
 import eval.operators.{signExtend32}
+import eval.output.{
+  readOutput, resetOutput, pPutStr, pPutStrLn, pStashRunStdout, pSetAbortReport,
+  pEnableRunStdoutFlush, pDiscard, pFlushStdout, pByteBlockWriteStdout,
+  pByteBlockWriteStderr, pEPutStr, pEPutStrLn, pByteBlockWriteStdoutIO
+}
 import eval.render.{ppValue}
 import eval.top_groups.{
   groupInits, initScope, installGroups, funNamesOf, dropShadowed, groupsOf,
@@ -617,26 +622,6 @@ extendAbsent r (first :: rest) =
 entryPresent : String -> String -> <FileRead | e> Bool
 entryPresent dir name = pathEntryExists (appendComponent dir name)
 
--- captured stdout: putStr/putStrLn append here instead of doing real IO, so the
--- output buffer can be diffed against the === EVAL === goldens (no <IO> effect;
--- appending is just a plain mutation).  ePutStr/ePutStrLn (stderr) are discarded HERE (the
--- oracle table); under `medaka run` ioExternBindings overrides them with prims
--- that stream to the real host stderr.
-outputChunks : Ref (List String)
-outputChunks = Ref []
-
--- Captured stdout, newest chunk first, so a print is O(1); `readOutput` joins.
-export
-readOutput : Unit -> <e> String
-readOutput _ = stringConcat (reverseL !outputChunks)
-
-export
-resetOutput : Unit -> <e> Unit
-resetOutput _ =
-  outputChunks := []
-  stashRunStdout ""
-  ()
-
 -- #1542: per-module (modId -> file path) map, set once by the run driver from
 -- the SAME loader-produced path map `resolvedErrorsByFile` already
 -- uses for resolve-phase diagnostics (#41/#186/#1360) — reused here so a
@@ -660,44 +645,6 @@ modulePathMap = Ref []
 -- real, printable file.
 moduleFileOf : String -> String
 moduleFileOf mid = optionOr "" (lookupAssoc mid !modulePathMap)
-
-appendOutput : String -> <e> Value e
-appendOutput s =
-  outputChunks := s :: !outputChunks
-  -- The runtime's chunk list lets an abort flush what was printed.  An empty
-  -- chunk is never stashed: the runtime reads it as "clear", and only
-  -- resetOutput may clear.  Inert unless `enableRunStdoutFlush` was called.
-  match s
-    "" => VUnit
-    _ =>
-      stashRunStdout s
-      VUnit
-
-pPutStr : Value e -> <e> Value e
-pPutStr (VString s) = appendOutput s
-pPutStr _ = panic "putStr: not a String"
-
-pPutStrLn : Value e -> <e> Value e
-pPutStrLn (VString s) = appendOutput (s ++ "\n")
-pPutStrLn _ = panic "putStrLn: not a String"
-
--- The three run-driver hooks are inert for a guest program: it must not rewrite
--- the host's output channel or its abort report, so none calls the C function.
--- `backend.native_call_plan.inertCalls` names them for the VM.
-pStashRunStdout : Value e -> <e> Value e
-pStashRunStdout (VString _) = VUnit
-pStashRunStdout _ = panic "stashRunStdout: not a String"
-
-pSetAbortReport : Value e -> Value e -> <e> Value e
-pSetAbortReport (VString _) (VString _) = VUnit
-pSetAbortReport _ _ = panic "setAbortReport: not a String"
-
-pEnableRunStdoutFlush : Value e -> <e> Value e
-pEnableRunStdoutFlush VUnit = VUnit
-pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
-
-pDiscard : Value e -> <e> Value e
-pDiscard _ = VUnit
 
 pRef : Value e -> <e> Value e
 pRef v = VRef (Ref v)
@@ -867,15 +814,6 @@ pRegionEnter _ = VInt (-1)
 
 pRegionLeave : Value e -> Value e -> <e> Value e
 pRegionLeave _ x = x
-
--- flushStdout is a genuine no-op under the interpreter's output model: stdout
--- is buffered into `outputChunks` and printed only after `main` returns (see
--- `stashRunStdout`/`enableRunStdoutFlush` below), so there is nothing to flush
--- mid-run.  Implemented in the C runtime + LLVM emitter (issue #71); this binds
--- it here so `medaka run`/`medaka test` don't panic `unbound variable`.
-pFlushStdout : Value e -> <e> Value e
-pFlushStdout VUnit = VUnit
-pFlushStdout _ = panic "flushStdout: expected Unit"
 
 -- B2: a FUNCTION (not a top-level value) so every consumer instantiates a
 -- fresh row `e` — a top-level Value-typed value would fall to the value
@@ -1714,23 +1652,6 @@ pByteBlockToString : Value e -> <e> Value e
 pByteBlockToString (VByteBlock b) = VString (stringFromUtf8Bytes b)
 pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"
 
--- byteBlockWriteStdout : ByteBlock -> <Stdout> Unit — the oracle's form, which
--- appends to the same captured String putStr/putStrLn use (appendOutput /
--- outputChunks).  A String holds only well-formed UTF-8, so a block that is not
--- UTF-8 is captured with U+FFFD for each ill-formed subpart; `medaka run`
--- overrides this with pByteBlockWriteStdoutIO, which writes the bytes as-is.
-pByteBlockWriteStdout : Value e -> <e> Value e
-pByteBlockWriteStdout (VByteBlock b) = appendOutput (stringFromUtf8Bytes b)
-pByteBlockWriteStdout _ = panic "byteBlockWriteStdout: not a ByteBlock"
-
--- byteBlockWriteStderr : ByteBlock -> <Stderr> Unit.  The bytes go to the host
--- standard error as they are, immediately, the way `pEPutStr` writes a String.
-pByteBlockWriteStderr : Value e -> <Stderr | e> Value e
-pByteBlockWriteStderr (VByteBlock b) =
-  byteBlockWriteStderr (byteBlockFromIntArray b)
-  VUnit
-pByteBlockWriteStderr _ = panic "byteBlockWriteStderr: not a ByteBlock"
-
 -- The message of the "no `main`" abort, which each site raises through
 -- runtimePanic (E-NO-MAIN).  A plain String constant, not a nullary
 -- `= runtimePanic …` binding: an initialiser runs at startup, so an aborting
@@ -2157,19 +2078,6 @@ pSleepMsIO _ = panic "sleepMs: expected Int"
 pAllocBytesIO : Value e -> <IO | e> Value e
 pAllocBytesIO _ = VFloat (allocBytes ())
 
--- ── stderr (was: pDiscard — ALL stderr was silently dropped) ───────────────
-pEPutStr : Value e -> <Stderr | e> Value e
-pEPutStr (VString s) =
-  ePutStr s
-  VUnit
-pEPutStr _ = panic "ePutStr: not a String"
-
-pEPutStrLn : Value e -> <Stderr | e> Value e
-pEPutStrLn (VString s) =
-  ePutStrLn s
-  VUnit
-pEPutStrLn _ = panic "ePutStrLn: not a String"
-
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
 streamResult f (Ok value) = VCon "Ok" [f value]
 streamResult _ (Err (kind, message)) =
@@ -2565,23 +2473,6 @@ pReadAllBytes _ = vIntArray (readAllBytes ())
 pReadExactly : Value e -> <Stdin | e> Value e
 pReadExactly (VInt n) = vOptionString (readExactly n)
 pReadExactly _ = panic "readExactly: expected Int"
-
--- ── Stdout bytes ──────────────────────────────────────────────────────────
--- The buffered stdout is a String, which holds only well-formed UTF-8, so a
--- block that is not UTF-8 cannot pass through it byte-for-byte.  `medaka run`
--- writes the text buffered so far, then the block's own bytes, to the host
--- stdout and flushes it.  The flush is what keeps program order: every abort
--- path writes the stash with write(2) before exit() flushes stdio, so any
--- stdio byte still buffered then would land after text printed later.
--- Flushing here leaves stdio empty whenever the stash holds anything.
-pByteBlockWriteStdoutIO : Value e -> <Stdout | e> Value e
-pByteBlockWriteStdoutIO (VByteBlock b) =
-  putStr (readOutput ())
-  resetOutput ()
-  byteBlockWriteStdout (byteBlockFromIntArray b)
-  flushStdout ()
-  VUnit
-pByteBlockWriteStdoutIO _ = panic "byteBlockWriteStdout: not a ByteBlock"
 
 -- ── OS entropy ────────────────────────────────────────────────────────────
 -- This binding is installed only by `medaka run`. It stays out of the
