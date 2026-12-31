@@ -1,0 +1,179 @@
+-- The random externs and their two streams: the oracle's, which starts from a fixed
+-- state, and the running program's, seeded from MEDAKA_SEED or the system.
+
+import eval.abort.{fmtSentinel}
+import eval.performed_log.{asEvaluator}
+import eval.splitmix.{u64Golden, u64Finalize}
+import eval.value.{Value(..)}
+import u64 as U64
+
+-- ── deterministic SplitMix64 RNG — byte-identical to runtime/medaka_rt.c ─────
+-- State is a uint64 (limb tuple), default 0; `setSeed n` sets state = n. Each
+-- draw advances state += golden then finalizes, so the eval draws match the
+-- native binary's for every seed (this is what makes `medaka run` == `medaka
+-- build` for random* — issue #98). prop_runner.mdk keeps its OWN independent LCG
+-- over `rngStateRef` for property-value generation (deliberately unrelated: a
+-- passing prop prints `OK (100 tests)` regardless of the draws, and a failing
+-- prop's shrunk counterexample is engine-specific — see
+-- test/diff_compiler_fmt_test.mdk's testGoldenFailure).
+export
+rngStateRef : Ref Int
+rngStateRef = Ref 123456789
+
+export
+rngU64Ref : Ref U64
+rngU64Ref = Ref 0
+
+-- One SplitMix64 step: advance [ref] and return the finalized draw.  The oracle
+-- draws from `rngU64Ref` (state 0 until `setSeed`); `medaka run` draws from its
+-- own `runRngRef`, so entropy seeding never reaches the differential oracle.
+rngStep : Ref U64 -> U64
+rngStep ref =
+  let s = !ref + u64Golden
+  ref := s
+  u64Finalize s
+
+export
+rngDraw : Unit -> U64
+rngDraw _ = rngStep rngU64Ref
+
+-- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
+-- $mdk_random_int (compiler/backend/wasm_preamble_random.mdk) EXACTLY:
+-- `lo > hi` answers `lo` without drawing, and every other span, up to the full
+-- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
+-- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
+-- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
+-- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
+-- a value it cannot.
+export
+pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
+pRandomInt draw (VInt lo) (VInt hi)
+  | hi < lo = VInt lo
+  -- `lo + below span` lies in [lo, hi], so its signed 64-bit reading fits `Int`
+  -- and bits 63 and 62 agree: the low 63 bits are the number.
+  | otherwise =
+    VInt (U64.toIntTruncating (loU + below (U64.truncate hi - loU + 1)))
+  where
+    loU = U64.truncate lo
+
+    below span =
+      let mask =
+        fold
+          (m s => U64.bitOr m (U64.shiftRight m s))
+          (span - 1)
+          [1, 2, 4, 8, 16, 32]
+      let go _ =
+        let v = U64.bitAnd (draw ()) mask
+        if v < span then v else go ()
+      go ()
+pRandomInt _ _ _ = panic "randomInt: expected Int Int"
+
+export
+pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomBool draw _ = VBool (U64.bitAnd (draw ()) 1 == 1)
+
+export
+pRandomFloat : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomFloat draw _ =
+  -- `intToFloat 9007199254740992` is the double 2^53 (the mantissa scale); written
+  -- via an Int literal because `medaka fmt` corrupts a >= 1e15 float literal (#51).
+  let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
+  VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
+
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
+-- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
+-- (compiler/backend/wasm_preamble_random.mdk).
+export
+pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
+  VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
+  _ => panic "randomChar: expected Int"
+
+charFromCodeUnsafe : Int -> Char
+-- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
+-- lint-disable-next-line rule-duplicate-body
+charFromCodeUnsafe n = optionOr ' ' (charFromCode n)
+
+export
+pSetSeed : Ref U64 -> Value e -> <e> Value e
+pSetSeed ref (VInt seed) =
+  ref := U64.truncate seed
+  VUnit
+pSetSeed _ _ = panic "setSeed: expected Int"
+
+export
+pRandomState : Ref U64 -> Value e -> <e> Value e
+pRandomState ref _ =
+  let state = !ref
+  VU64
+    (U64.toIntTruncating (U64.shiftRight state 32))
+    (U64.toIntTruncating (U64.bitAnd state 0xFFFFFFFF))
+
+export
+pRestoreRandomState : Ref U64 -> Value e -> <e> Value e
+pRestoreRandomState ref (VU64 hi lo) =
+  ref := U64.bitOr (U64.shiftLeft (U64.truncate hi) 32) (U64.truncate lo)
+  VUnit
+pRestoreRandomState _ _ = panic "restoreRandomState: expected U64"
+
+-- ── `medaka run` RNG ──────────────────────────────────────────────────────
+-- The program's own SplitMix64 stream, separate from the oracle's `rngU64Ref`;
+-- `medaka run`, `medaka test` and `medaka repl` draw from it. Until
+-- `setSeed` / `restoreRandomState` seeds it, the first draw (or `randomState`)
+-- seeds it from MEDAKA_SEED when set, else from OS entropy. A malformed
+-- MEDAKA_SEED panics, unlocated as on native, rather than using entropy.
+export
+runRngRef : Ref U64
+runRngRef = Ref 0
+
+runRngSeeded : Ref Bool
+runRngSeeded = Ref False
+
+runRngEnsure : Unit -> <Env, FileWrite, Rand | e> Unit
+runRngEnsure _ =
+  if !runRngSeeded then
+    ()
+  else
+    let seed = match asEvaluator (_ => getEnv "MEDAKA_SEED")
+      Some text => match stringToInt text
+        Some n => U64.truncate n
+        None =>
+          panic
+            "\{fmtSentinel}runtime error [E-PANIC]: MEDAKA_SEED must be a decimal integer"
+      None => entropyU64 ()
+    runRngRef := seed
+    runRngSeeded := True
+
+entropyU64 : Unit -> <Rand | e> U64
+entropyU64 _ =
+  fold
+    (acc b => U64.bitOr (U64.shiftLeft acc 8) (U64.truncate b))
+    0
+    (toList (osEntropyBytes 8))
+
+export
+runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
+runRngDraw _ =
+  runRngEnsure ()
+  rngStep runRngRef
+
+-- Seeds the program stream with [n] before the first draw (`medaka test` picks
+-- one seed per invocation and hands the same one to every engine).
+export
+seedRunRng : Int -> Unit
+seedRunRng n =
+  runRngRef := U64.truncate n
+  runRngSeeded := True
+
+export
+runSeeds : (Value e -> <e> Value e) -> Value e -> <e> Value e
+runSeeds f v =
+  let r = f v
+  runRngSeeded := True
+  r
+
+export
+runRandomState : Value e -> <Env, FileWrite, Rand | e> Value e
+runRandomState v =
+  runRngEnsure ()
+  pRandomState runRngRef v

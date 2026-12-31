@@ -2,8 +2,8 @@
 -- it is drawn, and how a failed or aborted run reports it.
 
 import support.diag_codes.{DiagCode(..)}
-import eval.eval.{seedRunRng}
 import eval.abort.{currentEvalFile, runJsonMode}
+import eval.random_externs.{seedRunRng}
 import tools.doctest.{Engine}
 import tools.probe_transcript.{testSeedRef}
 import driver.diagnostic_value.{mkDiag, Severity(..)}
