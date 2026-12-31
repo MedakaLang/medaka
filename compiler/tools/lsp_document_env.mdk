@@ -1,0 +1,215 @@
+-- compiler/tools/lsp_document_env.mdk — the names of an open document with their schemes:
+-- the ones its last publish kept while they still hold, else a new drive over the document
+-- or over its project, whose load reads the open buffers in place of their files.
+
+import driver.diagnostics.{
+  projectEntryAnalysisOr, ProjectLoad(..), rootsOwnership, GraphId, graphIdSame
+}
+import driver.interface_files.{
+  PreludeInputs, stdlibModuleParser, seedSessionFacts
+}
+import driver.loader.{entryFileFrom, projectDirOf, textEntry}
+import driver.stdlib_exports.{stdlibExportsReader}
+import frontend.ast.{Decl}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve_trust.{internalExterns}
+import frontend.visibility.{corePrivateNames}
+import json.{Json(..), jObject}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.util.{startsWith}
+import tools.lsp_documents.{
+  Docs(..), Kept(..), docsKept, docsGet, projectCache, projectParseCache,
+  bufferDecls, anyImport, openNamesOf, openReader
+}
+import tools.lsp_env.{docEnv, HoverEnv, hoverEnvOf}
+import tools.lsp_message.{writeMessage, notificationMsg}
+import tools.lsp_placement.{
+  documentId, Placement(..), placementOf, placedTrust, placedRoots
+}
+import types.publish.{PubScheme, PartialAnalysis, publishedEntrySchemes}
+import types.target_profile.{selectedProfile}
+import types.typecheck.{driveInputsFor}
+
+-- `docEnv` answered from what the buffer's last publish kept, when that
+-- publish analyzed exactly `src`; otherwise a fresh drive over its declarations
+-- `decls`.
+docEnvFor : PreludeInputs ->
+  String ->
+  String ->
+  List Decl ->
+  Docs ->
+  <IO> HoverEnv
+docEnvFor prelude uri src decls docs = match docsKept uri docs
+  Some (KeptOne keptSrc env) if keptSrc == src => env
+  _ =>
+    docEnv
+      prelude
+      (documentId prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri))
+      decls
+
+-- The hover lookup env for the buffer.  A buffer with a non-core sibling import
+-- goes through the multi-module project pipeline (`projectEntryEnv`: it loads the
+-- import graph and builds the env from the drive's `PartialAnalysis`, the entry's
+-- own schemes plus its locals and import-scoped seed), so imported names resolve.
+-- A single-file buffer keeps the fast `docEnv` path (core + runtime + this buffer
+-- only).
+export
+hoverEnvFor : PreludeInputs -> String -> String -> Docs -> <IO> Option HoverEnv
+hoverEnvFor prelude uri src docs = match bufferDecls src
+  Err _ => None
+  Ok decls if anyImport decls => projectEntryEnv prelude uri src docs
+  Ok decls => Some (docEnvFor prelude uri src decls docs)
+
+-- Load the import graph rooted at this buffer (same loader, cache and disk
+-- fallback as `projectAnalysis`) and return the ENTRY module's own
+-- schemes, with the entry's locals + import-scoped seed (runtime + core +
+-- imported names) from the drive's `PartialAnalysis`.  The analysis the
+-- buffer's last publish kept answers when that publish read `src` and the
+-- graph this load read; otherwise the load is driven.
+projectEntryEnv : PreludeInputs ->
+  String ->
+  String ->
+  Docs ->
+  <IO> Option HoverEnv
+projectEntryEnv prelude uri src docs =
+  let load =
+    editorProjectLoad
+      prelude
+      (placementOf prelude.pnStdlibDir uri)
+      (openNamesOf uri docs)
+      docs
+  map
+    (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) [] pa)
+    (projectEntryAnalysisOr
+      (stdlibExportsReader
+        (placedRoots prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)))
+      (keptGraph uri src docs)
+      load)
+
+-- Unsaved buffers supply their own text, found by the file of the document
+-- open under [uri] first. The loader checks its content memo first, then asks
+-- for verified syntax for the exact dependency it read.
+export
+editorProjectLoad : PreludeInputs ->
+  Placement ->
+  List (String, String) ->
+  Docs ->
+  <IO> ProjectLoad
+editorProjectLoad prelude placement opens docs =
+  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
+  let read = readIn opens docs
+  let (Docs _ _ _ _ _ _ cache) = docs
+  let notice =
+    msg =>
+      writeMessage
+        (notificationMsg
+          "window/logMessage"
+          (jObject [("type", JInt 2), ("message", JString msg)]))
+  -- Never `[]` for a document with no file: a load with no root would read
+  -- `./medaka.toml`.
+  let roots = match placement
+    OnDisk _ derived => [projectDirOf derived, prelude.pnStdlibDir]
+    NoFile _ => [prelude.pnStdlibDir]
+  let ownership = rootsOwnership entryFile roots
+  let prepare =
+    receipts mods =>
+      let (flat, owned) = ownership mods
+      let files = seedSessionFacts receipts notice prelude owned mods
+      (driveInputsFor !selectedProfile flat owned, files)
+  ProjectLoad {
+    plCache = projectCache,
+    plParseCache = projectParseCache,
+    plParse = stdlibModuleParser True notice prelude,
+    plFacts = map prepare cache.ecFiles,
+    plOwnership = ownership,
+    plRead = read,
+    plEntry = entryFile,
+    plRoots = roots,
+    plRuntimeSrc = prelude.pnRuntimeSrc,
+    plCoreSrc = prelude.pnCoreSrc,
+  }
+
+-- The entry analysis `uri`'s last publish kept, if it analyzed `src` over the
+-- graph `current` names.
+keptGraph : String -> String -> Docs -> GraphId -> Option PartialAnalysis
+keptGraph uri src docs current = match docsKept uri docs
+  Some (KeptGraph keptSrc keptId pa) =>
+    if keptSrc == src && graphIdSame keptId current then Some pa else None
+  _ => None
+
+-- Whether the last check of the document [uri] was of the text [src], and kept its types.
+export
+isChecked : String -> String -> Docs -> Bool
+isChecked uri src docs = match docsKept uri docs
+  Some (KeptOne text _ | KeptGraph text _ _) => text == src
+  None => False
+
+-- The env of the buffer and the values it sees: its own, and those of the prelude, the
+-- runtime and its imports.  Of core's names only the exported ones are offered; a
+-- private one's spelling is still offered where the buffer or an import binds it.  A
+-- primitive the buffer may not name is not offered.
+export
+completionEnvFor : PreludeInputs ->
+  String ->
+  String ->
+  Docs ->
+  <IO> Option (HoverEnv, List (String, PubScheme))
+completionEnvFor prelude uri src docs = match bufferDecls src
+  Err _ => None
+  Ok decls if anyImport decls =>
+    map
+      (env => (
+        env,
+        env.heSchemes ++ offered env.heImported (env.hePrelude ++ env.heSeed),
+      ))
+      (projectEntryEnv prelude uri src docs)
+  Ok decls =>
+    let env = docEnvFor prelude uri src decls docs
+    Some (env, env.heSchemes ++ offered omEmpty (env.hePrelude ++ env.heSeed))
+  where
+    trust =
+      placedTrust prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)
+    primitives = if trust.etTrusted then [] else internalExterns
+    private =
+      omFromNames
+        primitives
+        (corePrivateNames (desugaredPrelude prelude.pnCoreSrc))
+    -- a name that starts with `$` is the compiler's, and no program can write it
+    offered imported = filter ((name, _) =>
+      not (startsWith "$" name)
+        && (omHasKey name imported || not (omHasKey name private)))
+
+-- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
+-- a nested module's imports (rooted at the project dir) resolve.  Falls back to
+-- the file's dir when there's no medaka.toml.
+
+-- The path the project load reads the open document [placement] places at,
+-- and the reader that answers a path the load names from the open documents of
+-- a `Docs`, named as `openNames` names them.  An index or a diagnostic names
+-- the document at that path, and its text is the document's open buffer.  A
+-- document with no file is the load's `textEntry`.  The reader is built once
+-- per table and asked once per file the load reads.
+lspEntryReadIn : String ->
+  Placement ->
+  <IO> (String, List (String, String) -> Docs -> <FileRead> (String -> <FileRead> Option String))
+lspEntryReadIn stdlibDir (OnDisk rootFile derived) =
+  let entryFile =
+    entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
+  (
+    entryFile,
+    opens docs =>
+      let read = openReader stdlibDir opens docs
+      path => read (bufferPath rootFile entryFile path),
+  )
+lspEntryReadIn stdlibDir (NoFile uri) = (
+  textEntry,
+  opens docs =>
+    let read = openReader stdlibDir opens docs
+    path => if path == textEntry then docsGet uri docs else read path,
+)
+
+-- [path] as the open documents are keyed: a file the load reads at the real
+-- path of the open file [rootFile] ([entryFile]) is that file's buffer.
+bufferPath : String -> String -> String -> String
+bufferPath rootFile entryFile path =
+  if path == entryFile then rootFile else path

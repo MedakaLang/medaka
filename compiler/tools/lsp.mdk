@@ -5,56 +5,25 @@
 -- The runtime and core prelude sources are threaded in from the driver, which reads them
 -- once at startup.
 
-import driver.check_json.{judgeQuery}
-import driver.diagnostics.{
-  Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
-  fileFront, InternalExterns(..), analyzeProjectKeyedSources, loadErrorDiag,
-  withOverrideNotes, projectEntryAnalysisOr, ProjectLoad(..), rootsOwnership,
-  checkQuery, GraphId, graphIdSame
-}
-import driver.errors_beside.{errorsBeside}
-import driver.interface_files.{
-  PreludeInputs, FactReceipt, stdlibModuleParser, seedSessionFacts
-}
-import driver.loader.{
-  LoadError(..), stdlibHolds, entryFileFrom, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, GraphJudged, judgeGraphFrom, overrideNotesOf,
-  targetSearchRootsOf, loadErrorMessage, projectDirOf, projectRootFrom,
-  textEntry, namesPrelude
-}
-import driver.package_graph.{
-  PackageError, faultSites, faultManifests, rootDependent, graphPackages,
-  rootPackageDir
-}
+import driver.interface_files.{PreludeInputs}
+import driver.loader.{retainParsed, projectDirOf}
 import driver.parse_failures.{parseFailures}
-import driver.pass_cache.{clearProjectPassEntries}
-import driver.stdlib_exports.{stdlibExportsReader}
 import frontend.ast.{Decl(..), Loc(..), LetBind(..)}
-import frontend.desugar_cache.{desugaredPrelude}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.parse_diagnostic.{
-  ParseDiagnostic, diagnosticCode, diagnosticLoc
-}
-import frontend.parse_result.{parsedDecls, parsedPositions}
+import frontend.parse_diagnostic.{diagnosticCode, diagnosticLoc}
 import frontend.parser.{
-  ParseError, parseLocatedResult, parseWithPositionsOpt, positionsDecls,
-  Positions, DeclPos, declPosLine, declPosNameLoc
+  ParseError, parseWithPositionsOpt, positionsDecls, DeclPos, declPosLine,
+  declPosNameLoc
 }
-import frontend.resolve.{fileDriveName}
-import frontend.resolve_trust.{internalExterns}
 import frontend.syntax_source.{
-  syntaxStructural, syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
+  syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
 }
-import frontend.visibility.{corePrivateNames}
 import int as Int
 import json.{Json(..), jObject, jArray, get, asInt, asArray}
-import list.{
-  dropWhile, head, take, unique, zip, uniqueOn, maximumBy, findMap, reverse,
-  lookup
-}
-import string.{endsWith, split, splitOnce, stripPrefix}
+import list.{dropWhile, head, unique, zip, uniqueOn, reverse}
+import string.{split, splitOnce, stripPrefix}
 import support.char.{isIdentChar}
-import support.diag_codes.{DiagCode(..), codeText}
+import support.diag_codes.{codeText}
 import support.display_text.{displayText}
 import support.manifest.{manifestThere}
 import support.ordmap.{
@@ -67,9 +36,7 @@ import support.source_index.{
   offsetToUtf16Position
 }
 import support.util.{startsWith, allList}
-import tools.agent_symbols.{
-  Session, Site(..), SymbolKind(..), flushStores, newSession
-}
+import tools.agent_symbols.{Site(..), SymbolKind(..), flushStores}
 import tools.completion_site.{
   CompletionSite, Wanted(..), completionSiteAt, localsInScope, receiverText
 }
@@ -79,26 +46,27 @@ import tools.fmt.{formatSourceChecked}
 import tools.format_range.{rangeEdits}
 import tools.lint_scope.{Binder, bindersNamed}
 import tools.lsp_actions.{
-  KeptLint, codeActionKinds, documentActions, kindAsked, quickFixKind
+  codeActionKinds, documentActions, kindAsked, quickFixKind
 }
-import tools.lsp_client.{
-  Client, actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
-}
-import tools.lsp_diagnostics.{
-  diagnosticWithRange, parseDiagnosticJson, parseDiagnosticActions,
-  snapshotJson, wholeDocRange, diagsToJson
+import tools.lsp_client.{actionFor, clientOf, watchRegistration, workspaceEdit}
+import tools.lsp_diagnostics.{parseDiagnosticActions, snapshotJson}
+import tools.lsp_document_env.{hoverEnvFor, isChecked, completionEnvFor}
+import tools.lsp_documents.{
+  Docs(..), emptyDocs, docsWithFiles, docsPut, docsVersion, docsSnapshot,
+  docsRevision, docsPrepared, docsPrepare, docsPrepareResult, docsParsed,
+  docsGet, readAs, projectCache, projectParseCache, retainOpenProjectSources,
+  clearSessionSourceOwners, bufferDecls, docsRepaired, repairedSource, openDocs,
+  editorCache, preparedFor
 }
 import tools.lsp_env.{
-  docEnv, reportEnv, HoverEnv, hoverEnvOf, HoverHit(..), NameSort(..),
-  writtenNameAt, scopesOf, hoverSchemeAt, binderScheme, ppHoverScheme,
-  recordTypeOf, recordOf, scopesOfSource
+  HoverEnv, HoverHit(..), NameSort(..), writtenNameAt, scopesOf, hoverSchemeAt,
+  binderScheme, ppHoverScheme, recordTypeOf, recordOf, scopesOfSource
 }
 import tools.lsp_folding.{foldingRanges}
 import tools.lsp_imports.{importActions}
 import tools.lsp_message.{
-  requestUri, logLine, writeMessage, responseMsg, errorMsg, notificationMsg,
-  lastChangeText, fieldOr, fieldStr, methodOf, changedDocument, waitingMessages,
-  takenBack, requestIdOf
+  requestUri, logLine, writeMessage, responseMsg, errorMsg, fieldOr, fieldStr,
+  methodOf, changedDocument, waitingMessages, takenBack, requestIdOf
 }
 import tools.lsp_names.{
   Asked, ProjectDocument(..), askedAt, askedLoc, askedPath, askedText,
@@ -107,213 +75,34 @@ import tools.lsp_names.{
   undecidedReads, withReads
 }
 import tools.lsp_placement.{
-  mcpDocumentKey, documentId, pathOfUri, Placement(..), placementOf, placedName,
-  placedTrust, placedRoots, selectProfileOf, ledgerKey, documentKey, openNames,
-  openTable, ownFirst, nameOfPath, openDocumentAt
+  mcpDocumentKey, pathOfUri, Placement(..), placementOf, selectProfileOf,
+  ledgerKey, documentKey, openTable, ownFirst, nameOfPath
 }
 import tools.lsp_positions.{
   jRangeOfLoc, locToLspRange, lspPositionToOffset, sourceCursor,
   sourceCursorIndexed
 }
-import tools.lsp_publish.{
-  notUnder, Owner(..), Ledger, emptyLedger, withOwned, homing, closing,
-  publications, readersOf, projectOwners, shownTo
-}
+import tools.lsp_publish.{shownTo}
 import tools.lsp_rename.{documentEdit, renamable, renameEdits}
 import tools.lsp_signature.{signatureHelp}
 import tools.lsp_symbols.{workspaceSymbols}
+import tools.lsp_sync.{
+  handleDidClose, handleWatchedFiles, handleDidOpen, handleDidChange
+}
 import tools.name_places.{NamePlace(..), isUpperName}
 import tools.receivers.{
   Receiver(..), boundReceiver, receivedValue, withReceivers
 }
 import tools.request_id.{requestIdIn}
 import tools.signature_site.{CallSite, callSiteAt}
-import tools.snapshot_syntax.{
-  PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
-  defaultParseOptions, snapshotSyntaxSource
-}
+import tools.snapshot_syntax.{PreparedSyntax, snapshotSyntaxSource}
 import tools.source_edits.{Replacement(..)}
-import tools.source_repair.{namesText, repairedText, signaturesBut}
-import tools.source_snapshot.{
-  SourceSnapshot, SourceRevision(..), SnapshotId(..), makeSnapshot
-}
-import tools.syntax_cache.{
-  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
-  insertSyntax, invalidateSyntax
-}
+import tools.source_repair.{signaturesBut}
+import tools.source_snapshot.{SourceSnapshot}
 import tools.syntax_queries.{symbolsFromRecovered, innerDecl, jPosition, jRange}
-import tools.target_gate.{withTargetRefusal}
-import types.publish.{
-  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubScheme, pubSchemeIn,
-  publishedEntrySchemes
-}
+import types.publish.{PubScheme, ScopeNames, ppPubScheme, pubSchemeIn}
 import types.target_profile.{selectedProfile}
 import types.type_spelling.{TypeScope, anyScope}
-import types.typecheck.{driveInputsFor}
-
--- ── open-document store ─────────────────────────────────────────────────────
--- uri → source text.  A plain association list; LSP sessions open a handful of
--- files, so linear scan is fine.  The second field is what every owner last
--- published (`Ledger`), so a diagnostic that has gone is cleared.  The third
--- is what each buffer's last publish kept for hover, completion and inlay to
--- answer from (`Kept`).
-
-public export data Docs =
-  Docs (List (String, String)) Ledger (List (String, Kept)) (List (String, Option Int)) (List (String, Int)) Int EditorCache
-
-export data EditorCache = {
-  ecSyntax : SyntaxCache,
-  ecFiles : Option (Ref (OrdMap FactReceipt)),
-  ecLint : Option KeptLint,
-  ecSymbols : Session,
-  ecRepaired : Ref (OrdMap (String, String)),
-  ecClient : Client,
-}
-
--- What the last publish of a buffer kept, with the buffer source it analyzed.
--- A single-document publish keeps the env its drive gave.  A project publish
--- keeps the entry's analysis and the identity of the graph its load read; a
--- request answers from it only while a fresh load reads the same graph, so a
--- sibling edited in another buffer or on disk makes it a miss.
-export data Kept =
-  | KeptOne String HoverEnv
-  | KeptGraph String GraphId PartialAnalysis
-
-emptyDocs : Docs
-emptyDocs = docsWithFiles None
-
-docsWithFiles : Option (Ref (OrdMap FactReceipt)) -> Docs
-docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
-  ecSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
-  ecFiles = files,
-  ecLint = None,
-  ecSymbols = newSession (),
-  ecRepaired = Ref omEmpty,
-  ecClient = plainClient,
-}
-
-docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
-  ((
-      uri,
-      src,
-    )
-    :: notUnder uri xs)
-  ledger
-  kept
-  versions
-  ((uri, next) :: notUnder uri generations)
-  (next + 1)
-  { cache |
-    ecSyntax = invalidateSyntax uri cache.ecSyntax,
-  }
-
--- Replace what `uri`'s publish kept; `None` drops the previous entry.
-docsKeep : String -> Option Kept -> Docs -> Docs
-docsKeep uri k (Docs xs ledger kept versions generations next cache) =
-  let rest = notUnder uri kept
-  let kept2 = match k
-    Some v => (uri, v) :: rest
-    None => rest
-  Docs xs ledger kept2 versions generations next cache
-
-docsKept : String -> Docs -> Option Kept
-docsKept uri (Docs _ _ kept _ _ _ _) = lookup uri kept
-
-docsVersion : String -> Docs -> Option Int
-docsVersion uri (Docs _ _ _ versions _ _ _) =
-  optionOr None (lookup uri versions)
-
-docsSetVersion : String -> Option Int -> Docs -> Docs
-docsSetVersion uri version (Docs xs ledger kept versions generations next cache) =
-  Docs
-    xs
-    ledger
-    kept
-    ((uri, version) :: notUnder uri versions)
-    generations
-    next
-    cache
-
-docsSnapshot : String -> Docs -> Option SourceSnapshot
-docsSnapshot uri docs = match docs
-  Docs _ _ _ _ generations _ _ => do
-    generation <- lookup uri generations
-    map (makeSnapshot uri (docsVersion uri docs) generation) (docsGet uri docs)
-
-docsRevision : String -> Docs -> Option SourceRevision
-docsRevision uri (docs@(Docs _ _ _ _ generations _ _)) = do
-  generation <- lookup uri generations
-  text <- docsGet uri docs
-  Some (SourceRevision uri (docsVersion uri docs) generation text)
-
-docsResident : String -> Docs -> Option PreparedSyntax
-docsResident uri (docs@(Docs _ _ _ _ _ _ cache)) = do
-  (SourceRevision _ version generation _) <- docsRevision uri docs
-  lookupSyntax
-    (SnapshotId uri generation)
-    version
-    defaultParseOptions
-    cache.ecSyntax
-
-docsPrepared : String -> Docs -> Option PreparedSyntax
-docsPrepared uri docs = docsResident uri docs
-
-docsPrepare : String -> Docs -> Docs
-docsPrepare uri docs = fst (docsPrepareResult uri docs)
-
-docsPrepareResult : String -> Docs -> (Docs, Option PreparedSyntax)
-docsPrepareResult uri (docs@(Docs xs ledger kept versions generations next cache)) =
-  match (docsResident uri docs, docsRevision uri docs)
-    (Some prepared, _) => (docs, Some prepared)
-    (_, None) => (docs, None)
-    (None, Some (revision@(SourceRevision _ _ _ text))) =>
-      let prepared = match omLookup text !projectParseCache
-        Some decls =>
-          prepareSnapshotSyntaxWithCheckedDecls
-            defaultParseOptions
-            revision
-            decls
-        None => parseSnapshotSyntax revision
-      (
-        Docs xs ledger kept versions generations next { cache |
-          ecSyntax = insertSyntax defaultParseOptions prepared cache.ecSyntax,
-        },
-        Some prepared,
-      )
-
-structuralParsed : PreparedSyntax -> Option (List Decl, Positions)
-structuralParsed prepared = do
-  syntax <- snapshotSyntaxSource prepared
-  parsed <- syntaxStructural syntax
-  Some (parsedDecls parsed, parsedPositions parsed)
-
--- The parse of [src], the text of the document open under [uri]: the prepared one
--- when it is held.
-docsParsed : String -> String -> Docs -> Option (List Decl, Positions)
-docsParsed uri src docs = match docsPrepared uri docs
-  Some prepared if docsGet uri docs == Some src => parsedOr src prepared
-  _ => parseWithPositionsOpt src
-
--- The parse [prepared] holds of [src], or a new one when the text was over the limits
--- it is prepared under.
-parsedOr : String -> PreparedSyntax -> Option (List Decl, Positions)
-parsedOr src prepared = match snapshotSyntaxSource prepared
-  Some _ => structuralParsed prepared
-  None => parseWithPositionsOpt src
-
--- ── document store accessor (request handlers) ──────────────────────────────
--- Look up an open document's source by uri.  Request handlers (formatting/
--- documentSymbol/definition/highlight) read the buffer the client last sent.
-docsGet : String -> Docs -> Option String
-docsGet uri (Docs xs _ _ _ _ _ _) = lookup uri xs
-
-docsLedger : Docs -> Ledger
-docsLedger (Docs _ ledger _ _ _ _ _) = ledger
-
-docsSetLedger : Ledger -> Docs -> Docs
-docsSetLedger ledger (Docs xs _ kept versions generations next cache) =
-  Docs xs ledger kept versions generations next cache
 
 -- ── textDocument/formatting ─────────────────────────────────────────────────
 fullDocRangeFmt : String -> Json
@@ -341,23 +130,6 @@ formattingEdits src = match tokenizeWithOffsetPairs src
             ("newText", JString formatted),
           ],
         ]
-
--- `docEnv` answered from what the buffer's last publish kept, when that
--- publish analyzed exactly `src`; otherwise a fresh drive over its declarations
--- `decls`.
-docEnvFor : PreludeInputs ->
-  String ->
-  String ->
-  List Decl ->
-  Docs ->
-  <IO> HoverEnv
-docEnvFor prelude uri src decls docs = match docsKept uri docs
-  Some (KeptOne keptSrc env) if keptSrc == src => env
-  _ =>
-    docEnv
-      prelude
-      (documentId prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri))
-      decls
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
 -- List.assoc_opt).
@@ -491,94 +263,6 @@ typeAtPointsWithIndex index prelude filePath src line cols =
                   "\{name.wnText} : \{ppHoverScheme env.heTypeScope hit}")
               (hoverSchemeAt scopes env name)))
           names
-
--- The hover lookup env for the buffer.  A buffer with a non-core sibling import
--- goes through the multi-module project pipeline (`projectEntryEnv`: it loads the
--- import graph and builds the env from the drive's `PartialAnalysis`, the entry's
--- own schemes plus its locals and import-scoped seed), so imported names resolve.
--- A single-file buffer keeps the fast `docEnv` path (core + runtime + this buffer
--- only).
-hoverEnvFor : PreludeInputs -> String -> String -> Docs -> <IO> Option HoverEnv
-hoverEnvFor prelude uri src docs = match bufferDecls src
-  Err _ => None
-  Ok decls if anyImport decls => projectEntryEnv prelude uri src docs
-  Ok decls => Some (docEnvFor prelude uri src decls docs)
-
--- Load the import graph rooted at this buffer (same loader, cache and disk
--- fallback as `projectAnalysis`) and return the ENTRY module's own
--- schemes, with the entry's locals + import-scoped seed (runtime + core +
--- imported names) from the drive's `PartialAnalysis`.  The analysis the
--- buffer's last publish kept answers when that publish read `src` and the
--- graph this load read; otherwise the load is driven.
-projectEntryEnv : PreludeInputs ->
-  String ->
-  String ->
-  Docs ->
-  <IO> Option HoverEnv
-projectEntryEnv prelude uri src docs =
-  let load =
-    editorProjectLoad
-      prelude
-      (placementOf prelude.pnStdlibDir uri)
-      (openNamesOf uri docs)
-      docs
-  map
-    (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) [] pa)
-    (projectEntryAnalysisOr
-      (stdlibExportsReader
-        (placedRoots prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)))
-      (keptGraph uri src docs)
-      load)
-
--- Unsaved buffers supply their own text, found by the file of the document
--- open under [uri] first. The loader checks its content memo first, then asks
--- for verified syntax for the exact dependency it read.
-editorProjectLoad : PreludeInputs ->
-  Placement ->
-  List (String, String) ->
-  Docs ->
-  <IO> ProjectLoad
-editorProjectLoad prelude placement opens docs =
-  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
-  let read = readIn opens docs
-  let (Docs _ _ _ _ _ _ cache) = docs
-  let notice =
-    msg =>
-      writeMessage
-        (notificationMsg
-          "window/logMessage"
-          (jObject [("type", JInt 2), ("message", JString msg)]))
-  -- Never `[]` for a document with no file: a load with no root would read
-  -- `./medaka.toml`.
-  let roots = match placement
-    OnDisk _ derived => [projectDirOf derived, prelude.pnStdlibDir]
-    NoFile _ => [prelude.pnStdlibDir]
-  let ownership = rootsOwnership entryFile roots
-  let prepare =
-    receipts mods =>
-      let (flat, owned) = ownership mods
-      let files = seedSessionFacts receipts notice prelude owned mods
-      (driveInputsFor !selectedProfile flat owned, files)
-  ProjectLoad {
-    plCache = projectCache,
-    plParseCache = projectParseCache,
-    plParse = stdlibModuleParser True notice prelude,
-    plFacts = map prepare cache.ecFiles,
-    plOwnership = ownership,
-    plRead = read,
-    plEntry = entryFile,
-    plRoots = roots,
-    plRuntimeSrc = prelude.pnRuntimeSrc,
-    plCoreSrc = prelude.pnCoreSrc,
-  }
-
--- The entry analysis `uri`'s last publish kept, if it analyzed `src` over the
--- graph `current` names.
-keptGraph : String -> String -> Docs -> GraphId -> Option PartialAnalysis
-keptGraph uri src docs current = match docsKept uri docs
-  Some (KeptGraph keptSrc keptId pa) =>
-    if keptSrc == src && graphIdSame keptId current then Some pa else None
-  _ => None
 
 -- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
 handleHover : PreludeInputs -> Json -> Json -> Docs -> <IO> Docs
@@ -743,12 +427,6 @@ offersFor prelude uri src site docs =
           option offered (q => qualifiedOffers q offered) qualifier,
         )
 
--- Whether the last check of the document [uri] was of the text [src], and kept its types.
-isChecked : String -> String -> Docs -> Bool
-isChecked uri src docs = match docsKept uri docs
-  Some (KeptOne text _ | KeptGraph text _ _) => text == src
-  None => False
-
 -- The qualifiers some of [offers] are written under.
 qualifiersOf : List Offer -> List Offer
 qualifiersOf offers =
@@ -768,56 +446,10 @@ memberKind KindInterface = kindInterface
 memberKind KindEffect = kindLabel
 memberKind _ = kindFunction
 
--- [ask] of the text [text] for the document [uri], which holds another when the text
--- was made for the question.  Such a text is no source to fall back on later.
-readAs : String -> String -> Docs -> (String -> Docs -> <IO> a) -> <IO> a
-readAs uri text docs ask =
-  if docsGet uri docs == Some text then
-    ask text docs
-  else
-    let held = !projectCache
-    let answer = ask text (docsPut uri text docs)
-    projectCache := held
-    answer
-
 -- The offers under qualifier [q], as they are written after `q.`.
 qualifiedOffers : String -> List Offer -> List Offer
 qualifiedOffers q = filterMap ((Offer name kind scheme) =>
   map (n => Offer n kind scheme) (stripPrefix "\{q}." name))
-
--- The env of the buffer and the values it sees: its own, and those of the prelude, the
--- runtime and its imports.  Of core's names only the exported ones are offered; a
--- private one's spelling is still offered where the buffer or an import binds it.  A
--- primitive the buffer may not name is not offered.
-completionEnvFor : PreludeInputs ->
-  String ->
-  String ->
-  Docs ->
-  <IO> Option (HoverEnv, List (String, PubScheme))
-completionEnvFor prelude uri src docs = match bufferDecls src
-  Err _ => None
-  Ok decls if anyImport decls =>
-    map
-      (env => (
-        env,
-        env.heSchemes ++ offered env.heImported (env.hePrelude ++ env.heSeed),
-      ))
-      (projectEntryEnv prelude uri src docs)
-  Ok decls =>
-    let env = docEnvFor prelude uri src decls docs
-    Some (env, env.heSchemes ++ offered omEmpty (env.hePrelude ++ env.heSeed))
-  where
-    trust =
-      placedTrust prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)
-    primitives = if trust.etTrusted then [] else internalExterns
-    private =
-      omFromNames
-        primitives
-        (corePrivateNames (desugaredPrelude prelude.pnCoreSrc))
-    -- a name that starts with `$` is the compiler's, and no program can write it
-    offered imported = filter ((name, _) =>
-      not (startsWith "$" name)
-        && (omHasKey name imported || not (omHasKey name private)))
 
 handleCompletion : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
 handleCompletion prelude idJson params docs =
@@ -1338,719 +970,6 @@ initializeResultFor serverVersion = jObject [
   ),
 ]
 
--- Single-document diagnostics over the buffer's located decls, through
--- `frontEnd`, with the typecheck drive's report: `None` when resolve rejected
--- the buffer and nothing was driven.  The internal-extern guard is lifted only
--- for a document `placedTrust` trusts.  A clean buffer that declares a `main`
--- the selected profile refuses carries the refusal.
-singleDocumentDiagnostics : PreludeInputs ->
-  Placement ->
-  List Decl ->
-  <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics prelude placement decls =
-  let trust = placedTrust prelude.pnStdlibDir placement
-  let ofStdlib = match placement
-    OnDisk file _ => stdlibHolds prelude.pnStdlibDir file
-    NoFile _ => False
-  let front =
-    fileFront
-      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
-      (documentId prelude.pnStdlibDir placement)
-      ofStdlib
-      (if trust.etTrusted then InternalAllowed else InternalGuarded)
-      trust.etClass
-      prelude.pnRuntimeSrc
-      prelude.pnCoreSrc
-      decls
-  let judged =
-    withTargetRefusal
-      prelude
-      (placedName placement)
-      front.foDriven
-      front.foDiags
-  (flatMap snd judged, map (_ => front.foReport) front.foDriven)
-
--- ── project-wide (multi-file) diagnostics ───────────────────────────────────
---
--- A buffer that imports another module is checked with its whole import graph,
--- the open buffers standing for their files.  The buffer is published with the
--- project's view of it, an open dependency with its own document's judgement, and
--- one that is not open at its real path by the ledger (`tools.lsp_publish`).  A
--- buffer that imports only `core` is checked alone (`singleDocumentDiagnostics`).
-
--- session-lived last-good-source cache (file path → last source that parsed).
-projectCache : Ref (List (String, String))
-projectCache = Ref []
-
--- session-lived parse memo (source string → located decls): lets an import-bearing
--- buffer's UNCHANGED dependency modules skip re-parsing on every didChange (the
--- ~80% cost of an import-bearing keystroke — see driver.loader.parseCachedLocated).
--- Shared by the diagnostics path AND the project-aware hover/completion path so
--- both reuse the same parsed deps.  Source-keyed (pure parse ⇒ equal source ⇒ equal
--- decls), bounded inside loadProgramFilesLocatedCachedE.
-projectParseCache : Ref (OrdMap (List Decl))
-projectParseCache = Ref omEmpty
-
--- Keep the last-good source of each file a document is open for.  The load
--- names a file by its own path, which may spell it other than the URI does,
--- so both sides are compared by ledger key.
-retainOpenProjectSources : Docs -> <FileRead> Unit
-retainOpenProjectSources (Docs xs _ _ _ _ _ _) =
-  let openKeys = omFromNames (map ((uri, _) => documentKey uri) xs) omEmpty
-  projectCache :=
-    filter ((path, _) => omHasKey (ledgerKey path) openKeys) !projectCache
-
-clearSessionSourceOwners : Unit -> Unit
-clearSessionSourceOwners () =
-  clearLoadedSourceRecords ()
-  clearProjectPassEntries ()
-
--- The declarations of a buffer, from the parse memo when it has them.  A buffer with
--- imports is put in the memo for the load that comes next, which narrows it to the
--- graph; one without is not, since no load would take it out.
-bufferDecls : String -> Result ParseError (List Decl)
-bufferDecls src = match omLookup src !projectParseCache
-  Some decls => Ok decls
-  None =>
-    let parsed = parseLocatedResult src
-    match parsed
-      Ok decls if anyImport decls =>
-        projectParseCache := omInsert src decls !projectParseCache
-      _ => ()
-    parsed
-
--- Whether a buffer has a non-core `import` (→ project / multi-file path).
-
-anyImport : List Decl -> Bool
-anyImport [] = False
-anyImport ((DUse _ path _) :: rest) = not (namesPrelude path) || anyImport rest
-anyImport ((DAttrib _ d) :: rest) = anyImport (d :: rest)
-anyImport (_ :: rest) = anyImport rest
-
--- One analysis of an open document: each owner's diagnostics by the path the
--- load names the file at (clean files → []), the texts the load read by that
--- path, and what the analysis keeps for requests.
-data Analysis =
-  Analysis (List (Owner, List (String, List Diag))) (OrdMap String) (Option Kept)
-
--- Run analyzeProject over the graph rooted at the edited file.  `docs` already
--- holds the just-edited buffer; the read override maps a loader file path back
--- to the Docs buffer for that uri (unsaved buffers shadow disk).  The judgement
--- of the package graph the load made is the project's, whether or not the
--- module walk then failed; every other diagnostic, the at-entry copy included,
--- is the document's.
---
--- Roots mirror the build/run loader (`medaka_cli` runRunCmd): the edited file's
--- directory first (user modules shadow stdlib), then MEDAKA_ROOT/stdlib so an
--- `import json` / other stdlib module resolves (without this, a buffer importing
--- a stdlib module reports a spurious `UnknownModule`).
-projectAnalysis : PreludeInputs ->
-  Placement ->
-  String ->
-  String ->
-  List (String, String) ->
-  Docs ->
-  <IO> Analysis
-projectAnalysis prelude placement uri text opens docs =
-  let rootFile = placedName placement
-  let load = editorProjectLoad prelude placement opens docs
-  -- The internal-extern guard is `check`'s without `--allow-internal`: the
-  -- stdlib's modules, and the entry project's own when its manifest grants
-  -- `allow-internal`, are trusted; a dependency's never.  The single-document
-  -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
-  let analysed =
-    analyzeProjectKeyedSources
-      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
-      (checkQuery load prelude.pnStdlibDir)
-  let judged =
-    withTargetRefusal prelude load.plEntry analysed.saDrive analysed.saDiags
-  let named =
-    map (b => if fst b == load.plEntry then (rootFile, snd b) else b) judged
-  let (project, files) = match placement
-    OnDisk _ derived =>
-      let projectDir = projectDirOf derived
-      let dependency = dependencyPlacement analysed.saJudged
-      (
-        graphStatements (canonicalOrSelf projectDir) analysed.saJudged,
-        withEntryFault rootFile dependency named,
-      )
-    NoFile _ => ([], named)
-  -- A resolve-blocked entry is not the last module the drive checked, so its
-  -- report holds another module's locals and seed: nothing is kept.
-  let kept = do
-    ((report, _), graph) <- analysed.saKeyed
-    if report.trPartial.paModule == graph.giEntry then
-      Some (KeptGraph text graph report.trPartial)
-    else
-      None
-  Analysis
-    (project ++ [(OwnerDoc uri, notStatedBy project files)])
-    analysed.saSources
-    kept
-
--- [files] less those the statements [project] name: the load reports the
--- graph's faults and notes on the manifests the graph's judgement states.
-notStatedBy : List (Owner, List (String, List Diag)) ->
-  List (String, List Diag) ->
-  List (String, List Diag)
-notStatedBy project files =
-  let stated = omFromNames (flatMap (b => map fst (snd b)) project) omEmpty
-  filter (b => not (omHasKey (fst b) stated)) files
-
--- A package fault, and an import fault raised in a module of a dependency, are
--- published on the file they belong to; the document whose load they failed
--- gets them too, at the start of its first line, because that is the buffer an
--- editor shows.  [dependency] says whether a file is a dependency's module.
-withEntryFault : String ->
-  (String -> <IO> Bool) ->
-  List (String, List Diag) ->
-  <IO> List (String, List Diag)
-withEntryFault entry dependency results =
-  match packageFaults entry dependency results
-    [] => results
-    faults => results ++ [(entry, faults)]
-
-packageFaults : String ->
-  (String -> <IO> Bool) ->
-  List (String, List Diag) ->
-  <IO> List Diag
-packageFaults entry dependency results =
-  flatMap
-    (b =>
-      if fst b == entry then
-        []
-      else
-        flatMap (atEntry entry (dependency (fst b))) (snd b))
-    results
-
-atEntry : String -> Bool -> Diag -> List Diag
-atEntry entry _ (Diag _ (Coded RPackageManifest) msg _ _ _ _) =
-  [mkDiag SevError RPackageManifest msg (Some (Loc entry 1 0 1 0))]
-atEntry entry True (Diag _ (Coded RModuleLoad) msg _ _ _ _) =
-  [mkDiag SevError RModuleLoad msg (Some (Loc entry 1 0 1 0))]
-atEntry _ _ _ = []
-
--- Whether a file is a module of a dependency of the load [judged] made: the
--- deepest package directory of its graph holding the file is not the root
--- package's.  A graph that failed has no packages and walked no module; a
--- file no package directory holds (a stdlib module) is no dependency's.
-dependencyPlacement : GraphJudged -> <IO> (String -> <IO> Bool)
-dependencyPlacement judged = match judged.gjResult
-  Err _ => _ => False
-  Ok (_, graph) =>
-    let root = canonicalOrSelf (rootPackageDir graph)
-    let dirs = map canonicalOrSelf (graphPackages graph)
-    file =>
-      let canon = canonicalOrSelf file
-      let holding = filter (dir => startsWith "\{dir}/" canon) dirs
-      match maximumBy (a b => compare (stringLength a) (stringLength b)) holding
-        Some dir => dir /= root
-        None => False
-
--- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
--- a nested module's imports (rooted at the project dir) resolve.  Falls back to
--- the file's dir when there's no medaka.toml.
-
--- The path the project load reads the open document [placement] places at,
--- and the reader that answers a path the load names from the open documents of
--- a `Docs`, named as `openNames` names them.  An index or a diagnostic names
--- the document at that path, and its text is the document's open buffer.  A
--- document with no file is the load's `textEntry`.  The reader is built once
--- per table and asked once per file the load reads.
-lspEntryReadIn : String ->
-  Placement ->
-  <IO> (String, List (String, String) -> Docs -> <FileRead> (String -> <FileRead> Option String))
-lspEntryReadIn stdlibDir (OnDisk rootFile derived) =
-  let entryFile =
-    entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
-  (
-    entryFile,
-    opens docs =>
-      let read = openReader stdlibDir opens docs
-      path => read (bufferPath rootFile entryFile path),
-  )
-lspEntryReadIn stdlibDir (NoFile uri) = (
-  textEntry,
-  opens docs =>
-    let read = openReader stdlibDir opens docs
-    path => if path == textEntry then docsGet uri docs else read path,
-)
-
--- [path] as the open documents are keyed: a file the load reads at the real
--- path of the open file [rootFile] ([entryFile]) is that file's buffer.
-bufferPath : String -> String -> String -> String
-bufferPath rootFile entryFile path =
-  if path == entryFile then rootFile else path
-
--- Analyze a freshly-edited buffer under its project's profile and publish
--- what changed.
-publishFor : PreludeInputs ->
-  List (String, String) ->
-  String ->
-  String ->
-  Docs ->
-  <IO> Docs
-publishFor prelude table uri text docs =
-  let placement = placementOf prelude.pnStdlibDir uri
-  selectProfileOf placement
-  let opens = ownFirst uri table
-  let (Analysis judged sources kept) =
-    analyzeDocument prelude placement uri text opens docs
-  publishJudged (docsKeep uri kept docs) opens uri sources judged
-
--- The statements of the package graph judgement [judged] of the project whose
--- real root directory is [dir].  The project's owner states every manifest the
--- graph read, `[]` when clean, with the faults any reader of it finds; the
--- root graph's owner states them with the faults that depend on the root
--- (`rootDependent`) and the notes of the requirements the root replaced.  The
--- root-only owner states the root manifest with the faults of the keys only it
--- is judged for.
-graphStatements : String ->
-  GraphJudged ->
-  <IO> List (Owner, List (String, List Diag))
-graphStatements dir judged =
-  let reading = judged.gjReading
-  let read = map (manifest => (manifest, [])) reading.grManifests
-  let rootOnly = err => elem err reading.grRootFaults
-  let (notes, placed) = match judged.gjResult
-    Ok (_, graph) => (withOverrideNotes (overrideNotesOf graph) read, _ => [])
-    Err fault => (read, keep => diagsByManifest (placedFaults keep fault))
-  let anyReader = err => not (rootOnly err || rootDependent err)
-  [
-    (OwnerProject dir, read ++ placed anyReader),
-    (OwnerRootGraph dir, notes ++ placed rootDependent),
-    (OwnerRootKeys dir, take 1 read ++ placed rootOnly),
-  ]
-
--- Each fault [keep] picks of a failed load's packages as the diagnostic of
--- the manifest it is in, at the start of the line it is at (a `Loc` line
--- counts from 1), or of the manifest alone when the fault has no line.  A
--- fault on two lines is stated on both.  Empty for a load error that is no
--- package fault.
-placedFaults : (PackageError -> Bool) -> LoadError -> List (String, Diag)
-placedFaults keep (LoadPackages errs notes) =
-  flatMap
-    (err =>
-      let text = loadErrorMessage (LoadPackages [err] notes)
-      match faultSites err
-        [] =>
-          map
-            (manifest => (manifest, mkDiag SevError RPackageManifest text None))
-            (faultManifests err)
-        sites =>
-          map
-            ((manifest, line) => (
-              manifest,
-              mkDiag
-                SevError
-                RPackageManifest
-                text
-                (Some (Loc manifest line 0 line 0)),
-            ))
-            sites)
-    (filter keep errs)
-placedFaults _ _ = []
-
--- [placed], each diagnostic filed under its manifest on its own.
-diagsByManifest : List (String, Diag) -> List (String, List Diag)
-diagsByManifest = map ((manifest, p) => (manifest, [p]))
-
--- What the analysis of [text] in the place of the document at [placement] says of it
--- (`driver.errors_beside`).  [text] is not the document's: the sources and trees the
--- session keeps by file are read and not added to.
-judgeDocument : PreludeInputs ->
-  Placement ->
-  List (String, String) ->
-  Docs ->
-  String ->
-  <IO> List Diag
-judgeDocument prelude placement opens docs text = match parseLocatedResult text
-  Err _ => []
-  Ok decls if anyImport decls =>
-    let load = editorProjectLoad prelude placement opens docs
-    let read = load.plRead
-    let entry = load.plEntry
-    judgeQuery
-      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
-      (checkQuery
-        { load |
-          plCache = Ref !load.plCache,
-          plParseCache = Ref !load.plParseCache,
-          plRead = path => if path == entry then Some text else read path,
-        }
-        prelude.pnStdlibDir)
-  Ok decls => fst (singleDocumentDiagnostics prelude placement decls)
-
--- The single-document or project analysis of a freshly-edited buffer.  A
--- buffer that does not parse is its errors (`errorsBeside`) and its project's
--- package graph judgement.
-analyzeDocument : PreludeInputs ->
-  Placement ->
-  String ->
-  String ->
-  List (String, String) ->
-  Docs ->
-  <IO> Analysis
-analyzeDocument prelude placement uri text opens docs =
-  let own = ds => [(OwnerDoc uri, [(placedName placement, ds)])]
-  match parseCachedLocated projectParseCache text
-    Err e =>
-      let (project, atDoc) = graphJudgement prelude.pnStdlibDir placement text
-      let judge other =
-        if isEmpty atDoc then
-          judgeDocument prelude placement opens docs other
-        else
-          []
-      Analysis
-        (project ++ own (errorsBeside judge "" text e ++ atDoc))
-        omEmpty
-        None
-    Ok decls =>
-      if anyImport decls then
-        projectAnalysis prelude placement uri text opens docs
-      else
-        -- a one-module graph: the parse memo keeps this buffer's parse alone
-        retainParsed projectParseCache [text]
-        let (diags, driven) = singleDocumentDiagnostics prelude placement decls
-        let kept = do
-          report <- driven
-          let docId = documentId prelude.pnStdlibDir placement
-          if report.trPartial.paModule == fileDriveName docId then
-            Some (KeptOne text (reportEnv docId report))
-          else
-            None
-        let (project, atDoc) = graphJudgement prelude.pnStdlibDir placement text
-        Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
-
--- The judgement of the package graph of the project holding a document the
--- project path does not analyse, stated as the project path states the one its
--- load made (`graphStatements`), and the faults the document is given at the
--- start of its first line.  A document in no project has neither.
-graphJudgement : String ->
-  Placement ->
-  String ->
-  <IO> (List (Owner, List (String, List Diag)), List Diag)
-graphJudgement _ (NoFile _) _ = ([], [])
-graphJudgement stdlibDir (OnDisk rootFile derived) text =
-  let dir = canonicalOrSelf (projectDirOf derived)
-  let judged =
-    judgeGraphFrom
-      derived.dpHome
-      (projectRootFrom derived)
-      (targetSearchRootsOf derived stdlibDir)
-      rootFile
-  let atDoc = match judged.gjResult
-    Ok _ => []
-    Err fault =>
-      let (_, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
-      atEntry rootFile False d
-  (graphStatements dir judged, atDoc)
-
--- The project directory a judgement is the project owner's of.
-projectDirOfJudgement : (Owner, List (String, List Diag)) -> Option String
-projectDirOfJudgement (OwnerProject dir, _) = Some dir
-projectDirOfJudgement _ = None
-
--- The project the open document [uri] is in now is the one [judged] states.
--- When it is not the one the document was in, the project it left states
--- nothing more once its directory holds no manifest: each of its owners is
--- taken back, ahead of the new judgements.  Asked once per move, of the
--- directory left.
-leftProject : String ->
-  Ledger ->
-  List (Owner, List (String, List Diag)) ->
-  <IO> (List (Owner, List (String, List Diag)), Ledger)
-leftProject uri ledger judged = match filterMap projectDirOfJudgement judged
-  [] => ([], ledger)
-  dir :: _ =>
-    let (left, homed) = homing uri dir ledger
-    match left
-      Some prev =>
-        if manifestThere prev then
-          ([], homed)
-        else
-          (map (owner => (owner, [])) (projectOwners prev), homed)
-      None => ([], homed)
-
-openNamesOf : String -> Docs -> <FileRead> List (String, String)
-openNamesOf own (Docs xs _ _ _ _ _ _) = openNames own xs
-
--- The open buffer of the file at [path], by the open document [opens] names it
--- by.  A path under [stdlibDir] is read from disk without a lookup when no
--- open document's file is under it.
-openReader : String ->
-  List (String, String) ->
-  Docs ->
-  <FileRead> (String -> <FileRead> Option String)
-openReader stdlibDir opens docs =
-  let stdlibRoot = "\{canonicalOrSelf stdlibDir}/"
-  let stdlibOpen = any ((key, _) => startsWith stdlibRoot key) opens
-  path =>
-    if not stdlibOpen && startsWith "\{stdlibDir}/" path then
-      None
-    else match openDocumentAt opens path
-      (_, Some uri) => docsGet uri docs
-      (_, None) => None
-
--- Record each owner's judgement at the real paths of its files and publish
--- what the ledger says changed.  [sources] are the texts the load read, by the
--- path it named each file at; [uri] is the document analysed, whose own
--- diagnostics are stated under its URI when it names no file.
-publishJudged : Docs ->
-  List (String, String) ->
-  String ->
-  OrdMap String ->
-  List (Owner, List (String, List Diag)) ->
-  <IO> Docs
-publishJudged docs opens uri sources judged =
-  let (gone, before) = leftProject uri (docsLedger docs) judged
-  let keyOf = path => if path == uri then documentKey uri else ledgerKey path
-  let located =
-    map
-      ((owner, files) =>
-        (owner, map ((path, ds) => (path, keyOf path, ds)) files))
-      (gone ++ judged)
-  let texts =
-    fold
-      (acc (_, files) =>
-        fold
-          (m (path, real, _) => match omLookup path sources
-            Some text => omInsert real text m
-            None => m)
-          acc
-          files)
-      omEmpty
-      located
-  let after =
-    fold
-      (ledger (owner, files) =>
-        withOwned owner (map ((_, real, ds) => (real, ds)) files) ledger)
-      before
-      located
-  let (shown, published) = publications before after opens
-  publishShown docs texts shown
-  docsSetLedger published docs
-
--- Forget the document open under [uri], and publish each other URI of a file
--- it stated whose diagnostics the remaining analyses change.  When its buffer
--- is not its file's text on disk, or the readers of the file read another text
--- once it is gone, each other open document whose last analysis read the file
--- is then analysed again as an edit analyses it, the most recently edited
--- first, so what it states is read from the file's newest remaining open
--- buffer, else from disk.
-handleDidClose : PreludeInputs -> String -> Docs -> <IO> Docs
-handleDidClose prelude uri docs =
-  let readers = closeReaders uri docs
-  let closed = closedDocs uri docs
-  let (Docs xs _ _ _ _ _ _) = closed
-  analyseReaders prelude (openTable xs) readers closed
-
--- What another program did to files: each open document that read one of them is
--- analysed again, and all of them when a file came or went or a manifest changed, since
--- what an import finds is then another matter.  A file open in the editor is read from
--- its buffer whatever is on disk.
-handleWatchedFiles : PreludeInputs -> Json -> Docs -> <IO> Docs
-handleWatchedFiles prelude params docs =
-  let (Docs xs ledger _ _ _ _ _) = docs
-  let table = openTable xs
-  let changes =
-    option [] toList (asArray (fieldOr "changes" params))
-      |> filterMap (change => do
-        uri <- fieldStr "uri" change
-        kind <- asInt (fieldOr "type" change)
-        Some (uri, documentKey uri, kind))
-      |> filter ((_, key, _) => isNone (lookup key table))
-  let moves (uri, _, kind) = kind /= 2 || endsWith "/medaka.toml" uri
-  let open = map fst xs
-  let readers =
-    if any moves changes then
-      open
-    else
-      unique (flatMap ((uri, key, _) => readersOf uri key open ledger) changes)
-  analyseReaders prelude table readers docs
-
--- Each of [readers] still open in [docs], analysed again as an edit analyses
--- it, in order.
-analyseReaders : PreludeInputs ->
-  List (String, String) ->
-  List String ->
-  Docs ->
-  <IO> Docs
-analyseReaders prelude table readers docs =
-  fold
-    (acc reader => match docsGet reader acc
-      Some text => publishFor prelude table reader text acc
-      None => acc)
-    docs
-    readers
-
--- The open documents other than [uri] whose last analysis read the file of
--- the document open under [uri], without the other URIs of that file: those
--- read their own buffer first, so analysing them again states nothing new.
-readersOfFile : String -> Docs -> <FileRead> List String
-readersOfFile uri (Docs xs ledger _ _ _ _ _) =
-  let key = documentKey uri
-  filter (r => documentKey r /= key) (readersOf uri key (map fst xs) ledger)
-
--- The open documents whose last analysis read the file of the document open
--- under [uri], when its buffer is not that file's text on disk (or the file
--- is not on disk) or what they read moves with the close; none when neither,
--- as what they read does not change, and none when no document is open under
--- [uri].
-closeReaders : String -> Docs -> <IO> List String
-closeReaders uri (Docs xs ledger _ _ _ _ _) = match lookup uri xs
-  None => []
-  buffer =>
-    let unchanged =
-      diskText uri == buffer
-        && readersText uri xs == readersText uri (notUnder uri xs)
-    if unchanged then
-      []
-    else
-      readersOf uri (documentKey uri) (map fst xs) ledger
-
--- The text of the file of the document open under [uri] on disk.
-diskText : String -> <IO> Option String
-diskText uri = do
-  path <- pathOfUri uri
-  toOption (readFile path)
-
--- The text the open readers of the file of [uri] read among the open
--- documents [xs]: the newest open buffer of that file, else its text on disk.
-readersText : String -> List (String, String) -> <IO> Option String
-readersText uri xs =
-  let key = documentKey uri
-  let buffer =
-    findMap ((u, text) => if documentKey u == key then Some text else None) xs
-  match buffer
-    Some text => Some text
-    None => diskText uri
-
--- Open or change the document under [uri] to [text] and publish it; when
--- [text] is not what the readers of its file read before, each open reader is
--- then analysed again after it.
-publishEdit : PreludeInputs ->
-  String ->
-  String ->
-  Option Int ->
-  Docs ->
-  <IO> Docs
-publishEdit prelude uri text version docs =
-  let docs2 = docsSetVersion uri version (docsPut uri text docs)
-  let (Docs xs _ _ _ _ _ _) = docs2
-  let (Docs before _ _ _ _ _ _) = docs
-  let table = openTable xs
-  let docs3 = publishFor prelude table uri text docs2
-  match readersOfFile uri docs3
-    [] => docs3
-    readers =>
-      if readersText uri before == Some text then
-        docs3
-      else
-        analyseReaders prelude table readers docs3
-
--- [docs] without the document open under [uri], each URI the close changes
--- published.
-closedDocs : String -> Docs -> <IO> Docs
-closedDocs uri (Docs xs ledger kept versions generations next cache) =
-  let open = notUnder uri xs
-  let opens = openNames uri open
-  let (shown, closed) = closing uri opens ledger
-  let docs = Docs
-    open
-    closed
-    (notUnder uri kept)
-    (notUnder uri versions)
-    (notUnder uri generations)
-    next
-    { cache |
-      ecSyntax = invalidateSyntax uri cache.ecSyntax,
-    }
-  publishShown docs omEmpty shown
-  docs
-
--- Publish each URI's diagnostics, measured against the text it shows: its open
--- buffer, else the text the load read, else the file on disk.
-publishShown : Docs -> OrdMap String -> List (String, List Diag) -> <IO> Unit
-publishShown docs texts xs0 = go xs0
-  where
-    go [] = ()
-    go ((uri, ds) :: rest) =
-      let diagnostics = match shownText docs texts uri ds
-        Some text => shownJson docs uri text ds
-        None =>
-          map (diagnosticWithRange (jRange 0 0 0 0)) (flatMap eachPlace ds)
-      let params =
-        jObject [("uri", JString uri), ("diagnostics", jArray diagnostics)]
-      writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
-      go rest
-
--- Disk reads must only run when neither in-memory source is available, and an
--- empty set needs no text.
-shownText : Docs -> OrdMap String -> String -> List Diag -> <IO> Option String
-shownText docs texts uri ds = match docsGet uri docs
-  Some text => Some text
-  None =>
-    if isEmpty ds then
-      None
-    else do
-      path <- pathOfUri uri
-      match omLookup path texts
-        Some text => Some text
-        None => toOption (readFile path)
-
--- A syntax diagnostic on an open buffer that does not parse carries the
--- snapshot its code actions answer from.
-shownJson : Docs -> String -> String -> List Diag -> List Json
-shownJson docs uri text ds = match docsSnapshot uri docs
-  Some snapshot if any isSyntaxDiag ds => match parseLocatedResult text
-    Err e =>
-      let failures = parseFailures text e
-      flatMap
-        (d => match head (filter (saidBy d) failures)
-          Some failure =>
-            [parseDiagnosticJson snapshot (wholeDocRange text) d failure]
-          None => diagsToJson text [d])
-        ds
-    Ok _ => diagsToJson text ds
-  _ => diagsToJson text ds
-
--- Whether [d] is the diagnostic of [failure].
-saidBy : Diag -> ParseDiagnostic -> Bool
-saidBy (Diag _ code _ at _ _ _) failure =
-  code == Coded (diagnosticCode failure)
-    && map startOf at == Some (startOf (diagnosticLoc failure))
-
-startOf : Loc -> (Int, Int)
-startOf (Loc _ line col _ _) = (line, col)
-
-isSyntaxDiag : Diag -> Bool
-isSyntaxDiag (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
-
--- Extract a textDocument/{didOpen,didChange} uri + text and publish.
--- didOpen:   params.textDocument.{uri,text}
--- didChange: params.textDocument.uri + params.contentChanges[last].text
---            (Full sync: the last change replaces the whole document).
-handleDidOpen : PreludeInputs -> Json -> Docs -> <IO> Docs
-handleDidOpen prelude params docs =
-  match fieldStr "uri" (fieldOr "textDocument" params)
-    None => docs
-    Some uri => match fieldStr "text" (fieldOr "textDocument" params)
-      None => docs
-      Some text =>
-        let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        publishEdit prelude uri text version docs
-
-handleDidChange : PreludeInputs -> Json -> Docs -> <IO> Docs
-handleDidChange prelude params docs =
-  match fieldStr "uri" (fieldOr "textDocument" params)
-    None => docs
-    Some uri => match lastChangeText (fieldOr "contentChanges" params)
-      None => docs
-      Some text =>
-        let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        publishEdit prelude uri text version docs
-
 samePosition : Json -> Json -> Bool
 samePosition a b =
   asInt (fieldOr "line" a) == asInt (fieldOr "line" b)
@@ -2381,33 +1300,6 @@ lspCursor params =
     col <- asInt (fieldOr "character" position)
     Some (line, col)
 
--- The text of the document open under [uri] to look names up in, without what does not
--- parse of it.
-docsRepaired : String -> Docs -> Option String
-docsRepaired uri docs =
-  let cache = editorCache docs
-  map
-    (src => match omLookup uri !cache.ecRepaired
-      Some (held, repaired) if held == src => repaired
-      _ =>
-        let repaired = match bufferDecls src
-          Ok _ => src
-          Err _ => namesText src
-        cache.ecRepaired := omInsert uri (src, repaired) !cache.ecRepaired
-        repaired)
-    (docsGet uri docs)
-
-repairedSource : String -> String
-repairedSource src = match bufferDecls src
-  Ok _ => src
-  Err _ => repairedText src
-
-openDocs : Docs -> List (String, String)
-openDocs (Docs xs _ _ _ _ _ _) = xs
-
-editorCache : Docs -> EditorCache
-editorCache (Docs _ _ _ _ _ _ cache) = cache
-
 -- The Location of each of [sites], measured against the text the index was built from.
 sitesJson : List (String, String) -> Asked -> List Site -> <IO> List Json
 sitesJson names asked sites =
@@ -2682,12 +1574,6 @@ handleRequest prelude serverVersion idJson msg docs =
         (errorMsg idJson (-32600) "invalid request: `method` must be a string")
       docs
     None => docs
-
--- [docs] with the syntax of the document [params] names prepared.
-preparedFor : Json -> Docs -> Docs
-preparedFor params docs = match requestUri params
-  Some uri => docsPrepare uri docs
-  None => docs
 
 -- Handle one message: a body that is no JSON is answered, and the session goes on.
 handled : PreludeInputs ->
