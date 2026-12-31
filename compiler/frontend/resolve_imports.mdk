@@ -17,8 +17,8 @@ import frontend.visibility.{
   ModuleExports(..), ctorNames, useModId, findExports, isPubExp, typeCtorsOf,
   TypeDeclKind(..), typeDeclOf, typeOfCtor, ctorHomesOn, hiddenCtors,
   newtypeTypeOfCtor, isLabelOnly, isNewtypeExport, bindsNonCtorExport,
-  expandMemberNames, nsValues, directUnder, ExportView(..),
-  nsIfaceMethods, buildExportsWith, withSubjectView, subjectOf, pathBoundNames,
+  expandMemberNames, nsValues, directUnder, ExportView(..), nsIfaceMethods,
+  buildExportsWith, withSubjectView, subjectOf, pathBoundNames,
   singleImportName, useBaseName, filterNsInSetFor, boundIn, Spelling(..),
   spBindsCtor
 }

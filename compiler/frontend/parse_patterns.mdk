@@ -468,7 +468,7 @@ recordPatFieldRest name nameLoc _ =
 -- `let`, `if`, `then`, `else` and `rec` answer None: `if` follows a match arm's
 -- pattern as its guard and `rec` follows `let`, so a fatal answer would refuse
 -- `pat if cond => body` and `let rec go = ...`.  They are reserved all the same, and
--- the prescan (`parse_hints.prescanLineStart`) reports one that is bound.
+-- the pre-scan (`parse_prescan.contextualKeyword`) reports one that is bound.
 reservedIdentKeyword : Token -> Option String
 reservedIdentKeyword TWith = Some "with"
 reservedIdentKeyword TMut = Some "mut"

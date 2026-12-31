@@ -15,8 +15,10 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `ast_codec.mdk` | The compact s-expression codec for elaborated declarations and evidence rows: an `SExp` writer and a cursor reader that fails closed; imports `ast` and `support/` only | `declsSExp`, `readDecls`, `evEntriesSExp`, `readEvEntries`, `decodeEvEntries` |
 | `parse_diagnostic.mdk` | Structured parse problems, locations, edits and rendering | `ParseDiagnostic`, `ParseDiagnosticKind`, `locateParseProblem`, `renderParseDiagnostic` |
 | `lex_token.mdk` | Token and raw-token types, token descriptions, predicates and EOF-clamped token access | `Token`, `RawTok`, `describeToken`, `peekTok` |
-| `parse_locate.mdk` | Token offsets and typed diagnostic locations; imports only `lex_token`, `parse_diagnostic` and `support/source_index` | `locateOffset`, `locateTokenDiagnostic` |
-| `parse_hints.mdk` | Syntax-only removed-form and contextual recognition, using a lazy invocation-scoped source index | `prescanDiagnostic`, token-shape helpers |
+| `parse_locate.mdk` | Token offsets and typed diagnostic locations; imports only `lex_token`, `parse_diagnostic` and `support/source_index` | `LexedText`, `locateOffset`, `locateTokenDiagnostic` |
+| `parse_prescan.mdk` | The forms Medaka does not have (removed constructs, habits of other languages), found in the token stream before the grammar reads it, with their order of precedence | `prescanDiagnostic` |
+| `parse_raw_string.mdk` | Raw string literals that end, or begin, where their writer did not mean them to | `rawStringEndedEarly`, `rawLiteralAfterDot` |
+| `parse_hints.mdk` | Advice on a `match` arm that a layout mistake put out of place | `matchContinuationHint` |
 | `lex_literal.mdk` | Literal and character decoding, escapes, and triple dedent | `readLiteral`, `readCharacter`, `dedentSegments`, `dedentTripleInterp` |
 | `lex_scan.mdk` | Raw scanning and invocation-owned cursor | `scanRaw`, `scanRawChars`, `scanRawUndedentedChars` |
 | `lex_layout.mdk` | Indentation decisions and token/start/range projections | `applyLayoutTokens`, `applyLayoutStarts`, `applyLayoutRanges` |
@@ -157,11 +159,11 @@ UTF-16 projection stays with SourceIndex.
 
 ## Boundaries and checks
 - `parse_locate` is the single owner of token offset and EOF location rules. The
-  parser and syntax hints both call it; parser adapters wrap typed diagnostics as
-  `ParseError`. `parse_hints` depends only on token, diagnostic, location and
-  support modules, never grammar or tools. Its index provider is invocation-owned
-  and does not escape. Prescan bodies migrate out of `parser`; existing parser
-  prescan APIs remain compatibility adapters.
+  parser, the pre-scan and the raw-string scan all call it; parser adapters wrap typed diagnostics as
+  `ParseError`. `parse_prescan`, `parse_raw_string` and `parse_hints` depend only on
+  token, lexer, diagnostic, location and support modules, never grammar or tools. The index
+  provider of a `LexedText` is invocation-owned and does not escape. The parser's
+  own prescan functions are adapters over `prescanDiagnostic`.
 - Recovery owns current-source partial syntax in `parse_recovery` and
   immutable `recovery_result` values. It drives the strict declaration grammar
   at trustworthy root fences, stops at ambiguous delimiters or terminal lexical

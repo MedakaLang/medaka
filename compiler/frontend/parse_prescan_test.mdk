@@ -1,0 +1,159 @@
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parse_diagnostic.{diagnosticCode, renderParseDiagnostic}
+import frontend.parse_locate.{LexedText(..)}
+import frontend.parse_prescan.{prescanDiagnostic}
+import support.diag_codes.{codeText}
+import support.source_index.{indexSource}
+import test.{expectAll, expectEach, expectEqual, expectNone}
+
+-- [src] as its tokens, with `onEnds` run whenever their end offsets are asked for.
+lexed : String -> (Unit -> Unit) -> LexedText
+lexed src onEnds =
+  let (tokens, pairs) = tokenizeWithOffsetPairs src
+  LexedText {
+    src = src,
+    index = () => indexSource src,
+    toks = arrayFromList tokens,
+    offs = arrayFromList (map fst pairs),
+    ends =
+      () =>
+        onEnds ()
+        arrayFromList (map snd pairs),
+  }
+
+hintSummary : String -> Option (String, String)
+hintSummary src =
+  map
+    (d => (codeText (diagnosticCode d), renderParseDiagnostic d))
+    (prescanDiagnostic (lexed src (() => ())))
+
+test "prescan reports removed inequality" =
+  expectEqual
+    (Some ("P-BAD-NEQ", "unexpected `!=`; did you mean `/=`?"))
+    (hintSummary "main = 1 != 2")
+
+test "prescan names what to write for a Haskell operator" =
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        (
+          "main = xs !! 1",
+          Some ("P-HS-OPERATOR", "Medaka has no `!!`; write `xs[i]`"),
+        ),
+        (
+          "main = f (g x) !! 1",
+          Some ("P-HS-OPERATOR", "Medaka has no `!!`; write `xs[i]`"),
+        ),
+        (
+          "main = m >>= f",
+          Some ("P-HS-OPERATOR", "Medaka has no `>>=`; write `andThen m f`"),
+        ),
+        (
+          "main = f <$> xs",
+          Some ("P-HS-OPERATOR", "Medaka has no `<$>`; write `map f xs`"),
+        ),
+        (
+          "main = 2 ^ 3",
+          Some ("P-HS-OPERATOR", "Medaka has no `^`; write `pow x y`"),
+        ),
+        (
+          "main = f $ x",
+          Some ("L-HS-DOLLAR", "Medaka has no `$`; write `f (g x)`"),
+        ),
+      ])
+
+test "prescan leaves a deref of a deref and a composition alone" =
+  expectEach
+    (map
+      (src => (src, expectNone (hintSummary src)))
+      ["main = !!r", "main = a + !!r", "main = [!r, !!r]", "main = f >> g"])
+
+test "prescan accepts ordinary record names" =
+  expectNone (hintSummary "record = 1")
+
+test "prescan requests token ends only when it locates a diagnostic" =
+  expectEach
+    (map
+      ((src, expectedReads, expectedCode) =>
+        let reads = Ref 0
+        let result = prescanDiagnostic (lexed src (() => reads := !reads + 1))
+        (
+          src,
+          expectAll [
+            expectEqual expectedReads !reads,
+            expectEqual
+              expectedCode
+              (map (d => codeText (diagnosticCode d)) result),
+          ],
+        ))
+      [
+        ("main = 1", 0, None),
+        ("main = 1 != 2", 1, Some "P-BAD-NEQ"),
+        ("main = r#\"a\"# != 2", 2, Some "P-BAD-NEQ"),
+      ])
+
+-- Each row holds two forms, the one that is reported written last.
+test "the form reported is the first in precedence, not in the text" =
+  expectEach
+    (map
+      ((src, code) =>
+        (src, expectEqual (Some code) (map fst (hintSummary src))))
+      [
+        ("f = x ** 2\ng = a != b\n", "P-BAD-NEQ"),
+        ("f :: Int\ng = x ** 2\n", "P-NO-POW-OPERATOR"),
+        ("f = if c { 1 }\ng :: Int\n", "P-HS-SIG"),
+      ])
+
+test "match guard arrow stops brace-block hint" =
+  expectNone
+    (hintSummary
+      """main = match Some 1
+  Some n if n > 0 => R { a = n }.a
+  _ => 0
+""")
+
+test "brace-block if still reports its hint" =
+  expectEqual
+    (Some (
+      "P-BRACE-BLOCK",
+      "Medaka has no `{ ... }` blocks; indent the body after `then` and `else`",
+    ))
+    (hintSummary "main = if True { 1 } else { 0 }")
+
+caseArmsHint : Option (String, String)
+caseArmsHint = Some (
+  "P-PARSE",
+  "Medaka has no `case`; write `match e` with indented `pattern => body` arms",
+)
+
+test "prescan names `match` for a `case` with arms on the lines under it" =
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        ("f x = case x\n  Some n => n\n  _ => 0\n", caseArmsHint),
+        (
+          "f x = case x\n  Some n => do\n    m <- Ok n\n    pure m\n  _ => Err \"none\"\n",
+          caseArmsHint,
+        ),
+        ("f x =\n  case g (x + 1)\n    (a, b) => a\n", caseArmsHint),
+      ])
+
+test "prescan leaves a name `case` that is not a match alone" =
+  expectEach
+    (map
+      (src => (src, expectNone (hintSummary src)))
+      [
+        "f = case x => x + 1\n",
+        """
+case x = x + 1
+main = case 2
+""",
+        "f xs = map (case y => y) xs\n",
+        """
+        f case =
+          g case (y => y)
+        """,
+        "f = case\n  => 1\n",
+      ])
