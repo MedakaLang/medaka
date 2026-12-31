@@ -1,0 +1,211 @@
+-- The `Char` and `String` externs.
+
+import eval.abort.{runtimePanic}
+import eval.marshal.{
+  unString, unChar, orderingToValue, optionToValue, charToVChar, unInt
+}
+import eval.value.{Value(..)}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{mapOption}
+
+export
+pDebugStringLit : Value e -> <e> Value e
+pDebugStringLit (VString s) = VString (debugStringLit s)
+pDebugStringLit _ = panic "debugStringLit: not a String"
+
+export
+pDebugCharLit : Value e -> <e> Value e
+pDebugCharLit (VChar s) = VString (debugCharLit (unChar (VChar s)))
+pDebugCharLit _ = panic "debugCharLit: not a Char"
+
+export
+pStringToFloat : Value e -> <e> Value e
+pStringToFloat (VString s) = optionToValue (mapOption VFloat (stringToFloat s))
+pStringToFloat _ = panic "stringToFloat: not a String"
+
+export
+charPred : (Char -> Bool) -> Value e -> <e> Value e
+charPred f (VChar s) = VBool (f (unChar (VChar s)))
+charPred _ _ = panic "char predicate: not a Char"
+
+export
+pCharToStr : Value e -> <e> Value e
+pCharToStr (VChar s) = VString s
+pCharToStr _ = panic "charToStr: not a Char"
+
+export
+pCharCode : Value e -> <e> Value e
+pCharCode (VChar s) = VInt (charCode (arrayGetUnsafe 0 (stringToChars s)))
+pCharCode _ = panic "charCode: not a Char"
+
+export
+pCharFromCode : Value e -> <e> Value e
+pCharFromCode (VInt n) = optionToValue (mapOption charToVChar (charFromCode n))
+pCharFromCode _ = panic "charFromCode: not an Int"
+
+export
+pCharToUpper : Value e -> <e> Value e
+pCharToUpper (VChar s) = VChar (charToStr (charToUpper (unChar (VChar s))))
+pCharToUpper _ = panic "charToUpper: not a Char"
+
+export
+pCharToLower : Value e -> <e> Value e
+pCharToLower (VChar s) = VChar (charToStr (charToLower (unChar (VChar s))))
+pCharToLower _ = panic "charToLower: not a Char"
+
+export
+pStringLength : Value e -> <e> Value e
+pStringLength (VString s) = VInt (stringLength s)
+pStringLength _ = panic "stringLength: not a String"
+
+export
+pStringByteLength : Value e -> <e> Value e
+pStringByteLength (VString s) = VInt (arrayLength (stringToUtf8Bytes s))
+pStringByteLength _ = panic "stringByteLength: not a String"
+
+export
+pStringConcat : Value e -> <e> Value e
+pStringConcat (VList vs) = VString (stringConcat (map unString vs))
+pStringConcat _ = panic "stringConcat: not a List"
+
+export
+pStringToChars : Value e -> <e> Value e
+pStringToChars (VString s) =
+  VArray (arrayFromList (map charToVChar (toList (stringToChars s))))
+pStringToChars _ = panic "stringToChars: not a String"
+
+export
+pStringFromChars : Value e -> <e> Value e
+pStringFromChars (VArray vs) =
+  VString (stringFromChars (arrayFromList (map unChar (toList vs))))
+pStringFromChars _ = panic "stringFromChars: not an Array"
+
+export
+pStringToUtf8Bytes : Value e -> <e> Value e
+pStringToUtf8Bytes (VString s) =
+  VArray (arrayFromList (map VInt (toList (stringToUtf8Bytes s))))
+pStringToUtf8Bytes _ = panic "stringToUtf8Bytes: not a String"
+
+export
+pStringFromUtf8Bytes : Value e -> <e> Value e
+pStringFromUtf8Bytes (VArray vs) =
+  VString (stringFromUtf8Bytes (arrayFromList (map unInt (toList vs))))
+pStringFromUtf8Bytes _ = panic "stringFromUtf8Bytes: not an Array"
+
+export
+pStringToUpper : Value e -> <e> Value e
+pStringToUpper (VString s) = VString (stringToUpper s)
+pStringToUpper _ = panic "stringToUpper: not a String"
+
+export
+pStringToLower : Value e -> <e> Value e
+pStringToLower (VString s) = VString (stringToLower s)
+pStringToLower _ = panic "stringToLower: not a String"
+
+export
+pStringCompare : Value e -> Value e -> <e> Value e
+pStringCompare (VString a) (VString b) = orderingToValue (stringCompare a b)
+pStringCompare _ _ = panic "stringCompare: not Strings"
+
+export
+pStringIndexOf : Value e -> Value e -> <e> Value e
+pStringIndexOf (VString needle) (VString hay) =
+  optionToValue (mapOption VInt (stringIndexOf needle hay))
+pStringIndexOf _ _ = panic "stringIndexOf: not Strings"
+
+export
+pStringStartsWith : Value e -> Value e -> <e> Value e
+pStringStartsWith (VString p) (VString s) =
+  VBool (stringSlice 0 (stringLength p) s == p)
+pStringStartsWith _ _ = panic "stringStartsWith: not Strings"
+
+export
+pStringEndsWith : Value e -> Value e -> <e> Value e
+pStringEndsWith (VString p) (VString s) =
+  VBool (stringSlice (stringLength s - stringLength p) (stringLength s) s == p)
+pStringEndsWith _ _ = panic "stringEndsWith: not Strings"
+
+-- Host-level mirrors of the byte-level externs, in codepoint terms.
+export
+pStringCountOccurrences : Value e -> Value e -> <e> Value e
+pStringCountOccurrences (VString n) (VString h) = VInt (evalCountOcc n h)
+pStringCountOccurrences _ _ = panic "stringCountOccurrences: not Strings"
+
+evalCountOcc : String -> String -> Int
+evalCountOcc n h = if n == "" then 0 else evalCountOccGo n h 0
+
+evalCountOccGo : String -> String -> Int -> Int
+evalCountOccGo n h acc = match stringIndexOf n h
+  None => acc
+  Some i =>
+    evalCountOccGo
+      n
+      (stringSlice (i + stringLength n) (stringLength h) h)
+      (acc + 1)
+
+export
+pStringLastIndexOf : Value e -> Value e -> <e> Value e
+pStringLastIndexOf (VString n) (VString h) =
+  optionToValue (mapOption VInt (evalLastIndexOf n h))
+pStringLastIndexOf _ _ = panic "stringLastIndexOf: not Strings"
+
+export
+pStringToInt : Value e -> <e> Value e
+pStringToInt (VString s) = optionToValue (mapOption VInt (stringToInt s))
+pStringToInt _ = panic "stringToInt: not a String"
+
+export
+pStringReverse : Value e -> <e> Value e
+pStringReverse (VString s) = VString (stringReverse s)
+pStringReverse _ = panic "stringReverse: not a String"
+
+export
+pStringJoin : Value e -> Value e -> <e> Value e
+pStringJoin (VString sep) (VList vs) =
+  VString (stringJoin sep (map unString vs))
+pStringJoin _ _ = panic "stringJoin: bad operands"
+
+evalLastIndexOf : String -> String -> Option Int
+-- The evaluator's `stringLastIndexOf` primitive: the LAST hit (not indexOf's first), and the
+-- empty needle matches at the end of the haystack.
+-- lint-disable-next-line rule-stdlib-reimpl
+evalLastIndexOf n h =
+  if n == "" then Some (stringLength h) else stringLastIndexOf n h
+
+export
+pStringSlice : Value e -> Value e -> Value e -> <e> Value e
+pStringSlice (VInt lo) (VInt hi) (VString s) = VString (stringSlice lo hi s)
+pStringSlice _ _ _ = panic "stringSlice: bad operands"
+
+export
+pStringCodepointAtByte : Value e -> Value e -> <e> Value e
+pStringCodepointAtByte (VString s) (VInt b) = VInt (stringCodepointAtByte s b)
+pStringCodepointAtByte _ _ = panic "stringCodepointAtByte: bad operands"
+
+export
+pStringFindBytesFrom : Value e -> Value e -> Value e -> <e> Value e
+pStringFindBytesFrom (VString n) (VString h) (VInt from) =
+  VInt (stringFindBytesFrom n h from)
+pStringFindBytesFrom _ _ _ = panic "stringFindBytesFrom: bad operands"
+
+-- Whether byte offset [at] of [s] is its end or the start of a character.  The
+-- decoder reads a byte inside one as the start of some longer character, so
+-- what it read must also be what is written there.
+isBoundary : String -> Int -> Bool
+isBoundary s at
+  | at < 0 || at > stringByteLength s = False
+  | at == stringByteLength s = True
+  | otherwise = match charFromCode (stringCodepointAtByte s at / 8)
+    Some c => stringFindBytesFrom (charToStr c) s at == at
+    None => False
+
+export
+pStringSliceBytes : Value e -> Value e -> Value e -> <e> Value e
+pStringSliceBytes (VInt lo) (VInt hi) (VString s) =
+  if lo <= hi && isBoundary s lo && isBoundary s hi then
+    VString (stringSliceBytes lo hi s)
+  else
+    runtimePanic
+      EPanic
+      "stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)"
+pStringSliceBytes _ _ _ = panic "stringSliceBytes: bad operands"
