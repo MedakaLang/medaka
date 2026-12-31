@@ -181,7 +181,7 @@ import types.tc_unify.{
   recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
-import types.tc_decls.{methodDictArityOf}
+import types.tc_decls.{ImplHeadVars(..), methodDictArityOf}
 import types.tc_solve_givens.{
   givensOnChain,
   knownPredicateSlot,
@@ -3199,18 +3199,18 @@ registerImplRequires : ModuleCtx ->
   ClassEnv ->
   Int ->
   IfaceRef ->
-  SigVars ->
-  List (String, Mono) ->
+  ImplHeadVars ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-registerImplRequires mctx ce cur iface headSig implTvMap reqs l0 = go l0
+registerImplRequires _ _ _ _ _ [] _ = ()
+registerImplRequires mctx ce cur iface head reqs l0 = go l0
   where
     go [] = ()
     go (scoped :: rest) =
       let mname = implMethodName scoped.simMethod
       let methodArity = methodDictArityInClassEnv mctx ce cur iface mname
-      registerReqSlots mctx scoped.simScope headSig implTvMap methodArity reqs
+      registerReqSlots mctx scoped.simScope head methodArity reqs
       go rest
 
 methodDictArityInClassEnv : ModuleCtx ->
@@ -3228,17 +3228,16 @@ methodDictArityInClassEnv mctx ce cur iface method =
 -- in the body's scope with its supers, exactly as a signature's slots are.
 registerReqSlots : ModuleCtx ->
   ScopeId ->
-  SigVars ->
-  List (String, Mono) ->
+  ImplHeadVars ->
   Int ->
   List Require ->
   Unit
-registerReqSlots mctx scope headSig implTvMap base reqs =
+registerReqSlots mctx scope head base reqs =
   registerSlotPredGivens
     mctx.mcGraph
     scope
     base
-    (map (requirePredicateSlot mctx headSig implTvMap) reqs)
+    (map (requirePredicateSlot mctx head.vars head.tvMap) reqs)
 
 -- A `requires` predicate is written in its impl head's scope, so a row variable
 -- or an authority binder the head quantifies is that same variable here.
