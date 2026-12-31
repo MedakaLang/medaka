@@ -173,18 +173,49 @@ siteObligation k inner node site = Obligation {
 pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
 pushSiteGoal gctx k inner node e = pushGoal gctx (siteObligation k inner node e)
 
+-- One occurrence of an operator: its node, how it is spelled, the node's route cell
+-- and the type of the operand its class is asked at.
+public export data OperatorSite = OperatorSite {
+  opNode : EvId,
+  opSpelling : String,
+  opRoute : Ref Route,
+  opOperand : Mono,
+}
+
 -- an arithmetic operator site: only its operand mono and its route cell
-pushArithGoal : ModuleCtx -> EvId -> Ref Route -> Mono -> EvId -> Unit
-pushArithGoal mctx node dref m ev = pushGoal mctx.mcGraph Obligation {
+pushArithGoal : ModuleCtx -> OperatorSite -> Unit
+pushArithGoal mctx site = pushGoal mctx.mcGraph Obligation {
   oKind = GKArithSite,
-  oDest = EvRoute dref,
-  oEv = ev,
-  oNode = node,
+  oDest = EvRoute site.opRoute,
+  oEv = freshEvId mctx (),
+  oNode = site.opNode,
   oLoc = None,
   oScope = captureScope mctx (),
-  oPayload = GPArith m,
+  oPayload = GPArith site.opOperand,
   oInner = Ref innerNone,
 }
+
+-- [site]'s dispatch goal, for the method [method] its operator calls.
+pushOperatorGoal : ModuleCtx ->
+  GoalKind ->
+  OperatorSite ->
+  String ->
+  SiteKind ->
+  Unit
+pushOperatorGoal mctx goal site method kind = pushSiteGoal
+  mctx.mcGraph
+  goal
+  (Ref innerNone)
+  site.opNode
+  PendingEntry {
+    peName = method,
+    peRoute = site.opRoute,
+    peMono = site.opOperand,
+    peKind = kind,
+    peLoc = mctx.mcLoc,
+    peScope = captureScope mctx (),
+    peEv = freshEvId mctx (),
+  }
 
 pushMethodDictGoal : GraphCtx -> EvId -> PendingMethodDict -> Unit
 pushMethodDictGoal gctx node pmd = pushGoal gctx Obligation {
@@ -1302,87 +1333,56 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
 
 -- Map a comparison/equality operator to its Eq/Ord method and stash a pending
 -- binop site; non-comparison operators record nothing.
-recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
-recordBinopSite mctx node op dref m = match binopMethod op
-  Some method => pushSiteGoal
-    mctx.mcGraph
-    GKBinopSite
-    (Ref innerNone)
-    node
-    PendingEntry {
-      peName = method,
-      peRoute = dref,
-      peMono = m,
-      peKind = SKOp,
-      peLoc = mctx.mcLoc,
-      peScope = captureScope mctx (),
-      peEv = freshEvId mctx (),
-    }
+recordBinopSite : ModuleCtx -> OperatorSite -> Unit
+recordBinopSite mctx site = match binopMethod site.opSpelling
+  Some method => pushOperatorGoal mctx GKBinopSite site method SKOp
   None => ()
+
+-- The class goal of an arithmetic operator at the operand type [m].
+numGoalAt : ModuleCtx -> Mono -> ClassPredicate
+numGoalAt mctx m = ClassPredicate {
+  predicateInterface = builtinIfaceRef mctx.mcGraph BNum,
+  predicateArguments = [m],
+}
 
 -- Arithmetic produces one predicate-aware route goal and destination when the
 -- prelude Num declaration is present; UObligation remains the checker channel.
 -- Without the prelude, the same method arm retains the scalar deferred stamp.
 -- Non-arithmetic operators use the legacy comparison/append recorder.
--- [node] is the operator's own node, whose route cell [dref] is.
 export
-recordBinopGoals : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
-recordBinopGoals mctx node op dref m = match arithDispatchMethod op
+recordBinopGoals : ModuleCtx -> OperatorSite -> Unit
+recordBinopGoals mctx site = match arithDispatchMethod site.opSpelling
   Some method =>
     if builtinClassPresent mctx.mcGraph BNum then
-      let predicate = ClassPredicate {
-        predicateInterface = builtinIfaceRef mctx.mcGraph BNum,
-        predicateArguments = [m],
-      }
-      let scope = captureScope mctx ()
+      let predicate = numGoalAt mctx site.opOperand
       noteNumericPredicateTrace
         mctx.mcGraph
         NPTProduced
         predicate
-        scope
+        (captureScope mctx ())
         mctx.mcLoc
         None
         None
         []
-      pushSiteGoal mctx.mcGraph GKBinopSite (Ref innerNone) node PendingEntry {
-        peName = method,
-        peRoute = dref,
-        peMono = m,
-        peKind = SKPredicateOp predicate,
-        peLoc = mctx.mcLoc,
-        peScope = scope,
-        peEv = freshEvId mctx (),
-      }
-      ()
+      pushOperatorGoal mctx GKBinopSite site method (SKPredicateOp predicate)
     else
-      pushArithGoal mctx node dref m (freshEvId mctx ())
-  None => recordBinopSite mctx node op dref m
+      pushArithGoal mctx site
+  None => recordBinopSite mctx site
 
 -- The EUnOp analogue of recordBinopGoals: stash a pending unop site for `-`
 -- (nothing for `!`).  `-` is `Num`'s `negate`, so like binary arithmetic it carries
 -- its complete `Num` predicate and is answered by predicate identity, which also
 -- reaches a dictionary-abstracted local's generalized operand.
 export
-recordUnopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
-recordUnopSite mctx node op dref m = match unopMethod op
+recordUnopSite : ModuleCtx -> OperatorSite -> Unit
+recordUnopSite mctx site = match unopMethod site.opSpelling
   Some method =>
     let kind =
       if builtinClassPresent mctx.mcGraph BNum then
-        SKPredicateOp ClassPredicate {
-          predicateInterface = builtinIfaceRef mctx.mcGraph BNum,
-          predicateArguments = [m],
-        }
+        SKPredicateOp (numGoalAt mctx site.opOperand)
       else
         SKOp
-    pushSiteGoal mctx.mcGraph GKUnopSite (Ref innerNone) node PendingEntry {
-      peName = method,
-      peRoute = dref,
-      peMono = m,
-      peKind = kind,
-      peLoc = mctx.mcLoc,
-      peScope = captureScope mctx (),
-      peEv = freshEvId mctx (),
-    }
+    pushOperatorGoal mctx GKUnopSite site method kind
   None => ()
 
 -- `-2` is usually `negate 2`, not one fused literal (the parser fuses only a tight
@@ -1542,15 +1542,9 @@ inferNumLitMethod mctx node anchor tagRef =
     (Ref [])
     (Ref innerNone)
     (snd inst)
-  let _ =
-    recordNumLitObligationGuarded
-      mctx
-      anchor
-      predicate
-      occurrence
-      (snd inst)
-      origin
-      scope
+  if not (isMonoScheme anchor.msrScheme) then
+    pushNumLitObl mctx predicate occurrence origin scope
+    recordMethodLevelSlotsOwned mctx anchor (snd inst) origin scope
   recordNumLitSite mctx node predicate tagRef occurrence origin scope
 
 -- no-prelude fallback: a fresh var, no route (dref untouched ⇒ stays RNone ⇒ Int).
@@ -1842,43 +1836,6 @@ recordInstantiatedMethodLevelSlots mctx xs0 loc scope = go xs0
             loc
             scope
       go rest
-
--- A numeric literal's checking obligation and method-level slots come from its
--- identity-selected method row; no bare-name table reconstructs the class and no
--- binding's spelling suppresses it.
-recordNumLitObligationGuarded : ModuleCtx ->
-  MethodSchemeRow ->
-  ClassPredicate ->
-  Mono ->
-  MethodInstantiationSubst ->
-  Option Loc ->
-  ScopeId ->
-  Mono
-recordNumLitObligationGuarded mctx anchor predicate occurrence subst origin scope =
-  if isMonoScheme anchor.msrScheme then
-    occurrence
-  else
-    recordNumLitImplObligation
-      mctx
-      anchor
-      predicate
-      occurrence
-      subst
-      origin
-      scope
-
-recordNumLitImplObligation : ModuleCtx ->
-  MethodSchemeRow ->
-  ClassPredicate ->
-  Mono ->
-  MethodInstantiationSubst ->
-  Option Loc ->
-  ScopeId ->
-  Mono
-recordNumLitImplObligation mctx anchor predicate occurrence subst origin scope =
-  pushNumLitObl mctx predicate occurrence origin scope
-  recordMethodLevelSlotsOwned mctx anchor subst mctx.mcLoc scope
-  occurrence
 
 -- A name that is also an interface method but bound here to a standalone value denotes
 -- the STANDALONE (S4).  Returns the standalone's scheme freshly instantiated so a HOF
