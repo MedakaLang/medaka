@@ -1,0 +1,954 @@
+{- | What each verb writes to its standard error over `test/dict_fixtures`, pinned by
+   `diff_compiler_dict_semantics_test.mdk`: a warning only `check` shows is lost to a
+   reader of `run` or `build`. The entry module's own warnings are on `check`'s
+   standard output, which the verdict rows grade. -}
+
+{- | The command a row spawns. `medaka build` has no `--json`. -}
+public export data Verb = Check | Run | RunJson | Build
+
+{- | What a row's standard error owes. The strings are regular expressions, but
+   `Carries` names a diagnostic code: it reads the whole stream as one JSON document,
+   which text printed ahead of the envelope breaks. `MatchesOnce` is for a diagnostic
+   that more than one sweep of the compiler can see. -}
+public export data StderrOwes =
+  | Silent
+  | Matches String
+  | MatchesOnce String
+  | Lacks String
+  | Carries String
+
+{- | One pinned standard error: the entry under `test/dict_fixtures`, why it reads as
+   it does, the verb, and what the verb owes. -}
+public export data VerbRow = VerbRow {
+  entry : String,
+  label : String,
+  verb : Verb,
+  stderr : StderrOwes,
+}
+
+export
+verbTable : List VerbRow
+verbTable = [
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `[] == []` is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:8:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `None == None` is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:9:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `Ok 1 == Ok 1` is reported on its own line; the column is not pinned, because the diagnostic lands at the second literal (10:15) rather than at the `==` expression that poses the goal",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:10:[0-9]+: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `debug []` is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:11:4: ambiguous instance for .Debug.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at the interpolation is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:12:4: ambiguous instance for .Display.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `compare [] []` is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:13:4: ambiguous instance for .Ord.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "the nested-prerequisite class at `hash None` is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-prelude\\.mdk:14:4: ambiguous instance for .Hashable.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-user.mdk",
+    label =
+      "the user instance's nested prerequisite at `N == N` is reported at its site",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-user\\.mdk:28:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-class-user.mdk",
+    label =
+      "...and the `requires` chain's innermost goal `C ?b` at `fa (Some [])`",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-class-user\\.mdk:29:4: ambiguous instance for .C.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-prerequisite-none.mdk",
+    label =
+      "the prerequisite `C ?b` of the determined `B ?a` is reported at `fa None`",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-prerequisite-none\\.mdk:16:16: ambiguous instance for .C.",
+  },
+  VerbRow {
+    entry = "undetermined-nested-prerequisite-live-never-grounded.mdk",
+    label =
+      "the quiescent walk reports the never-grounded live goal's prerequisite `C ?x` at `fa !cell`",
+    verb = Check,
+    stderr =
+      Matches
+        "undetermined-nested-prerequisite-live-never-grounded\\.mdk:27:9: ambiguous instance for .C.",
+  },
+  VerbRow {
+    entry = "ambiguity-each-site-reported.mdk",
+    label =
+      "the first of three ambiguous goals whose messages share their text is reported at its own site",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-each-site-reported\\.mdk:7:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "ambiguity-each-site-reported.mdk",
+    label =
+      "...the second, a different goal at another site, is a second diagnostic and not a duplicate of the first",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-each-site-reported\\.mdk:8:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "ambiguity-each-site-reported.mdk",
+    label = "...and the third",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-each-site-reported\\.mdk:9:4: ambiguous instance for .Eq.",
+  },
+  VerbRow {
+    entry = "ambiguity-one-per-variable.mdk",
+    label =
+      "two goals on one undetermined variable are one diagnostic, though they sit at two spans",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "ambiguity-one-per-variable-return-goals.mdk",
+    label = "three return-position goals on one pair of variables are one",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "ambiguity-one-per-variable-rerooted.mdk",
+    label = "goals on two variables unified after they were posed are one",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "ambiguity-one-per-variable.mdk",
+    label = "...located at the `zero` that introduces the variable",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-one-per-variable\\.mdk:13:13: ambiguous instance for .Zero.",
+  },
+  VerbRow {
+    entry = "ambiguity-two-variables-two-diagnostics.mdk",
+    label = "two undetermined variables: the first `zero` is reported",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-two-variables-two-diagnostics\\.mdk:14:21: ambiguous instance for .Zero.",
+  },
+  VerbRow {
+    entry = "ambiguity-two-variables-two-diagnostics.mdk",
+    label = "...and so is the second, a second diagnostic",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-two-variables-two-diagnostics\\.mdk:14:33: ambiguous instance for .Zero.",
+  },
+  VerbRow {
+    entry = "ambiguity-shared-rigid-two-diagnostics.mdk",
+    label =
+      "two goals sharing only a rigid variable: the first `conv x` is reported",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-shared-rigid-two-diagnostics\\.mdk:16:12: ambiguous instance for .Conv.",
+  },
+  VerbRow {
+    entry = "ambiguity-shared-rigid-two-diagnostics.mdk",
+    label = "...and so is the second, a second diagnostic",
+    verb = Check,
+    stderr =
+      Matches
+        "ambiguity-shared-rigid-two-diagnostics\\.mdk:16:28: ambiguous instance for .Conv.",
+  },
+  VerbRow {
+    entry = "determine-arrow-instance-counts.mdk",
+    label =
+      "`Conv ?a ?b` at `conv` and `Display ?b` at `println` share `?b`: one diagnostic",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "undetermined-method-goal-default-body.mdk",
+    label =
+      "`Conv a ?c` at `conv` and `Conv2 a ?c` at `back` share `?c`: one diagnostic",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "s6-2-t4-open-goal-deferred.mdk",
+    label =
+      "one goal judged by the boundary and by the selector is one diagnostic at its site, the one naming the goal and both heads",
+    verb = Check,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "...and in a non-entry module the same goal is one diagnostic of either wording on `run` (a multi-module `check` prints to stdout, which this section does not grade)",
+    verb = Run,
+    stderr = MatchesOnce "ambiguous instance for",
+  },
+  VerbRow {
+    entry = "s6-2-t4-open-goal-deferred.mdk",
+    label =
+      "the R-SC3 reject of an open goal (#1183) reaches `run`, located at the goal, with the min⊑ message naming both heads",
+    verb = Run,
+    stderr = Matches "ambiguous instance for .Sh.: the goal",
+  },
+  VerbRow {
+    entry = "s6-2-t4-open-goal-deferred.mdk",
+    label = "...and `build`, the sibling verb",
+    verb = Build,
+    stderr = Matches "ambiguous instance for .Sh.: the goal",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "`run` reports the R-SC3 reject of a module that is not the entry once, with lib.mdk's own span: more than one sweep sees an imported module's site",
+    verb = Run,
+    stderr =
+      MatchesOnce
+        "lib\\.mdk:[0-9]+:[0-9]+: ambiguous instance for .Sh.: the goal",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "...and only the error: lib.mdk also carries a deliberate `W-NONEXHAUSTIVE`, and a rejected program reports its errors alone",
+    verb = Run,
+    stderr = Lacks "non-exhaustive",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "...and `build` reports it too, once, sharing the multi-module arm with `run`",
+    verb = Build,
+    stderr =
+      MatchesOnce
+        "lib\\.mdk:[0-9]+:[0-9]+: ambiguous instance for .Sh.: the goal",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label = "...and `build` withholds the warning beside the error too",
+    verb = Build,
+    stderr = Lacks "non-exhaustive",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label = "`check` withholds the warning beside the error too",
+    verb = Check,
+    stderr = Lacks "non-exhaustive",
+  },
+  VerbRow {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "`run --json` carries the code in a `Diag` envelope that parses, over the same multi-module channel",
+    verb = RunJson,
+    stderr = Carries "T-AMBIGUOUS-INSTANCE",
+  },
+  VerbRow {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label =
+      "the warning is on `run` of an accepted program, located, in human caret form",
+    verb = Run,
+    stderr = Matches "overlapping impls of C",
+  },
+  VerbRow {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label = "...and not as the JSON envelope",
+    verb = Run,
+    stderr = Lacks "(?m)^\\{\"files\"",
+  },
+  VerbRow {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label = "the warning is on `build` too",
+    verb = Build,
+    stderr = Matches "overlapping impls of C",
+  },
+  VerbRow {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label =
+      "`run --json` writes a `Diag` JSON envelope to stderr, and it must parse: human text there breaks a reader of the envelope",
+    verb = RunJson,
+    stderr = Carries "W-INCOMPARABLE-IMPLS",
+  },
+  VerbRow {
+    entry = "s6-c1-duplicate-heads-rejected.mdk",
+    label = "the error class still rejects on run",
+    verb = Run,
+    stderr = Matches "overlapping impls of Tag",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label =
+      "`check` reports the pair that sits in an imported module; this is the only row that grades `check` for a module that is not the entry",
+    verb = Check,
+    stderr = MatchesOnce "lib.mdk:[0-9]+:[0-9]+: overlapping impls of C",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label =
+      "...and that module's other warnings are reported with it, once and at its own span: lib.mdk also carries a deliberate W-NONEXHAUSTIVE",
+    verb = Check,
+    stderr =
+      MatchesOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label = "...`run` reports that imported W-NONEXHAUSTIVE too",
+    verb = Run,
+    stderr =
+      MatchesOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label = "...and so does `build`",
+    verb = Build,
+    stderr =
+      MatchesOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label =
+      "a same-module pair inside an imported module is seen by lib's own sweep and by the whole-graph one, so exactly once, with lib's own span",
+    verb = Run,
+    stderr = MatchesOnce "lib.mdk:[0-9]+:[0-9]+: overlapping impls of C",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label =
+      "a cross-module pair, one `D` impl in each module, is seen by the whole-graph sweep alone, which names both owners",
+    verb = Run,
+    stderr = MatchesOnce "overlapping impls of D .defined in .lib. and .other..",
+  },
+  VerbRow {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label = "...and both reach `build` too",
+    verb = Build,
+    stderr = Matches "overlapping impls of D .defined in .lib. and .other..",
+  },
+  VerbRow {
+    entry = "s6-1c-unrelated-warning-not-surfaced.mdk",
+    label = "single-file `run` surfaces the full warning channel",
+    verb = Run,
+    stderr = Matches "non-exhaustive match on .Colour.",
+  },
+  VerbRow {
+    entry = "s6-1c-unrelated-warning-not-surfaced.mdk",
+    label = "...and so does `build`",
+    verb = Build,
+    stderr = Matches "non-exhaustive match on .Colour.",
+  },
+  VerbRow {
+    entry = "s3-min-subsumes.mdk",
+    label =
+      "control, single file: a ranked overlap warns about nothing on run. The program has no warning to withhold, so this is a floor of silence and does not see a widened filter",
+    verb = Run,
+    stderr = Silent,
+  },
+  VerbRow {
+    entry = "s3-min-subsumes.mdk",
+    label = "control, single file: ...nor on build",
+    verb = Build,
+    stderr = Silent,
+  },
+  VerbRow {
+    entry = "s8-i2-global-instance-env/main.mdk",
+    label =
+      "control, three modules: a clean graph writes nothing to run's stderr. A floor, as the row above is",
+    verb = Run,
+    stderr = Silent,
+  },
+  VerbRow {
+    entry = "s8-i2-global-instance-env/main.mdk",
+    label = "control, three modules: ...nor to build's",
+    verb = Build,
+    stderr = Silent,
+  },
+  VerbRow {
+    entry = "requires-cycle-self-naming-rejected.mdk",
+    label =
+      "§3 W2 (#1575): `build` reports the cycle itself, located, with the impl whose `requires` repeats",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-cycle-self-naming-rejected\\.mdk:17:6: cannot resolve this constraint: the .requires. of .impl C \\(Box a\\). asks for .C \\(Box a\\).",
+  },
+  VerbRow {
+    entry = "requires-cycle-self-naming-rejected.mdk",
+    label =
+      "§3 W2 (#1575): ...and not as a failed emit. The old pin was drained once by a process boundary alone, when the overflow moved into the emitter child and `build` began reporting `emitter failed`",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-cycle-self-naming-rejected.mdk",
+    label = "§3 W2 (#1575): `run` reports the cycle under its code",
+    verb = RunJson,
+    stderr = Carries "T-REQUIRES-CYCLE",
+  },
+  VerbRow {
+    entry = "requires-cycle-impl-body-rejected.mdk",
+    label =
+      "§3 W2 (#3801): `build` reports the cycle reached from the impl body, located",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-cycle-impl-body-rejected\\.mdk:16:13: cannot resolve this constraint: the .requires. of .impl C \\(Box a\\). asks for .C \\(Box a\\).",
+  },
+  VerbRow {
+    entry = "requires-cycle-impl-body-rejected.mdk",
+    label = "§3 W2 (#3801): ...and not as a failed emit",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-cycle-impl-body-rejected.mdk",
+    label = "§3 W2 (#3801): `run` reports the cycle under its code",
+    verb = RunJson,
+    stderr = Carries "T-REQUIRES-CYCLE",
+  },
+  VerbRow {
+    entry = "requires-growing-context-depth-rejected.mdk",
+    label =
+      "§3 W2 (#2120): `build` reports the spent walk itself, located, naming the fuel",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-growing-context-depth-rejected\\.mdk:14:16: cannot resolve this constraint: following the .requires. clauses .* after 32 steps that did not make the goal smaller",
+  },
+  VerbRow {
+    entry = "requires-growing-context-depth-rejected.mdk",
+    label = "§3 W2 (#2120): ...and not as a failed emit",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-growing-context-depth-rejected.mdk",
+    label = "§3 W2 (#2120): `run` reports the spent walk under its code",
+    verb = RunJson,
+    stderr = Carries "T-REQUIRES-DEPTH",
+  },
+  VerbRow {
+    entry = "requires-super-cycle-rejected.mdk",
+    label =
+      "§2/§3 W2: `build` reports the cycle reached through the super, located, with the super instance whose `requires` repeats",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-cycle-rejected\\.mdk:25:16: cannot resolve this constraint: the .requires. of .impl Sup \\(Box a\\). asks for .Sup \\(Box Int\\).",
+  },
+  VerbRow {
+    entry = "requires-super-cycle-rejected.mdk",
+    label = "§2/§3 W2: ...and not as a failed emit",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-super-cycle-rejected.mdk",
+    label = "§2/§3 W2: `run` reports the cycle under its code",
+    verb = RunJson,
+    stderr = Carries "T-REQUIRES-CYCLE",
+  },
+  VerbRow {
+    entry = "requires-super-cross-class-cycle-rejected.mdk",
+    label =
+      "§2/§3 W2: `build` reports the cross-class cycle under the super, located, naming `impl D (Box a)`",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-cross-class-cycle-rejected\\.mdk:29:16: cannot resolve this constraint: the .requires. of .impl D \\(Box a\\). asks for .D \\(Box Int\\).",
+  },
+  VerbRow {
+    entry = "requires-super-cross-class-cycle-rejected.mdk",
+    label = "§2/§3 W2: ...and not as a failed emit",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-super-cross-class-cycle-rejected.mdk",
+    label = "§2/§3 W2: `run` reports the cycle under its code",
+    verb = RunJson,
+    stderr = Carries "T-REQUIRES-CYCLE",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label =
+      "§2/§3: `build` reports the super instance's missing prerequisite at the call",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-context-unsatisfied-rejected\\.mdk:31:16: no impl of Show2 for Bool",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label = "§2/§3: ...and not as a failed emit",
+    verb = Build,
+    stderr = Lacks "emitter failed",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label = "§2/§3: `run` reports it under its code",
+    verb = RunJson,
+    stderr = Carries "T-NO-IMPL",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL: `check` also rejects `impl Sub (Box a)` at its declaration (line 25)",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-context-unsatisfied-rejected\\.mdk:25:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a.",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL: `run` also rejects `impl Sub (Box a)` at its declaration (line 25)",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-context-unsatisfied-rejected\\.mdk:25:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-context-unsatisfied-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-context-unsatisfied-rejected\\.Show2 a.",
+  },
+  VerbRow {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL: `build` also rejects `impl Sub (Box a)` at its declaration (line 25)",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-context-unsatisfied-rejected\\.mdk:25:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-context-unsatisfied-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-context-unsatisfied-rejected\\.Show2 a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-generalized-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (generalizing binder): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-generalized-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-generalized-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (generalizing binder): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-generalized-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-generalized-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-generalized-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-generalized-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (generalizing binder): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-generalized-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-generalized-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-generalized-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-signed-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (signed binder): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-signed-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-signed-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (signed binder): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-signed-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-signed-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-signed-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-signed-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (signed binder): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-signed-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-signed-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-signed-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-impl-body-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (impl body): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-impl-body-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-impl-body-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (impl body): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-impl-body-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-impl-body-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-impl-body-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-impl-body-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (impl body): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-impl-body-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-impl-body-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-impl-body-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-local-let-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (local let): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-local-let-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-local-let-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (local let): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-local-let-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-local-let-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-local-let-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-local-let-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (local let): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-local-let-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-local-let-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-local-let-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-chain-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (two supers up): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-chain-rejected\\.mdk:24:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-chain-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (two supers up): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-chain-rejected\\.mdk:24:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-chain-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-chain-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-chain-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (two supers up): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-chain-rejected\\.mdk:24:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-chain-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-chain-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-chain-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (two supers up): the missing `Show2 a` is reported once, at `impl Sub (Box a)`, not again at `impl Sub2 (Box a)`",
+    verb = Check,
+    stderr = MatchesOnce "must provide its superinterface",
+  },
+  VerbRow {
+    entry = "requires-super-decl-only-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (declaration only): `check` rejects the impl at its declaration and names the `requires` to add",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-only-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .Sup \\(Box a\\)., whose instance requires .Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-only-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (declaration only): `run` rejects the impl at its declaration and names the `requires` to add",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-only-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-only-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-only-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-only-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (declaration only): `build` rejects the impl at its declaration and names the `requires` to add",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-only-rejected\\.mdk:23:5: .impl Sub \\(Box a\\). must provide its superinterface .requires-super-decl-only-rejected\\.Sup \\(Box a\\)., whose instance requires .requires-super-decl-only-rejected\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `check` reports `impl Ord (V a)` once, at its own `data` line 1, and says to write the impl by hand",
+    verb = Check,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:1:5: .impl Ord \\(V a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(V a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `check` reports `impl Ord (W a)` once, at its own `data` line 6, and says to write the impl by hand",
+    verb = Check,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:6:5: .impl Ord \\(W a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(W a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `run` reports `impl Ord (V a)` once, at its own `data` line 1, and says to write the impl by hand",
+    verb = Run,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:1:5: .impl Ord \\(V a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(V a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `run` reports `impl Ord (W a)` once, at its own `data` line 6, and says to write the impl by hand",
+    verb = Run,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:6:5: .impl Ord \\(W a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(W a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `build` reports `impl Ord (V a)` once, at its own `data` line 1, and says to write the impl by hand",
+    verb = Build,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:1:5: .impl Ord \\(V a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(V a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (derived impl): `build` reports `impl Ord (W a)` once, at its own `data` line 6, and says to write the impl by hand",
+    verb = Build,
+    stderr =
+      MatchesOnce
+        "requires-super-decl-derived-rejected\\.mdk:6:5: .impl Ord \\(W a\\). \\(derived\\) must provide its superinterface .core\\.Eq \\(W a\\)., whose instance requires .core\\.Debug a., which the derived impl does not declare; a .deriving. clause takes no .requires., so write the impl by hand with .requires Debug a.",
+  },
+  VerbRow {
+    entry = "requires-super-qualified-iface-rejected/main.mdk",
+    label =
+      "§3 R-SUPER-DECL (two modules declare `Show2`): the message names the offending interface by its module, `xs.Show2`, so it cannot be read as the other module's, and tells the user to add `requires Xs.Show2 a`, since the bare `Show2` of `subbox.mdk` is `ys`'s",
+    verb = Run,
+    stderr =
+      Matches
+        "subbox\\.mdk:12:12: .impl Sub \\(Box a\\). must provide its superinterface .core2\\.Sup \\(Box a\\)., whose instance requires .xs\\.Show2 a., which the impl does not declare; add .requires Xs\\.Show2 a. to the impl",
+  },
+  VerbRow {
+    entry = "requires-super-decl-ground-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL on a ground head: `check` rejects the impl at its declaration and names the missing instance",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-decl-ground-rejected\\.mdk:22:5: .impl Sub \\(Box Bool\\). must provide its superinterface .Sup \\(Box Bool\\)., whose instance requires .Show2 Bool., and no impl provides it; add .impl Show2 Bool.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-ground-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL on a ground head: `run` rejects the impl at its declaration and names the missing instance",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-decl-ground-rejected\\.mdk:22:5: .impl Sub \\(Box Bool\\). must provide its superinterface .requires-super-decl-ground-rejected\\.Sup \\(Box Bool\\)., whose instance requires .requires-super-decl-ground-rejected\\.Show2 Bool., and no impl provides it; add .impl Show2 Bool.",
+  },
+  VerbRow {
+    entry = "requires-super-decl-ground-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL on a ground head: `build` rejects the impl at its declaration and names the missing instance",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-decl-ground-rejected\\.mdk:22:5: .impl Sub \\(Box Bool\\). must provide its superinterface .requires-super-decl-ground-rejected\\.Sup \\(Box Bool\\)., whose instance requires .requires-super-decl-ground-rejected\\.Show2 Bool., and no impl provides it; add .impl Show2 Bool.",
+  },
+  VerbRow {
+    entry = "requires-super-overlap-context-rejected.mdk",
+    label =
+      "§6.1.4 pt 4: `check` rejects the ground goal whose more specific super instance needs the missing `Show2 Bool`, at the call",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-overlap-context-rejected\\.mdk:36:16: no impl of Show2 for Bool",
+  },
+  VerbRow {
+    entry = "requires-super-overlap-context-rejected.mdk",
+    label =
+      "§6.1.4 pt 4: `run` rejects the ground goal whose more specific super instance needs the missing `Show2 Bool`, at the call",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-super-overlap-context-rejected\\.mdk:36:16: no impl of Show2 for Bool",
+  },
+  VerbRow {
+    entry = "requires-super-overlap-context-rejected.mdk",
+    label =
+      "§6.1.4 pt 4: `build` rejects the ground goal whose more specific super instance needs the missing `Show2 Bool`, at the call",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-super-overlap-context-rejected\\.mdk:36:16: no impl of Show2 for Bool",
+  },
+  VerbRow {
+    entry = "requires-super-cycle-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL: the super instance's context cycles, so `impl Sub (Box a)` cannot entail it and is rejected at its declaration too",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-cycle-rejected\\.mdk:19:5: cannot resolve this constraint: the .requires. of .impl Sup \\(Box a\\). asks for .Sup \\(Box a\\).",
+  },
+  VerbRow {
+    entry = "requires-super-cross-class-cycle-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL: the super instance's context reaches a cycle, so `impl Sub (Box a)` cannot entail it and is rejected at its declaration too",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-super-cross-class-cycle-rejected\\.mdk:23:5: cannot resolve this constraint: the .requires. of .impl D \\(Box a\\). asks for .D \\(Box a\\).",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "the first goal site of a never-ending `requires` chain is reported at its own site (check)",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:18:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "...the second site, whose message shares the first's text, is a second diagnostic and not a folded duplicate (check)",
+    verb = Check,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:19:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "the first goal site of a never-ending `requires` chain is reported at its own site (run)",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:18:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "...the second site, whose message shares the first's text, is a second diagnostic and not a folded duplicate (run)",
+    verb = Run,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:19:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "the first goal site of a never-ending `requires` chain is reported at its own site (build)",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:18:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "...the second site, whose message shares the first's text, is a second diagnostic and not a folded duplicate (build)",
+    verb = Build,
+    stderr =
+      Matches
+        "requires-cycle-each-site-reported\\.mdk:19:11: cannot resolve this constraint",
+  },
+  VerbRow {
+    entry = "no-impl-one-fault-folds.mdk",
+    label =
+      "one mistake posing `Num String` at two spans is one diagnostic (check)",
+    verb = Check,
+    stderr = MatchesOnce "no impl of Num for String",
+  },
+  VerbRow {
+    entry = "no-impl-one-fault-folds.mdk",
+    label =
+      "one mistake posing `Num String` at two spans is one diagnostic (run)",
+    verb = Run,
+    stderr = MatchesOnce "no impl of Num for String",
+  },
+  VerbRow {
+    entry = "no-impl-one-fault-folds.mdk",
+    label =
+      "one mistake posing `Num String` at two spans is one diagnostic (build)",
+    verb = Build,
+    stderr = MatchesOnce "no impl of Num for String",
+  },
+]
