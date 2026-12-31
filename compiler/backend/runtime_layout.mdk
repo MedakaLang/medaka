@@ -16,7 +16,6 @@ export
 reservedTypeBase : Int
 reservedTypeBase = 65536
 
-export
 papHeader : Int
 papHeader = -1
 

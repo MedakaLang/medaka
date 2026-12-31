@@ -23,29 +23,14 @@ import backend.llvm_symbols as LlvmSymbols
 
 -- Build a 0-based LSP Position JSON: { "character": ch, "line": line }
 -- (alphabetical: character < line)
-export
 cjPosition : Int -> Int -> Json
 cjPosition line ch = jObject [("character", JInt ch), ("line", JInt line)]
 
 -- Build an LSP Range JSON: { "end": ..., "start": ... }
 -- (alphabetical: end < start)
-export
 cjRange : Int -> Int -> Int -> Int -> Json
 cjRange sl sc el ec =
   jObject [("end", cjPosition el ec), ("start", cjPosition sl sc)]
-
--- Map an Option Loc to a range JSON (mirror of rangeOfLoc in lsp.mdk).
--- A `None` loc (a genuinely unlocated diagnostic — e.g. R-MODULE-LOAD, or any
--- span-less resolve / build-phase error) renders `null`, NOT a fabricated {0,0}
--- range: {0,0} is a real position on source line 1 that a reader/editor would
--- trust, so consumers must be able to tell "unlocated" from a diagnostic that
--- genuinely sits at 0,0. This mirrors the human path's `<unknown location>`.
--- The key is present with a null value (not omitted) so consumers distinguish
--- "unlocated" from "field missing". See the Diag JSON contract in
--- compiler/DIAGNOSTIC-CODES-DESIGN.md.
-export
-cjRangeOfLoc : String -> Option Loc -> Json
-cjRangeOfLoc src loc = cjRangeOfLocIn (sourceIndexOf src) loc
 
 -- The line index of [src], `None` for the empty source a caller passes when it
 -- has none.  A file's diagnostics share one index: building it is a scan of the
@@ -54,6 +39,8 @@ sourceIndexOf : String -> Option SourceIndex
 sourceIndexOf "" = None
 sourceIndexOf src = Some (indexSource src)
 
+-- `null` for a diagnostic with no position: 0,0 is a real place on the first line,
+-- which a reader would trust.
 cjRangeOfLocIn : Option SourceIndex -> Option Loc -> Json
 cjRangeOfLocIn None (Some (Loc _ sl sc el ec)) = cjRange (sl - 1) sc (el - 1) ec
 cjRangeOfLocIn (Some index) (Some (Loc _ sl sc el ec)) =
@@ -82,19 +69,9 @@ cjSevCode _ = 2
 -- uniform call shape).
 -- Stage 2: a single optional JSON field — `[]` when absent so the key is omitted
 -- entirely (keeps every non-suggestion diagnostic's JSON byte-identical to Stage 1).
-export
 optField : String -> Option Json -> List (String, Json)
 optField k (Some v) = [(k, v)]
 optField _ None = []
-
--- Render a machine-applicable Fix as { "range": {...}, "replacement": "..." },
--- the range covering exactly the span to overwrite (mirrors the LSP text edit).
-export
-cjFixJson : Fix -> Json
-cjFixJson = cjFixJsonWithSource ""
-
-cjFixJsonWithSource : String -> Fix -> Json
-cjFixJsonWithSource src = cjFixJsonIn (sourceIndexOf src)
 
 cjFixJsonIn : Option SourceIndex -> Fix -> Json
 cjFixJsonIn index (Fix loc repl) = jObject [

@@ -20,7 +20,6 @@ import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
 -- that directory's absolute path: a relative entry's directory is `.`, whose
 -- parent is itself.
-export
 manifestPathOf : String -> String -> <IO> Option String
 manifestPathOf stdlibDir entry =
   entryDirOf stdlibDir entry

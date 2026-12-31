@@ -201,7 +201,6 @@ applyClosure env (p :: ps) body site arg =
   map (binds => VClosure (extendEnv env binds) ps body site) (matchPat p arg)
 
 -- `applyClosure` for a `VClosureF`.
-export
 applyClosureF : EvalEnv (Value e) ->
   List Pat ->
   (EvalEnv (Value e) -> <e> Value e) ->

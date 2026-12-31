@@ -183,7 +183,6 @@ import list.{sortOn}
 
 -- Canonical FILE order.  (The worker renders in a different order — OFF-mode stages
 -- before ON-mode ones — and the supervisor reorders into this.)
-export
 snapSections : List String
 snapSections = [
   "META",
@@ -205,7 +204,6 @@ snapSections = [
 ]
 
 -- The ONE enforcement point for the header grammar: `^# <NAME>$`, anchored, exact.
-export
 isHeaderLine : String -> Bool
 isHeaderLine l = anyList (n => l == "# \{n}") snapSections
 
@@ -1272,7 +1270,6 @@ metaDiagsIn (l :: rest) =
 
 -- Read a snapshot back.  SOURCE is taken by exact line count from META; every other
 -- section is delimited by the header grammar.
-export
 parseSnapshot : String -> List (String, String)
 parseSnapshot text =
   let ls = splitNl text

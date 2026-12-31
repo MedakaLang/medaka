@@ -195,7 +195,6 @@ parseSource : String -> Result ParseDiagnostic ParsedSource
 parseSource src = match tokenizeWithOffsetPairs src
   (toks, pairs) => parseSourcePairs src toks pairs
 
-export
 parseSourcePairs : String ->
   List Token ->
   List (Int, Int) ->
@@ -476,16 +475,6 @@ export
 parseLocatedResult : String -> Result ParseError (List Decl)
 parseLocatedResult src = parseLexed LocatedChecked src (lexSource src)
 
-export
-prescanError : String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  Option ParseError
-prescanError src index toks offs ends =
-  prescanErrorWithEnds src index toks offs (() => ends)
-
 -- End offsets are needed only when a diagnostic is located, not by the scan.
 prescanErrorWithEnds : String ->
   (Unit -> SourceIndex) ->
@@ -497,7 +486,8 @@ prescanErrorWithEnds src index toks offs ends =
   stageBump "parse.prescan"
   map ParseError (prescanDiagnostic src index toks offs ends (stringLength src))
 
--- `prescanError` over the `tokenizeWithOffsetPairs` shape that `fmt` holds.
+-- The refusals found before parsing, over the `tokenizeWithOffsetPairs` shape that
+-- `fmt` holds.
 export
 prescanErrorPairs : String -> List Token -> List (Int, Int) -> Option ParseError
 prescanErrorPairs src tokList offPairs =

@@ -41,7 +41,6 @@ public export data UnitObjects = UnitObjects {
 
 -- How many compilers run at once: `MEDAKA_CODEGEN_JOBS`, four unless it is a
 -- number above zero.
-export
 unitObjectJobs : Unit -> <IO> Int
 unitObjectJobs () = match stringToInt (envOr "MEDAKA_CODEGEN_JOBS" "")
   Some n if n > 0 => n

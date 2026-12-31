@@ -553,7 +553,6 @@ orCandidates p = if patHasOr p then orExpand p else [p]
 
 -- How many candidates `orCandidates` would build for [p], counted without
 -- building them; saturates at `orCountCeiling` so the count itself never overflows.
-export
 orCount : Pat -> Int
 orCount (POr ps) = fold (n p => satAdd n (orCount p)) 0 ps
 orCount (PCon _ _ ps) = orCountProduct ps
@@ -818,7 +817,6 @@ binderDomainSurface None = ""
 -- An authority term as an INDEX argument spells it (`Handle *`, `Handle
 -- "config/*"`): the atom-parameter spelling without its leading space, and
 -- `*` for the top a row would spell by omission.
-export
 authTermSurface : (String -> String) -> EffParamTy -> String
 authTermSurface _ EPTop = "*"
 authTermSurface esc p =
@@ -1036,7 +1034,6 @@ kindAnnArg (k@(KindArrow _ _)) = "(\{kindAnnSource k})"
 kindAnnArg k = kindAnnSource k
 
 -- One head parameter as it was written: `a`, or `(e : Effect)`.
-export
 tyParamSource : String -> Option KindAnn -> String
 tyParamSource p None = p
 tyParamSource p (Some k) = "(\{p} : \{kindAnnSource k})"
@@ -1204,7 +1201,6 @@ fixedWidthMask "U16" = Some 65535
 fixedWidthMask "U32" = Some 4294967295
 fixedWidthMask _ = None
 
-export
 isFixedWidthHead : String -> Bool
 isFixedWidthHead h = isSome (fixedWidthMask h)
 
@@ -1226,7 +1222,6 @@ isU64Head h = h == "U64"
 
 -- Every builtin unsigned head: an arithmetic or comparison operand grounded to one
 -- is lowered as a builtin rather than dispatched through its `Num`/`Ord` impl.
-export
 isUnsignedHead : String -> Bool
 isUnsignedHead h = isFixedWidthHead h || isU64Head h
 
@@ -2445,7 +2440,6 @@ mapFunClausesB f ((FunClause ps e) :: rest) =
 -- change flag purely.  Site fields and the ids of
 -- EBinOp/EUnOp/ENumLit/EWideLit/EFieldAccess/ERecordUpdate/EMethodAt/EDictAt, are
 -- carried through unchanged.
-export
 mapTyInExpr : (Ty -> (Ty, Bool)) -> Expr -> (Expr, Bool)
 mapTyInExpr _ (ELit l) = (ELit l, False)
 mapTyInExpr _ (EVar n) = (EVar n, False)

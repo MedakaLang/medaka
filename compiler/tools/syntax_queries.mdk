@@ -179,7 +179,6 @@ symbolPartsOfDecl index d range childLocs = match innerDecl d
 implLabel : String -> String
 implLabel iface = stringConcat ["impl ", iface]
 
-export
 wholeLineRange : SourceIndex -> Int -> Int -> Int -> Json
 wholeLineRange index len sl el = match sourcePositionToOffset index (el + 1) 0
   Some _ => jRange sl 0 el 0

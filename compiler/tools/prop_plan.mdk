@@ -121,12 +121,6 @@ prepend : a -> List a -> List a
 prepend x xs = x :: xs
 
 export
-replaceEach : (a -> List a) -> List a -> List (List a)
-replaceEach _ [] = []
-replaceEach smaller (x :: xs) =
-  map (prependBefore xs) (smaller x) ++ map (prepend x) (replaceEach smaller xs)
-
-export
 prependBefore : List a -> a -> List a
 prependBefore xs x = x :: xs
 
@@ -886,7 +880,6 @@ planSubstPair (n, p) = (n, planTy p)
 -- This is also the evaluator adapter's plain type substitution.  Keeping it
 -- here prevents a second, almost-identical recursive implementation from
 -- silently missing a new Ty constructor.
-export
 substTyRaw : List (String, Ty) -> Ty -> Ty
 substTyRaw subst (TyVar n) = match lookupAssoc n subst
   Some t => t
@@ -900,7 +893,6 @@ substTyRaw subst (TyQual t qs loc) = TyQual (substTyRaw subst t) qs loc
 substTyRaw subst (TyConstrained cs t) = TyConstrained cs (substTyRaw subst t)
 substTyRaw _ (t@(TyCon {} | TyRow _ _ _ | TyAuth _ _)) = t
 
-export
 planTy : GenPlan -> Ty
 planTy GInt = builtinTy "Int"
 planTy GBool = builtinTy "Bool"
@@ -933,18 +925,8 @@ export
 intMax : Int
 intMax = 1000
 export
-charMin : Int
-charMin = 32
-export
-charMax : Int
-charMax = 126
-export
-stringMaxLength : Int
-stringMaxLength = 10
-export
 listLenMax : Int
 listLenMax = 7
-export
 recWeight0 : Int
 recWeight0 = 6
 export
@@ -1598,7 +1580,6 @@ anyBoundCtor env nominal xs0 = go xs0
     go [] = False
     go (ctor :: rest) = ctorLowersFiniteHeight env nominal ctor || go rest
 
-export
 planCanDiverge : PlanEnv -> GenPlan -> Bool
 planCanDiverge _ GInt = False
 planCanDiverge _ GBool = False

@@ -1261,7 +1261,6 @@ export
 mangledName : String -> String -> String
 mangledName mid name = encodePair mid name
 
-export
 safeChar : String -> Bool
 safeChar c =
   c >= "a" && c <= "z"

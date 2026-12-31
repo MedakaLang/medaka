@@ -8,8 +8,7 @@ import frontend.ast.{
 }
 import support.name_index.{nsHas}
 import support.ordmap.{
-  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames, omFromPairs,
-  omKeys, omSize
+  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames, omKeys, omSize
 }
 import support.util.{
   contains, lookupAssoc, filterList, anyList, dedup, isNonEmptyL
@@ -18,7 +17,7 @@ import frontend.visibility.{
   ModuleExports(..), ctorNames, useModId, findExports, isPubExp, typeCtorsOf,
   TypeDeclKind(..), typeDeclOf, typeOfCtor, ctorHomesOn, hiddenCtors,
   newtypeTypeOfCtor, isLabelOnly, isNewtypeExport, bindsNonCtorExport,
-  expandMemberNames, coreExports, nsValues, directUnder, ExportView(..),
+  expandMemberNames, nsValues, directUnder, ExportView(..),
   nsIfaceMethods, buildExportsWith, withSubjectView, subjectOf, pathBoundNames,
   singleImportName, useBaseName, filterNsInSetFor, boundIn, Spelling(..),
   spBindsCtor
@@ -200,40 +199,6 @@ mergeAdds a b = ImportAdds {
 export
 collectImports : OrdMap ModuleExports -> List Decl -> ImportAdds
 collectImports known prog = foldImports known (usePathLocsOf prog)
-
--- ── the constructor declarations a module can name (#1185) ─────────────────
--- For a module of a dependency-first graph, the `data` and `newtype` decls
--- declaring a constructor that module's imports bind, keyed by declaration
--- through `expCtorOrigins` exactly as the module's scope keys them, so a
--- re-exported constructor is found in the module that declares it.  `pool`
--- holds the decls each module id contributes.  The clause-coverage oracle reads
--- a pattern before resolve, by the spelling written, so it is built from these
--- beside the module's own decls: over every module in the graph, an unrelated
--- module's same-spelled constructor answers whenever its module comes first.
---
--- An alias import's decls spell their constructors as this module writes them,
--- `A.C`, so a constructor two aliased modules declare has one row for each.  Every
--- decl carries its declaring module, so two spellings of one constructor (`C` and
--- `A.C`, from two imports of one module) are known for one.
---
--- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
--- only contribute their exports.
-export
-importedCtorDeclsLast : List Decl ->
-  List SiblingPair ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  List Decl
-importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
-  where
-    coreExp = coreExports preludeDecls
-    poolM = omFromPairs pool omEmpty
-    subjectOf = importerSubject sibling mods
-    go _ [] = []
-    go known [(mid, prog)] =
-      importedCtorDecls coreExp poolM (subjectOf mid) known prog
-    go known ((mid, prog) :: rest) =
-      go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
 
 -- One module of the walk: the decls declaring a constructor its imports
 -- bind, and its exports, which the modules after it read through [known].  A test

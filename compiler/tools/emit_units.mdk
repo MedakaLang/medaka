@@ -382,7 +382,6 @@ public export data UnitStore = UnitStore {
   storePaths : OrdMap String,
 }
 
-export
 unitStoreEnv : String
 unitStoreEnv = "MEDAKA_UNIT_STORE"
 

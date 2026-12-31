@@ -790,7 +790,6 @@ isImport _ = False
 
 -- An input sees the latest value of each name, except where it declares its own.
 -- A previously compiled function keeps the module imports under which it was built.
-export
 inputDecls : ReplSession -> List Decl -> List Decl
 inputDecls state local =
   let (values, methods) = declaredValueSets local

@@ -20,12 +20,10 @@ dupComplexityThreshold : Int
 dupComplexityThreshold = 10
 
 -- The text two equal clauses share: the parameter patterns, then the body's dump.
-export
 clauseKey : List Pat -> String -> String
 clauseKey pats body = "\{joinWith "|" (map patSexp pats)} => \{body}"
 
 -- How many nodes a dump holds: each node opens one '('.
-export
 nodeCount : String -> Int
 nodeCount dump =
   let cs = stringToChars dump
@@ -52,7 +50,6 @@ countOpenParens cs n i0 acc0 = go i0 acc0
 -- interpolation invoking a formatter, …) or any control flow (`if`/`match`/
 -- `do`) is NOT pure data and remains fully eligible — that is where actual
 -- logic can silently diverge, which is the defect this rule exists to catch.
-export
 isPureDataExpr : Expr -> Bool
 isPureDataExpr e =
   let e2 = unwrapLoc e

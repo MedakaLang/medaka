@@ -1036,7 +1036,6 @@ parseVmLinkPolicy "closed" = Ok LinkClosed
 parseVmLinkPolicy other =
   Err "MEDAKA_VM_LINK=\{other}: expected auto, require or closed"
 
-export
 vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
 vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
 

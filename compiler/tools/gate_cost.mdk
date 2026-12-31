@@ -101,7 +101,6 @@ dropTestPrefix s
    the same shape a future `/2` would plausibly keep while changing what
    `medianMs` MEANS, and a packer silently fed the wrong statistic is exactly
    the failure this whole slice exists to make impossible. -}
-export
 costSchema : String
 costSchema = "gate-cost-baseline/1"
 
@@ -404,7 +403,6 @@ gateSetDigest ns = fold (acc n => (acc + gateNameHash n) % costHashMod) 0 ns
 
    > gateNameHash ""
    7 -}
-export
 gateNameHash : String -> Int
 gateNameHash s =
   let a = stringToChars s

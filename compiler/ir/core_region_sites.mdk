@@ -67,12 +67,10 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- seen: such a loop does run out of stack when a function on it is chosen.
 
 -- The prefix of the name a chosen function's body takes.
-export
 regionBodyPrefix : String
 regionBodyPrefix = "$region$"
 
 -- The origin family of such a body; its parts are the body and its wrapper.
-export
 regionBodyFamily : String
 regionBodyFamily = "region-site-body"
 
@@ -94,7 +92,6 @@ everyFunction = "*"
 -- a function has that function's name, since it does its work; a local
 -- function lifted out of one has the name of the function it was written in
 -- before its own symbol.
-export
 siteName : OrdMap SymbolOrigin -> String -> String
 siteName origins symbol = go 8 symbol
   where

@@ -486,7 +486,6 @@ instantiateLegacyVarTracked mctx x id s =
 -- prelude, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
 -- disjoint by construction, and the one case where both could answer — a user module exporting a
 -- name core also defines — is exactly the case where the import-scoped answer is the right one.
-export
 declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
 declaredCrossModuleObls mctx x = match qualConstraintDecl mctx x
   -- (1) needs the entry's vectors and not its slots alone: a slot without its vector is an

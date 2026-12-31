@@ -129,12 +129,10 @@ entryParseErrorText stdlibDir tsrc target roots e =
 -- and keep the ungated driver.  Not an argv flag, because the emitter reads
 -- every argument after the entry as a search root.  The value carries
 -- `--allow-internal`.
-export
 frontGateEnv : String
 frontGateEnv = "MEDAKA_FRONT_GATE"
 
 -- The `env` assignment that asks the child for the gate.
-export
 frontGateAssignment : Bool -> String
 frontGateAssignment True = "\{frontGateEnv}=allow-internal"
 frontGateAssignment False = "\{frontGateEnv}=1"
@@ -298,14 +296,12 @@ public export data GateAsk = GateAsk {
   askDiagJson : Bool,
 }
 
-export
 diagJsonEnv : String
 diagJsonEnv = "MEDAKA_DIAG_JSON"
 
 -- The acknowledgement file: the child writes it once the gate has run and
 -- delivered its verdict, so a parent that asked for the gate can tell a child
 -- that ran it from an older emitter that ignores `frontGateEnv`.
-export
 gateAckEnv : String
 gateAckEnv = "MEDAKA_FRONT_GATE_ACK"
 

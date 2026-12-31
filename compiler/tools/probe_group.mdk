@@ -189,7 +189,6 @@ groupBuildArgs group = match group.ggMembers
   first :: _ => [groupBuildFlag, group.ggDir, group.ggNonce, first.gmTarget]
   [] => [groupBuildFlag, group.ggDir, group.ggNonce]
 
-export
 groupBuildFlag : String
 groupBuildFlag = "--group-probe"
 

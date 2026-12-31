@@ -6,7 +6,6 @@ import support.path.{dirOf, joinPath, canonicalOrSelf}
 -- The running executable's directory.  `make medaka` puts `./medaka`, `./medaka_emitter` and
 -- `stdlib/` side by side, and an installed copy keeps that layout, so this directory stands for
 -- MEDAKA_ROOT, and holds the emitter, when the environment does not name them.
-export
 exeDir : Unit -> <IO> String
 exeDir () = dirOf (executablePath ())
 

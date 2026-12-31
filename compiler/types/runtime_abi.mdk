@@ -13,7 +13,6 @@ export
 runtimeAbi : String -> Option CallableShape
 runtimeAbi name = omLookup name runtimeAbiIndex
 
-export
 signatureHeads : Ty -> (List String, String)
 signatureHeads (TyConstrained _ t) = signatureHeads t
 signatureHeads (TyEffect _ _ t) = signatureHeads t

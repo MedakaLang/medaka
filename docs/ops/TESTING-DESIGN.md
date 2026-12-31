@@ -95,7 +95,7 @@ element.** And the gate that catches them measures **allocation, not wall-clock*
 bytes are *deterministic*, so the gate is machine-independent **and** noise-free, which
 no timing gate can be on a shared CI runner.
 
-⚠️ **An unprofiled stage is an unprofilable bug.** `checkGuardExhaustiveness` is a
+⚠️ **An unprofiled stage is an unprofilable bug.** `checkGuardExhaustivenessWith` is a
 standalone pre-desugar pass, so it was in no stage table and no profiler — which is
 *exactly* why a quadratic hid there, and why `medaka check` was 2.3s slower than the
 sum of every profiled stage.

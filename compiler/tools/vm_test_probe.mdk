@@ -13,7 +13,6 @@ import tools.probe_transcript.{builtLine}
 -- and runs only the object the token names.
 
 -- The entry index and the object, by digest.
-export
 probeToken : PreparedVm -> String
 probeToken prepared =
   "\{intToString prepared.entry}-\{Hex.encode (Sha256Fast.digest prepared.bytes)}"

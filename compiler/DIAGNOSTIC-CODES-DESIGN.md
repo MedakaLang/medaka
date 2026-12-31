@@ -30,7 +30,7 @@ decisions" §1 (code scheme) and §5 (warning-range regression).
   so it must never stand in for "no location" — this mirrors the human path's
   `<unknown location>`. A diagnostic that genuinely sits at 0,0 carries a
   `Some (Loc … 0 0 …)` and still renders a real `{0,0}` range; only `None` becomes
-  `null`. Renderer: `cjRangeOfLoc`'s `None` arm (`compiler/driver/diag_json.mdk`).
+  `null`. Renderer: `cjRangeOfLocIn`'s `None` arm (`compiler/driver/diag_json.mdk`).
   The `{0,0}` was OCaml-oracle byte-compat; the oracle was removed 2026-06-26, so
   the rationale is retired.
 
@@ -854,7 +854,7 @@ code from the per-stage helper below — not 20 ad-hoc literals.
   bullet — are the pattern set; the TL;DR's grep enumerates them. The bullet said
   "the 4 lexer messages … (4 patterns)" long after there were more.
 
-- **Guard warning (exhaust).** `checkGuardExhaustiveness : … -> List String`.
+- **Guard warning (exhaust).** `checkGuardExhaustivenessWith : … -> List ExhaustWarning`.
   Map its output to `W-GUARD-INEXHAUSTIVE` at the two conversion sites in
   `diagnostics.mdk` (`:176`, `:441`).
 
@@ -882,13 +882,13 @@ cjDiagnostic path src (Diag SevWarning msg (Some (Loc _ sl sc _ _))) = jObject
 ```
 This is a deliberate oracle-compat artifact. The fix:
 1. **Renderer:** collapse the special warning arm into the general arm so a
-   `SevWarning` with a `Some loc` emits `("range", cjRangeOfLoc src loc)` and a
+   `SevWarning` with a `Some loc` emits `("range", cjRangeOfLocIn index loc)` and a
    bare `message` (no `path:L:C: Warning:` prefix).
 2. **Multi-module path:** `checkModulesDiags` currently returns `List String` for
    warns (drops the loc) and `foldModuleTc` (`:439`) wraps them with `None`.
    Widen the warn payload to `(String, Option Loc)` so multi-module warnings keep
    their span too.
-3. **Guard warnings** (`checkGuardExhaustiveness : … -> List String`) have no loc
+3. **Guard warnings** (`checkGuardExhaustivenessWith : … -> List ExhaustWarning`) have no loc
    today (`None` at `:176`/`:441`). To give them a real span, thread the guard
    node's `Loc` out of exhaust — a larger change; acceptable to leave guard
    warnings positionless in Stage 1 (they still get `W-GUARD-INEXHAUSTIVE` + the

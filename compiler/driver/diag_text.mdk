@@ -26,23 +26,6 @@ ppDiag : Diag -> String
 ppDiag (d@(Diag sev _ _ _ _ _ _)) =
   "\{ppSeverity sev}: \{displayText (messageText d)}"
 
--- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
--- line is 1-based; col is 0-based.
--- With a loc the source line and a caret follow:
---
---     file:line:col: message
---       |
---     N | <source line>
---       | <col spaces>^
---
--- None loc → loc-free "severity: message" (resolve errors with no node span,
--- whole-doc range).  `src` is the target file's source text (to echo the
--- offending line); when the source line can't be read the carat block is
--- omitted (mirrors the oracle's `None -> ()` arm), leaving just the header.
-export
-ppDiagCli : String -> Diag -> String
-ppDiagCli file diag = ppDiagCliSrc "" file diag
-
 -- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
 ppDiagCliSrc : String -> String -> Diag -> String
@@ -197,7 +180,7 @@ spaces n
 -- Line/index contract, preserved EXACTLY from the retired `nthLine`: lines are
 -- 1-based, and the trailing fragment after the last `\n` always counts as a
 -- line (so `""` has one line, `"a\n"` has two: "a" and ""), which is what makes
--- `ppDiagCli`'s empty-`src` path render as it always did.
+-- `ppDiagCliSrc` of an empty source print the header alone.
 --
 -- The last line cut out is kept by its characters: a file's diagnostics come in the
 -- order of their lines, and one very long line can hold thousands.

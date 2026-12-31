@@ -13,7 +13,6 @@ import list.{reverse}
 
    > parametersOf "List Int"
    [] -}
-export
 parametersOf : String -> List (Int, Int)
 parametersOf type' =
   let chars = stringToChars type'

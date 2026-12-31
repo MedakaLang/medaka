@@ -58,7 +58,6 @@ import support.util.{escStr, joinNl, reverseL}
 
 -- ── Addr and Route ─────────────────────────────────────────────────────────────
 
-export
 addrSexp : Addr -> String
 addrSexp (ALocal frame slot) =
   node "ALocal" [intToString frame, intToString slot]
@@ -195,14 +194,12 @@ cexprSexp m (CStatic e) = node "CStatic" [cexprSexp m e]
 
 -- ── CField ────────────────────────────────────────────────────────────────────
 
-export
 cfieldSexp : SexpMode -> CField -> String
 cfieldSexp m (CField name o e) =
   node "cf" [escStr name, intToString o, cexprSexp m e]
 
 -- ── CArm, CGuard ─────────────────────────────────────────────────────────────
 
-export
 carmSexp : SexpMode -> CArm -> String
 carmSexp m (CArm pat guards body) =
   node "arm" [patSexp pat, slist (map (cguardSexp m) guards), cexprSexp m body]
@@ -212,7 +209,6 @@ carmSexp m (CArmAlt pat guards owner) = node "armalt" [
   intToString owner,
 ]
 
-export
 cguardSexp : SexpMode -> CGuard -> String
 cguardSexp m (CGBool e) = node "CGBool" [cexprSexp m e]
 cguardSexp m (CGBind pat e) = node "CGBind" [patSexp pat, cexprSexp m e]
@@ -229,12 +225,10 @@ ctreeSexp (CTSwitch branches dflt) =
   node "CTSwitch" [slist (map ctbranchSexp branches), ctreeSexp dflt]
 ctreeSexp (CTDrop tree) = node "CTDrop" [ctreeSexp tree]
 
-export
 ctbranchSexp : CTBranch -> String
 ctbranchSexp (CTBranch head tree) =
   node "CTBranch" [cheadSexp head, ctreeSexp tree]
 
-export
 cheadSexp : CHead -> String
 cheadSexp (HCon name arity) = node "HCon" [escStr name, intToString arity]
 cheadSexp (HTuple arity) = node "HTuple" [intToString arity]
@@ -245,7 +239,6 @@ cheadSexp (HLit l) = node "HLit" [litSexp l]
 
 -- ── CStmt ─────────────────────────────────────────────────────────────────────
 
-export
 cstmtSexp : SexpMode -> CStmt -> String
 cstmtSexp m (CSExpr e) = node "CSExpr" [cexprSexp m e]
 cstmtSexp m (CSLet isRec pat e) =
@@ -259,7 +252,6 @@ cbindSexp : SexpMode -> CBind -> String
 cbindSexp m (CBind name clauses _ _) =
   node "CBind" (escStr name :: map (cclauseSexp m) clauses)
 
-export
 cclauseSexp : SexpMode -> CClause -> String
 cclauseSexp m (CClause pats body) =
   node "CClause" [slist (map patSexp pats), cexprSexp m body]
@@ -270,7 +262,6 @@ implSymSexp : ImplSym -> String
 implSymSexp (ImplSym tag ifaceTag keyTag) =
   slist [escStr tag, escStr ifaceTag, escStr keyTag]
 
-export
 cimplBodySexp : SexpMode -> CImplBody -> String
 cimplBodySexp m (CImplTagged tag key iface sym positions pats body) = node
   "CImplTagged"
@@ -295,7 +286,6 @@ cimplBodySexp m (CImplDefault ifaceId tag key sym positions pats body) = node
     cexprSexp m body,
   ]
 
-export
 cimplEntrySexp : SexpMode -> CImplEntry -> String
 cimplEntrySexp m (CImplEntry name score declared body) = node "CImplEntry" [
   escStr name,

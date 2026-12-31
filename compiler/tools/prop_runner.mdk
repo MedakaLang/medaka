@@ -48,7 +48,6 @@ import tools.prop_plan.{
   planErrorText,
   planDef,
   instantiateCtor,
-  buildPlanEnv,
   buildPlanEnvModules,
   listLengthBound,
   ctorWeights,
@@ -142,11 +141,7 @@ randBoolL _ = structuralRngChoose (rngNextLocal ()) 2 == 1
 -- maps a selected custom carrier to compiler-typed helper bindings.
 public export data PropHelper = PropHelper String String String
 export data GenEnv = GenEnv PlanEnv (OrdMap PropHelper)
-export
-buildGenEnv : List Decl -> List Decl -> GenEnv
-buildGenEnv _ allDecls = GenEnv (buildPlanEnv allDecls) omEmpty
 
-export
 buildGenEnvWithHelpers : List Decl -> PlanEnv -> List PropHelper -> GenEnv
 buildGenEnvWithHelpers _ planEnv helpers =
   GenEnv planEnv (helperMap helpers omEmpty)

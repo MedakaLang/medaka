@@ -420,7 +420,6 @@ directArm params (CApp head args (CallSite _ _ loc)) = match plainHead head
   _ => None
 directArm _ _ = None
 
-export
 varNames : List Pat -> Option (List String)
 varNames [] = Some []
 varNames ((PVar x _ _) :: rest) = map (x :: _) (varNames rest)

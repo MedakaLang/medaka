@@ -526,7 +526,6 @@ observedParts brought among mid decls =
 -- module [mid], exported or not.  A test sibling does (`foo_test.mdk` beside
 -- `foo.mdk`), and its id is its subject's with `_test` after it; a module of
 -- that id that is not the sibling makes the text hold more, never less.
-export
 readWhole : OrdMap Unit -> String -> Bool
 readWhole among mid = omHasKey "\{mid}_test" among
 

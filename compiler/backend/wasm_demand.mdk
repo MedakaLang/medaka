@@ -752,7 +752,6 @@ export
 paramEnv : List Pat -> Env
 paramEnv pats = paramEnvOver pats envEmpty
 
-export
 paramBind : Pat -> Env -> Env
 paramBind (PVar x _ bid) env = envBind x bid env
 paramBind _ env = env
@@ -779,7 +778,6 @@ stampRowOf prog ord = omLookup ord prog.rows
 
 -- the stamp row of the binder a reference to [x] reaches: its local binder when
 -- [x] is bound in [env], else the top-level binding of that name
-export
 varRow : WasmTypeContext -> Env -> String -> Option BinderRow
 varRow prog env x = match envLookup x env
   LocalBinder ord | LocalFunction ord _ _ => stampRowOf prog ord
@@ -932,7 +930,6 @@ stampOrElse : RuntimeType -> RuntimeType -> RuntimeType
 stampOrElse RTValue b = b
 stampOrElse a _ = a
 
-export
 envBindGroup : CBind -> Env -> Env
 envBindGroup (CBind name _ _ bid) env = envBind name bid env
 
@@ -955,7 +952,6 @@ armsStamp prog env xs0 = go xs0
       stampOrElse (cexprStamp prog (envBindPat pat env) body) (go rest)
     go ((CArmAlt _ _ _) :: rest) = go rest
 
-export
 isPolyNumBinop : WasmTypeContext -> Env -> CExpr -> CExpr -> Bool
 isPolyNumBinop prog env l r =
   isPolyNumOperand prog env l || isPolyNumOperand prog env r

@@ -80,7 +80,6 @@ import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
 -- ── the store ────────────────────────────────────────────────────────────────
 
-export
 moduleStoreEnv : String
 moduleStoreEnv = "MEDAKA_MODULE_STORE"
 
@@ -701,7 +700,6 @@ checkMaker baked = makerOf checkMadeBy baked
 
 -- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
 -- which its key does not: the same text is checked otherwise as a program's.
-export
 checkedModulePath : ModuleStore -> Bool -> FileKey -> String
 checkedModulePath store owned key =
   let named = if owned then "stdlib\n\{fileKeyText key}" else fileKeyText key

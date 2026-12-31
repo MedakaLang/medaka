@@ -131,7 +131,6 @@ aliasOf (UseAlias _ a) = Some a
 aliasOf _ = None
 
 -- The qualifiers the top-level imports of [prog] derive and bind.
-export
 derivedQualifiers : List Decl -> List String
 derivedQualifiers prog =
   let paths = filterMap importPathOf prog

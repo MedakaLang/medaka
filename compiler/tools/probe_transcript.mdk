@@ -36,7 +36,7 @@
 -- and one test's operand text decides another test's verdict.  The driver
 -- would still be the one judging, but on evidence the probe supplied.
 --
--- So a value is never printed raw: `valuePrintExpr` prints it through
+-- So a value is never printed raw: the probe prints it through
 -- `debugStringLit`, whose output is ONE line, always starts with `"`, and
 -- carries no raw newline.  `decodeValue` is the exact inverse.  A quoted value
 -- therefore cannot spell a sentinel line whatever it contains.
@@ -171,7 +171,6 @@ runUnderSeed assignmentsAndCommand =
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
-export
 sentTagOf : String -> String -> Option String
 sentTagOf prefix line
   | startsWith prefix line =
@@ -382,13 +381,6 @@ tagsInOrder (e :: es) ((Chunk t _ _) :: cs) = e == t && tagsInOrder es cs
 
 -- ── values, quoted ──────────────────────────────────────────────────────────
 
--- The probe-source expression that prints `expr`'s value as one quoted line.
--- Its inverse is `decodeValue`; the two are here together because a change to
--- either alone silently corrupts every value the driver reads.
-export
-valuePrintExpr : String -> String
-valuePrintExpr expr = valuePrintExprWith "putStrLn" "debugStringLit" expr
-
 export
 valuePrintExprWith : String -> String -> String -> String
 valuePrintExprWith printer encoder expr = "\{printer} (\{encoder} (\{expr}))"
@@ -414,7 +406,6 @@ decodeValue _ = None
 -- rescanning from byte 0, so a per-character `stringSlice i (i + 1) s` costs
 -- O(n) each and the decode as a whole costs O(n²) — in a value whose length is
 -- chosen by the program under test.
-export
 unquoteLit : String -> Option String
 unquoteLit s =
   let cs = stringToChars s
@@ -524,7 +515,6 @@ resumeAfter read first0 items0 ran0 rerun = go first0 items0 ran0
         _ => Ok results
 
 -- The probe's stderr, reduced to the one line worth quoting in an abort note.
-export
 firstNonEmptyLine : List String -> String
 firstNonEmptyLine [] = ""
 firstNonEmptyLine (l :: rest)

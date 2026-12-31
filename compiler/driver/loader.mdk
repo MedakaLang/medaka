@@ -363,7 +363,6 @@ readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 
 -- The Loc of the first `DUse` (top-level or under `DAttrib`) importing module
 -- id `mid`, or `None` if no such import appears in `decls`.
-export
 findImportLoc : String -> List Decl -> Option Loc
 findImportLoc _ [] = None
 findImportLoc mid ((DUse _ path loc) :: rest) =
@@ -2531,7 +2530,6 @@ heldEntryTrust file stdlibRoot = EntryTrust {
 --
 -- Same re-resolution and both-sides realpath canonicalization as
 -- `projectTrust` above, for the same "two spellings, one physical dir" reason.
-export
 stdlibOwnedMods : String ->
   List String ->
   String ->
@@ -2774,7 +2772,6 @@ loadProgram entry roots = mapErr loadErrorMessage (loadProgramE entry roots)
 -- `loadProgram` with the structured error retained.  The check/--json drivers use
 -- this so a `LoadParseFailed` can be attributed to the module that owns it; the
 -- string-only callers keep the flattened `loadProgram` above.
-export
 loadProgramE : String ->
   List String ->
   <IO> Result LoadError (List (String, List Decl))

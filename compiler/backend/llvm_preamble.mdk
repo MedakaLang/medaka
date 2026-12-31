@@ -36,7 +36,6 @@ fn ret name params = RuntimeDecl "" ret name params ""
 noReturn : String -> List String -> RuntimeDecl
 noReturn name params = RuntimeDecl "" "void" name params " noreturn"
 
-export
 runtimeName : RuntimeDecl -> String
 runtimeName (RuntimeDecl _ _ name _ _) = name
 

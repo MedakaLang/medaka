@@ -995,7 +995,6 @@ elaboratedRootProps modules userDecls =
 
 -- One drive over [program] with [decls] injected into its last module: the
 -- trees with their facts, and the diagnostics of the same elaboration.
-export
 helperElaboration : WrittenProgram ->
   List Decl ->
   (ProgramTrees, List (String, TcDiag))

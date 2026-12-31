@@ -1,7 +1,7 @@
 import support.diag_codes.{DiagCode(..), codeText}
 import tools.request_id.{requestIdIn}
 import tools.syntax_queries.{
-  strictDocumentSymbols, symbolsFromRecovered, innerDecl, jPosition, jRange
+  symbolsFromRecovered, innerDecl, jPosition, jRange
 }
 import tools.snapshot_syntax.{
   PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
@@ -220,7 +220,6 @@ export data Kept =
   | KeptOne String HoverEnv
   | KeptGraph String GraphId PartialAnalysis
 
-export
 emptyDocs : Docs
 emptyDocs = docsWithFiles None
 
@@ -234,7 +233,6 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
   ecClient = plainClient,
 }
 
-export
 docsPut : String -> String -> Docs -> Docs
 docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
   ((
@@ -340,7 +338,6 @@ docsPrepareResult uri (docs@(Docs xs ledger kept versions generations next cache
         Some prepared,
       )
 
-export
 structuralParsed : PreparedSyntax -> Option (List Decl, Positions)
 structuralParsed prepared = do
   syntax <- snapshotSyntaxSource prepared
@@ -432,10 +429,6 @@ formattingEdits src = match tokenizeWithOffsetPairs src
 -- Method=6, Field=8, Enum=10, EnumMember=22, Interface=11, Class=5,
 -- Function=12, Variable=13, TypeParameter=26, Event=24).  Mirrors
 -- symbol_of_decl's kind mapping + child nesting.
-
-export
-documentSymbols : String -> List Json
-documentSymbols src = strictDocumentSymbols src
 
 -- ── typecheck-env build (hover / completion / inlayHint) ────────────────────
 -- The handlers run `checkProgram prog`
@@ -619,7 +612,6 @@ typeAtPoint prelude filePath src line col =
 
 -- `typeAtPoint` at each of `cols` on `line`, all answered from ONE env: the
 -- env is built once, and only when some column is on an identifier.
-export
 typeAtPoints : PreludeInputs ->
   String ->
   String ->

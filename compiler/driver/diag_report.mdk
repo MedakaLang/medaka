@@ -112,7 +112,6 @@ residualOrGeneric pathMap target residual = match renderTcDiags pathMap residual
 -- The warnings about how a program's modules compose, which the program's author can
 -- act on even when the module named is a library's: two instances neither of which
 -- outranks the other, and a method that hides a prelude function.
-export
 compositionWarnCodes : List DiagCode
 compositionWarnCodes = [WIncomparableImpls, WPreludeMethodShadow]
 

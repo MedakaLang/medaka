@@ -2526,12 +2526,6 @@ checkModulesEntryReportOut inputs resolved =
   let (report, outputs) = entryReportOut inputs False None resolved
   (entryReportFromDiags report, outputs)
 
--- exit-code predicate analog of checkHasErrors: any type error in ANY module of
--- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
-checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
-checkModulesEntryHasErrors inputs resolved =
-  isNonEmptyL (checkModulesEntryFull inputs resolved).errors
-
 -- ── ONE-MODULE Module-arm wrapper ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
 -- program through the `Module` arm as a degenerate one-entry module list, the
@@ -2651,11 +2645,6 @@ export
 checkOneToLines : DriveInputs -> ResolvedProgram -> String
 checkOneToLines inputs resolved =
   fst (checkOneToLinesWithRuntime inputs resolved)
-
-export
-checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
-checkOneErrorsWithRuntime inputs resolved =
-  checkModulesEntryHasErrors inputs resolved
 
 -- One-module match-report wrapper: the type-aware
 -- non-exhaustive-match report for ONE module, runtime externs seeded and NO

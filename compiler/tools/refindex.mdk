@@ -24,8 +24,8 @@
 -- The build is linear in the project's size: every lookup is a hash probe and
 -- every append a push.  The one scan is of the scopes a local name is in
 -- (`lookupScope`), which is bounded by how deeply the source nests and is counted
--- by `bump`.  `defsOf` and `usesOf` cost what they answer, and `binderAt` the size
--- of the one file.  test/diff_compiler_references_scaling.sh grades `riOps` at N
+-- by `bump`.  `defsOf` and `usesOf` cost what they answer, and the occurrences at
+-- a place the size of the one file.  test/diff_compiler_references_scaling.sh grades `riOps` at N
 -- and 2N.
 
 import frontend.ast.{
@@ -156,7 +156,7 @@ nsMethod = "method"
 -- interface's ORIGIN through useEnv/exports/re-exports.  An interface's own name
 -- keeps its single `nsTy` def entry (that is the token `walkTy` occurrences and a
 -- rename must edit); a second recorded binder at the same span would give
--- `binderAt` two answers for one click.
+-- two answers for one click.
 nsIface : String
 nsIface = "iface"
 
@@ -197,7 +197,6 @@ mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
 -- was not imported; `ifaceModId` keys off the interface name the impl header
 -- spells, which an impl always has in scope.  Two unknown interfaces sharing a
 -- method name do merge here; that is the degenerate case, not the ordinary one.
-export
 extKey : String -> String -> String
 extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
 
@@ -1261,7 +1260,8 @@ walkTys w curLoc xs0 = go xs0
 
 -- ── local binder frames (each name → a fresh, shadow-distinct key) ───────────
 -- Each binder records its DEF at its OWN name-token `Loc` (from `patBinders`), so
--- a fn-name / decl-name click no longer `locContains`-matches a param/local (§9.4).
+-- a click on the name of a function or declaration does not match a parameter or
+-- a local.
 -- The alternatives of an or-pattern each bind the same name, so a name met again
 -- in one frame is another site of the binder already minted, not a new binder.
 mkNamedFrame : W -> List (String, Loc) -> List (String, String)
@@ -2668,7 +2668,6 @@ indexOf ctx = RefIndex {
 -- editor-buffer override callback (return `None` to fall back to disk), exactly
 -- as `analyzeProject`/`projectEntrySchemes` take it.  Best-effort on load error
 -- (returns an empty index — Stage 1 decides how to surface a partial project).
-export
 buildRefIndex : (String -> Option String) ->
   String ->
   List String ->
@@ -2927,7 +2926,6 @@ topoOrderModules ctx read parse first midPaths =
 -- whole-project scope (see the section header above for why this differs
 -- from `buildRefIndex`). `read` is the same editor-buffer override callback
 -- (unsaved buffers win over disk).
-export
 buildRefIndexProject : (String -> Option String) ->
   String ->
   String ->
@@ -2951,7 +2949,6 @@ export data ProjectSource = ProjectSource {
 
 {- | Every `.mdk` file under [projectRoot] with the text [read] or the disk has for it, in
    path order: all that `buildRefIndexOver` reads of the project. -}
-export
 projectSources : (String -> <FileRead> Option String) ->
   String ->
   <IO> List ProjectSource
@@ -2966,7 +2963,6 @@ projectSources read projectRoot =
 
 {- | The index of the project at [projectRoot] whose files are [sources].  [parse] answers
    the parse of a file's text. -}
-export
 buildRefIndexOver : (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   String ->
   List ProjectSource ->
@@ -3281,33 +3277,6 @@ usesOf idx key = match hmGet key idx.refs
   Some r => reverse !r
   None => []
 
--- The binder referenced/defined at (uri, line, col).  O(size of THAT file) — a
--- scan of one file's occurrences, independent of project size.  `line` is
--- 1-based, `col` 0-based (the `Loc` convention).
-export
-binderAt : RefIndex -> String -> Int -> Int -> Option String
-binderAt idx uri line col = do
-  r <- hmGet uri idx.occ
-  scanOcc line col !r
-
-scanOcc : Int -> Int -> List (Loc, String) -> Option String
-scanOcc line col xs0 = go xs0
-  where
-    go [] = None
-    go ((loc, key) :: rest)
-      | locContains loc line col = Some key
-      | otherwise = go rest
-
--- (1-based startLine, 0-based startCol, 1-based endLine, 0-based endCol) contains
--- a (1-based line, 0-based col) point.
-locContains : Loc -> Int -> Int -> Bool
-locContains (Loc _ sl sc el ec) line col
-  | line < sl = False
-  | line > el = False
-  | line == sl && col < sc = False
-  | line == el && col > ec = False
-  | otherwise = True
-
 -- Total O(1) build-op count (hash gets/sets + list pushes) — the perf-gate
 -- signal.  Linear build ⇒ this ~doubles when the project doubles.
 export
@@ -3319,12 +3288,7 @@ export
 allDefKeys : RefIndex -> List String
 allDefKeys idx = hmKeys idx.defs
 
--- Count of use sites recorded for a key.  O(#uses).
-export
-usesCount : RefIndex -> String -> Int
-usesCount idx key = length (usesOf idx key)
-
--- The number of occurrences a `binderAt` on `uri` would scan (that file's own
+-- The number of occurrences a question about a place in `uri` scans (that file's own
 -- occurrence-list length).  This is the exact work a query does — a per-query
 -- re-walk would grow with the whole project; a correct index keeps it O(clicked
 -- file).  The scaling gate holds this FLAT as project size grows.

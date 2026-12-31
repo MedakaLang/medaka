@@ -153,7 +153,6 @@ emitRows nonce i (row :: rest) = do
   let _ = emitEvalPropRow nonce i row
   emitRows nonce (i + 1) rest
 
-export
 propResultJson : PropResult -> Json
 propResultJson (PropResult engine name status failure detail seed cases) = jObject
   [
@@ -173,7 +172,6 @@ testResultJson name line result =
     ([("kind", JString "test"), ("name", JString name), ("line", JInt line)]
       ++ exResultJsonFields result)
 
-export
 propStatusText : PropStatus -> String
 propStatusText PropPassedResult = "pass"
 propStatusText PropFailedResult = "fail"
@@ -184,7 +182,6 @@ propFailureKindJson : Option PropFailureKind -> Json
 propFailureKindJson None = JNull
 propFailureKindJson (Some kind) = JString (propFailureKindText kind)
 
-export
 propFailureKindText : PropFailureKind -> String
 propFailureKindText PropLawFalse = "law-false"
 propFailureKindText PropCapabilityError = "capability"

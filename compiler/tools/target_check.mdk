@@ -94,19 +94,15 @@ import list.{unique}
 import driver.loader.{stdinEntry}
 import list.{lookup, last, partition}
 
-export
 targetCapabilityCode : DiagCode
 targetCapabilityCode = TTargetCapability
 
-export
 targetNoBindingCode : DiagCode
 targetNoBindingCode = TTargetNoBinding
 
-export
 targetNotProvidedCode : DiagCode
 targetNotProvidedCode = TTargetNotProvided
 
-export
 runPolicyCode : DiagCode
 runPolicyCode = TRunPolicy
 
@@ -127,7 +123,6 @@ public export data RunTerms = RunTerms {
 public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
-export
 profileAlone : RunTerms
 profileAlone = RunTerms { policy = None, vm = True, asker = RunVerb }
 

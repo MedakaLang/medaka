@@ -62,7 +62,7 @@ decls. That blocks a whole class of high-value rules:
 
 **Non-goal: do NOT relocate the linter to a post-typecheck stage.** The linter
 deliberately runs on the **raw pre-desugar AST** (`lint.mdk:3-7`), exactly like
-`checkGuardExhaustiveness`, because `desugar.mdk` runs first and destroys the
+`checkGuardExhaustivenessWith`, because `desugar.mdk` runs first and destroys the
 surface shapes rules detect — `EGuards`, `EFunction`, `ESection`, string interp,
 `do`-blocks, and match-on-bare-param are all lowered to core before
 resolve/typecheck ever see the tree (AGENTS.md "Pipeline" §; `desugar.mdk` runs

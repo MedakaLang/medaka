@@ -242,7 +242,6 @@ judgedInputs inputs modules =
 
 -- The check drive's report beside its outputs: a single file's entry drive, or a
 -- graph's keyed drive under `chainKey` (`checkChainReport`).
-export
 checkReportOf : ChainSteps -> String -> FrontDriveIn -> (TcReport, DriveOutputs)
 checkReportOf steps chainKey original =
   let d = { original |
@@ -270,7 +269,6 @@ checkDriveReport : String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReport chainKey d = checkDriveReportWith NoSteps chainKey d
 
 -- `checkDriveReport` whose drive serves and records as [steps] says.
-export
 checkDriveReportWith : ChainSteps -> String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReportWith steps chainKey d =
   let (report, outputs) = checkReportOf steps chainKey d
@@ -1569,7 +1567,6 @@ projectEntryAnalysisOr exportsFor kept load =
 newStale : Unit -> Ref (List (String, Diag))
 newStale _ = Ref []
 
-export
 seedAll : List String -> List (String, List Diag) -> List (String, List Diag)
 seedAll files buckets = fold (acc f => seedBucket f acc) buckets files
 
@@ -1711,7 +1708,7 @@ classKey TrustHeld = "held"
 -- per-module isolation, so a private helper named
 -- the same across two modules but with different types never collides.
 -- Guard-exhaustiveness warnings still come from the RAW (pre-desugar) module decls
--- (checkGuardExhaustiveness needs the surface `EGuards` shape, gone after desugar),
+-- (checkGuardExhaustivenessWith needs the surface `EGuards` shape, gone after desugar),
 -- bucketed per file alongside the module's type diagnostics.
 -- It hands back the drive's whole report and outputs, whose `trDiagnostics` is
 -- the per-module `(schemes, errs, warns)` list, beside the bucketed diagnostics.
@@ -2038,7 +2035,6 @@ desugaredModPairs : List LoadedDecls -> List (String, List Decl)
 desugaredModPairs mods = desugarGraph mods
 
 -- A module's desugared declarations by its id, as a drive takes them.
-export
 midToDesugaredPair : LoadedDecls -> (String, List Decl)
 midToDesugaredPair m = (m.modId, desugarModule m.modId m.path m.decls)
 

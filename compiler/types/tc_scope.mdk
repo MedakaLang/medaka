@@ -1514,7 +1514,6 @@ declCtorNamed n (DData { dataCtors = vs }) = variantNamed n vs
 declCtorNamed n (DNewtype { newtypeCtor = cn }) = cn == n
 declCtorNamed _ _ = False
 
-export
 importedIfaceRows : OrdMap (List (String, List String)) ->
   List Decl ->
   List (String, List String)

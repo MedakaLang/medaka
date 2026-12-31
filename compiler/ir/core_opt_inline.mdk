@@ -130,7 +130,6 @@ inlineBudget : Int
 inlineBudget = 48
 
 -- The node budget of a body P6 inlines at every call.
-export
 smallBodyBudget : Int
 smallBodyBudget = 16
 
@@ -144,14 +143,12 @@ public export data InlineReach =
   deriving (Eq, Debug)
 
 -- How many inlinings may nest inside one inlined body.
-export
 inlineDepth : Int
 inlineDepth = 6
 
 -- How many inlinings one call site outside every inlined body may open in all,
 -- so a chain of small functions that each call the next several times cannot
 -- grow the program exponentially.
-export
 inlineSiteBudget : Int
 inlineSiteBudget = 64
 

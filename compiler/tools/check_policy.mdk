@@ -42,12 +42,12 @@ import ir.dce.{
 -- plugin file, a policy (`--allow L1,L2,…` or `--policy <file>`) and an entry
 -- function (`--fn name`):
 --   1. the CLI loads the file and its imports as `medaka check` does and refuses
---      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
+--      what `check` refuses; `analyzeProgramReport` elaborates the loaded program once,
 --      and `manifest` reads its row from the same analysis;
 --   2. build a call graph (name → set of called top-level names) from the
 --      DESUGARED ASTs of the program's own modules (conservative EVar collection);
 --   3. the inferred schemes include prelude names -- `--fn <name>` is arbitrary
---      user input looked up DIRECTLY in the effect table (see `analyzeProgram`);
+--      user input looked up DIRECTLY in the effect table (see `analyzeProgramReport`);
 --   4. read each fn's inferred effect row → its concrete labels
 --      (effrowLabels/atomLabel);
 --   5. policy compare: a label is forbidden iff it is NOT in the policy set
@@ -450,7 +450,6 @@ effectModules modules =
     omEmpty
 
 -- The labels [decls] declare.
-export
 declaredEffects : List Decl -> List String
 declaredEffects = flatMap (d => match bareDecl d
   DEffect _ name _ _ _ _ => [name]
@@ -585,24 +584,11 @@ public export data EntryAnalysis = EntryAnalysis {
   eaLinked : List LinkedLibrary,
 }
 
--- [inputs] is the drive's configuration, which the caller decided.  [valueMain]
--- is the drive's value-main candidate: a caller that reports the analysis'
--- diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
--- auto-print obligation.  [executes] names the `async` driver of a caller that
--- runs or emits the elaborated program (`elaborateModulesWithReport`).  [resolved]
--- is the program the drive reads: the prelude it was resolved against and its
--- modules.
-export
-analyzeProgram : DriveInputs ->
-  Bool ->
-  Option String ->
-  ResolvedProgram ->
-  EntryAnalysis
-analyzeProgram inputs valueMain executes resolved =
-  (analyzeProgramReport inputs valueMain executes resolved).made
-
--- `analyzeProgram` handing back its drive's whole report and outputs beside the
--- analysis.
+-- The analysis of one entry, beside its drive's whole report and outputs.
+-- [valueMain] is the drive's value-main candidate: a caller that reports the
+-- analysis' diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
+-- auto-print obligation.  [executes] names the `async` driver of a caller that runs
+-- or emits the elaborated program (`elaborateModulesWithReport`).
 export
 analyzeProgramReport : DriveInputs ->
   Bool ->
@@ -958,7 +944,7 @@ joinTomlLines [] = ""
 joinTomlLines (x :: xs) = "\{x}\n\{joinTomlLines xs}"
 
 -- The manifest for `fnName`, read from the same analysis `check-policy`
--- decides its verdict from (`analyzeProgram`), over an analysis the caller
+-- decides its verdict from (`analyzeProgramReport`), over an analysis the caller
 -- already found free of diagnostics.  A name absent from the scheme list is
 -- refused; a name whose scheme carries no effect row (a pure/value binding)
 -- still emits the bare `[package.capabilities]` header.

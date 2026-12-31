@@ -53,7 +53,6 @@ import support.symbol_origin.{SymbolOrigin(..)}
 --
 -- `b` is a set because it is asked at every variable while the scope grows by a frame
 -- per `let`: as a list the walk is quadratic in the number of nested `let`s (#1031).
-export
 eagerVars : OrdMap Unit -> CExpr -> List String
 eagerVars _ (CLam _ _) = []
 eagerVars b (CVar x _) = if omHasKey x b then [] else [x]
@@ -373,15 +372,6 @@ lastReach (_ :: rest) m = lastReach rest m
 
 reachListOf : String -> OrdMap (List String, OrdMap Unit) -> List String
 reachListOf n m = fst (optionOr ([], omEmpty) (omLookup n m))
-
--- the value globals a value binding depends on EAGERLY, transitively through
--- calls — the COMPLETE init-order edge set the topo sort consumes on both
--- backends.
-export
-bindEagerReach : OrdMap (List String) -> CBind -> List String
-bindEagerReach rm (CBind name [CClause [] _] _ _) =
-  optionOr [] (omLookup name rm)
-bindEagerReach _ _ = []
 
 -- The program's bindings by name.  The first of a name wins: the insert comes after
 -- the recursion, and a later insert replaces an earlier one.

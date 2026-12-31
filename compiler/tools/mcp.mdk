@@ -400,7 +400,6 @@ initializeResultFor protocolVersion serverVersion = jObject [
    this, so it goes from what a caller wants to know to the tool that says it,
    and names what the shell does better. It is short: a client cuts it off
    (Claude Code at 4,096 characters). -}
-export
 serverInstructions : String
 serverInstructions = joinWith "\n" [
   "The Medaka compiler, as tools, for work on `.mdk` files. Which to call, by what you want to know:",
@@ -2030,8 +2029,7 @@ allJsonStrings (j :: rest) = match (asString j, allJsonStrings rest)
 
 -- Optional comma-separated rule-name-list argument -> `List String`. Absent or
 -- empty-string -> `[]` (no filtering); reuses `tools.lint.splitLintNames` (the
--- exact splitter `parseLintFlagList` uses for the CLI's `--deny=`/`--only=`/
--- `--disable=` flags) so the CLI and MCP surfaces can never parse "a,b,c"
+-- splitter of the CLI's `--deny`, `--only` and `--disable` flags) so the CLI and MCP surfaces can never parse "a,b,c"
 -- differently.
 lintNameListArg : String -> Json -> List String
 lintNameListArg key args = match fieldStr key args

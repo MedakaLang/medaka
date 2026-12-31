@@ -151,7 +151,6 @@ offsetToLineCol s off = posLineColFrom (stringToChars s) off 0 1 0
 -- step back: a terminal lexer error names the opening quote of its literal,
 -- which lies before the tokens of that literal's holes.  It is counted from the
 -- start and the walk resumes where it was.
-export
 offsetsToLines : Array Char -> List Int -> List Int
 offsetsToLines src offs = offsetsToLinesGo src offs 0 1
 

@@ -34,7 +34,7 @@ bytecode → VM. Select the tree evaluator with `medaka run --engine eval`.
 The driver is `compiler/tools/run_cmd.mdk` and the VM executes in `runtime/vm/`.
 
 - ⚠️ **[P-DESUGAR-FIRST]** `desugar.mdk` runs before resolve/typecheck. Sugar-shape checks must
-  run on the raw AST (`checkGuardExhaustiveness`, `compiler/frontend/exhaust.mdk`).
+  run on the raw AST (`checkGuardExhaustivenessWith`, `compiler/frontend/exhaust.mdk`).
 - ⚠️ **[P-EXHAUST-IN-TYPECHECK]** `checkMatchExhaustive` is called from
   `compiler/types/tc_infer.mdk`, once per `EMatch`; it sees only core patterns.
 - ⚠️ **[P-NO-MARK-PASS]** `markWithPrelude` (`compiler/frontend/marker.mdk`) is NOT on

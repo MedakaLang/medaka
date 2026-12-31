@@ -20,7 +20,6 @@ import types.effect_authority.{
   authRetag, authSubN, renderAuthorityWith, renderQualifierWith
 }
 import types.effect_rows.{
-  renderAtoms,
   renderAtomsWith,
   Atom(..),
   effrowNorm,
@@ -456,7 +455,6 @@ ppMono t =
   let cnt = Ref 0
   ppGo ctx cnt 0 t
 
-export
 letters : String
 letters = "abcdefghijklmnopqrstuvwxyz"
 
@@ -721,11 +719,6 @@ ppBinderBound ctx cnt cell =
       }
       " @\{ppQualTerm ctx cnt bound}"
     _ => ""
-
-export
-effStr : List Atom -> String
-effStr [] = ""
-effStr labels = "<" ++ renderAtoms labels ++ "> "
 
 export
 ppEach : Ref TypeNames -> Ref Int -> Int -> List Mono -> List String

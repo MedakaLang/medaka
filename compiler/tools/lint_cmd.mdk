@@ -500,7 +500,6 @@ activeProjectFindings run summaries =
     |> dropExemptFindings run
 
 -- A parsed file's project-rule summaries, from the parse alone.
-export
 quadSummaries : List String ->
   List String ->
   LintedSource ->
@@ -510,7 +509,6 @@ quadSummaries only disable (LintedSource { path, source, positions, decls, ... }
     withCanonPath (canonicalOrSelf path) (mkFileFacts source decls positions)
   (path, fileSummaries only disable path facts positions decls)
 
-export
 quadToSrc : LintedSource -> (String, String)
 quadToSrc file = (file.path, file.source)
 
@@ -1225,7 +1223,6 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
 -- Why the findings `--fix` left were left, one count per reason, or `None` when it
 -- left none.  Under `--unsafe-fixes` an unsafe fix left behind is one that could
 -- not be applied, as is a safe one.
-export
 leftoversText : Bool -> String -> List (Option Applicability) -> Option String
 leftoversText _ _ [] = None
 leftoversText unsafeMode target left =

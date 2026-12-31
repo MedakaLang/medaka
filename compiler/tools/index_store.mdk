@@ -62,7 +62,6 @@ export data Store = Store {
 }
 
 -- The files of its own a project has before it gets a store.
-export
 storeFloor : Int
 storeFloor = 32
 

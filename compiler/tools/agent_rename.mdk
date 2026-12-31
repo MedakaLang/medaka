@@ -1338,7 +1338,6 @@ wordMentions snap name =
     (map snd named, length found - length named, 0)
 
 {- | The most files whose comments and strings one call reads for a name. -}
-export
 mostHolding : Int
 mostHolding = 40
 

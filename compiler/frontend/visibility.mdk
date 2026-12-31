@@ -1227,7 +1227,6 @@ nsIfaceMethods = ExpNs {
 
 -- The identity-carrying twin of `nsInterfaces`: each carried interface name
 -- keeps its declaring module.  No direct rule (`buildExports` has the id).
-export
 nsIfaceOrigins : ExpNs (String, String)
 nsIfaceOrigins = ExpNs {
   nsGet = exp => exp.expIfaceOrigins,
@@ -1240,7 +1239,6 @@ nsIfaceOrigins = ExpNs {
 
 -- The identity-carrying twins of `nsTypes` and `nsCtors`, with the same shape
 -- as `nsIfaceOrigins`.
-export
 nsTypeOrigins : ExpNs (String, String)
 nsTypeOrigins = ExpNs {
   nsGet = exp => exp.expTypeOrigins,
@@ -1250,7 +1248,6 @@ nsTypeOrigins = ExpNs {
     path src => carriedOriginsFrom (reexportOrigins path src) src.expTypeOrigins,
 }
 
-export
 nsCtorOrigins : ExpNs (String, String)
 nsCtorOrigins = ExpNs {
   nsGet = exp => exp.expCtorOrigins,
@@ -1395,7 +1392,6 @@ carriedLabels declarers =
 -- `export import` hop: a newtype's ctor is unconditionally module-private, so
 -- there is nothing for a hop to re-export.  `buildExports` therefore builds
 -- this row from `directIn` alone.  The full view refuses no constructor.
-export
 nsNewtypeCtors : ExpNs (String, String)
 nsNewtypeCtors = ExpNs {
   nsGet = exp => exp.expNewtypeCtors,
@@ -1894,7 +1890,6 @@ pubIfaceMethodSets (_ :: rest) = pubIfaceMethodSets rest
 -- A whole-module alias is absent on purpose: `export import m as A` is rejected in the
 -- parser.  Re-exporting `A.f` would export a name no importer could write without
 -- knowing our private alias.
-export
 reexportBindings : UsePath -> ModuleExports -> List (String, String)
 reexportBindings (UseName ns) _ =
   if listLen ns > 1 then

@@ -236,7 +236,6 @@ trmcEligible subject clauses =
   trmcClausesOk subject clauses && trmcAnyCons subject clauses
 
 -- every clause body is TRMC-safe (no misplaced self-call).
-export
 trmcClausesOk : TrmcSubject -> List (List Pat, CExpr) -> Bool
 trmcClausesOk subject xs0 = go xs0
   where
@@ -244,7 +243,6 @@ trmcClausesOk subject xs0 = go xs0
     go ((_, body) :: rest) = trmcBodyOk subject body && go rest
 
 -- at least one clause has an eligible cons/ctor-tail leaf.
-export
 trmcAnyCons : TrmcSubject -> List (List Pat, CExpr) -> Bool
 trmcAnyCons subject xs0 = go xs0
   where
@@ -259,7 +257,6 @@ trmcAnyCons subject xs0 = go xs0
 -- for SelfByMethod — `freeVars` is BLIND to the method name, so a dispatched self
 -- recursion outside an eligible tail leaf MUST be caught here, TRMC-DESIGN
 -- §"SAFETY-CRITICAL", or it is silently accepted and MISCOMPILED).
-export
 trmcBodyOk : TrmcSubject -> CExpr -> Bool
 trmcBodyOk (subject@(TrmcSubject _ _ self arity)) ex0 = go ex0
   where
@@ -292,7 +289,6 @@ trmcBodyOk (subject@(TrmcSubject _ _ self arity)) ex0 = go ex0
 
 -- every match-arm body is TRMC-safe in tail position (guards must be self-free —
 -- a self-call inside a guard would run outside the loop's tail position).
-export
 trmcArmsOk : TrmcSubject -> List CArm -> Bool
 trmcArmsOk (subject@(TrmcSubject _ _ self _)) xs0 = go xs0
   where
@@ -304,7 +300,6 @@ trmcArmsOk (subject@(TrmcSubject _ _ self _)) xs0 = go xs0
 
 -- every guard expr is self-free (guards run before the arm body, not in tail
 -- position — a self-call there can't be a tail leaf).
-export
 trmcGuardsSelfFree : SelfRef -> List CGuard -> Bool
 trmcGuardsSelfFree _ [] = True
 trmcGuardsSelfFree self ((CGBool c) :: rest) =
@@ -317,7 +312,6 @@ trmcGuardsSelfFree self ((CGBind _ c) :: rest) =
 -- not satisfy trmcAnyCons; a function whose ONLY self-calls are plain-tail (pure
 -- tail recursion) is left to the musttail path, not TRMC.  At least one cons/ctor
 -- tail must exist to warrant the destination-passing loop.)
-export
 trmcBodyHasCons : TrmcSubject -> CExpr -> Bool
 trmcBodyHasCons subject ex0 = go ex0
   where
@@ -330,7 +324,6 @@ trmcBodyHasCons subject ex0 = go ex0
     go (CDecision _ arms _) = trmcArmsHaveCons subject arms
     go ex = isCtorTail subject ex
 
-export
 trmcArmsHaveCons : TrmcSubject -> List CArm -> Bool
 trmcArmsHaveCons subject xs0 = go xs0
   where
@@ -367,13 +360,11 @@ isCtorTail (TrmcSubject ic ar self arity) ex = match flattenApp ex []
 
 -- the field list of a saturated ctor app is TRMC-eligible: the LAST field is the
 -- saturated self-call (`isSelfSatApp`), every OTHER (leading) field is self-free.
-export
 ctorTailFieldsOk : SelfRef -> Int -> List CExpr -> Bool
 ctorTailFieldsOk self arity fields = match splitLast fields
   Some (lead, last) => allSelfFreeF self lead && isSelfSatApp self arity last
   None => False
 
-export
 allSelfFreeF : SelfRef -> List CExpr -> Bool
 allSelfFreeF self xs = allList (selfFree self) xs
 
@@ -429,7 +420,6 @@ ownFields _ _ _ = False
 
 -- is `hd` the head of a self-call for this SelfRef?  A top-level define with a
 -- constrained scheme occurs as `CDict self routes` (dict_pass), NOT `CVar self`.
-export
 isSelfHead : SelfRef -> CExpr -> Bool
 isSelfHead (SelfByVar self) (CVar f _) = f == self
 isSelfHead (SelfByVar self) (CDict f _) = f == self
@@ -467,7 +457,6 @@ isDictOf _ _ = False
 -- does any nullary let-group binding's RHS reference `self`?  (Only the nullary
 -- shape is descendable here; a parametric where-helper that called `self` would
 -- be a misplaced self-call, so treat a non-nullary binding conservatively too.)
-export
 selfRefersToBinds : SelfRef -> List CBind -> Bool
 selfRefersToBinds _ [] = False
 selfRefersToBinds self ((CBind _ [CClause [] rhs] _ _) :: rest) =
@@ -475,7 +464,6 @@ selfRefersToBinds self ((CBind _ [CClause [] rhs] _ _) :: rest) =
 selfRefersToBinds self ((CBind _ clauses _ _) :: rest) =
   selfRefersToBindClauses self clauses || selfRefersToBinds self rest
 
-export
 selfRefersToBindClauses : SelfRef -> List CClause -> Bool
 selfRefersToBindClauses _ [] = False
 selfRefersToBindClauses self ((CClause _ body) :: rest) =
@@ -609,7 +597,6 @@ armBody (CArmAlt _ _ _) = CLit LUnit
 
 -- only ordinary bool guards (a refutable guard binder would complicate the leaf
 -- rewrite — reject the group).
-export
 allBoolGuards : List CGuard -> Bool
 allBoolGuards [] = True
 allBoolGuards ((CGBool _) :: rest) = allBoolGuards rest
@@ -632,7 +619,6 @@ lastStmtExpr (_ :: rest) = lastStmtExpr rest
 -- clause-dispatch tree; a non-uniform count rejects.  An eta-reshaped binding
 -- (`$eta` params appended AFTER the dict) keeps declining on its own: its body's
 -- self-call is no longer saturated at the new arity, so `trmcEligible` fails.
-export
 dictCountUniform : List (List Pat) -> Bool
 dictCountUniform [] = True
 dictCountUniform (pats :: rest) =
@@ -650,14 +636,6 @@ dictUniformClauses clauses = dictCountUniform (map clausePatsOf clauses)
 
 clausePatsOf : CClause -> List Pat
 clausePatsOf (CClause pats _) = pats
-
--- (pats, body)-pair wrapper (the LLVM emitter's clause representation).
-export
-dictUniformPairs : List (List Pat, CExpr) -> Bool
-dictUniformPairs pairs = dictCountUniform (map pairPatsOf pairs)
-
-pairPatsOf : (List Pat, CExpr) -> List Pat
-pairPatsOf (pats, _) = pats
 
 -- ── the detection entry point ─────────────────────────────────────────────────
 -- Try to grow a (b′) group rooted at each candidate root `R`, greedy in bind
@@ -967,7 +945,6 @@ reachesAbove graph lowest members starts = go starts omEmpty
           (omInsert h () visited)
 
 -- peel a chain of conses `h1 :: h2 :: … :: bottom` → (heads, bottom).
-export
 dispPeelCons : CExpr -> (List CExpr, CExpr)
 dispPeelCons (CBinPrim "::" h t _ _) =
   let (hs, b) = dispPeelCons t
@@ -1031,7 +1008,6 @@ dispExprConsTargets fns fnSet other0 = go other0
 
 -- does `e` mention `root` as a call head anywhere (keeps cons HEADS
 -- root-free so the cell's lead fields don't themselves re-enter the spine)?
-export
 dispCallsRoot : (String -> String) -> String -> CExpr -> Bool
 dispCallsRoot cf root e = contains root (allCallHeads cf e)
 

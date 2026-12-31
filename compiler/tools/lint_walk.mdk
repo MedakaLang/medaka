@@ -229,7 +229,6 @@ projectWildMods path prog = match askedModsOf prog
 -- The dotted names of the modules a rule may take for the library's, once each: the
 -- program's `import m.*` modules, and `list` where it imports members of it, which a
 -- hint row may name as the home of a head (`HeadFrom`).
-export
 askedModsOf : List Decl -> List String
 askedModsOf prog = dedup (map (joinWith ".") (flatMap askedPathsOf prog))
 
@@ -262,7 +261,6 @@ askedPaths (UseGroup ["list"] _) = [["list"]]
 askedPaths _ = []
 
 -- `facts` knowing which wildcard imports are the project's own modules.
-export
 withLocalMods : List String -> FileFacts -> FileFacts
 withLocalMods mods ff = { ff | ffLocalMods = mods }
 
@@ -995,7 +993,6 @@ buildStdlibIndexResult : Unit -> <IO> Result StdlibIndexError StdlibIndex
 buildStdlibIndexResult () =
   buildStdlibIndexResultIn (lintStdlibDir ()) (stdlibShardDir ())
 
-export
 buildStdlibIndexResultIn : String ->
   String ->
   <IO> Result StdlibIndexError StdlibIndex
@@ -1010,7 +1007,6 @@ buildProjectIndexResult : String -> <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResult root =
   buildProjectIndexResultIn (lintStdlibDir ()) (stdlibShardDir ()) root
 
-export
 buildProjectIndexResultIn : String ->
   String ->
   String ->
@@ -1022,7 +1018,6 @@ buildProjectIndexResultIn sdir shardDir root =
 -- (canonical paths), module ids relative to the root the file was found under,
 -- and the rows of the projects each root depends on (`dependencyClosure`),
 -- whether or not the run lints them.
-export
 buildProjectIndexResultRootsIn : String ->
   String ->
   List String ->
@@ -1605,23 +1600,9 @@ spliceLines lines sp =
 -- both human and `--json` modes) and `mcp.mdk` (medaka_check) so the two
 -- surfaces can never apply the flags differently.
 
--- Parse --prefix=v1,v2,... from argv; returns [] if not present.
-export
-parseLintFlagList : String -> List String -> List String
-parseLintFlagList _prefix [] = []
-parseLintFlagList prefix (x :: rest)
-  | startsWith prefix x =
-    splitLintNames (stringSlice (stringLength prefix) (stringLength x) x)
-  | otherwise = parseLintFlagList prefix rest
-
--- Split a comma-separated string.  Uses literal ',' to avoid Char-param issues.
--- Exported so a caller with an already-split comma-separated value in hand
--- (rather than a raw `--flag=v1,v2` argv token) — e.g. the medaka_check MCP
--- tool's `deny`/`only`/`disable` args — can reuse the exact same splitter
--- `parseLintFlagList` uses, instead of re-deriving comma-splitting.  NOTE:
--- `splitLintNames ""` returns `[""]`, not `[]` — callers with an optional,
--- possibly-absent value should special-case the empty string themselves
--- (see mcp.mdk's `lintNameListArg`).
+-- The rule names of a comma-separated list, for the command line's flags and the
+-- medaka_check tool's arguments.  An empty text is `[""]`, not `[]`: a caller whose
+-- value may be absent handles that itself (`lintNameListArg` in mcp.mdk).
 export
 splitLintNames : String -> List String
 splitLintNames s = splitString "," s

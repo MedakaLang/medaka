@@ -534,7 +534,6 @@ importersAmong names sources =
 -- matched under each of its paths.  A reader is admitted once for each place it
 -- is read at (`placeOf`): through a link in another directory it is another
 -- program, which reads other imports.
-export
 readersOf : (String -> <IO> Bool) -> Sources -> List String -> <IO> List String
 readersOf keep sources targets =
   let here = canonicalOrSelf "."

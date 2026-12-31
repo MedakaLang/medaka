@@ -55,7 +55,6 @@ nativeSpec key arguments result = NativeCallSpec {
 
 -- Admitted leaves neither call a closure nor borrow a native static object.
 -- The catalog owns symbols; this table owns only word-to-C conversions.
-export
 nativeCallSpecs : List NativeCallSpec
 nativeCallSpecs =
   [
@@ -382,12 +381,10 @@ export
 inertCalls : List String
 inertCalls = ["setAbortReport", "stashRunStdout", "enableRunStdoutFlush"]
 
-export
 nativeArgumentType : NativeArgument -> AbiType
 nativeArgumentType UnboxFloat = AbiDouble
 nativeArgumentType _ = AbiWord
 
-export
 nativeResultType : NativeResult -> AbiType
 nativeResultType BoxFloat = AbiDouble
 nativeResultType (ReturnUnit | ReturnNever) = AbiVoid

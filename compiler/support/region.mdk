@@ -27,7 +27,6 @@ public export data RegionSite =
   | CheckModuleBody
   | EmitFunction
 
-export
 siteNumber : RegionSite -> Int
 siteNumber ParseModule = 1
 siteNumber ResolveModule = 2

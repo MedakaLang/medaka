@@ -234,14 +234,8 @@ runLintExplain a = match optionOr "" (flagValue "--explain" a)
 
 runLintTargets : Args -> <IO> Unit
 runLintTargets a =
-  -- C1: `parseLintFlagList` keys on the `--flag=` prefix (the spelling the
-  -- pre-commit hook uses).  Rewriting the space form INTO that prefix instead
-  -- leaves `--deny rule-x`'s `rule-x` behind as an ordinary
-  -- lint TARGET with the flag applied to nothing.  `args.mdk` accepts BOTH
-  -- spellings and hands back one value, so no rewrite is needed and the split
-  -- goes straight through `splitLintNames` (the same splitter
-  -- `parseLintFlagList` used, so the comma handling is unchanged, empty-string
-  -- edge included).  `.githooks/pre-commit:164` uses `--deny=…` and
+  -- `args.mdk` accepts `--deny=a,b` and `--deny a,b` and hands back one value,
+  -- which `splitLintNames` splits.  `.githooks/pre-commit:164` uses `--deny=…` and
   -- `test/snapshot_bless.sh` uses the space form `--stages …`; both
   -- still land on the same names.
   -- An unknown `--`-shaped token must be rejected: skipping it would make
@@ -519,9 +513,7 @@ isLintParseDiagnostic (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
 -- is what C1 forbids; the one-spelling rule was only ever the cheap way to
 -- prevent it.
 --
--- The comma split is `splitLintNames`, the SAME splitter `parseLintFlagList`
--- applied to the text after `--flag=`, so `--disable=` (empty value) still
--- yields `[""]` and is still rejected by name — unchanged, deliberately.
+-- An empty value, `--disable=`, splits to `[""]`, which is refused by name.
 lintNamesOf : String -> Args -> List String
 lintNamesOf nm a = match flagValue nm a
   None => []

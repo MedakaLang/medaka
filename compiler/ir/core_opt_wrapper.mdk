@@ -57,16 +57,13 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- without them (`core_ir_lower.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
-export
 workerPrefix : String
 workerPrefix = "$worker$"
 
-export
 workerName : String -> String
 workerName name = workerPrefix ++ name
 
 -- The origin family of a worker; its parts are the worker and its wrapper.
-export
 workerFamily : String
 workerFamily = "wrapped-function-worker"
 

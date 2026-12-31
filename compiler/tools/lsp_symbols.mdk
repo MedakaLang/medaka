@@ -22,7 +22,6 @@ mostSymbols = 256
 
    > map (closeness "lso") ["LsO", "lsof", "allSome", "lineStartsOf", "slot"]
    [Some 0, Some 1, Some 2, Some 3, None] -}
-export
 closeness : String -> String -> Option Int
 closeness query name =
   let lower = toLower name

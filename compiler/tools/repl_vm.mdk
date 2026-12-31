@@ -314,7 +314,6 @@ unapplied host state source site body failure =
 -- The session after evaluating the expression [body], with the line to print:
 -- the value and its type, a function as `<closure>`, or the type alone when
 -- the value has no rendering.
-export
 evaluate : ReplHost ->
   ReplSession ->
   String ->
@@ -345,7 +344,6 @@ evaluate host state source site body = do
           )
 
 -- The type of the expression [body], which is not evaluated.
-export
 typeOf : ReplHost ->
   ReplSession ->
   String ->
@@ -368,7 +366,6 @@ valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 -- [state] holding the modules the imports of [parsed] load, with [parsed] as
 -- the load leaves it, each import naming its module by the id the session holds
 -- it under. The modules stay held when the input that asked for them is refused.
-export
 holdingImports : ReplHost ->
   ReplSession ->
   String ->
@@ -453,7 +450,6 @@ declaredValueLine host next methods (name, scheme) =
 -- The session after the declarations [parsed], with a line for each value,
 -- type and interface they declare. [state] holds the modules they import, and
 -- [parsed] names them as it does (`holdingImports`).
-export
 declare : ReplHost ->
   ReplSession ->
   String ->
@@ -477,7 +473,6 @@ declare host state source parsed = do
 
 -- A line for each value the session binds, in name order. The last result is
 -- no declaration of the user's.
-export
 browse : ReplSession -> List String
 browse state =
   map valueLine (filter ((name, _) => name /= "it") (sessionBindings state))

@@ -26,10 +26,10 @@
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
-import frontend.desugar.{desugar, desugarPrelude}
-import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
+import frontend.desugar.{desugar}
+import support.util.{joinNl, joinNonEmpty}
 import frontend.resolve.{
-  userModuleId, resolveErrorsReport, ResolvedProgram, openWalk, resolveFile,
+  userModuleId, resolveErrorsReport, ResolvedProgram, resolveFile,
   resolvedErrors, singleFileImportErrors
 }
 import frontend.resolve_error_text.{resErrorText}
@@ -38,7 +38,6 @@ import frontend.desugar_cache.{desugaredPrelude}
 import types.typecheck.{
   defaultDriveInputs,
   checkOneToLinesWithRuntimeK,
-  checkOneErrorsWithRuntime,
   entryReportFromDiags,
 }
 import types.publish.{TcReport}
@@ -56,7 +55,6 @@ runCheck rsrc csrc tsrc = runCheckFromDecls rsrc csrc (parse tsrc)
 -- have to have `runCheck` re-parse `tsrc` from source.  `runCheck` itself
 -- keeps its exact signature/behaviour (placeholder-loc `parse`) for every
 -- other caller.
-export
 runCheckFromDecls : String -> String -> List Decl -> String
 runCheckFromDecls rsrc csrc raw =
   let desugared = desugar raw
@@ -95,34 +93,6 @@ cleanReport resolved runtimeP coreP raw =
   -- `desugar (parsePrelude src)`, the same tree.
   let schemes = checkOneToLinesWithRuntimeK defaultDriveInputs resolved
   joinNonEmpty exWarns schemes
-
--- G1 (SOUNDNESS): does the same front-end pipeline runCheck drives report ANY
--- error?  This is the exit-code predicate for the native CLI: runCheck returns a
--- REPORT string whose success path is a NON-empty signature dump, so "report
--- non-empty" is NOT "had an error".  checkHasErrors instead mirrors runCheck's
--- exact short-circuit ROUTING (single-file imports → resolve → typecheck) and
--- tests each error CATEGORY for content, reusing the same error
--- sources, while ignoring exhaustiveness WARNINGS (not errors) and the success
--- scheme dump.  Keeping this separate from runCheck leaves its stdout byte-
--- identical (the diff_native_cli gate stays green); only the exit code is gated.
-export
-checkHasErrors : String -> String -> String -> Bool
-checkHasErrors rsrc csrc tsrc =
-  let raw = parse tsrc
-  let desugared = desugar raw
-  let runtimeP = desugaredPrelude rsrc
-  let coreP = parsePrelude csrc
-  let importErrs = singleFileImportErrors desugared
-  match importErrs
-    _ :: _ => True
-    [] =>
-      let resolved =
-        resolveFile
-          (openWalk runtimeP (desugarPrelude coreP))
-          userModuleId
-          desugared
-      isNonEmptyL (resolvedErrors resolved)
-        || checkOneErrorsWithRuntime defaultDriveInputs resolved
 
 -- ── multi-module `check` (DRIVER-COLLAPSE Phase 4, OPTION A) ───────────────
 -- The unified `medaka check` path for IMPORT-BEARING files.  The CLI loads the

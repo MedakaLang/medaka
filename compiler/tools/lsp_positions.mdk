@@ -1,6 +1,6 @@
 import support.source_index.{
   SourceIndex, sourcePositionToOffset, offsetToUtf16Position,
-  utf16PositionToOffset, clampSourcePositionToOffset
+  utf16PositionToOffset
 }
 import frontend.ast.{Loc(..)}
 import json.{Json(..), jObject}
@@ -33,13 +33,3 @@ positionDecoder =
   deferAp
     (deferMap (line col => (line, col)) (Decode.field "line" Decode.int))
     (Decode.field "character" Decode.int)
-
-export
-clampedLocToLspRange : SourceIndex -> Loc -> Option Json
-clampedLocToLspRange index (Loc _ sl sc el ec) = match (
-  offsetToUtf16Position index (clampSourcePositionToOffset index sl sc),
-  offsetToUtf16Position index (clampSourcePositionToOffset index el ec),
-)
-  (Some a, Some b) =>
-    Some (jObject [("start", position a), ("end", position b)])
-  _ => None

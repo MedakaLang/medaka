@@ -14,7 +14,6 @@ import driver.diag_report.{
 import support.ordmap.{OrdMap}
 import driver.loader.{sourceNotUtf8Message}
 
-export
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->
   FileVerdict ->

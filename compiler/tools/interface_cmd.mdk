@@ -1001,7 +1001,6 @@ showDeclsFile path = match readFile path
       putStrLn (joinNl (showDeclsLines (framedDigestOf text) key pd))
 
 -- The header and counts of an elaborated-trees file; [digest] is the file's own.
-export
 showElabLines : String -> InterfaceKey -> PreludeElab -> List String
 showElabLines digest key pe =
   showHeaderLines

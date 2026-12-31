@@ -1,5 +1,5 @@
 -- Self-hosted exhaust stage — standalone
--- `checkGuardExhaustiveness` (Phase 91(2)).  Runs on the RAW (pre-desugar)
+-- `checkGuardExhaustivenessWith` (Phase 91(2)).  Runs on the RAW (pre-desugar)
 -- AST — function/where guards are still `EGuards` nodes — and warns when a
 -- multi-clause group's guards may fall through with nothing guaranteed to
 -- produce a value, *unless* the non-falling-through clauses' patterns already
@@ -139,7 +139,6 @@ digitVal c = charCode c - charCode '0'
 -- `ifaceIdentity` once resolve has answered, else the spelling.  A constructor the
 -- language provides has the spelling alone.  A pattern read before resolve is keyed
 -- through the oracle's `spelledKeys`.
-export
 ctorKey : TyConOrigin -> String -> String
 ctorKey (OriginModule m) name = ifaceIdentity (OriginModule m) name
 ctorKey _ name = name
@@ -1510,7 +1509,6 @@ funClauseToClause (FunClause pats body) = (pats, body)
 
 -- every LetBind from every ELetGroup anywhere in the tree (recurses into
 -- clause bodies and the result expr)
-export
 collectLetBinds : Expr -> List LetBind
 collectLetBinds (ELetGroup binds body) =
   binds ++ flatMap collectLetBindInner binds ++ collectLetBinds body
@@ -1711,15 +1709,6 @@ checkNamedGroup oracle (name, clauses) =
 clauseLoc : (List Pat, Expr) -> Option Loc
 clauseLoc (pats, body) =
   orElseLoc (findMap patLoc pats) (leftmostLoc (underWhere body))
-
--- Back-compat: build the oracle from the checked decls only (the historical
--- entry-only oracle) and drop the loc channel to a plain message list.
-export
-checkGuardExhaustiveness : List Decl -> List String
-checkGuardExhaustiveness prog =
-  map
-    warningMessage
-    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) prog prog)
 
 warningMessage : ExhaustWarning -> String
 warningMessage (ExhaustWarning _ msg _) = msg

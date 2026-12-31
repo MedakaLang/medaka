@@ -15,7 +15,6 @@ import tools.name_places.{NamePlace, placedIdentifiers}
 import tools.source_tokens.{Tok(..), identifierTokens, recordHeads}
 
 -- The function an example's expression is parsed as the body of.
-export
 doctestHost : String
 doctestHost = "doctestHost"
 

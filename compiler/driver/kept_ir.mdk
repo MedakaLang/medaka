@@ -19,7 +19,6 @@ effectiveKeepIr cliFlag = cliFlag || envOr "MEDAKA_KEEP_IR" "" /= ""
 
 -- The diagnostic code a failed keep-IR copy reports under.  Registered in
 -- compiler/DIAGNOSTIC-CODES-DESIGN.md alongside R-BUILD-FAILED.
-export
 keepIrFailedCode : DiagCode
 keepIrFailedCode = WKeepIrFailed
 
