@@ -86,7 +86,7 @@ import types.extern_source.{externSourceHeadRows}
 import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Loc(..), Pat, Expr(..)}
-import types.tc_types.{ElabResult}
+import types.tc_types.{Driven(..), ElabResult}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -624,7 +624,7 @@ finishClean emit written paths owned warned resolved =
   let coreDecls = resolvedCore resolved
   let modules = resolvedModules resolved
   let executionDriver = EntryKey { moduleId = "async", binding = "runMain" }
-  let (analysis, _, outputs) =
+  let Driven { made = analysis, outputs, ... } =
     analyzeProgramReport
       (executedMainInputs
         (driveInputsFor !selectedProfile False owned)

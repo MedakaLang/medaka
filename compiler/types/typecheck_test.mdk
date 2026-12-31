@@ -6869,8 +6869,8 @@ test "an attributed abstract record is as abstract to an importer as the bare on
 -- observes that record after the drive.
 elaborateModulesGraph : DriveArgs -> (ElabResult, GraphCtx)
 elaborateModulesGraph args =
-  let ((result, _, _), gctx) = elabTreesDrive args
-  (result, gctx)
+  let (driven, gctx) = elabTreesDrive args
+  (driven.made, gctx)
 
 -- `checkOneDiags` beside the graph record its drive ends in, for a test that observes
 -- that record after the drive.

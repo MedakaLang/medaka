@@ -2,7 +2,7 @@ import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }
 import types.typecheck.{elaborateModulesWithReport}
-import types.tc_types.{DriveInputs, DriveOutputs(..)}
+import types.tc_types.{Driven(..), DriveInputs, DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
@@ -41,7 +41,7 @@ runElab inputs resolved =
   let runtime = resolvedRuntime resolved
   let core = resolvedCore resolved
   let modules = resolvedModules resolved
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       (executedMainInputs inputs driver modules)
       (valueMainCandidate core modules)

@@ -100,7 +100,7 @@ import support.util.{
   startsWith, joinNl
 }
 import types.tc_types.{
-  ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
+  Driven(..), ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
 import types.typecheck.{
   checkOneDiags,
@@ -1104,7 +1104,7 @@ refuseBuild msg =
 -- build's checking drive, so it poses a value `main`'s auto-print obligation,
 -- and the drive whose trees are emitted, so it returns that print's evidence
 -- and judges an `Async` main's application to `asyncDriver`.  `paths` spells
--- each module's file as the refusal is reported.
+-- each module's file as the refusal is reported.  The drive's `made` is the refusal.
 elaborateForTarget : Option StepKeys ->
   ManifestRequirement ->
   DriveInputs ->
@@ -1113,7 +1113,7 @@ elaborateForTarget : Option StepKeys ->
   List LoadedDecls ->
   List (String, String) ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs, List Diag)
+  Driven (List Diag)
 elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
   let request = match requirement
     RawUnchecked => inputs
@@ -1124,25 +1124,24 @@ elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
   let valueMain =
     valueMainCandidate (resolvedCore resolved) (resolvedModules resolved)
   let executes = Some asyncDriver.binding
-  let (elaborated, report, outputs) = match keys
+  let Driven { report, outputs, ... } = match keys
     None => elaborateModulesWithReport request valueMain executes resolved
     Some steps =>
       fst (elaborateModulesKeyed request valueMain executes "" steps resolved)
-  (elaborated, report, outputs, [])
+  Driven { made = [], report = report, outputs = outputs }
 elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
-  let (analysis, report, outputs) =
+  let Driven { made = analysis, report, outputs } =
     analyzeKeyedReport
       keys
       (executedMainInputs inputs asyncDriver (resolvedModules resolved))
       (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
       resolved
-  (
-    analysis.eaElab,
-    report,
-    outputs,
-    targetRefusal p (entryPathOf modsWithPath) paths analysis.eaTarget,
-  )
+  Driven {
+    made = targetRefusal p (entryPathOf modsWithPath) paths analysis.eaTarget,
+    report = report,
+    outputs = outputs,
+  }
 
 -- The refusal `check --target` gives, located in the entry file, under the
 -- exit code that tells `build` it is a diagnostic.  An admitted program's
@@ -1254,7 +1253,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     d =>
       let profile = selectTargetProfileOfEnv ()
       let (keys, pending) = emitTreeKeys ask d
-      let (_, report, outputs, refusal) =
+      let Driven { made = refusal, report, outputs } =
         elaborateForTarget
           keys
           requirement
@@ -1264,17 +1263,17 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           modsWithPath
           reported
           d.fdResolved
-      (
-        EmitKept {
+      Driven {
+        made = EmitKept {
           ekRefusal = refusal,
           ekProfile = profile,
           ekStore = pending,
         },
-        report,
-        { outputs |
+        report = report,
+        outputs = { outputs |
           doCarried = option omEmpty (seeded => seeded.spCarried) pending,
         },
-      )
+      }
   let (rsrc, csrc) = ask.askPreludeSrcs
   let out = match ask.askFront
     EmitResolved resolved => frontEnd noStdlibExports drive FrontInput {

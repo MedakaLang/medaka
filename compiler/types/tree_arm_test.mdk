@@ -7,7 +7,7 @@ import types.capability_manifest.{CapabilityManifest}
 -- them.  Its `where` locals are spelled like core's own (`go`, `concatRev`),
 -- `go` is a constrained local abstraction, and it dispatches `compare` at
 -- `Float`, which reaches the private `core.compareNaN` and `core.floatSignBit`.
-import types.tc_types.{StepKeys(..)}
+import types.tc_types.{Driven(..), StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
   labelFail, pass
@@ -68,7 +68,7 @@ drive shipped (rsrc, csrc) =
       }
     else
       defaultDriveInputs
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesWithReport
       inputs
       False
@@ -221,13 +221,13 @@ test "shipped trees retain core's owning abstract constructor basis" =
         HostInvocation,
     ],
   }
-  let (_, cold, _) =
+  let Driven { report = cold, ... } =
     elaborateModulesWithReport
       inputs
       False
       None
       (resolveGraph (openWalk [] core) mods)
-  let (_, onlyCore, _) =
+  let Driven { report = onlyCore, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False
@@ -250,7 +250,7 @@ test "shipped trees retain core's owning abstract constructor basis" =
             basis.cpEvidence
             (map snd (entries basis.cpBinders)))
         let available = isSome (preludeElabFor (9980, 9981) core)
-        let (_, warm, _) =
+        let Driven { report = warm, ... } =
           elaborateModulesWithReport
             { inputs | diPreludeKey = Some (9980, 9981) }
             False

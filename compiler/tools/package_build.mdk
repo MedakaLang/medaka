@@ -8,6 +8,7 @@ import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{resolveGraph}
 import frontend.source_sites.{stampModulePaths}
+import types.tc_types.{Driven(..)}
 import types.program_facts.{
   ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
 }
@@ -141,7 +142,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       flat
       owned
       (siblingPairsOf roots loaded)
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       inputs
       False

@@ -16,7 +16,7 @@ import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
-import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
+import types.tc_types.{Driven(..), StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees, executedMainRequirement
@@ -1544,7 +1544,7 @@ checkedAgainst libraries loads source paths = do
   let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
   let driver = EntryKey "async" "runMain"
-  let ((elab, _, outputs), rows) =
+  let (Driven { made = elab, outputs, ... }, rows) =
     elaborateModulesKeyed
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)

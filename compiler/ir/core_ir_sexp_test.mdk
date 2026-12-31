@@ -1,3 +1,4 @@
+import types.tc_types.{Driven(..)}
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
 import support.ordmap.{omEmpty, omInsert}
 import types.program_facts.{withSymbolOrigins}
@@ -569,7 +570,7 @@ loweredEntry runtimeDecls coreDecls entry roots =
       let pairs = map idAndDecls mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership entry roots (underRoot "stdlib") pairs
-      let (elab, _, outputs) =
+      let Driven { made = elab, outputs, ... } =
         elaborateModulesWithReport
           (driveInputsFor None flatStdlib ownedStdlib)
           False

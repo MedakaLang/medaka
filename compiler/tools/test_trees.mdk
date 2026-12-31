@@ -39,7 +39,9 @@ import types.typecheck.{
   TcDiag(..), driveInputsFor, elaborateModules, elaborateModulesChainReport,
   elaborateModulesWithReport
 }
-import types.tc_types.{DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)}
+import types.tc_types.{
+  Driven(..), DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import types.publish.{TcReport, eachReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
@@ -217,24 +219,19 @@ singleFileGate prelude target =
     frontEnd
       (stdlibExportsReader target.roots)
       (d =>
-        let (trees, report, outputs) =
+        let Driven { made = trees, report, outputs } =
           singlePairDrive
             prelude
             { target | decls = frontUserDecls d target.decls }
             d.fdResolved
-        (
-          (
-            trees,
-            checkDriveOf
-              (omKeys d.fdInputs.diStdlibOwned)
-              []
-              d.fdResolved
-              report
-              outputs,
-          ),
-          report,
-          outputs,
-        ))
+        let judged =
+          checkDriveOf
+            (omKeys d.fdInputs.diStdlibOwned)
+            []
+            d.fdResolved
+            report
+            outputs
+        Driven { made = (trees, judged), report = report, outputs = outputs })
       FrontInput {
         fiInputs =
           testDriveInputs (singleOwnership prelude target) [] prelude.coreDecls,
@@ -275,7 +272,7 @@ singleFileGate prelude target =
 singlePairDrive : TestPrelude ->
   TestTarget ->
   ResolvedProgram ->
-  <IO> (ProgramTrees, TcReport, DriveOutputs)
+  <IO> Driven ProgramTrees
 singlePairDrive prelude target resolved =
   let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
   let rawM = [(rootId, target.decls)]
@@ -299,7 +296,11 @@ singlePairDrive prelude target resolved =
     ownership = ownership,
   }
   let helperDrive = wholeHelperDrive written
-  (ProgramTrees { written, core, modules, facts, helperDrive }, report, outputs)
+  Driven {
+    made = ProgramTrees { written, core, modules, facts, helperDrive },
+    report = report,
+    outputs = outputs,
+  }
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it.
 public export data MultiRequest = MultiRequest {
@@ -492,7 +493,7 @@ gatedDrive : MultiRequest ->
   OrdMap String ->
   List LoadedDecls ->
   ResolvedProgram ->
-  (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
+  (ResolvedProgram -> <IO> Driven ElabResult) ->
   <IO> Result TestReportError (Option ElabResult)
 gatedDrive request scope sources mods written drive =
   let TestTarget { path, roots, ... } = request.target
@@ -699,7 +700,7 @@ oneShotElab : MultiRequest ->
   GraphScope ->
   List LoadedDecls ->
   ResolvedProgram ->
-  <IO> (ElabResult, TcReport, DriveOutputs)
+  <IO> Driven ElabResult
 oneShotElab request scope mods resolved =
   let coreDecls = resolvedCore resolved
   let decls = resolvedModules resolved
@@ -755,7 +756,7 @@ treesOfElab prelude scope rawModules elaborated =
 -- and any other elaborates the graph again.
 gatedTrees : TestPrelude ->
   GraphScope ->
-  (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
+  (ResolvedProgram -> <IO> Driven ElabResult) ->
   List (String, List Decl) ->
   ResolvedProgram ->
   ElabResult ->
@@ -768,7 +769,8 @@ gatedTrees prelude scope drive rawModules written elaborated =
       own = _ => elabErrors elaborated,
       bridged =
         decls =>
-          let (elab, _, _) = drive (injectedResolved scope.walk written decls)
+          let Driven { made = elab, ... } =
+            drive (injectedResolved scope.walk written decls)
           let trees =
             treesOfElab prelude scope (injectIntoLast decls rawModules) elab
           ({ trees | helperDrive = gated () }, elabErrors elab),
@@ -785,7 +787,7 @@ unelaboratedTrees =
   Err
     "medaka test: internal error: a graph resolve rejected has no elaborated trees"
 
-type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)
+type TestTreeDrive = Bool -> ResolvedProgram -> <IO> Driven ElabResult
 
 -- The verbatim and injected drives share the same imports and their binders.
 -- Relocate their files once so an in-process recording keeps its imports' identities.
@@ -877,7 +879,7 @@ forceInjected prelude scope drive mods synthDecls written injectedProgram =
   let resolved = match injectedProgram
     Some program => program
     None => injectedResolved scope.walk written synthDecls
-  let (elab, _, _) = drive False resolved
+  let Driven { made = elab, ... } = drive False resolved
   injectedExampleDiags := exampleDiagLines elab.erPerModule
   Ok (treesOfElab prelude scope injected elab)
 
@@ -966,7 +968,7 @@ elaborateModulesMangledReport : (Bool, List String) ->
   ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag), TcReport, DriveOutputs)
 elaborateModulesMangledReport ownership valueMain resolved =
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       (judgedInputs
         (testDriveInputs ownership [] (resolvedCore resolved))

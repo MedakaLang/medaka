@@ -18,7 +18,7 @@ import driver.main_autoprint.{
 import frontend.ast.{Decl}
 import frontend.resolve.{resolvedCore, resolvedModules}
 import tools.check_policy.{EntryAnalysis, analyzeKeyedReport}
-import types.tc_types.{DriveOutputs(..)}
+import types.tc_types.{Driven(..), DriveOutputs(..)}
 import types.publish.{TcReport}
 import types.capability_manifest.{EntryKey(..)}
 
@@ -105,11 +105,11 @@ elaborateRun : (String -> <IO> Unit) ->
   List String ->
   FrontDriveIn ->
   EntryKey ->
-  <IO> (EntryAnalysis, TcReport, DriveOutputs)
+  <IO> Driven EntryAnalysis
 elaborateRun stop drive seeded d executionDriver =
   let resolved = d.fdResolved
   let modsD = resolvedModules resolved
-  let (analysis, report, outputs) =
+  let driven =
     analyzeKeyedReport
       (match drive
         ServeStdlib => servingKeys d
@@ -121,7 +121,7 @@ elaborateRun stop drive seeded d executionDriver =
       resolved
   -- A program with errors is refused with its diagnostics, the shape of an
   -- `Async` main among them.
-  let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
-    Some msg if isSome report.trChecked => stop msg
+  let _ = match asyncMainShapeError driven.outputs.doEntryOutcome modsD
+    Some msg if isSome driven.report.trChecked => stop msg
     _ => ()
-  (analysis, report, outputs)
+  driven

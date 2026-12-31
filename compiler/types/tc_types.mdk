@@ -974,6 +974,14 @@ public export data DriveOutputs = DriveOutputs {
   doCarried : OrdMap (List TcDiag),
 }
 
+-- What one graph drive hands back: [made], what its caller asked it for, beside the
+-- report and the outputs of the same drive.
+public export data Driven a = Driven {
+  made : a,
+  report : TcReport,
+  outputs : DriveOutputs,
+}
+
 -- The outputs of a program no drive checked.
 export
 emptyDriveOutputs : Unit -> DriveOutputs

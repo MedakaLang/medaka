@@ -29,7 +29,7 @@ import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv, mangledName, MangledUnits(..)}
 import types.publish.{TcReport}
-import types.tc_types.{ElabResult}
+import types.tc_types.{Driven(..), ElabResult}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
@@ -74,7 +74,7 @@ checkedModules : List (String, String) ->
 checkedModules sources = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
-  let (elab, report, _) =
+  let Driven { made = elab, report, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

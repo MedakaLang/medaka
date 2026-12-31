@@ -3,7 +3,7 @@
 -- through `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids and chain keys of its own, because the cache is keyed
 -- by module id and lives for the process.
-import types.tc_types.{StepKeys(..)}
+import types.tc_types.{Driven(..), StepKeys(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
   expectSatisfies, expectFalse, expectTrue, fail
@@ -545,7 +545,7 @@ test "recording without requests retains the exact owner for a later served requ
   let (_, cold) = ownerDrive []
   let (warmReport, warm) = ownerDrive ownerSelectors
   let (_, again) = ownerDrive (drop 1 ownerSelectors)
-  let (_, trees, treeOut) =
+  let Driven { report = trees, outputs = treeOut, ... } =
     elaborateModulesWithReport
       { defaultDriveInputs | diManifestRequests = ownerSelectors }
       False
@@ -631,7 +631,7 @@ treeDrive : Int ->
   List (String, String) ->
   (List String, String, Int)
 treeDrive seed chainKey runtime core mods =
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesChainReport
       defaultDriveInputs
       False
@@ -1124,7 +1124,7 @@ servedIndex : Int ->
   List (String, String) ->
   (Int, Int, List String, Int)
 servedIndex seed chainKey runtime core mods =
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesChainReport
       defaultDriveInputs
       False
@@ -1184,7 +1184,7 @@ diagsChain = [
 -- The number of modules a keyed tree drive over [diagsChain] served.
 treeServedCount : Int -> String -> Int
 treeServedCount seed chainKey =
-  let (_, _, outputs) =
+  let Driven { outputs, ... } =
     elaborateModulesChainReport
       defaultDriveInputs
       False
@@ -1247,7 +1247,7 @@ orderChain = [
 -- may use it.
 orderDrive : Int -> String -> (Int, List (String, List String))
 orderDrive seed chainKey =
-  let (_, _, outputs) =
+  let Driven { outputs, ... } =
     elaborateModulesChainReport
       defaultDriveInputs
       False

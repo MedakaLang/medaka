@@ -30,8 +30,8 @@ import types.serve_policy.{
   headedModules, stepSource, fileServed, servable
 }
 import types.tc_types.{
-  DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..), GraphRun(..),
-  TcConfig(..)
+  Driven(..), DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..),
+  GraphRun(..), TcConfig(..)
 }
 import types.typecheck.{
   checkModulesChainReportForGraph, defaultDriveInputs,
@@ -242,7 +242,7 @@ test "a linked recording emits only newly checked inputs and keeps their publish
     ("phrase_two", "import phrase_one.{x}\nexport y : Int\ny = x + 1")
   let check keysFor inputs =
     let graph = inputs ++ [("phrase_end", "")]
-    let (elab, report, outputs) =
+    let Driven { made = elab, report, outputs } =
       elaborateModulesChainReport
         defaultDriveInputs
         False

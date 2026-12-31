@@ -28,7 +28,7 @@ import ir.core_ir.{CProgram(..)}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
-import types.tc_types.{ElabResult}
+import types.tc_types.{Driven(..), ElabResult}
 import frontend.ast.{externDecls}
 import driver.package_graph.{entryDirOf}
 import test_process.{
@@ -158,7 +158,7 @@ checkVm expected anyMain owned runtime core modules = do
   let inputs = { driveInputsFor None False owned |
     diManifestRequests = [ExactEntry entryKey HostInvocation],
   }
-  let (elab, report, _) =
+  let Driven { made = elab, report, ... } =
     elaborateModulesWithReport
       inputs
       False
@@ -587,7 +587,7 @@ runVmPackage entryPath host interfacePath arguments = do
   let core = resolvedCore front.fgResolved
   let desugared = resolvedModules front.fgResolved
   let driver = EntryKey "async" "runMain"
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       (executedMainInputs inputs driver desugared)
       (valueMainCandidate core desugared)

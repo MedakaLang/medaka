@@ -65,7 +65,7 @@ import types.typecheck.{
   dropModSchemes, entrySplit, ModDiags, tcMsg
 }
 import types.tc_types.{
-  DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+  Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
@@ -269,29 +269,22 @@ checkReportOf steps chainKey original =
 -- The check drive with its `CheckDrive`, taken off the report before anything
 -- else can drive.
 export
-checkDriveReport : String ->
-  FrontDriveIn ->
-  (CheckDrive, TcReport, DriveOutputs)
+checkDriveReport : String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReport chainKey d = checkDriveReportWith NoSteps chainKey d
 
 -- `checkDriveReport` whose drive serves and records as [steps] says.
 export
-checkDriveReportWith : ChainSteps ->
-  String ->
-  FrontDriveIn ->
-  (CheckDrive, TcReport, DriveOutputs)
+checkDriveReportWith : ChainSteps -> String -> FrontDriveIn -> Driven CheckDrive
 checkDriveReportWith steps chainKey d =
-  let (r, outputs) = checkReportOf steps chainKey d
-  (
+  let (report, outputs) = checkReportOf steps chainKey d
+  let made =
     checkDriveOf
       (omKeys d.fdInputs.diStdlibOwned)
       d.fdMods
       d.fdResolved
-      r
-      outputs,
-    r,
-    outputs,
-  )
+      report
+      outputs
+  Driven { made, report, outputs }
 
 -- The `CheckDrive` of a drive over [resolved] that returned [r] and [outputs];
 -- [mods] is the loaded graph, `[]` for a single file no loader read, and [owned]
@@ -328,10 +321,7 @@ checkDriveOf owned mods resolved r outputs = match (
 -- (#4053).  A graph's report is rendered later from its `trDiagnostics`, so its
 -- `cdLines` are empty.  `target` and `roots` make the drive's chain key.
 export
-checkFrontDrive : String ->
-  List String ->
-  FrontDriveIn ->
-  (CheckDump, TcReport, DriveOutputs)
+checkFrontDrive : String -> List String -> FrontDriveIn -> Driven CheckDump
 checkFrontDrive target roots d = checkFrontDriveWith NoSteps target roots d
 
 -- `checkFrontDrive` whose drive serves and records as [steps] says.
@@ -340,18 +330,25 @@ checkFrontDriveWith : ChainSteps ->
   String ->
   List String ->
   FrontDriveIn ->
-  (CheckDump, TcReport, DriveOutputs)
+  Driven CheckDump
 checkFrontDriveWith steps target roots d =
-  let (drive, r, outputs) =
-    checkDriveReportWith steps (chainKeyOf target roots) d
+  let driven = checkDriveReportWith steps (chainKeyOf target roots) d
   let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
-      let (_, schemes, _, tcWarns) = entrySplit r
+      let (_, schemes, _, tcWarns) = entrySplit driven.report
       let scope =
-        option identity scopeOfFile d.fdFileModule r.trPartial.paTypeScope
+        option
+          identity
+          scopeOfFile
+          d.fdFileModule
+          driven.report.trPartial.paTypeScope
       schemeLines scope schemes ++ map tcMsg tcWarns
     _ => []
-  (CheckDump { cdLines = lines, cdDrive = drive }, r, outputs)
+  Driven {
+    made = CheckDump { cdLines = lines, cdDrive = driven.made },
+    report = driven.report,
+    outputs = driven.outputs,
+  }
 
 -- Whether the checked decls bind `otherwise` anywhere: as a top-level function,
 -- a parameter, a let/where binder (value or function), a lambda or pattern
@@ -668,17 +665,14 @@ public export data FrontOutput a = FrontOutput {
 
 -- A drive that keeps the resolved program it ran over beside its report and
 -- outputs.
-keptResolved : ChainSteps ->
-  String ->
-  FrontDriveIn ->
-  (ResolvedProgram, TcReport, DriveOutputs)
+keptResolved : ChainSteps -> String -> FrontDriveIn -> Driven ResolvedProgram
 keptResolved steps chainKey d =
   let (r, o) = checkReportOf steps chainKey d
-  (d.fdResolved, r, o)
+  Driven { made = d.fdResolved, report = r, outputs = o }
 
 export
 frontEnd : (List String -> <e> List (String, List String)) ->
-  (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
+  (FrontDriveIn -> <e> Driven a) ->
   FrontInput ->
   <e> FrontOutput a
 frontEnd exportsFor drive = go
@@ -816,7 +810,7 @@ frontEnd exportsFor drive = go
 -- A single file's front end: the raw-tree passes, resolve, then [drive] over the
 -- file as the module [naming] gives when resolve accepted it.
 frontSingle : (List String -> <e> List (String, List String)) ->
-  (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
+  (FrontDriveIn -> <e> Driven a) ->
   FrontInput ->
   FrontNaming ->
   LoadedDecls ->
@@ -837,7 +831,7 @@ frontSingle exportsFor drive fi naming (LoadedDecls { modId = mid, path, decls =
   match s.resolveClean
     False => undrivenOutput [(path, s.surfaceDiags)]
     True =>
-      let (kept, r, outputs) = drive FrontDriveIn {
+      let Driven { made = kept, report = r, outputs } = drive FrontDriveIn {
         fdInputs = fi.fiInputs,
         fdResolved = s.surfaceResolved,
         fdMods = [],
@@ -876,13 +870,13 @@ guardedFrontWalk allowInternal trusted classes sibling rsrc csrc = { internalFro
 
 -- The verb's drive of a graph resolve admitted, its per-module diagnostics
 -- folded into `buckets`, which hold every loaded file.
-drivenGraph : (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
+drivenGraph : (FrontDriveIn -> <e> Driven a) ->
   GraphWarnings ->
   FrontDriveIn ->
   List (String, List Diag) ->
   <e> FrontOutput a
 drivenGraph drive warnings d buckets =
-  let (kept, r, outputs) = drive d
+  let Driven { made = kept, report = r, outputs } = drive d
   let folded =
     typecheckDiagsFold
       outputs

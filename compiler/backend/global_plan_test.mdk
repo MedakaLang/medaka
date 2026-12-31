@@ -6,6 +6,7 @@ import backend.global_plan.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
+import types.tc_types.{Driven(..)}
 import types.annotate.{annotateProgram}
 import types.program_facts.{
   emptyFacts,
@@ -338,7 +339,7 @@ test "untyped: source order grouped by module, refused on an eager cycle" =
 typedProgram : List (String, String) -> <IO, FileRead> Result String CProgram
 typedProgram modules = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       (driveInputsFor None False [])
       False

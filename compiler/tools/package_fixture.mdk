@@ -6,6 +6,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
 import frontend.resolve.{openWalk, resolveGraph}
+import types.tc_types.{Driven(..)}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
@@ -72,7 +73,7 @@ elaborateLibraries : List (String, String) ->
 elaborateLibraries sources = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   let runtime = desugar (parse rsrc)
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       (driveInputsFor None False [])
       False

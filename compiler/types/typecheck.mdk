@@ -105,6 +105,7 @@ import types.effect_rows.{
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
 import types.tc_types.{
+  Driven(..),
   SiteKind(..),
   ServeStep(..),
   Provenance(..),
@@ -2739,8 +2740,7 @@ elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- the evidence table and dict-passes the marked trees, and that it returns the
 -- diagnostics the drive raised as its residual.
 elaborateModules inputs resolved =
-  match elaborateModulesWithSchemes inputs False resolved
-    (result, _, _) => result
+  (elaborateModulesWithReport inputs False None resolved).made
 
 -- `elaborateModules` together with the prelude's schemes and the entry module's own
 -- schemes, from the SAME drive: a verb that both reads types and evaluates the
@@ -2752,9 +2752,10 @@ elaborateModulesWithSchemes : DriveInputs ->
   ResolvedProgram ->
   (ElabResult, List (String, PubScheme), List (String, PubScheme))
 elaborateModulesWithSchemes inputs valueMain resolved =
-  let (result, r, _) = elaborateModulesWithReport inputs valueMain None resolved
-  let (core, entrySchemes, _, _) = entrySplit r
-  (result, core, entrySchemes)
+  let Driven { made, report, ... } =
+    elaborateModulesWithReport inputs valueMain None resolved
+  let (core, entrySchemes, _, _) = entrySplit report
+  (made, core, entrySchemes)
 
 -- `elaborateModulesWithSchemes` returning its drive's whole report and outputs
 -- beside the elaboration.  `executes` names the `async` driver of a caller that runs or
@@ -2764,7 +2765,7 @@ elaborateModulesWithReport : DriveInputs ->
   Bool ->
   Option String ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
+  Driven ElabResult
 elaborateModulesWithReport inputs valueMain executes resolved =
   fst (elabTreesDrive (driveArgs inputs valueMain executes None None resolved))
 
@@ -2777,7 +2778,7 @@ elaborateModulesChainReport : DriveInputs ->
   String ->
   StepKeys ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
+  Driven ElabResult
 elaborateModulesChainReport inputs valueMain chainKey stepKeys resolved =
   fst (elaborateModulesKeyed inputs valueMain None chainKey stepKeys resolved)
 
@@ -2788,7 +2789,7 @@ elaborateModulesKeyed : DriveInputs ->
   String ->
   StepKeys ->
   ResolvedProgram ->
-  ((ElabResult, TcReport, DriveOutputs), List DeclEnvModule)
+  (Driven ElabResult, List DeclEnvModule)
 elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
   let keyed = chainKeyed chainKey stepKeys (resolvedPreludeKey resolved)
   let (result, ctx) =
@@ -2796,12 +2797,12 @@ elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
   (result, ctx.declEnvsRef.value.deModules)
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
-elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
+elabTreesDrive : DriveArgs -> (Driven ElabResult, GraphCtx)
 elabTreesDrive args = elabDriveResult (driveGraphK GOutTrees args)
 
-elabDriveResult : GraphDrive -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
+elabDriveResult : GraphDrive -> (Driven ElabResult, GraphCtx)
 elabDriveResult g = (
-  (
+  Driven
     ElabResult {
       erCore = g.gdCore,
       erModules = g.gdModules,
@@ -2810,10 +2811,9 @@ elabDriveResult g = (
       erEvidence = g.gdEvTable,
       erDispositions = g.gdDispositions,
       erFacts = elabFactsOf g.gdOutputs g.gdBinders,
-    },
-    g.gdReport,
+    }
+    g.gdReport
     g.gdOutputs,
-  ),
   g.gdGraph,
 )
 

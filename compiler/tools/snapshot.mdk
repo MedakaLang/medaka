@@ -1,4 +1,5 @@
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
+import types.tc_types.{Driven(..)}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -582,7 +583,7 @@ emitElaborated root sel runtimeDecls userDecls =
   -- `entry_support.runEmitWith` runs (mirrors `llvm_emit_typed_main.mdk`'s
   -- `runEmit`), so a name-keyed table below sees the same stamped names a real
   -- build's tables do.
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       (driveInputsFor !selectedProfile False [])
       False

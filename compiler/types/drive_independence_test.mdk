@@ -1,7 +1,7 @@
 -- A drive starts from its inputs and the process's interners alone: what an earlier
 -- drive in the same process left behind (type-error flag and list, admitted methods,
 -- match oracle and warnings, a location) is not visible to the next one.
-import types.tc_types.{qualRows, StepKeys(..)}
+import types.tc_types.{Driven(..), qualRows, StepKeys(..)}
 import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -75,7 +75,7 @@ mods ms = map ((m, s) => (m, desugar (parseLocated s))) ms
 -- The tree arm's verdict: (had type errors, residual error count).
 elab : List (String, String) -> (Bool, Int)
 elab ms =
-  let (ElabResult { erResidual = residual, ... }, _, o) =
+  let Driven { made = ElabResult { erResidual = residual, ... }, outputs = o, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

@@ -1,3 +1,4 @@
+import types.tc_types.{Driven(..)}
 import types.program_facts.{withSymbolOrigins}
 import frontend.route.{instanceRoute}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -233,7 +234,7 @@ typedElaboratedFacts : List Decl ->
   List Decl ->
   (List Decl, ProgramFacts)
 typedElaboratedFacts runtimeDecls preludeDecls userDecls =
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False
