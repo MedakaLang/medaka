@@ -215,7 +215,7 @@ data Server = Server {
   -- asked again at each call: the sources may change while the server runs
   buildSources : Unit -> <IO> BuildSources,
   version : String,
-  trace : TraceContext,
+  telemetry : TraceContext,
   state : Ref McpState,
   style : Ref ReplyStyle,
 }
@@ -223,11 +223,11 @@ data Server = Server {
 handleToolsCall : Server -> String -> Json -> Json -> <IO> Unit
 handleToolsCall server requestId idJson params = match fieldStr "name" params
   None =>
-    let token = beginCall server.trace requestId "unknown"
+    let token = beginCall server.telemetry requestId "unknown"
     refuse token (errorMsg idJson (-32602) "tools/call: missing 'name'")
   Some name =>
     let safeName = if isSome (lookupTool name) then name else "unknown"
-    let token = beginCall server.trace requestId safeName
+    let token = beginCall server.telemetry requestId safeName
     let args = fieldOr "arguments" params
     let stdlibDir = server.prelude.pnStdlibDir
     logMcpCall "tools/call" name (render args)
@@ -276,7 +276,7 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
 dispatchMsg : Server -> String -> Json -> <IO> Unit
 dispatchMsg server requestId msg = match (asArray msg, methodOf msg)
   (Some _, _) =>
-    let token = beginCall server.trace requestId "protocol"
+    let token = beginCall server.telemetry requestId "protocol"
     refuse
       token
       (errorMsg
@@ -289,7 +289,7 @@ dispatchMsg server requestId msg = match (asArray msg, methodOf msg)
     if meth /= "tools/call" then logMcpCall meth "" ""
     match (meth, get "id" msg)
       ("notifications/cancelled", _) =>
-        recordProtocol server.trace "cancel_requested" requestId
+        recordProtocol server.telemetry "cancel_requested" requestId
       ("notifications/initialized", _) | (_, None) => ()
       (_, Some idJson) =>
         answerRequest server requestId idJson (fieldOr "params" msg) meth
@@ -320,7 +320,7 @@ answerRequest _ _ idJson _ "tools/list" =
 answerRequest server requestId idJson params "tools/call" =
   handleToolsCall server requestId idJson params
 answerRequest server requestId idJson _ meth =
-  let token = beginCall server.trace requestId "protocol"
+  let token = beginCall server.telemetry requestId "protocol"
   refuse token (errorMsg idJson (-32601) "Method not found: \{meth}")
 
 -- Parse and dispatch one input line.  A blank line is skipped.  A line that is
@@ -332,7 +332,7 @@ handleLine server requestId raw =
   if line /= "" then match parse line
     Err why =>
       logMcp "parse error: \{why}"
-      let token = beginCall server.trace requestId "protocol"
+      let token = beginCall server.telemetry requestId "protocol"
       refuse token (errorMsg (requestIdIn line) (-32700) why)
     Ok msg => dispatchMsg server requestId msg
 
@@ -341,7 +341,7 @@ serveLoop : Server -> <IO> Unit
 serveLoop server = match readLineOpt ()
   None => ()
   Some raw =>
-    let counter = server.trace.traceCounter
+    let counter = server.telemetry.traceCounter
     let requestId = intToString !counter
     counter := !counter + 1
     handleLine server requestId raw
@@ -364,7 +364,7 @@ runMcpServer prelude buildSources version =
     prelude = prelude,
     buildSources = buildSources,
     version = version,
-    trace = TraceContext {
+    telemetry = TraceContext {
       traceSettings = traceSettingsOfEnv (),
       traceCounter = Ref 0,
     },
