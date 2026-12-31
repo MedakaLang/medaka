@@ -14,6 +14,10 @@
 import driver.diag_json.{cjAllToJsonWith}
 import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
 import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
+import eval.constructors.{
+  ctorToTypeRef, ctorFieldOrdersRef, installCtorFieldOrders, namedCtorFields,
+  collectCtors, boolSeeds
+}
 import eval.file_place.{
   Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
   heldElement, pointedOf, judge, spelt, pathComponents, appendComponent, pathMax
@@ -24,11 +28,10 @@ import eval.value.{
 }
 import frontend.ast.{SiblingPair}
 import frontend.ast.{
-  unplaced, declaredRecordFieldOrders, variantName, ifaceMethodName,
-  implMethodName, noBinderId, Loc(..), Lit(..), Ty(..), Addr(..), Pat(..),
-  RecPatField(..), Guard(..), Arm(..), DoStmt(..), FieldAssign(..),
-  FunClause(..), LetBind(..), Expr(..), NameRef(..), Ident(..), Ns(..),
-  identModule, Route(..), ConPayload(..), Variant(..), IfaceMethod(..),
+  unplaced, variantName, ifaceMethodName, implMethodName, noBinderId, Loc(..),
+  Lit(..), Ty(..), Addr(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
+  DoStmt(..), FieldAssign(..), FunClause(..), LetBind(..), Expr(..),
+  NameRef(..), Ident(..), Ns(..), identModule, Route(..), IfaceMethod(..),
   MethodDefault(..), ImplMethod(..), UsePath(..), UseMember(..),
   useMemberOrigin, useMemberLocal, qualifiedLocal, Decl(..), ExternDecl(..),
   TyConOrigin, ifaceIdentity, isTaggedFixedHead, fixedWidthMask, ifaceIdMatches,
@@ -41,7 +44,7 @@ import frontend.visibility.{
   explicitOverWild
 }
 import hash_map as HM
-import list.{drop, findMap, last, take, zip, zipWith, lookup}
+import list.{drop, findMap, last, take, zipWith, lookup}
 import support.diag_codes.{DiagCode(..)}
 import support.opcount.{opBump}
 import support.ordmap.{
@@ -168,13 +171,6 @@ export
 startsWithAt : String -> Bool
 startsWithAt s = startsWith "@" s
 
--- ── typeclass dispatch: ctor→type table + runtime tag ─────────────────────
--- A process-global ctor→type map;
--- evalProgram seeds it before any dispatch.  Reading it stays pure (ref read).
-export
-ctorToTypeRef : Ref (List (String, String))
-ctorToTypeRef = Ref []
-
 -- #2076: a process-global set of USER-declared `extern` names (mirrors
 -- `ctorToTypeRef` immediately above) — evalModulesWith seeds it before any
 -- lookup, same as ctorToTypeRef.  Consulted ONLY by `lookupFrames`'s failure
@@ -199,20 +195,6 @@ externDeclNamesOfDecls ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
 externDeclNamesOfDecls ((DAttrib _ inner) :: rest) =
   externDeclNamesOfDecls [inner] ++ externDeclNamesOfDecls rest
 externDeclNamesOfDecls (_ :: rest) = externDeclNamesOfDecls rest
-
--- Each named-field constructor's field names, in declaration order.  A positional
--- constructor has no entry.  Read at every field access, so it is a map: a program
--- may declare hundreds.
-ctorFieldOrdersRef : Ref (OrdMap (List String))
-ctorFieldOrdersRef = Ref omEmpty
-
--- Reads the table off a program's declarations.  The first declaration of a
--- constructor name wins.
-export
-installCtorFieldOrders : List Decl -> Unit
-installCtorFieldOrders decls =
-  ctorFieldOrdersRef :=
-    omFromPairs (reverseL (declaredRecordFieldOrders decls)) omEmpty
 
 -- ARGSTAMP-UNIFY / genuine #21: per (impl-method-name, route-word) the number of
 -- LEADING dict params the elaborated impl method consumes.  An arg-position RDict site
@@ -748,12 +730,6 @@ matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
   None => None
   Some v => matchRecField f mp v rest fs
 
--- The fields of a positional VCon built by a named-field constructor, by name in
--- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
-namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
-namedCtorFields ctor vals =
-  map (order => zip order vals) (omLookup ctor !ctorFieldOrdersRef)
-
 matchRecField : String ->
   Option Pat ->
   Value e ->
@@ -796,16 +772,6 @@ matchPats (p :: ps) (v :: vs) = match matchPat p v
   None => None
   Some b => map (b ++ _) (matchPats ps vs)
 matchPats _ _ = None
-
--- ── constructor builders ──────────────────────────────────────────────────
-export
-makeCtor : String -> Int -> Value e
-makeCtor name arity = makeCtorGo name arity []
-
-makeCtorGo : String -> Int -> List (Value e) -> Value e
-makeCtorGo name arity acc
-  | arity <= 0 = VCon name (reverseL acc)
-  | otherwise = VPrim (v => makeCtorGo name (arity - 1) (v :: acc))
 
 -- ── application ───────────────────────────────────────────────────────────
 -- non-colliding alias of `apply` for importers: the prelude (core.mdk) also
@@ -2262,26 +2228,6 @@ signExtend32 n =
   let m = bitAnd n 4294967295
   if m >= 2147483648 then m - 4294967296 else m
 
--- ── program driver ────────────────────────────────────────────────────────
-export
-collectCtors : List Decl -> List (String, Value e)
-collectCtors prog = flatMap ctorsOfDecl prog
-
-ctorsOfDecl : Decl -> List (String, Value e)
-ctorsOfDecl (DData { dataCtors = variants }) = map ctorEntry variants
-ctorsOfDecl (DNewtype { newtypeCtor = con, newtypeFieldTy = fty }) =
-  [ctorEntry (Variant con (ConPos [fty]))]
-ctorsOfDecl (DAttrib _ d) = ctorsOfDecl d
-ctorsOfDecl _ = []
-
-ctorEntry : Variant -> (String, Value e)
-ctorEntry (Variant n payload) = (n, makeCtor n (payloadArity payload))
-
-export
-payloadArity : ConPayload -> Int
-payloadArity (ConPos tys) = listLen tys
-payloadArity (ConNamed fs _) = listLen fs
-
 funDefs : List Decl -> List (String, SitedClause)
 -- The interpreter keeps its own copy of typecheck.mdk's decl flattening: it
 -- must run with no typechecker in its import closure — untyped eval is a real
@@ -2530,13 +2476,6 @@ defaultNamesOf (IfaceMethod _ _ None _) = []
 export
 cellResult : (String, Ref (Value e)) -> (String, Value e)
 cellResult (n, cell) = (n, !cell)
-
--- True/False plus `otherwise` (a trivial prelude binding ubiquitous in guards;
--- the eval_probe oracle injects the same so prelude-free fixtures can use it)
-export
-boolSeeds : List (String, Value e)
-boolSeeds =
-  [("True", VBool True), ("False", VBool False), ("otherwise", VBool True)]
 
 -- ── extern primitives (the stdlib kernel) ─────────────────────────────────
 -- Each primitive wraps the native extern, doing the Value-boundary
