@@ -17,8 +17,9 @@ import frontend.ast.{
   Decl(..), ExternDecl(..), Expr(..), Loc(..), noDeclLoc, noBinderId
 }
 import frontend.marker.{declRefs, localBoundNames}
-import eval.eval.{eval, extendEnv, envFrameCells, ppValue}
+import eval.eval.{eval, extendEnv, envFrameCells}
 import eval.value.{Value(..), EvalEnv, force}
+import eval.render.{ppValue}
 import support.util.{filterList, insertNames}
 import support.graph.{markReachable}
 import tools.doctest.{ExResult(..)}

@@ -1,9 +1,10 @@
 -- Sibling tests for records and named-field constructors (records.mdk).
 
 import test.{expectAll, expectEqual}
-import eval.eval.{ppValue, recordCreateValue}
+import eval.eval.{recordCreateValue}
 import eval.value.{Value(..)}
 import eval.constructors.{installCtorFieldOrders}
+import eval.render.{ppValue}
 import frontend.parser.{parse}
 
 test "a constructor's field order is its first declaration's" =

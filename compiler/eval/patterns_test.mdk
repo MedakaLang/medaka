@@ -2,8 +2,9 @@
 
 import test.{expectAll, expectEqual}
 import frontend.ast.{noBinderId, unplaced, Lit(..), Pat(..), TyConOrigin(..)}
-import eval.eval.{matchPat, ppValue}
+import eval.eval.{matchPat}
 import eval.value.{Value(..)}
+import eval.render.{ppValue}
 
 -- Render bindings so these assertions also pin their left-to-right order.
 matchedBindings : Pat -> Value e -> Option (List (String, String))

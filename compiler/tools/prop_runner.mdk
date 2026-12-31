@@ -23,9 +23,10 @@ import frontend.ast.{
 }
 import eval.eval.{
   apply, eval, extendEnv, envFrameCells, lookupEnv, lookupRuntimeBinding,
-  ppValue, readOutput, recordCreateValue, resetOutput
+  readOutput, recordCreateValue, resetOutput
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
+import eval.render.{ppValue}
 import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}

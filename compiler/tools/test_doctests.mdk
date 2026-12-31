@@ -12,9 +12,10 @@ import types.typecheck.{elaborateModules}
 import types.program_facts.{factsOfElab}
 import eval.eval.{
   evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
-  testCapableExterns, lookupBinding, applyValue, ppValue
+  testCapableExterns, lookupBinding, applyValue
 }
 import eval.value.{Value(..), force}
+import eval.render.{ppValue}
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
   exampleLines, exampleNamed, synthBinderName

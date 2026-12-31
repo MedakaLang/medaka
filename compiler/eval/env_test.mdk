@@ -3,9 +3,10 @@
 import test.{expectAll, expectEqual}
 import eval.eval.{
   indexedFrame, installFrameConsts, lookupEnv, pushFrame, evalFileTagName,
-  lookupEnvOpt, ppValue
+  lookupEnvOpt
 }
 import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.render.{ppValue}
 import types.program_facts.{emptyFacts}
 import support.opcount.{setOpCounting, opSnap}
 

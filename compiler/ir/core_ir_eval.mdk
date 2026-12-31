@@ -60,7 +60,7 @@ import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
   indexedFrame, lookupEnv, extendEnv, pushFrame, findCell, matchPat,
   startsWithAt, evalArithAt, evalUnopAt, consVal, appendVal, externBindings,
-  installFrameConsts, cellResult, lookupBinding, isNullary, ppValue, readOutput,
+  installFrameConsts, cellResult, lookupBinding, isNullary, readOutput,
   resetOutput, evalRange, rangeListMk, rangeArrayMk, evalRecordUpdate,
   recordCreateValue, evalValueField, evalField, applyDicts, applyMethodDicts,
   coalesceImpls, installDispatchTables, implMethodNames, moduleExports,
@@ -75,6 +75,7 @@ import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
   makeCtor, boolSeeds, ctorToTypeRef, collectCtors, installCtorFieldOrders
 }
+import eval.render.{ppValue}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
