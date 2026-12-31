@@ -11,9 +11,11 @@
 -- Validated by rendering pp_value of a program's `main` binding and diffing
 -- against dev/eval_probe.exe (Eval.eval_program ~prelude:false → Eval.pp_value).
 
-import driver.diag_json.{cjAllToJsonWith}
-import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
-import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
+import eval.abort.{
+  currentEvalLoc, currentEvalFile, updateEvalLoc, markTrapSite, runtimePanic,
+  fmtSentinel, pPanic, pIndexErrorAt, pIndexErrorAtSite, pPanicAt, pSliceError,
+  pExit
+}
 import eval.constructors.{
   ctorToTypeRef, ctorFieldOrdersRef, installCtorFieldOrders, namedCtorFields,
   collectCtors, boolSeeds
@@ -35,7 +37,7 @@ import eval.value.{
 }
 import frontend.ast.{SiblingPair}
 import frontend.ast.{
-  unplaced, variantName, ifaceMethodName, implMethodName, noBinderId, Loc(..),
+  unplaced, variantName, ifaceMethodName, implMethodName, noBinderId, Loc,
   Lit(..), Ty(..), Addr(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
   DoStmt(..), FieldAssign(..), FunClause(..), LetBind(..), Expr(..),
   NameRef(..), Ident(..), Ns(..), identModule, Route(..), IfaceMethod(..),
@@ -2985,18 +2987,6 @@ resetOutput _ =
   stashRunStdout ""
   ()
 
--- Runtime-diagnostic side channels (RUNTIME-DIAGNOSTIC-CHANNEL-DESIGN.md).
--- currentEvalLoc is updated at every ELoc node; currentEvalFile is set once by
--- the run driver to the target path (the parser leaves Loc.file "").  Neither is
--- read on a successful eval, so valid-program output is untouched.
-export
-currentEvalLoc : Ref Loc
-currentEvalLoc = Ref (Loc "" 0 0 0 0)
-
-export
-currentEvalFile : Ref String
-currentEvalFile = Ref ""
-
 -- #1542: per-module (modId -> file path) map, set once by the run driver from
 -- the SAME loader-produced path map `resolvedErrorsByFile` already
 -- uses for resolve-phase diagnostics (#41/#186/#1360) — reused here so a
@@ -3047,97 +3037,6 @@ evalDepthRef = Ref 0
 evalDepthLimit : Int
 evalDepthLimit = 25000
 
--- Stage 4 (RUNTIME-DIAGNOSTIC-CHANNEL-DESIGN.md Fork C): when set, `runtimePanic`
--- emits the `Diag`-shaped JSON envelope (same shape as `medaka check --json`)
--- instead of located text. Set once by the `run --json` CLI arm; read only at
--- the panic chokepoint. Set by the `run --json` and `test --json` CLI arms;
--- default False on every other path, including every valid-program eval gate.
-export
-runJsonMode : Ref Bool
-runJsonMode = Ref False
-
--- The diagnostics the driver found before evaluation, as (path, source, diagnostics).
--- `run --json` writes one JSON document to standard error, so `runtimePanic` puts these
--- in its own envelope, and the driver writes them itself when the program ends without
--- a panic.  Empty without `--json`.
-export
-pendingRunDiags : Ref (List (String, String, List Diag))
-pendingRunDiags = Ref []
-
--- Update currentEvalLoc from an ELoc span, but IGNORE the placeholder span the
--- non-located `parse` produces (every token collapses to the zero-width
--- `Loc "" 1 0 1 0`).  The prelude (runtime.mdk/core.mdk) is parsed that way, so
--- when a runtime error is reached through a prelude helper (e.g. a literal
--- pattern's Eq comparison, list index dispatch) the prelude's placeholder would
--- otherwise clobber the real user-code span.  A real located atom always has a
--- positive-width span, so this sentinel is unambiguous.
-updateEvalLoc : Loc -> Unit
-updateEvalLoc l = if isNoLoc l then () else currentEvalLoc := l
-
--- Point currentEvalLoc at the start of a trapping expression (convention: a
--- runtime error names the expression that trapped, not the last atom entered).
--- Called after the expression's operands are evaluated, immediately before the
--- operation that may raise.
-markTrapSite : Expr -> Unit
-markTrapSite e = updateEvalLoc (exprStartLoc e)
-
--- Chokepoint for user-facing runtime errors.  `panic` is a noreturn C-abort
--- that never returns to Medaka, so the located, coded diagnostic must be
--- formatted INTO the panic string here (Fork B option iii).  The text prefix
--- is `file:L:C:` with a 0-based column.
---
--- #2400 site census: this is the one hand-built human diagnostic line left in
--- the compiler — every OTHER compile-time channel renders through
--- `driver.diagnostics.ppDiagCliLines` (severity prefix + `file:L:C:` + caret).
--- It is not routed through the renderer, and its reason is structural rather
--- than an oversight:
--- `panic` is a noreturn C-abort reached from the middle of evaluation, and this
--- module has no source text for the frame it died in (`modulePathMap` carries
--- module PATHS, not their bytes) — so there is no caret to draw and no `<IO>`
--- seam to read one at.  It also has no `error: ` prefix because its own banner
--- word is `runtime error [CODE]`, which is not a `Severity`.  Filed as the
--- residual on #2400, not silently left alike-looking.
--- Stage 4: when `runJsonMode` is set, format the SAME `Diag` through the
--- exact serializer `medaka check --json` uses (driver.diagnostics'
--- `cjAllToJsonWith`, which is `cjAllToJson` plus C4's envelope notices),
--- so the envelope ({"files":[{"file":...,"diagnostics":[{code,kind,message,
--- range,severity,source}]}]}) is byte-shape-identical to a compile-time
--- diagnostic. With no source text, the serializer preserves Loc coordinates.
-export
-runtimePanic : DiagCode -> String -> a
-runtimePanic code msg = match !currentEvalLoc
-  Loc f sl sc el ec =>
-    let ff = if f == "" then !currentEvalFile else f
-    -- The string is a COMPLETE, coded runtime diagnostic; mark it with a leading
-    -- 0x01 sentinel so the `panic` abort primitive (mdk_panic) prints it verbatim
-    -- rather than re-wrapping it in its native-user-panic `[E-PANIC]` banner.
-    if !runJsonMode then
-      let diag =
-        Diag
-          SevError
-          (Coded code)
-          msg
-          (Some (Loc ff sl sc el ec))
-          None
-          None
-          Alone
-      -- `pendingRunDiags` FIRST, so the driver's pre-eval warnings and this runtime
-      -- error ride ONE envelope (see that Ref's note).  Empty on every path that did
-      -- not stage anything, which makes this byte-identical to the old single-triple
-      -- call for every fixture that has no warning.
-      panic
-        "\{fmtSentinel}\{cjAllToJsonWith (runEnvelopeFields ()) (!pendingRunDiags ++ [(ff, "", [diag])])}"
-    else
-      panic
-        "\{fmtSentinel}\{ff}:\{intToString sl}:\{intToString sc}: runtime error [\{code}]: \{msg}"
-
--- 0x01 marker (see runtimePanic / mdk_panic): a preformatted runtime diagnostic
--- the abort primitive must print verbatim, never re-banner.
--- `\u{01}` (SOH), written as an ESCAPE, not as a raw 0x01 byte.
--- History: `.claude/dossier/tooling.md` § `fmtSentinel`'s `\u{01}` escape.
-fmtSentinel : String
-fmtSentinel = "\u{01}"
-
 appendOutput : String -> <e> Value e
 appendOutput s =
   outputChunks := s :: !outputChunks
@@ -3175,16 +3074,6 @@ pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
 
 pDiscard : Value e -> <e> Value e
 pDiscard _ = VUnit
-
--- The `panic` extern (stdlib/runtime.mdk: `panic : String -> a`) was missing
--- from externBindings, so a user program's own call to `panic "msg"` hit
--- "unbound identifier: panic" instead of aborting — even though the
--- interpreter's OWN internal errors (division by zero, etc.) already route
--- through the real host `panic` (a genuine, unrecoverable abort — no
--- catchable panics, see AGENTS.md).  Wiring the extern to the same host
--- `panic` fixes both explicit_panic and let_else_fail fixtures.
-pPanic : Value e -> <e> a
-pPanic v = runtimePanic EPanic (unString v)
 
 pRef : Value e -> <e> Value e
 pRef v = VRef (Ref v)
@@ -4054,42 +3943,6 @@ pStringSliceBytes (VInt lo) (VInt hi) (VString s) =
       EPanic
       "stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)"
 pStringSliceBytes _ _ _ = panic "stringSliceBytes: bad operands"
-
--- indexErrorAt idx: the coded E-INDEX-OOB abort an Index/IndexMut impl raises,
--- carrying the offending index.  Kept as a NAMED helper rather than an inline
--- lambda so its `externBindings` row stays on ONE line: the capability-matrix
--- gate reads this table as text and only sees a `("name", ...)` literal key that
--- fmt has not split across lines (test/diff_compiler_capability_matrix.sh).
-pIndexErrorAt : Value e -> <e> Value e
-pIndexErrorAt (VInt i) =
-  runtimePanic EIndexOob "index \{intToString i} out of bounds"
-pIndexErrorAt _ = panic "indexErrorAt: bad operand"
-
--- indexErrorAtSite site idx: indexErrorAt for a native build's located read.
--- The interpreter reports its own site, so the packed one is ignored.
-pIndexErrorAtSite : Value e -> Value e -> <e> Value e
-pIndexErrorAtSite _ i = pIndexErrorAt i
-
--- panicAt site msg: `panic` with a native build's packed site, ignored here
--- for the same reason.
-pPanicAt : Value e -> Value e -> <e> a
-pPanicAt _ v = pPanic v
-
--- sliceError (lo, hiIncl): the coded E-SLICE-OOB abort the Slice impl raises;
--- prints `slice [lo..hi] out of bounds` with the exclusive bound, as `..` reads
--- in a program.
-pSliceError : Value e -> Value e -> <e> Value e
-pSliceError (VInt lo) (VInt hi) =
-  runtimePanic
-    ESliceOob
-    "slice [\{intToString lo}..\{pastText hi}] out of bounds"
-pSliceError _ _ = panic "sliceError: bad operands"
-
--- The number after [n], which for the last `Int` is no `Int`.
-pastText : Int -> String
-pastText n
-  | n == maxBound = "4611686018427387904"
-  | otherwise = intToString (n + 1)
 
 pArrayLength : Value e -> <e> Value e
 pArrayLength (VArray a) = VInt (arrayLength a)
@@ -5132,19 +4985,6 @@ pSleepMsIO (VInt n) =
   sleepMs n
   VUnit
 pSleepMsIO _ = panic "sleepMs: expected Int"
-
--- `exit` ends the process at once with the code given, and is no diagnostic, so it does
--- not go through `runtimePanic`.  It is bound here and not in `externBindings`, which
--- `medaka test` and `medaka repl` install to run many programs in one process: there an
--- `exit 0` in one doctest would end the run as a success.
-pExit : Value e -> <Stderr | e> Value e
-pExit (VInt n) =
-  -- An explicit exit bypasses the return and panic paths. Flush any
-  -- staged JSON diagnostics while the process can still write them.
-  let _ = if !runJsonMode then flushRunEnvelope !pendingRunDiags
-  exit n
-  VUnit
-pExit _ = panic "exit: not an Int"
 
 pAllocBytesIO : Value e -> <IO | e> Value e
 pAllocBytesIO _ = VFloat (allocBytes ())

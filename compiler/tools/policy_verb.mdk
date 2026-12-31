@@ -47,7 +47,8 @@ import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
-import eval.eval.{currentEvalFile, modulePathMap}
+import eval.eval.{modulePathMap}
+import eval.abort.{currentEvalFile}
 import tools.test_options.{Report(..)}
 import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{

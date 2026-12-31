@@ -80,7 +80,8 @@ import driver.check_json.{withModulesHelp}
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
 import types.tc_types.{DriveInputs(..)}
-import eval.eval.{modulePathMap, pendingRunDiags, progArgsRef}
+import eval.eval.{modulePathMap, progArgsRef}
+import eval.abort.{pendingRunDiags}
 import tools.check_policy.{EntryAnalysis(..)}
 import driver.cli_diagnostics.{
   deferredInto, takeShippedPrelude, reportShippedHeaders, dieMsg, runAbort,

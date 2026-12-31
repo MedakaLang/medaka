@@ -1,7 +1,7 @@
 -- Unit tests for `tools/test_seed.mdk`: the abort report a run arms.
 
 import tools.test_seed.{abortEnvelopeTemplate}
-import eval.eval.{currentEvalFile}
+import eval.abort.{currentEvalFile}
 import driver.diagnostic_value.{mkDiag, Severity(..)}
 import driver.diag_json.{cjAllToJsonWith}
 import driver.run_envelope.{abortEnvelopeFields}
