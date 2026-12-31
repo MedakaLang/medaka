@@ -1,0 +1,156 @@
+-- compiler/tools/lsp_inlay_hints.mdk — `textDocument/inlayHint`: the inferred type after the
+-- name of each top-level binding that has no signature.
+
+import driver.interface_files.{PreludeInputs}
+import frontend.ast.{Decl(..), Loc(..), LetBind(..)}
+import frontend.parser.{positionsDecls, DeclPos, declPosLine, declPosNameLoc}
+import int as Int
+import json.{Json(..), jObject, jArray}
+import support.char.{isIdentChar}
+import support.ordmap.{
+  OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
+}
+import support.source_index.{
+  SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
+}
+import tools.lsp_document_env.{hoverEnvFor}
+import tools.lsp_documents.{Docs, docsParsed, docsGet, readAs, repairedSource}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg}
+import tools.lsp_placement.{placementOf, selectProfileOf}
+import tools.syntax_queries.{innerDecl, jPosition}
+import types.publish.{PubScheme, ppPubScheme, pubSchemeIn}
+import types.type_spelling.{TypeScope}
+
+-- ── textDocument/inlayHint ──────────────────────────────────────────────────
+-- For each top-level decl that
+-- binds a value (DFunDef, or the first name of a DLetGroup) AND has no explicit
+-- DTypeSig in the program AND is in the typecheck env, emit one hint at the
+-- column right after its name on its start line, labelled `: <ppScheme>` with
+-- paddingLeft.  #331: now placed from the decl's real NAME-token `Loc`
+-- (`declPosNameLoc` — end column is exact, no scanning) when available;
+-- `columnAfterName`'s col-0 leading-identifier scan survives only as the
+-- fallback for the (should-not-happen for `DFunDef`/`DLetGroup`) `None` case.
+
+-- The binding name a decl introduces a value hint for, or None (mirror
+-- decl_binding_name: only DFunDef + DLetGroup-first).
+declBindingName : Decl -> Option String
+declBindingName d = match innerDecl d
+  DFunDef _ n _ _ _ _ => Some n
+  DLetGroup _ binds => match binds
+    (LetBind n _ _ _) :: _ => Some n
+    [] => None
+  _ => None
+
+-- The name an explicit type signature is of.
+signedName : Decl -> Option String
+signedName d = match innerDecl d
+  DTypeSig _ n _ _ => Some n
+  _ => None
+
+-- Column right after the name on the decl's start line (0-based `line`).  Scan
+-- from char 0 over identifier chars; None if the line has no leading identifier.
+-- Intentionally kept (not retired) as `inlayNamePos`'s `None` fallback — full F5 retirement stays deferred.
+columnAfterName : SourceIndex -> Array Char -> Int -> Option Int
+columnAfterName index arr line =
+  let len = arrayLength arr
+  do
+    lineStart <- sourcePositionToOffset index (line + 1) 0
+    let endCol = identRunLen arr len lineStart 0
+    if endCol == 0 then None else Some endCol
+
+-- Length of the leading identifier run starting at byte `i` (stops at EOL/EOF).
+identRunLen : Array Char -> Int -> Int -> Int -> Int
+identRunLen arr len i0 acc0 = go i0 acc0
+  where
+    go i acc
+      | i >= len = acc
+      | arrayGetUnsafe i arr == '\n' = acc
+      | isIdentChar (arrayGetUnsafe i arr) = go (i + 1) (acc + 1)
+      | otherwise = acc
+
+-- inlay hints for a buffer: zip parse decls with positions, filter to
+-- unsignatured value bindings present in the env, place one hint each.  The
+-- env is hover's (`hoverEnvFor`), so an import-bearing buffer's hints come
+-- from its project analysis, not from the buffer typechecked alone.
+inlayHints : PreludeInputs -> String -> String -> Docs -> <IO> List Json
+inlayHints prelude uri src docs = match hoverEnvFor prelude uri src docs
+  None => []
+  Some env => match docsParsed uri src docs
+    None => []
+    Some (decls, positions) =>
+      inlayZip
+        (indexSource src)
+        (stringToChars src)
+        decls
+        (positionsDecls positions)
+        env.heTypeScope
+        (schemesByName env.heSchemes)
+
+-- Each name's first scheme.
+schemesByName : List (String, PubScheme) -> OrdMap PubScheme
+schemesByName =
+  fold
+    (held (name, scheme) =>
+      if omHasKey name held then held else omInsert name scheme held)
+    omEmpty
+
+-- The (0-based line, col) right after a decl's name: the real name `Loc`'s end
+-- position (#331) when there is one, else the old `columnAfterName` heuristic
+-- over the decl's start line.
+inlayNamePos : SourceIndex -> Array Char -> DeclPos -> Option (Int, Int)
+inlayNamePos index arr p = match declPosNameLoc p
+  Some (Loc _ _ _ el ec) => do
+    off <- sourcePositionToOffset index el ec
+    offsetToUtf16Position index off
+  None =>
+    map
+      (col => (declPosLine p - 1, col))
+      (columnAfterName index arr (declPosLine p - 1))
+
+-- `name` always comes from `declBindingName d`, i.e. the BUFFER's own top-level
+-- binder, and `env` is the buffer's own schemes, so the hit renders the context
+-- the buffer's binding was published with.
+inlayZip : SourceIndex ->
+  Array Char ->
+  List Decl ->
+  List DeclPos ->
+  TypeScope ->
+  OrdMap PubScheme ->
+  List Json
+inlayZip index arr decls poss scope env = go decls poss
+  where
+    signed = omFromNames (filterMap signedName decls) omEmpty
+    go (d :: ds) (p :: ps) = match declBindingName d
+      None => go ds ps
+      Some name =>
+        if omHasKey name signed then
+          go ds ps
+        else match omLookup name env
+          None => go ds ps
+          Some sch => match inlayNamePos index arr p
+            None => go ds ps
+            Some (line, col) =>
+              jInlayHint line col ": \{ppPubScheme (pubSchemeIn scope sch)}"
+                :: go ds ps
+    go _ _ = []
+
+-- One InlayHint { position, label, paddingLeft } (mirror the OCaml create).
+jInlayHint : Int -> Int -> String -> Json
+jInlayHint line col label = jObject [
+  ("position", jPosition line col),
+  ("label", JString label),
+  ("paddingLeft", JBool True),
+]
+
+export
+handleInlayHint : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleInlayHint prelude idJson params docs =
+  let result = match requestUri params
+    None => JNull
+    Some uri => match docsGet uri docs
+      None => JNull
+      Some src =>
+        selectProfileOf (placementOf prelude.pnStdlibDir uri)
+        readAs uri (repairedSource src) docs (text held =>
+          jArray (inlayHints prelude uri text held))
+  writeMessage (responseMsg idJson result)

@@ -1,0 +1,180 @@
+-- compiler/tools/lsp_hover.mdk — `textDocument/hover`, and the type of the name at a
+-- position of a source, which the MCP server asks for too.
+
+import driver.interface_files.{PreludeInputs}
+import frontend.parser.{parseWithPositionsOpt}
+import int as Int
+import json.{Json(..), jObject}
+import support.display_text.{displayText}
+import support.source_index.{SourceIndex, indexSource}
+import support.util.{allList}
+import tools.doc.{docsAbove}
+import tools.doctest_code.{placedCode}
+import tools.lsp_asked.{askedOf}
+import tools.lsp_document_env.{hoverEnvFor}
+import tools.lsp_documents.{
+  Docs, emptyDocs, docsPut, docsPrepare, docsParsed, docsGet, readAs,
+  bufferDecls, repairedSource
+}
+import tools.lsp_env.{
+  HoverHit(..), NameSort(..), writtenNameAt, scopesOf, hoverSchemeAt,
+  ppHoverScheme
+}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg}
+import tools.lsp_names.{describedAt, importedAs}
+import tools.lsp_placement.{mcpDocumentKey, placementOf, selectProfileOf}
+import tools.lsp_positions.{sourceCursor, sourceCursorIndexed}
+import tools.syntax_queries.{jPosition}
+
+-- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
+-- List.assoc_opt).
+-- ── textDocument/hover ──────────────────────────────────────────────────────
+-- A Markdown text: the name with its type, a top-level binding's or a local's, in a
+-- `medaka` block, and then the documentation of its declaration.  A name with no scheme,
+-- such as a type or a field, shows the source that declares it.
+hoverFor : PreludeInputs ->
+  String ->
+  String ->
+  Json ->
+  Docs ->
+  <IO> (Json, Docs)
+hoverFor prelude uri src params docs =
+  let asked = do
+    cursor <- sourceCursor src params
+    writtenNameAt (placedCode src) cursor
+  match asked
+    None => (JNull, docs)
+    Some name =>
+      let prepared = docsPrepare uri docs
+      let scopes = scopesOf (docsParsed uri src prepared)
+      let env = hoverEnvFor prelude uri src docs
+      let typedAs spelled = do
+        known <- env
+        hit <- hoverSchemeAt scopes known spelled
+        Some (hit, displayText (ppHoverScheme known.heTypeScope hit))
+      match typedAs name
+        Some (LocalHit _, shown) =>
+          (jHover "\{name.wnText} : \{shown}" "", prepared)
+        typed =>
+          let about = map fst (askedOf prelude params prepared)
+          let declared = andThen about (describedAt docsAbove)
+          -- `name` of `import m.{name as f}` is in scope as `f` alone
+          let aliased = do
+            alias <- andThen about importedAs
+            typedAs { name | wnText = alias }
+          -- a value of a program that parses and has no type here is one the check could
+          -- not settle, which its declaration does not say
+          let unsettled =
+            name.wnSort == SortValue && isSome (toOption (bufferDecls src))
+          let shown = match (orElse typed aliased, declared)
+            (Some (_, shown), _) =>
+              jHover "\{name.wnText} : \{shown}" (option "" snd declared)
+            (None, _) if unsettled => JNull
+            (None, Some (text, doc)) => jHover text doc
+            (None, None) => JNull
+          (shown, prepared)
+
+-- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
+jHover : String -> String -> Json
+jHover code doc =
+  let block = "```medaka\n\{displayText code}\n```"
+  let value = if doc == "" then block else "\{block}\n\n\{doc}"
+  jObject [
+    (
+      "contents",
+      jObject [("kind", JString "markdown"), ("value", JString value)],
+    ),
+  ]
+
+-- Stateless type-at-point for the `medaka mcp` medaka_explain tool (#251) — and
+-- the shared query substrate #255 reuses.  It is `hoverFor` with two differences:
+-- it takes the (0-based, LSP-style) line/col as plain Ints rather than fishing
+-- them out of a synthetic params Json, and it returns the rendered `<name> :
+-- <type>` as PLAIN TEXT (no markdown/JSON wrapper) so the MCP layer drops it
+-- straight into a tool-result content block.  The ORDER mirrors hoverFor:
+-- resolve the identifier first (cheap), THEN build the env, which carries the
+-- locals and the import seed its drive captured.  The buffer is seeded into
+-- `docs` under its own uri so the import-bearing project load (projectEntryEnv) sees exactly this
+-- text as the entry module; imported siblings resolve from disk through the
+-- loader's read/disk fallback (readModuleAt).  None ⇒ off any identifier or
+-- not in scope — the caller maps that to a clean "no symbol" result, never a
+-- crash.
+export
+typeAtPoint : PreludeInputs ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <IO> Option String
+typeAtPoint prelude filePath src line col =
+  match typeAtPoints prelude filePath src line [col]
+    [answer] => answer
+    _ => None
+
+-- `typeAtPoint` at each of `cols` on `line`, all answered from ONE env: the
+-- env is built once, and only when some column is on an identifier.
+typeAtPoints : PreludeInputs ->
+  String ->
+  String ->
+  Int ->
+  List Int ->
+  <IO> List (Option String)
+typeAtPoints prelude filePath src line cols =
+  typeAtPointsWithIndex (indexSource src) prelude filePath src line cols
+
+export
+typeAtPointsWithIndex : SourceIndex ->
+  PreludeInputs ->
+  String ->
+  String ->
+  Int ->
+  List Int ->
+  <IO> List (Option String)
+typeAtPointsWithIndex index prelude filePath src line cols =
+  let tokens = placedCode src
+  let names =
+    map
+      (col =>
+        jObject [("position", jPosition line col)]
+          |> sourceCursorIndexed index
+          |> flatMap (writtenNameAt tokens))
+      cols
+  if allList isNone names then
+    map (_ => None) cols
+  else
+    -- A scheme-less key names the caller's path, where `file://` before a
+    -- relative one names a host.
+    let key = mcpDocumentKey filePath
+    let docs = docsPut key src emptyDocs
+    match hoverEnvFor prelude key src docs
+      None => map (_ => None) cols
+      Some env =>
+        let scopes = scopesOf (parseWithPositionsOpt src)
+        map
+          (flatMap (name =>
+            map
+              (hit =>
+                displayText
+                  "\{name.wnText} : \{ppHoverScheme env.heTypeScope hit}")
+              (hoverSchemeAt scopes env name)))
+          names
+
+-- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
+export
+handleHover : PreludeInputs -> Json -> Json -> Docs -> <IO> Docs
+handleHover prelude idJson params docs =
+  let (result, updated) = match requestUri params
+    None => (JNull, docs)
+    Some uri => match docsGet uri docs
+      None => (JNull, docs)
+      Some src =>
+        selectProfileOf (placementOf prelude.pnStdlibDir uri)
+        let text = repairedSource src
+        if text == src then
+          hoverFor prelude uri src params docs
+        else
+          let answer = readAs uri text docs (held docs2 =>
+            fst (hoverFor prelude uri held params docs2))
+          (answer, docs)
+  writeMessage (responseMsg idJson result)
+  updated

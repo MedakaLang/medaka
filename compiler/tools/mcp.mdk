@@ -101,7 +101,8 @@ import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
 import tools.target_gate.{checkTargetJson, entryTargetRefusal}
-import tools.lsp.{typeAtPoint, typeAtPointsWithIndex, unit}
+import tools.lsp_hover.{typeAtPoint, typeAtPointsWithIndex}
+import tools.lsp.{unit}
 import tools.lsp_placement.{uriOfPath}
 import tools.lsp_message.{responseMsg, errorMsg, fieldOr, fieldStr, methodOf}
 import tools.lint_cmd.{

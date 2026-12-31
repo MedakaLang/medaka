@@ -17,7 +17,8 @@ import tools.agent_symbols.{
 import driver.interface_files.{PreludeInputs}
 import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.lsp_names.{
-  Asked, ProjectDocument, renameTarget, snapshotOfDocument
+  Asked, ProjectDocument, renameTarget, snapshotOfDocument, askedLoc, askedPath,
+  askedText
 }
 import tools.rename_check.{checkedRename, errorsAfter}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -126,3 +127,76 @@ placeText : Snapshot -> Site -> String
 placeText snap (Site path loc) =
   let below = optionOr path (stripPrefix "\{snapshotRoot snap}/" path)
   "\{below}:\{intToString (locLine loc)}"
+
+import tools.lsp_asked.{askedIn, projectDocumentOf}
+import tools.lsp_client.{workspaceEdit}
+import tools.lsp_documents.{
+  Docs, docsVersion, docsGet, bufferDecls, editorCache
+}
+import tools.lsp_message.{
+  requestUri, writeMessage, responseMsg, errorMsg, fieldStr
+}
+import tools.lsp_placement.{nameOfPath}
+import types.target_profile.{selectedProfile}
+
+-- textDocument/prepareRename → the range and the text of the name, null where there is
+-- none, or an error that says why the name cannot be changed.
+export
+handlePrepareRename : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handlePrepareRename prelude idJson params docs =
+  let answer = do
+    (_, asked, _) <- renameAsked prelude params docs
+    name <- renamable asked
+    let text = optionOr "" (askedText asked (askedPath asked))
+    Ok
+      (jObject [
+        ("range", jRangeOfLoc (indexSource text) (askedLoc asked)),
+        ("placeholder", JString name),
+      ])
+  match answer
+    Ok result => writeMessage (responseMsg idJson result)
+    Err None => writeMessage (responseMsg idJson JNull)
+    Err (Some why) => writeMessage (renameRefusal idJson why)
+
+-- textDocument/rename → a WorkspaceEdit over the project, or an error that says why the
+-- name keeps its spelling.
+export
+handleRename : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleRename prelude idJson params docs =
+  let profile = !selectedProfile
+  let answer = do
+    (document, asked, names) <- mapErr
+      (optionOr "no name of the program is there")
+      (renameAsked prelude params docs)
+    let new = optionOr "" (fieldStr "newName" params)
+    edits <- renameEdits prelude (editorCache docs).ecSymbols document asked new
+    let ofFile edit =
+      let uri = nameOfPath names edit.fePath
+      documentEdit uri (docsVersion uri docs) edit
+    Ok (workspaceEdit (editorCache docs).ecClient (map ofFile edits))
+  selectedProfile := profile
+  match answer
+    Ok result => writeMessage (responseMsg idJson result)
+    Err why => writeMessage (renameRefusal idJson why)
+
+renameRefusal : Json -> String -> Json
+renameRefusal idJson why = errorMsg idJson (-32803) "Cannot rename: \{why}."
+
+-- The name to rename, in the project with the open texts as they are: an edit is made
+-- to the text the editor has, not to what was understood of it.
+renameAsked : PreludeInputs ->
+  Json ->
+  Docs ->
+  <IO> Result (Option String) (ProjectDocument, Asked, List (String, String))
+renameAsked prelude params docs = do
+  uri <- okOr None (requestUri params)
+  src <- okOr None (docsGet uri docs)
+  _ <- mapErr
+    (_ =>
+      Some
+        "the file does not parse as it is, so not every use of the name can be found: correct it first")
+    (bufferDecls src)
+  let (document, names) =
+    projectDocumentOf docsGet prelude.pnStdlibDir uri src docs
+  asked <- okOr None (askedIn prelude uri document params docs)
+  Ok (document, asked, names)
