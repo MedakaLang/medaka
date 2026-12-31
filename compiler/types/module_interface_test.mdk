@@ -275,12 +275,16 @@ test "a serving drive after an elaboration mints no id below an earlier drive's 
 liveDrive : String -> String -> String -> String -> String -> (List String, Int)
 liveDrive runtime core chainKey libText userText =
   let entryText = joinNl ["import lr_user.{u}", "entry = u"]
-  let ((report, outputs), _) = keyedDrive 4641 chainKey (desugar
-    (parse runtime)) (desugarPrelude (parse core)) [
-    ("lr_lib", libText),
-    ("lr_user", userText),
-    ("lr_entry", entryText),
-  ]
+  let ((report, outputs), _) = keyedDrive
+    4641
+    chainKey
+    (desugar (parse runtime))
+    (desugarPrelude (parse core))
+    [
+      ("lr_lib", libText),
+      ("lr_user", userText),
+      ("lr_entry", entryText),
+    ]
   (render report, length outputs.doServed)
 
 openLib : String
@@ -366,14 +370,18 @@ liveGraph runtime core chainKey seed userText =
     "import lp_b.{fb}",
     "entry = (u, fa 1, fb 1)",
   ]
-  let ((report, outputs), _) = keyedDrive seed chainKey (desugar
-    (parse runtime)) (desugarPrelude (parse core)) [
-    ("lp_lib", openLib),
-    ("lp_a", "export fa x = (x, [x])"),
-    ("lp_b", "export fb x = (x, [x], 2)"),
-    ("lp_user", userText),
-    ("lp_entry", entryText),
-  ]
+  let ((report, outputs), _) = keyedDrive
+    seed
+    chainKey
+    (desugar (parse runtime))
+    (desugarPrelude (parse core))
+    [
+      ("lp_lib", openLib),
+      ("lp_a", "export fa x = (x, [x])"),
+      ("lp_b", "export fb x = (x, [x], 2)"),
+      ("lp_user", userText),
+      ("lp_entry", entryText),
+    ]
   (render report, length outputs.doServed)
 
 test "modules after an unrecorded module record and are served; its importers are re-checked" =

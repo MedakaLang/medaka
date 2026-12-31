@@ -1345,10 +1345,12 @@ rowTexts = map (d => renderSExp (diagNode d))
 
 -- The file of [mi] holding the carried rows [rows].
 carryingFile : ModuleInterface -> List TcDiag -> String
-carryingFile mi rows = encodeModuleFileCarrying factsFileCodec (fileKeyOf
-  mi.miKey.mkModule) writerHigh rows [
-  ModuleSection { msJoins = [], msInterface = mi },
-]
+carryingFile mi rows = encodeModuleFileCarrying
+  factsFileCodec
+  (fileKeyOf mi.miKey.mkModule)
+  writerHigh
+  rows
+  [ModuleSection { msJoins = [], msInterface = mi }]
 
 -- The carried rows the served reader hands back with the interface of [text].
 carriedOfFile : ModuleInterface -> String -> Result InterfaceFault (List TcDiag)

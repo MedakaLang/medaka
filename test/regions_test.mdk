@@ -713,18 +713,20 @@ test "regions: a site entered again inside itself is counted once, and the censu
         ]),
       whereOffered
         [bin]
-        (_ => withCounters bin (modeEnv
-          ++ ["MEDAKA_REGIONS_SITES=reentered.step"]) (err =>
-          let count field = siteCount field "reentered.step" err
-          expectAll [
-            labelFail
-              "regions inside regions"
-              (expectAtLeast 2 (count "regions ")),
-            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
-            labelFail
-              "alone"
-              (expectEqual (count "arena bytes ") (count "alone ")),
-          ])),
+        (_ => withCounters
+          bin
+          (modeEnv ++ ["MEDAKA_REGIONS_SITES=reentered.step"])
+          (err =>
+            let count field = siteCount field "reentered.step" err
+            expectAll [
+              labelFail
+                "regions inside regions"
+                (expectAtLeast 2 (count "regions ")),
+              labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+              labelFail
+                "alone"
+                (expectEqual (count "arena bytes ") (count "alone ")),
+            ])),
     ])
 
 -- The census's line for the function `name` of the fixture `program`, after
@@ -778,16 +780,18 @@ test "regions: a call under more than 4,096 open ones is counted, and opens a re
           ]),
       whereOffered
         [bin]
-        (_ => withCounters bin (modeEnv
-          ++ ["MEDAKA_REGIONS_SITES=deep.measure"]) (err =>
-          let count field = siteCount field "deep.measure" err
-          expectAll [
-            labelFail "regions" (expectEqual 60 (count "regions ")),
-            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
-            labelFail
-              "calls that opened none"
-              (expectEqual 0 (count "skipped ")),
-          ])),
+        (_ => withCounters
+          bin
+          (modeEnv ++ ["MEDAKA_REGIONS_SITES=deep.measure"])
+          (err =>
+            let count field = siteCount field "deep.measure" err
+            expectAll [
+              labelFail "regions" (expectEqual 60 (count "regions ")),
+              labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+              labelFail
+                "calls that opened none"
+                (expectEqual 0 (count "skipped ")),
+            ])),
     ])
 
 -- The fixture drops an array of 64 MB and then runs through some hundreds of
@@ -860,16 +864,18 @@ test "regions: a site's line counts its calls that opened no region" = withScrat
                   siteCount "regions " "chain.scratch" err,
                   siteCount "skipped " "chain.scratch" err,
                 ))),
-          withCounters bin (modeEnv
-            ++ ["MEDAKA_REGIONS_SITES=chain.scratch"]) (err =>
-            labelFail
-              "listed alone"
-              (expectEqual
-                (1500, 0)
-                (
-                  siteCount "regions " "chain.scratch" err,
-                  siteCount "skipped " "chain.scratch" err,
-                ))),
+          withCounters
+            bin
+            (modeEnv ++ ["MEDAKA_REGIONS_SITES=chain.scratch"])
+            (err =>
+              labelFail
+                "listed alone"
+                (expectEqual
+                  (1500, 0)
+                  (
+                    siteCount "regions " "chain.scratch" err,
+                    siteCount "skipped " "chain.scratch" err,
+                  ))),
         ]),
     ])
 

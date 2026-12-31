@@ -1189,12 +1189,13 @@ parseLinkReport text = do
   frames <- lookup "libraryFrames" counts
   let reason = indexOf " reason=" report
   Some
-    (LinkReport reported linked instances frames (map
-      (at => drop (at + 8) report)
-      reason) (if isSome reason then
-      None
-    else
-      head (flatMap loweredField fields)))
+    (LinkReport
+      reported
+      linked
+      instances
+      frames
+      (map (at => drop (at + 8) report) reason)
+      (if isSome reason then None else head (flatMap loweredField fields)))
 
 -- The value of `lowered=<value>` as a one-entry list, `[]` for any other word.
 loweredField : String -> List String

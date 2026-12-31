@@ -90,14 +90,14 @@ rows : String -> <Exec, IO> List (String, Int, Int, Bool, String)
 rows target =
   map
     rowOf
-    (runNativePlannedPropRequests (ProbeSubject
-      NativeProbe
-      target
-      source) (nativeModules source) [
-      PropRequest "first" 1 3,
-      PropRequest "second" 2 7,
-      PropRequest "observer" 99 1,
-    ])
+    (runNativePlannedPropRequests
+      (ProbeSubject NativeProbe target source)
+      (nativeModules source)
+      [
+        PropRequest "first" 1 3,
+        PropRequest "second" 2 7,
+        PropRequest "observer" 99 1,
+      ])
 
 rowOf : PropResult -> (String, Int, Int, Bool, String)
 rowOf r = (
@@ -120,12 +120,10 @@ test "native requests isolate per-law seeds and budgets in one probe" = withTarg
 
 nonPositiveBudget : String -> <Exec, IO> Expectation
 nonPositiveBudget target =
-  match (runNativePlannedPropRequests (ProbeSubject
-    NativeProbe
-    target
-    source) (nativeModules source) [
-    PropRequest "first" 5 0,
-  ])
+  match (runNativePlannedPropRequests
+    (ProbeSubject NativeProbe target source)
+    (nativeModules source)
+    [PropRequest "first" 5 0])
     [r] =>
       let status = match propResultStatus r
         PropErroredResult => True
@@ -257,12 +255,10 @@ test "native compiler failures retain their build classification and replay meta
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests (ProbeSubject
-          NativeProbe
-          target
-          text) (nativeModules text) [
-          PropRequest "unresolved body" (-91) 23,
-        ])
+        match (runNativePlannedPropRequests
+          (ProbeSubject NativeProbe target text)
+          (nativeModules text)
+          [PropRequest "unresolved body" (-91) 23])
           [row] => expectAll [
             expectEqual "build" (failureCategory row),
             expectEqual ("unresolved body", -91, 23) (replayMetadata row),
@@ -275,12 +271,10 @@ test "native runtime failures retain the requested replay seed and budget" = wit
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests (ProbeSubject
-          NativeProbe
-          target
-          text) (nativeModules text) [
-          PropRequest "trapped" (0 - 20261005) 7,
-        ])
+        match (runNativePlannedPropRequests
+          (ProbeSubject NativeProbe target text)
+          (nativeModules text)
+          [PropRequest "trapped" (0 - 20261005) 7])
           [result] => expectAll [
             expectEqual
               ("trapped", 0 - 20261005, 7)
@@ -324,12 +318,10 @@ test "a target whose file is named core.mdk runs its laws natively" = withTarget
           [("id", 3, 20, True, "")]
           (map
             rowOf
-            (runNativePlannedPropRequests (ProbeSubject
-              NativeProbe
-              target
-              namedCoreSource) (nativeModules namedCoreSource) [
-              PropRequest "id" 3 20,
-            ])))
+            (runNativePlannedPropRequests
+              (ProbeSubject NativeProbe target namedCoreSource)
+              (nativeModules namedCoreSource)
+              [PropRequest "id" 3 20])))
 
 rendered : String -> Result String String
 rendered text = renderedFor ["shape"] text

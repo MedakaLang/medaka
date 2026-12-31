@@ -297,20 +297,22 @@ staleCases dir checkRef jsonRef f =
   let hello = "\{dir}/hello.mdk"
   let line = staleLine f.sfComponent
   [
-    Case "\{f.sfName}: check" (underCheckRoot root [] [
-      "check", hello
-    ]) { checkRef |
-      runErr = line,
-    },
-    Case "\{f.sfName}: check --json" (underCheckRoot root [] [
-      "check", "--json", hello
-    ]) { jsonRef |
-      runErr = line,
-    },
-    Case "\{f.sfName}: check under MEDAKA_STRICT" (underCheckRoot
-      root
-      ["MEDAKA_STRICT=1"]
-      ["check", hello]) Run { runCode = 1, runOut = "", runErr = line },
+    Case
+      "\{f.sfName}: check"
+      (underCheckRoot root [] ["check", hello])
+      { checkRef |
+        runErr = line,
+      },
+    Case
+      "\{f.sfName}: check --json"
+      (underCheckRoot root [] ["check", "--json", hello])
+      { jsonRef |
+        runErr = line,
+      },
+    Case
+      "\{f.sfName}: check under MEDAKA_STRICT"
+      (underCheckRoot root ["MEDAKA_STRICT=1"] ["check", hello])
+      Run { runCode = 1, runOut = "", runErr = line },
   ]
 
 -- The reference runs: `check`, `check --json` and `run --json` of hello over

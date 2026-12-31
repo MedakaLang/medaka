@@ -100,9 +100,11 @@ grantedStream write f = VPrim (a => VPrim (b => VPrim (c => VPrim (g =>
   if not (streamIsOpen b) then
     f a b c
   else
-    streamNamed write g a (_ => streamAnswer (refusal
-      (openedOutside write g b)) (_ =>
-      f a b c))))))
+    streamNamed
+      write
+      g
+      a
+      (_ => streamAnswer (refusal (openedOutside write g b)) (_ => f a b c))))))
 
 streamNamed : Bool ->
   Value <IO> ->

@@ -78,9 +78,9 @@ main = match acquire ()
         require (count > 0 && count < B.length bytes) "missing backpressure"
         transportStageRaw (100000 + count)
         let suffix = B.drop count bytes
-        let peerWrite = deferThen (sleep
-          (millis 0)) (_ => deferThen yield (_ => liftIO (_ =>
-          transportStageRaw 13)))
+        let peerWrite = deferThen
+          (sleep (millis 0))
+          (_ => deferThen yield (_ => liftIO (_ => transportStageRaw 13)))
         match (run
           (scope (owner => deferThen (Scope.spawn owner peerWrite) (_ =>
             writeUntil lease suffix future CancelToken.never))))
@@ -106,9 +106,9 @@ main = match acquire ()
           _ => panic "cancelled resume failed"
       _ => panic "write did not cancel"
     transportStageRaw 16
-    let closePeer = deferThen (sleep
-      (millis 0)) (_ => deferThen yield (_ => liftIO (_ =>
-      transportStageRaw 15)))
+    let closePeer = deferThen
+      (sleep (millis 0))
+      (_ => deferThen yield (_ => liftIO (_ => transportStageRaw 15)))
     let failedCount =
       match (run
         (scope (owner => deferThen (Scope.spawn owner closePeer) (_ =>

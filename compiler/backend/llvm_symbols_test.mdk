@@ -715,12 +715,14 @@ main = publicationprobe 1
                 ]
                 match boundedVerbSeconds 240 "env" goodArgs
                   Ok (0, _, _) =>
-                    let rejection = expectSpawnFailsAll "perl" ([
-                        "-e", "alarm 240; exec @ARGV or die qq(exec: $!)", "env"
-                      ]
-                      ++ badArgs) [
-                      "E-PHYS-UNCHECKED",
-                    ]
+                    let rejection = expectSpawnFailsAll
+                      "perl"
+                      ([
+                          "-e", "alarm 240; exec @ARGV or die qq(exec: $!)",
+                          "env"
+                        ]
+                        ++ badArgs)
+                      ["E-PHYS-UNCHECKED"]
                     match boundedVerbSeconds 240 "env" badArgs
                       Err e => fail e
                       Ok (_, out, err) =>

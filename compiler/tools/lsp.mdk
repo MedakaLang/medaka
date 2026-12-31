@@ -236,14 +236,20 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
 
 export
 docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
-    uri,
-    src,
-  )
-  :: notUnder uri xs) ledger kept versions ((uri, next)
-  :: notUnder uri generations) (next + 1) { cache |
-  ecSyntax = invalidateSyntax uri cache.ecSyntax,
-}
+docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
+  ((
+      uri,
+      src,
+    )
+    :: notUnder uri xs)
+  ledger
+  kept
+  versions
+  ((uri, next) :: notUnder uri generations)
+  (next + 1)
+  { cache |
+    ecSyntax = invalidateSyntax uri cache.ecSyntax,
+  }
 
 -- The key an MCP door gives a caller's `file` path as a document's uri.  The
 -- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
@@ -2521,11 +2527,16 @@ closedDocs uri (Docs xs ledger kept versions generations next cache) =
   let open = notUnder uri xs
   let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
-  let docs = Docs open closed (notUnder uri kept) (notUnder
-    uri
-    versions) (notUnder uri generations) next { cache |
-    ecSyntax = invalidateSyntax uri cache.ecSyntax,
-  }
+  let docs = Docs
+    open
+    closed
+    (notUnder uri kept)
+    (notUnder uri versions)
+    (notUnder uri generations)
+    next
+    { cache |
+      ecSyntax = invalidateSyntax uri cache.ecSyntax,
+    }
   publishShown docs omEmpty shown
   docs
 

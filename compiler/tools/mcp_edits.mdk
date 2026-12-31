@@ -61,18 +61,18 @@ renameDescription =
 
 export
 renameSchema : Json
-renameSchema = objectSchema (placeProperties
-  ++ [
-    property "newName" "string" "The new name.",
-    property "dryRun" "boolean" "Write nothing and return the edits instead.",
-    property
-      "mentions"
-      "boolean"
-      "Whether comments and test titles follow, in files where the word can only be the renamed name. Left out: those that write it as code do. `true`: all of them. `false`: none.",
-    limitProperty,
-  ]) [
-  "newName",
-]
+renameSchema = objectSchema
+  (placeProperties
+    ++ [
+      property "newName" "string" "The new name.",
+      property "dryRun" "boolean" "Write nothing and return the edits instead.",
+      property
+        "mentions"
+        "boolean"
+        "Whether comments and test titles follow, in files where the word can only be the renamed name. Left out: those that write it as code do. `true`: all of them. `false`: none.",
+      limitProperty,
+    ])
+  ["newName"]
 
 -- ── answers ──────────────────────────────────────────────────────────────────
 

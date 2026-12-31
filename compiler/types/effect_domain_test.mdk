@@ -645,13 +645,15 @@ test "a Product set's form is independent of order, and covers by its union" =
         (map drender (dantichain joined)),
       -- GET and POST to a.com/x lie within the two bound tuples together
       expectTrue
-        (dsubAny (PProduct [
-          ("Host", pat "a.com/x/*"),
-          ("Method", PSet (Some ["GET", "POST"])),
-        ]) [
-          host "a.com/*" "GET",
-          host "a.com/x/*" "POST",
-        ]),
+        (dsubAny
+          (PProduct [
+            ("Host", pat "a.com/x/*"),
+            ("Method", PSet (Some ["GET", "POST"])),
+          ])
+          [
+            host "a.com/*" "GET",
+            host "a.com/x/*" "POST",
+          ]),
       expectFalse
         (dsubAny (host "a.com/y/*" "POST") [
           host "a.com/*" "GET",

@@ -86,26 +86,30 @@ test "every engine's doctest examples carry their engine and are counted" = expe
     expectEqual (exampleEngines (twoEngineReport [EngWasm, EngNative])) [
       "wasm", "wasm", "native", "native"
     ],
-    expectEqual (map
-      (path => intAt path (twoEngineReport [EngWasm, EngNative]))
+    expectEqual
+      (map
+        (path => intAt path (twoEngineReport [EngWasm, EngNative]))
+        [
+          ["doctests", "total"],
+          ["doctests", "passed"],
+          ["doctests", "failed"],
+          ["summary", "passed"],
+          ["summary", "failed"],
+        ])
       [
-        ["doctests", "total"],
-        ["doctests", "passed"],
-        ["doctests", "failed"],
-        ["summary", "passed"],
-        ["summary", "failed"],
-      ]) [
-      Some 4,
-      Some 2,
-      Some 0,
-      Some 2,
-      Some 2,
-    ],
-    expectEqual (map
-      (path => intAt path (twoEngineReport [EngNative]))
-      [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]]) [
-      Some 2,
-      Some 1,
-      Some 1,
-    ],
+        Some 4,
+        Some 2,
+        Some 0,
+        Some 2,
+        Some 2,
+      ],
+    expectEqual
+      (map
+        (path => intAt path (twoEngineReport [EngNative]))
+        [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]])
+      [
+        Some 2,
+        Some 1,
+        Some 1,
+      ],
   ]

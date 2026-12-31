@@ -140,12 +140,12 @@ findingAction (snapshot@(SourceSnapshot _ _ _ _ index)) span finding =
       let places = toList finding.loc ++ map (e => e.feSpan) fix.fixEdits
       if any (touches index span) places then
         toList
-          (editAction snapshot (fixTitle
-            finding.rule
-            fix.fixMessage
-            fix.fixApplicability) quickFixKind edits [
-            ("isPreferred", JBool (fix.fixApplicability == Safe)),
-          ])
+          (editAction
+            snapshot
+            (fixTitle finding.rule fix.fixMessage fix.fixApplicability)
+            quickFixKind
+            edits
+            [("isPreferred", JBool (fix.fixApplicability == Safe))])
       else
         []
     None => []

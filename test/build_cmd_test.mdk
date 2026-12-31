@@ -2945,12 +2945,13 @@ afterEdit work tree edited = do
 afterImport : String ->
   List (String, String) ->
   <Exec, IO, FileRead, FileWrite> Result String (Emitted, Emitted)
-afterImport work tree = afterEdit work (("leaf.mdk", leafSrc)
-  :: ("spare.mdk", spareSrc)
-  :: tree) (
-  "leaf.mdk",
-  leafImporting,
-)
+afterImport work tree = afterEdit
+  work
+  (("leaf.mdk", leafSrc) :: ("spare.mdk", spareSrc) :: tree)
+  (
+    "leaf.mdk",
+    leafImporting,
+  )
 
 sawSpare : List (String, String)
 sawSpare = [

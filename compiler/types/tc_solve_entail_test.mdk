@@ -442,10 +442,16 @@ test "goals that differ only in a row the walk minted share their routes, and no
   let before2 = open ()
   let walk = reqWalkSeed mctx.mcGraph (ifaceOf "Sz") [boxOf intM]
   let builds = Ref 0
-  let walked row = routeWalkMemoized (siteFor mctx) "" (ScopeId 0) (arrowAt
-    row) (rowOf 0 "Sz" "x : Box a") walk (_ =>
-    builds := builds.value + 1
-    [RScalar "Int"])
+  let walked row = routeWalkMemoized
+    (siteFor mctx)
+    ""
+    (ScopeId 0)
+    (arrowAt row)
+    (rowOf 0 "Sz" "x : Box a")
+    walk
+    (_ =>
+      builds := builds.value + 1
+      [RScalar "Int"])
   let built rows =
     let start = builds.value
     let routes = map walked rows

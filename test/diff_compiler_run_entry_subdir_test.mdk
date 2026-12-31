@@ -943,13 +943,14 @@ test "a native property over a type of a plain module passes (control)" = onFixt
       "OK (100 tests passed)")
 
 test "a native property over a type of a module no import reaches says which file the import reads" = onFixtures
-  (t => expectSpawnFailsAll "sh" (inDirArgs "\{t}/npshadow" [
-    "test", "src/main.mdk"
-  ]) [
-    "the native probe cannot import `",
-    "/npshadow/list.mdk`, which declares a type this property generates: the import `list` reads `",
-    "/npshadow/src/list.mdk` instead",
-  ])
+  (t => expectSpawnFailsAll
+    "sh"
+    (inDirArgs "\{t}/npshadow" ["test", "src/main.mdk"])
+    [
+      "the native probe cannot import `",
+      "/npshadow/list.mdk`, which declares a type this property generates: the import `list` reads `",
+      "/npshadow/src/list.mdk` instead",
+    ])
 
 -- The two layouts below would give two files one dotted key.  The package
 -- graph refuses both before any import resolves (`driver/package_graph.mdk`:
@@ -1073,8 +1074,8 @@ test "an import cycle through an entry typed from its own directory closes at th
 -- took 12 s at 24 segments and doubles with each one, so 5 s leaves a margin
 -- of 100 times on both sides.
 test "an import of an unknown module with 30 segments fails within 5 seconds" = onFixtures
-  (t => expectRejectedWithin 5 "sh" (inDirArgs "\{t}/deep" [
-    "run", "main.mdk"
-  ]) [
-    "unknown module: \{deepModule}",
-  ])
+  (t => expectRejectedWithin
+    5
+    "sh"
+    (inDirArgs "\{t}/deep" ["run", "main.mdk"])
+    ["unknown module: \{deepModule}"])

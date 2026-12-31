@@ -92,39 +92,41 @@ buildCombined w = do
 -- # Cell 1: every crossable shape, values asserted
 
 cell1 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell1 w combined = graded (okOutput
-  "build ffi_abi_probe.mdk"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{fixDir ()}/ffi_abi_probe.mdk",
-      "-o",
-      "\{w}/probe.bin",
-    ])) (_ => graded (okOutput
-  "run probe.bin"
-  (boundedVerb "\{w}/probe.bin" [])) (got =>
-  expectEqualText expectProbe (trimRight got)))
+cell1 w combined = graded
+  (okOutput
+    "build ffi_abi_probe.mdk"
+    (medakaEnv
+      ["MEDAKA_RT_OBJ=\{combined}"]
+      [
+        "build",
+        "\{fixDir ()}/ffi_abi_probe.mdk",
+        "-o",
+        "\{w}/probe.bin",
+      ]))
+  (_ => graded
+    (okOutput "run probe.bin" (boundedVerb "\{w}/probe.bin" []))
+    (got => expectEqualText expectProbe (trimRight got)))
 
 -- # Cell 2: an own extern spelled like the prelude's `bitAnd` calls the C symbol it
 -- binds (255 + 240 = 495), not the prelude's (255 & 240 = 240)
 
 cell2 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell2 w combined = graded (writeFile
-  "\{w}/builtin_name.mdk"
-  catalogNameSrc) (_ => graded (okOutput
-  "build builtin_name.mdk"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{w}/builtin_name.mdk",
-      "-o",
-      "\{w}/builtin.bin",
-    ])) (_ => graded (okOutput
-  "run builtin.bin"
-  (boundedVerb "\{w}/builtin.bin" [])) (got =>
-  expectEqualText "495" (trimRight got))))
+cell2 w combined = graded
+  (writeFile "\{w}/builtin_name.mdk" catalogNameSrc)
+  (_ => graded
+    (okOutput
+      "build builtin_name.mdk"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "\{w}/builtin_name.mdk",
+          "-o",
+          "\{w}/builtin.bin",
+        ]))
+    (_ => graded
+      (okOutput "run builtin.bin" (boundedVerb "\{w}/builtin.bin" []))
+      (got => expectEqualText "495" (trimRight got))))
 
 catalogNameSrc : String
 catalogNameSrc =
@@ -162,24 +164,30 @@ linkProject p = do
   Ok "\{p}/main.mdk"
 
 cell3 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell3 w = graded (linkProject "\{w}/proj") (mainPath => graded (compileProbe
-  "\{w}/probe_lib.o") (_ => graded (okOutput
-  "ar rcs libffiprobe.a"
-  (boundedVerb "ar" [
-    "rcs",
-    "\{w}/proj/vendor/libffiprobe.a",
-    "\{w}/probe_lib.o",
-  ])) (_ => graded (okOutput
-  "build declared-library project"
-  (medakaEnv [] [
-    "build",
-    mainPath,
-    "-o",
-    "\{w}/link.bin",
-  ])) (_ => graded (okOutput
-  "run link.bin"
-  (boundedVerb "\{w}/link.bin" [])) (got =>
-  expectEqualText expectProbe (trimRight got))))))
+cell3 w = graded
+  (linkProject "\{w}/proj")
+  (mainPath => graded
+    (compileProbe "\{w}/probe_lib.o")
+    (_ => graded
+      (okOutput
+        "ar rcs libffiprobe.a"
+        (boundedVerb "ar" [
+          "rcs",
+          "\{w}/proj/vendor/libffiprobe.a",
+          "\{w}/probe_lib.o",
+        ]))
+      (_ => graded
+        (okOutput
+          "build declared-library project"
+          (medakaEnv [] [
+            "build",
+            mainPath,
+            "-o",
+            "\{w}/link.bin",
+          ]))
+        (_ => graded
+          (okOutput "run link.bin" (boundedVerb "\{w}/link.bin" []))
+          (got => expectEqualText expectProbe (trimRight got))))))
 
 -- # Cell 4: a declared-but-absent library is a Medaka diagnostic naming the
 -- library, its manifest key and the medaka.toml, not clang's `library not found`.
@@ -203,9 +211,9 @@ absentProject b = do
   Ok "\{b}/main.mdk"
 
 cell4 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell4 w = graded (absentProject
-  "\{w}/badproj") (mainPath =>
-  match medakaEnv [] ["build", mainPath, "-o", "\{w}/bad.bin"]
+cell4 w = graded
+  (absentProject "\{w}/badproj")
+  (mainPath => match medakaEnv [] ["build", mainPath, "-o", "\{w}/bad.bin"]
     Err e => fail "could not spawn build on the absent library: \{e}"
     Ok (code, out, err) => absentDiagnostic code (out ++ err))
 
@@ -368,21 +376,22 @@ main =
 ]
 
 cell6 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell6 w combined = graded (ffiWriteProject
-  "\{w}/shareproj"
-  shareFiles) (_ => graded (okOutput
-  "build shareproj"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{w}/shareproj/main.mdk",
-      "-o",
-      "\{w}/share.bin",
-    ])) (_ => graded (okOutput
-  "run share.bin"
-  (boundedVerb "\{w}/share.bin" [])) (got =>
-  expectEqualText "22\n6" (trimRight got))))
+cell6 w combined = graded
+  (ffiWriteProject "\{w}/shareproj" shareFiles)
+  (_ => graded
+    (okOutput
+      "build shareproj"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "\{w}/shareproj/main.mdk",
+          "-o",
+          "\{w}/share.bin",
+        ]))
+    (_ => graded
+      (okOutput "run share.bin" (boundedVerb "\{w}/share.bin" []))
+      (got => expectEqualText "22\n6" (trimRight got))))
 
 -- # Cells 7 and 8 share one shape: write a program, build it against the
 -- combined object, run it, and compare the printed bytes.
@@ -450,12 +459,9 @@ main =
 """
 
 cell7 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell7 w combined = graded (ffiBuildRun
-  w
-  "ffi_bool_in"
-  boolInSrc
-  combined) (got =>
-  expectEqualText (trimRight boolInExpect) (trimRight got))
+cell7 w combined = graded
+  (ffiBuildRun w "ffi_bool_in" boolInSrc combined)
+  (got => expectEqualText (trimRight boolInExpect) (trimRight got))
 
 boolInExpect : String
 boolInExpect =
@@ -494,12 +500,9 @@ main =
 """
 
 cell8 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell8 w combined = graded (ffiBuildRun
-  w
-  "ffi_char_in"
-  charInSrc
-  combined) (got =>
-  expectEqualText "if:A\nmatch:A\nA" (trimRight got))
+cell8 w combined = graded
+  (ffiBuildRun w "ffi_char_in" charInSrc combined)
+  (got => expectEqualText "if:A\nmatch:A\nA" (trimRight got))
 
 test "diff_compiler_llvm_ffi cells 5-8: one C symbol one signature, identical sharing, inbound Bool and Char" = withScratchDir
   (w => graded (buildCombined w) (combined => expectEach [
@@ -549,19 +552,20 @@ charOobCheck : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-charOobCheck w combined cfn = graded (writeFile
-  "\{w}/ffi_char_oob_\{cfn}.mdk"
-  (charOobSrc cfn)) (_ => graded (okOutput
-  "build \{cfn}"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{w}/ffi_char_oob_\{cfn}.mdk",
-      "-o",
-      "\{w}/oob_\{cfn}.bin",
-    ])) (_ =>
-  charOobRun w cfn))
+charOobCheck w combined cfn = graded
+  (writeFile "\{w}/ffi_char_oob_\{cfn}.mdk" (charOobSrc cfn))
+  (_ => graded
+    (okOutput
+      "build \{cfn}"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "\{w}/ffi_char_oob_\{cfn}.mdk",
+          "-o",
+          "\{w}/oob_\{cfn}.bin",
+        ]))
+    (_ => charOobRun w cfn))
 
 -- # Cell 10: COPY-BACK. A C function that FILLS a caller's array must be visible
 -- in Medaka (#2164). Lines 1, 3 are the regression floor for read-only calls;
@@ -596,21 +600,22 @@ copybackExpect : String
 copybackExpect = "6\n1\n6\n99\n297"
 
 copybackCheck : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-copybackCheck w combined = graded (writeFile
-  "\{w}/ffi_array_copyback.mdk"
-  copybackSrc) (_ => graded (okOutput
-  "build ffi_array_copyback"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{w}/ffi_array_copyback.mdk",
-      "-o",
-      "\{w}/copyback.bin",
-    ])) (_ => graded (okOutput
-  "run copyback.bin"
-  (boundedVerb "\{w}/copyback.bin" [])) (got =>
-  expectEqualText copybackExpect (trimRight got))))
+copybackCheck w combined = graded
+  (writeFile "\{w}/ffi_array_copyback.mdk" copybackSrc)
+  (_ => graded
+    (okOutput
+      "build ffi_array_copyback"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "\{w}/ffi_array_copyback.mdk",
+          "-o",
+          "\{w}/copyback.bin",
+        ]))
+    (_ => graded
+      (okOutput "run copyback.bin" (boundedVerb "\{w}/copyback.bin" []))
+      (got => expectEqualText copybackExpect (trimRight got))))
 
 -- # Cell 11: accepted alias heads are the heads the emitter marshals (#2174).
 -- Each spelling (parameter alias, return alias, alias around the whole arrow)
@@ -654,21 +659,24 @@ aliasCase : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-aliasCase w combined kind src = graded (writeFile
-  "\{w}/ffi_alias_\{kind}.mdk"
-  src) (_ => graded (okOutput
-  "build ffi_alias_\{kind}"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "\{w}/ffi_alias_\{kind}.mdk",
-      "-o",
-      "\{w}/alias_\{kind}.bin",
-    ])) (_ => graded (okOutput
-  "run alias_\{kind}.bin"
-  (boundedVerb "\{w}/alias_\{kind}.bin" [])) (got =>
-  expectEqualText "b" (trimRight got))))
+aliasCase w combined kind src = graded
+  (writeFile "\{w}/ffi_alias_\{kind}.mdk" src)
+  (_ => graded
+    (okOutput
+      "build ffi_alias_\{kind}"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "\{w}/ffi_alias_\{kind}.mdk",
+          "-o",
+          "\{w}/alias_\{kind}.bin",
+        ]))
+    (_ => graded
+      (okOutput
+        "run alias_\{kind}.bin"
+        (boundedVerb "\{w}/alias_\{kind}.bin" []))
+      (got => expectEqualText "b" (trimRight got))))
 
 -- # Cell 12: an own extern spelled like a prelude extern, typed through an alias,
 -- is declared under its C symbol in the emitted IR (the `--keep-ir` text), and the
@@ -702,23 +710,24 @@ catalogIrExpect got ir =
     pass
 
 catalogCheck : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-catalogCheck w combined = graded (writeFile
-  "\{w}/ffi_catalog_authority.mdk"
-  catalogSrc) (_ => graded (okOutput
-  "build --keep-ir ffi_catalog_authority"
-  (medakaEnv
-    ["MEDAKA_RT_OBJ=\{combined}"]
-    [
-      "build",
-      "--keep-ir",
-      "\{w}/ffi_catalog_authority.mdk",
-      "-o",
-      "\{w}/catalog.bin",
-    ])) (_ => graded (okOutput
-  "run catalog.bin"
-  (boundedVerb "\{w}/catalog.bin" [])) (got => graded (readFile
-  "\{w}/catalog.bin.ll") (ir =>
-  catalogIrExpect (trimRight got) ir))))
+catalogCheck w combined = graded
+  (writeFile "\{w}/ffi_catalog_authority.mdk" catalogSrc)
+  (_ => graded
+    (okOutput
+      "build --keep-ir ffi_catalog_authority"
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{combined}"]
+        [
+          "build",
+          "--keep-ir",
+          "\{w}/ffi_catalog_authority.mdk",
+          "-o",
+          "\{w}/catalog.bin",
+        ]))
+    (_ => graded
+      (okOutput "run catalog.bin" (boundedVerb "\{w}/catalog.bin" []))
+      (got => graded (readFile "\{w}/catalog.bin.ll") (ir =>
+        catalogIrExpect (trimRight got) ir))))
 
 test "diff_compiler_llvm_ffi cells 9-12: inbound Char out of range traps, array copy-back, alias heads, a prelude extern's name" = withScratchDir
   (w => graded (buildCombined w) (combined => expectEach [
@@ -784,14 +793,10 @@ stringValidExpect : String
 stringValidExpect = "null:\nASCII\n¢\n€\n😀"
 
 cell13Valid : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell13Valid w combined = graded (ffiBuildBin
-  w
-  combined
-  "ffi_string_valid"
-  stringValidSrc) (bin => graded (okOutput
-  "run string_valid.bin"
-  (boundedVerb bin [])) (got =>
-  expectEqualText stringValidExpect (trimRight got)))
+cell13Valid w combined = graded
+  (ffiBuildBin w combined "ffi_string_valid" stringValidSrc)
+  (bin => graded (okOutput "run string_valid.bin" (boundedVerb bin [])) (got =>
+    expectEqualText stringValidExpect (trimRight got)))
 
 stringBadSrc : String -> String
 stringBadSrc sfn =
@@ -823,13 +828,11 @@ cell13Bad : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-cell13Bad w combined sfn = graded (ffiBuildBin
-  w
-  combined
-  "ffi_string_bad_\{sfn}"
-  (stringBadSrc sfn)) (bin => match boundedVerb bin []
-  Err e => fail "could not spawn \{sfn}: \{e}"
-  Ok (code, out, err) => stringBadExpect sfn code out err)
+cell13Bad w combined sfn = graded
+  (ffiBuildBin w combined "ffi_string_bad_\{sfn}" (stringBadSrc sfn))
+  (bin => match boundedVerb bin []
+    Err e => fail "could not spawn \{sfn}: \{e}"
+    Ok (code, out, err) => stringBadExpect sfn code out err)
 
 -- # Cell 14: the fixed-width C twins, both directions (FFI-ABI.md 2.1b). Each
 -- argument at a type's edge arrives as itself, and each result is one step on in
@@ -879,14 +882,10 @@ fixedWidthExpect =
   "C u8 255\n0\nC u16 65535\n0\nC u32 4294967295\n0\nC i32 -2147483648\n-2147483647\nC i32 2147483647\n-2147483648\nC i32 -1\n0\nC u64 18446744073709551615\n0\nC i64 -9223372036854775808\n-9223372036854775807\nC i64 9223372036854775807\n-9223372036854775808\n4294967295\n-2147483648\n18446744073709551615\n-9223372036854775808\nTrue"
 
 cell14 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell14 w combined = graded (ffiBuildBin
-  w
-  combined
-  "ffi_fixed_width"
-  fixedWidthSrc) (bin => graded (okOutput
-  "run fixed_width.bin"
-  (boundedVerb bin [])) (got =>
-  expectEqualText fixedWidthExpect (trimRight got)))
+cell14 w combined = graded
+  (ffiBuildBin w combined "ffi_fixed_width" fixedWidthSrc)
+  (bin => graded (okOutput "run fixed_width.bin" (boundedVerb bin [])) (got =>
+    expectEqualText fixedWidthExpect (trimRight got)))
 
 test "diff_compiler_llvm_ffi cells 13-14: inbound String valid and malformed UTF-8, fixed-width C twins" = withScratchDir
   (w => graded (buildCombined w) (combined => expectEach [
@@ -950,13 +949,11 @@ intRangeExpect code out err =
     expectTextContainsAll intRangeNeedles err
 
 cell15 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell15 w combined = graded (ffiBuildBin
-  w
-  combined
-  "ffi_int_range"
-  intRangeSrc) (bin => match boundedVerb bin []
-  Err e => fail "could not spawn int_range.bin: \{e}"
-  Ok (code, out, err) => intRangeExpect code out err)
+cell15 w combined = graded
+  (ffiBuildBin w combined "ffi_int_range" intRangeSrc)
+  (bin => match boundedVerb bin []
+    Err e => fail "could not spawn int_range.bin: \{e}"
+    Ok (code, out, err) => intRangeExpect code out err)
 
 -- # Cell 16: an Array Int copy-back word outside 63 bits TRAPS. The array half of
 -- cell 15: C writing INT64_MAX into an `Array Int` argument.
@@ -990,13 +987,11 @@ arrayRangeExpect code out err =
     expectTextContainsAll arrayRangeNeedles err
 
 cell16 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell16 w combined = graded (ffiBuildBin
-  w
-  combined
-  "ffi_array_range"
-  arrayRangeSrc) (bin => match boundedVerb bin []
-  Err e => fail "could not spawn array_range.bin: \{e}"
-  Ok (code, out, err) => arrayRangeExpect code out err)
+cell16 w combined = graded
+  (ffiBuildBin w combined "ffi_array_range" arrayRangeSrc)
+  (bin => match boundedVerb bin []
+    Err e => fail "could not spawn array_range.bin: \{e}"
+    Ok (code, out, err) => arrayRangeExpect code out err)
 
 test "diff_compiler_llvm_ffi cells 15-16: int64 outside 63 bits traps, Array Int copy-back range traps" = withScratchDir
   (w => graded (buildCombined w) (combined => expectEach [
@@ -1075,20 +1070,18 @@ main = println (cAdd 40 2)
 """
 
 cell17 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell17 w obj = graded (bindBuildIr
-  w
-  "ffi_bind_sym"
-  bindSrc
-  obj) (ir => graded (okOutput
-  "run ffi_bind_sym.bin"
-  (boundedVerb "\{w}/ffi_bind_sym.bin" [])) (got => expectAll [
-  expectEqualText "42" (trimRight got),
-  expectEqualText
-    "1"
-    (intToString (bindCountLines ir "declare i64 @stub_add(")),
-  expectEqualText "0" (intToString (bindCountLines ir "@cAdd")),
-  expectEqualText "0" (intToString (bindCountLines ir "jsOnly")),
-]))
+cell17 w obj = graded
+  (bindBuildIr w "ffi_bind_sym" bindSrc obj)
+  (ir => graded
+    (okOutput "run ffi_bind_sym.bin" (boundedVerb "\{w}/ffi_bind_sym.bin" []))
+    (got => expectAll [
+      expectEqualText "42" (trimRight got),
+      expectEqualText
+        "1"
+        (intToString (bindCountLines ir "declare i64 @stub_add(")),
+      expectEqualText "0" (intToString (bindCountLines ir "@cAdd")),
+      expectEqualText "0" (intToString (bindCountLines ir "jsOnly")),
+    ]))
 
 sharedSymSrc : String -> String -> String
 sharedSymSrc second call =
@@ -1106,47 +1099,57 @@ main =
 """
 
 cell18Same : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell18Same w obj = graded (bindBuildIr
-  w
-  "ffi_bind_same"
-  (sharedSymSrc "cSum : Int -> Int -> <FFI \"c\"> Int" "cSum 1 2")
-  obj) (ir => graded (okOutput
-  "run ffi_bind_same.bin"
-  (boundedVerb "\{w}/ffi_bind_same.bin" [])) (got => expectAll [
-  expectEqualText "42\n3" (trimRight got),
-  expectEqualText "1" (intToString (bindCountLines ir "declare i64 @stub_add(")),
-]))
+cell18Same w obj = graded
+  (bindBuildIr
+    w
+    "ffi_bind_same"
+    (sharedSymSrc "cSum : Int -> Int -> <FFI \"c\"> Int" "cSum 1 2")
+    obj)
+  (ir => graded
+    (okOutput "run ffi_bind_same.bin" (boundedVerb "\{w}/ffi_bind_same.bin" []))
+    (got => expectAll [
+      expectEqualText "42\n3" (trimRight got),
+      expectEqualText
+        "1"
+        (intToString (bindCountLines ir "declare i64 @stub_add(")),
+    ]))
 
 cell18Diff : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell18Diff w obj = graded (writeFile
-  "\{w}/ffi_bind_diff.mdk"
-  (sharedSymSrc "cSum : Int -> <FFI \"c\"> Int" "cSum 1")) (_ =>
-  bindCollisionExpect
-    (medakaEnv
-      ["MEDAKA_RT_OBJ=\{obj}"]
-      ["build", "\{w}/ffi_bind_diff.mdk", "-o", "\{w}/ffi_bind_diff.bin"]))
+cell18Diff w obj = graded
+  (writeFile
+    "\{w}/ffi_bind_diff.mdk"
+    (sharedSymSrc "cSum : Int -> <FFI \"c\"> Int" "cSum 1"))
+  (_ =>
+    bindCollisionExpect
+      (medakaEnv
+        ["MEDAKA_RT_OBJ=\{obj}"]
+        ["build", "\{w}/ffi_bind_diff.mdk", "-o", "\{w}/ffi_bind_diff.bin"]))
 
 -- Two modules' foreign functions of one name bind one symbol: the message tells them
 -- apart by module.
 cell18Modules : String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell18Modules w =
   let half = ty => "export\nextern stub_half : Int -> <FFI \"c\"> \{ty}\n"
-  graded (writeFile "\{w}/ffi_half_a.mdk" (half "Int")) (_ => graded (writeFile
-    "\{w}/ffi_half_b.mdk"
-    (half "Float")) (_ => graded (writeFile
-    "\{w}/ffi_half_use.mdk"
-    "import ffi_half_a as A\nimport ffi_half_b as B\n\nmain =\n  println (A.stub_half 1)\n  println (B.stub_half 2)\n") (_ =>
-    let main = "\{w}/ffi_half_use"
-    match medakaEnv [] ["build", "\{main}.mdk", "-o", "\{main}.bin"]
-      Err e => fail "could not spawn build: \{e}"
-      Ok (code, out, err) => expectAll [
-        expectEqual 1 code,
-        expectTextContainsAll
-          [
-            "ffi_half_b.mdk:2:7: foreign declaration `stub_half` binds the C symbol `stub_half` as `Int -> Float`, but `stub_half` in module `ffi_half_a` binds it as `Int -> Int`",
-          ]
-          (out ++ err),
-      ])))
+  graded
+    (writeFile "\{w}/ffi_half_a.mdk" (half "Int"))
+    (_ => graded
+      (writeFile "\{w}/ffi_half_b.mdk" (half "Float"))
+      (_ => graded
+        (writeFile
+          "\{w}/ffi_half_use.mdk"
+          "import ffi_half_a as A\nimport ffi_half_b as B\n\nmain =\n  println (A.stub_half 1)\n  println (B.stub_half 2)\n")
+        (_ =>
+          let main = "\{w}/ffi_half_use"
+          match medakaEnv [] ["build", "\{main}.mdk", "-o", "\{main}.bin"]
+            Err e => fail "could not spawn build: \{e}"
+            Ok (code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectTextContainsAll
+                [
+                  "ffi_half_b.mdk:2:7: foreign declaration `stub_half` binds the C symbol `stub_half` as `Int -> Float`, but `stub_half` in module `ffi_half_a` binds it as `Int -> Int`",
+                ]
+                (out ++ err),
+            ])))
 
 bindCollisionExpect : Result String (Int, String, String) -> Expectation
 bindCollisionExpect (Err e) = fail "could not spawn build: \{e}"
@@ -1174,41 +1177,43 @@ main = println (maximum 40 2)
 """
 
 cell19 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell19 w obj = graded (bindBuildIr
-  w
-  "ffi_prelude_name"
-  ownExternSrc
-  obj) (_ => graded (okOutput
-  "run ffi_prelude_name.bin"
-  (boundedVerb "\{w}/ffi_prelude_name.bin" [])) (got =>
-  expectEqualText "42" (trimRight got)))
+cell19 w obj = graded
+  (bindBuildIr w "ffi_prelude_name" ownExternSrc obj)
+  (_ => graded
+    (okOutput
+      "run ffi_prelude_name.bin"
+      (boundedVerb "\{w}/ffi_prelude_name.bin" []))
+    (got => expectEqualText "42" (trimRight got)))
 
 -- Imported by name, the same extern still hides the prelude function.
 cell19Imported : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell19Imported w obj = graded (writeFile
-  "\{w}/ffi_prelude_lib.mdk"
-  "export\nextern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n") (_ => graded
-  (bindBuildIr
-    w
-    "ffi_prelude_import"
-    "import ffi_prelude_lib.{maximum}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
-    obj)
-  (_ => graded (okOutput
-    "run ffi_prelude_import.bin"
-    (boundedVerb "\{w}/ffi_prelude_import.bin" [])) (got =>
-    expectEqualText "42" (trimRight got))))
+cell19Imported w obj = graded
+  (writeFile
+    "\{w}/ffi_prelude_lib.mdk"
+    "export\nextern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n")
+  (_ => graded
+    (bindBuildIr
+      w
+      "ffi_prelude_import"
+      "import ffi_prelude_lib.{maximum}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
+      obj)
+    (_ => graded
+      (okOutput
+        "run ffi_prelude_import.bin"
+        (boundedVerb "\{w}/ffi_prelude_import.bin" []))
+      (got => expectEqualText "42" (trimRight got))))
 
 test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol, shared symbols agree, an extern takes a prelude function's name" = withScratchDir
-  (w => graded (buildCombined w) (combined => graded (buildBindStub
-    w
-    combined) (obj => expectEach [
-    ("cell 17 ffi_bind_symbol", cell17 w obj),
-    ("cell 18 ffi_bind_same_symbol", cell18Same w obj),
-    ("cell 18 ffi_bind_symbol_collision", cell18Diff w obj),
-    ("cell 18 ffi_name_collision_across_modules", cell18Modules w),
-    ("cell 19 ffi_prelude_name", cell19 w obj),
-    ("cell 19 ffi_prelude_import", cell19Imported w obj),
-  ])))
+  (w => graded
+    (buildCombined w)
+    (combined => graded (buildBindStub w combined) (obj => expectEach [
+      ("cell 17 ffi_bind_symbol", cell17 w obj),
+      ("cell 18 ffi_bind_same_symbol", cell18Same w obj),
+      ("cell 18 ffi_bind_symbol_collision", cell18Diff w obj),
+      ("cell 18 ffi_name_collision_across_modules", cell18Modules w),
+      ("cell 19 ffi_prelude_name", cell19 w obj),
+      ("cell 19 ffi_prelude_import", cell19Imported w obj),
+    ])))
 
 constantControls : List (String, String, String)
 constantControls = [
@@ -1256,24 +1261,26 @@ rawConstantRun : String ->
   List String ->
   (String, String, String) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-rawConstantRun w emitter libraries (name, source, expected) = graded (writeFile
-  "\{w}/\{name}.mdk"
-  source) (_ => graded (okOutput
-  "emit raw constant"
-  (boundedVerb emitter ["\{w}/\{name}.mdk"])) (ir => graded (writeFile
-  "\{w}/\{name}.ll"
-  ir) (_ => graded (okOutput
-  "link raw constant"
-  (boundedVerb
-    "clang"
-    (["\{w}/\{name}.ll", "\{w}/rt.o", "-o", "\{w}/\{name}.bin", "-lm"]
-      ++ libraries))) (_ => match boundedVerb "\{w}/\{name}.bin" []
-  Err e => fail e
-  Ok (code, out, err) => expectAll [
-    expectEqual 0 code,
-    expectEqualText expected out,
-    expectEqualText "" err,
-  ]))))
+rawConstantRun w emitter libraries (name, source, expected) = graded
+  (writeFile "\{w}/\{name}.mdk" source)
+  (_ => graded
+    (okOutput "emit raw constant" (boundedVerb emitter ["\{w}/\{name}.mdk"]))
+    (ir => graded
+      (writeFile "\{w}/\{name}.ll" ir)
+      (_ => graded
+        (okOutput
+          "link raw constant"
+          (boundedVerb
+            "clang"
+            (["\{w}/\{name}.ll", "\{w}/rt.o", "-o", "\{w}/\{name}.bin", "-lm"]
+              ++ libraries)))
+        (_ => match boundedVerb "\{w}/\{name}.bin" []
+          Err e => fail e
+          Ok (code, out, err) => expectAll [
+            expectEqual 0 code,
+            expectEqualText expected out,
+            expectEqualText "" err,
+          ]))))
 
 constantGcFlags : Unit -> <Exec, IO> Result String (List String)
 constantGcFlags () = match boundedVerb "pkg-config" ["--libs", "bdw-gc"]
@@ -1286,21 +1293,22 @@ typedConstantRun : String ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-typedConstantRun w name binding = graded (writeFile
-  "\{w}/typed-\{name}.mdk"
-  binding) (_ => expectAll [
-  graded (okOutput
-    "check constant shadow"
-    (medakaEnv [] ["check", "\{w}/typed-\{name}.mdk"])) (_ =>
-    pass),
-  match medakaEnv [] ["run", "\{w}/typed-\{name}.mdk"]
-    Err e => fail e
-    Ok (code, out, err) => expectAll [
-      expectEqual 0 code,
-      expectEqualText "42\n" out,
-      expectEqualText "" err,
-    ],
-])
+typedConstantRun w name binding = graded
+  (writeFile "\{w}/typed-\{name}.mdk" binding)
+  (_ => expectAll [
+    graded
+      (okOutput
+        "check constant shadow"
+        (medakaEnv [] ["check", "\{w}/typed-\{name}.mdk"]))
+      (_ => pass),
+    match medakaEnv [] ["run", "\{w}/typed-\{name}.mdk"]
+      Err e => fail e
+      Ok (code, out, err) => expectAll [
+        expectEqual 0 code,
+        expectEqualText "42\n" out,
+        expectEqualText "" err,
+      ],
+  ])
 
 test "typed check and eval agree on all six global and lexical constant shadows" = withScratchDir
   (w =>
@@ -1325,34 +1333,38 @@ test "typed check and eval agree on all six global and lexical constant shadows"
         constantControls))
 
 test "raw constant globals and lexical shadows win; unshadowed builtins retain their values" = withScratchDir
-  (w => graded (okOutput
-    "build raw emitter"
-    (medakaEnv [] [
-      "build",
-      "--allow-internal",
-      underRoot "compiler/entries/llvm_emit_main.mdk",
-      "-o",
-      "\{w}/raw-emitter",
-    ])) (_ => graded (okOutput
-    "build raw runtime object"
-    (medakaEnv
-      ["MEDAKA_NO_LTO=1"]
-      [
+  (w => graded
+    (okOutput
+      "build raw emitter"
+      (medakaEnv [] [
         "build",
-        "--emit-rt-obj",
-        "\{w}/rt.o",
-      ])) (_ => graded (constantGcFlags ()) (flags =>
-    expectEach
-      (map
-        ((name, source, expected) => (
-          name,
-          rawConstantRun w "\{w}/raw-emitter" flags (
-            name,
-            source,
-            expected,
-          ),
-        ))
-        rawConstantRows)))))
+        "--allow-internal",
+        underRoot "compiler/entries/llvm_emit_main.mdk",
+        "-o",
+        "\{w}/raw-emitter",
+      ]))
+    (_ => graded
+      (okOutput
+        "build raw runtime object"
+        (medakaEnv
+          ["MEDAKA_NO_LTO=1"]
+          [
+            "build",
+            "--emit-rt-obj",
+            "\{w}/rt.o",
+          ]))
+      (_ => graded (constantGcFlags ()) (flags =>
+        expectEach
+          (map
+            ((name, source, expected) => (
+              name,
+              rawConstantRun w "\{w}/raw-emitter" flags (
+                name,
+                source,
+                expected,
+              ),
+            ))
+            rawConstantRows)))))
 
 -- # Foreign libraries through the package graph: the library a
 -- `[foreign-libraries]` line names reaches the link line (B-FFI-LIB-NOT-FOUND;
@@ -1798,34 +1810,39 @@ graphControlName w obj escaped =
   let rootTree = "\{w}/control-root"
   let depTree = "\{w}/control-dep"
   let line = "\"\{escaped}\" = \"vendor\"\n"
-  graded (writeTree w [
-    ("control-root/app/medaka.toml", graphManifestOf "app" line),
-    ("control-root/app/main.mdk", graphRootMain),
-    ("control-dep/dep/medaka.toml", graphManifestOf "dep" line),
-    ("control-dep/dep/lib/t.mdk", graphDepLib),
-    ("control-dep/app/medaka.toml", graphApp),
-    ("control-dep/app/main.mdk", graphDepMain),
-  ]) (_ => graded (graphArchive obj "\{rootTree}/app/vendor") (_ => expectAll [
-    graphFailsNoEmitter
-      1
-      [
-        "control character",
-        "which a library name cannot hold",
-        "\{rootTree}/app/medaka.toml:5:",
-      ]
-      (graphBuild
-        ["MEDAKA_PERF=1"]
-        "\{rootTree}/app/main.mdk"
-        "\{rootTree}.bin"),
-    graphFailsNoEmitter
-      1
-      [
-        "control character",
-        "which a library name cannot hold",
-        "/dep/medaka.toml",
-      ]
-      (graphBuild ["MEDAKA_PERF=1"] "\{depTree}/app/main.mdk" "\{depTree}.bin"),
-  ]))
+  graded
+    (writeTree w [
+      ("control-root/app/medaka.toml", graphManifestOf "app" line),
+      ("control-root/app/main.mdk", graphRootMain),
+      ("control-dep/dep/medaka.toml", graphManifestOf "dep" line),
+      ("control-dep/dep/lib/t.mdk", graphDepLib),
+      ("control-dep/app/medaka.toml", graphApp),
+      ("control-dep/app/main.mdk", graphDepMain),
+    ])
+    (_ => graded (graphArchive obj "\{rootTree}/app/vendor") (_ => expectAll [
+      graphFailsNoEmitter
+        1
+        [
+          "control character",
+          "which a library name cannot hold",
+          "\{rootTree}/app/medaka.toml:5:",
+        ]
+        (graphBuild
+          ["MEDAKA_PERF=1"]
+          "\{rootTree}/app/main.mdk"
+          "\{rootTree}.bin"),
+      graphFailsNoEmitter
+        1
+        [
+          "control character",
+          "which a library name cannot hold",
+          "/dep/medaka.toml",
+        ]
+        (graphBuild
+          ["MEDAKA_PERF=1"]
+          "\{depTree}/app/main.mdk"
+          "\{depTree}.bin"),
+    ]))
 
 -- A dependency declares `"tw+ice" = "vendor"`, a name that needs quotes. The build
 -- says which line to write in the root manifest, and that line, written, builds.
@@ -1836,26 +1853,31 @@ graphQuotedRemedy w obj =
   let dir = "\{w}/quoted-remedy"
   let remedy = "\"tw+ice\" = \"../dep/vendor\""
   let depManifest = graphManifestOf "dep" "\"tw+ice\" = \"vendor\"\n"
-  graded (writeTree
-    dir
-    (graphDepFiles depManifest
-      ++ graphAppFiles graphApp graphDepMain)) (_ => graded (graphArchiveNamed
-    "tw+ice"
-    obj
-    "\{dir}/dep/vendor") (_ => expectAll [
-    graphFails
-      1
-      ["write `\{remedy}` under [foreign-libraries]"]
-      (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/before.bin"),
-    graded (writeTree dir [
-      ("app/medaka.toml", graphApp ++ "\n[foreign-libraries]\n\{remedy}\n"),
-    ]) (_ =>
-      graphRuns
-        []
-        "\{dir}/after.bin"
-        "42"
-        (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/after.bin")),
-  ]))
+  graded
+    (writeTree
+      dir
+      (graphDepFiles depManifest ++ graphAppFiles graphApp graphDepMain))
+    (_ => graded
+      (graphArchiveNamed "tw+ice" obj "\{dir}/dep/vendor")
+      (_ => expectAll [
+        graphFails
+          1
+          ["write `\{remedy}` under [foreign-libraries]"]
+          (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/before.bin"),
+        graded
+          (writeTree dir [
+            (
+              "app/medaka.toml",
+              graphApp ++ "\n[foreign-libraries]\n\{remedy}\n",
+            ),
+          ])
+          (_ =>
+            graphRuns
+              []
+              "\{dir}/after.bin"
+              "42"
+              (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/after.bin")),
+      ]))
 
 -- With no C compiler, a build that declares a library says the compiler is
 -- missing, not that the library is: the compiler check comes before the library
@@ -1863,27 +1885,29 @@ graphQuotedRemedy w obj =
 graphNoCompiler : String -> <Exec, IO, FileRead, FileWrite> Expectation
 graphNoCompiler w =
   let dir = "\{w}/no-compiler"
-  graded (writeTree dir [
-    ("declared/medaka.toml", graphAppOwnLib),
-    ("declared/main.mdk", graphRootMain),
-    ("faulty/medaka.toml", graphManifestOf "app" "twice = 5\n"),
-    ("faulty/main.mdk", graphRootMain),
-  ]) (_ => expectAll [
-    graphFails
-      1
-      ["/nonexistent/cc not found"]
-      (graphBuild
-        ["CC=/nonexistent/cc"]
-        "\{dir}/declared/main.mdk"
-        "\{dir}/declared.bin"),
-    graphFails
-      1
-      ["`twice` is not a string"]
-      (graphBuild
-        ["CC=/nonexistent/cc"]
-        "\{dir}/faulty/main.mdk"
-        "\{dir}/faulty.bin"),
-  ])
+  graded
+    (writeTree dir [
+      ("declared/medaka.toml", graphAppOwnLib),
+      ("declared/main.mdk", graphRootMain),
+      ("faulty/medaka.toml", graphManifestOf "app" "twice = 5\n"),
+      ("faulty/main.mdk", graphRootMain),
+    ])
+    (_ => expectAll [
+      graphFails
+        1
+        ["/nonexistent/cc not found"]
+        (graphBuild
+          ["CC=/nonexistent/cc"]
+          "\{dir}/declared/main.mdk"
+          "\{dir}/declared.bin"),
+      graphFails
+        1
+        ["`twice` is not a string"]
+        (graphBuild
+          ["CC=/nonexistent/cc"]
+          "\{dir}/faulty/main.mdk"
+          "\{dir}/faulty.bin"),
+    ])
 
 -- `build --json` of a program that does not typecheck, in a graph whose library
 -- line draws a note: the envelope carries the type error and the note.
@@ -1892,16 +1916,16 @@ graphJsonNoteOnFailure : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 graphJsonNoteOnFailure w obj =
   let dir = "\{w}/json-note"
-  graded (writeTree
-    dir
-    (graphDepFiles graphDepVendor
-      ++ graphAppFiles graphApp graphMistypedMain)) (_ => graded (graphArchive
-    obj
-    "\{dir}/libpath") (_ =>
-    graphJsonFails
-      (medakaEnv
-        ["LIBRARY_PATH=\{dir}/libpath"]
-        ["build", "--json", "\{dir}/app/main.mdk", "-o", "\{dir}/out.bin"])))
+  graded
+    (writeTree
+      dir
+      (graphDepFiles graphDepVendor
+        ++ graphAppFiles graphApp graphMistypedMain))
+    (_ => graded (graphArchive obj "\{dir}/libpath") (_ =>
+      graphJsonFails
+        (medakaEnv
+          ["LIBRARY_PATH=\{dir}/libpath"]
+          ["build", "--json", "\{dir}/app/main.mdk", "-o", "\{dir}/out.bin"])))
 
 -- The build exits 1 and its stdout, the envelope, says the type error and the note.
 graphJsonFails : Result String (Int, String, String) -> Expectation

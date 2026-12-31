@@ -67,11 +67,9 @@ graphOf _ =
       noValueMain
       ""
       (Recording [None])
-      (resolveGraph (openWalk
-        []
-        (desugar (parse "data Option a = None | Some a"))) [
-        ("m", desugar (parseLocated "export data Q = Q Int")),
-      ]))
+      (resolveGraph
+        (openWalk [] (desugar (parse "data Option a = None | Some a")))
+        [("m", desugar (parseLocated "export data Q = Q Int"))]))
 
 export
 leafSrc : String

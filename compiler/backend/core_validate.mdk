@@ -565,13 +565,13 @@ methodResultRows (row :: rest) seen bad =
       "invalid callback position"
     else
       ""
-  methodResultRows rest (omInsert
-    row.iface
-    (omInsert row.method () methods)
-    seen) (if why == "" then
-    bad
-  else
-    "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
+  methodResultRows
+    rest
+    (omInsert row.iface (omInsert row.method () methods) seen)
+    (if why == "" then
+      bad
+    else
+      "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
 
 callbackPositionsValid : Int -> Int -> List Int -> Bool
 callbackPositionsValid _ _ [] = True

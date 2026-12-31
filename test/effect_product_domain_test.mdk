@@ -20,15 +20,13 @@ fixture name = fixtureIn "test/effect_product_fixtures" name
 test "Product accepts when Host and Method are independently confined" =
   expectCheckAccept (fixture "prod_accept.mdk")
 
-test "Product rejects an out-of-prefix Host" = expectCheckReject (fixture
-  "prod_reject_host.mdk") [
-  "performs <FFI \"c\", Net Host=\"other.com/api\" Method={\"GET\"}>",
-]
+test "Product rejects an out-of-prefix Host" = expectCheckReject
+  (fixture "prod_reject_host.mdk")
+  ["performs <FFI \"c\", Net Host=\"other.com/api\" Method={\"GET\"}>"]
 
-test "Product rejects an out-of-set Method" = expectCheckReject (fixture
-  "prod_reject_method.mdk") [
-  "performs <FFI \"c\", Net Host=\"idp.example.com/api\" Method={\"POST\"}>",
-]
+test "Product rejects an out-of-set Method" = expectCheckReject
+  (fixture "prod_reject_method.mdk")
+  ["performs <FFI \"c\", Net Host=\"idp.example.com/api\" Method={\"POST\"}>"]
 
 test "Product treats a missing inferred Method axis as top" = expectCheckReject
   (fixture "prod_soundness.mdk")
@@ -38,10 +36,9 @@ test "a bare Product literal lifts into the Host axis" =
   expectCheckAccept (fixture "prod_host_lift.mdk")
 test "a Product label's own axes: the literal lifts into the first declared axis" =
   expectCheckAccept (fixture "prod_custom_axes.mdk")
-test "a Product label must declare its axes" = expectCheckReject (fixture
-  "prod_no_axes.mdk") [
-  "a Product label declares its axes",
-]
+test "a Product label must declare its axes" = expectCheckReject
+  (fixture "prod_no_axes.mdk")
+  ["a Product label declares its axes"]
 test "a written product may name only the declared axes" = expectCheckReject
   (fixture "prod_unknown_axis.mdk")
   ["unknown product axis `Host`; declared axes: Table, Op"]

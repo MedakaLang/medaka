@@ -401,20 +401,18 @@ test "a change is checked from every entry that reads the file" = expectAll [
 homeCase : String ->
   (String, String, List String, List String) ->
   <IO> List (String, Expectation)
-homeCase dir (file, text, entries, errors) = onCheck (changed
-  dir
-  file
-  text
-  100000) (check => [
-  (
-    file,
-    expectAll [
-      expectEqual (map (e => "\{dir}/\{e}") entries) (sort check.ccEntries),
-      expectEqual errors (filesOf check.ccDelta.dlNew),
-      expectEqual [] check.ccUnchecked,
-    ],
-  ),
-])
+homeCase dir (file, text, entries, errors) = onCheck
+  (changed dir file text 100000)
+  (check => [
+    (
+      file,
+      expectAll [
+        expectEqual (map (e => "\{dir}/\{e}") entries) (sort check.ccEntries),
+        expectEqual errors (filesOf check.ccDelta.dlNew),
+        expectEqual [] check.ccUnchecked,
+      ],
+    ),
+  ])
 
 test "one entry's reading of an import is not taken for another's" = inFiles
   twoHomes

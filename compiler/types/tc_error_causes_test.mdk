@@ -239,10 +239,10 @@ ambiguousNamed =
 test "an ambiguous superinterface instance is reported at the impl that requires it" = expectAll
   [
     reports ambiguousSuper [(15, ambiguousNamed)],
-    reports (ambiguousSuper
-      ++ ["", "main = println (name (Pair 1 2 : Pair Int Int))"]) [
-      (15, "\{ambiguousNamed}, and again on line 18"),
-    ],
+    reports
+      (ambiguousSuper
+        ++ ["", "main = println (name (Pair 1 2 : Pair Int Int))"])
+      [(15, "\{ambiguousNamed}, and again on line 18")],
   ]
 
 test "calls that take one argument and are each of the wrong module are two reports" =

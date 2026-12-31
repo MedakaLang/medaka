@@ -209,10 +209,12 @@ prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  compileVm expected [] (desugar (parseLocated runtime)) (desugarPrelude
-    (parseLocated core)) [
-    ("sample", desugarIn "sample" (parseLocated source)),
-  ]
+  compileVm
+    expected
+    []
+    (desugar (parseLocated runtime))
+    (desugarPrelude (parseLocated core))
+    [("sample", desugarIn "sample" (parseLocated source))]
 
 export
 writeVmIntObject : String ->

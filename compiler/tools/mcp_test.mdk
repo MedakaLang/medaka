@@ -162,13 +162,13 @@ isAnError d = get "severity" d == Some (JInt 1)
 
 -- A repository with one commit of all its files.
 gitSteps : String -> List (List String)
-gitSteps dir = map ([
-  "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"
-] ++ _) [
-  ["init", "-q"],
-  ["add", "-A"],
-  ["commit", "-q", "-m", "first"],
-]
+gitSteps dir = map
+  (["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"] ++ _)
+  [
+    ["init", "-q"],
+    ["add", "-A"],
+    ["commit", "-q", "-m", "first"],
+  ]
 
 ran : List String -> <IO> Bool
 ran args = match runCommand "git" args

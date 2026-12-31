@@ -589,10 +589,15 @@ lowerProgramWith facts dispositions pins linked prog =
   stampImplSymbolsWith
     (isSome linked.linkedUnit)
     pins
-    (CProgram groups (ctorArities prog) ctorTypes impls (methodContextSlotCounts
-      prog) { noDeclFacts |
-      factSymbolOrigins = Some symbols,
-    })
+    (CProgram
+      groups
+      (ctorArities prog)
+      ctorTypes
+      impls
+      (methodContextSlotCounts prog)
+      { noDeclFacts |
+        factSymbolOrigins = Some symbols,
+      })
 
 -- ── the lowering the emitters read ────────────────────────────────────────
 -- Neither emitter has a case for a record pattern: a record is a cell laid out as a

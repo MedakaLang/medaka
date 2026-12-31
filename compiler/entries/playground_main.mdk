@@ -411,12 +411,15 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
     True =>
       emitDiagnostics
         (cjAllToJson [FileDiags { path = entry, source = tsrc, diags = diags }])
-    False => guardedEmit front.foOutputs (resolveLoaded
-      rsrc
-      csrc
-      (map idAndDecls loaded)) emit tsrc entry paths [] [
-      FileDiags { path = entry, source = tsrc, diags = filterWarnings diags },
-    ]
+    False => guardedEmit
+      front.foOutputs
+      (resolveLoaded rsrc csrc (map idAndDecls loaded))
+      emit
+      tsrc
+      entry
+      paths
+      []
+      [FileDiags { path = entry, source = tsrc, diags = filterWarnings diags }]
 
 -- The loader's modules resolved for the emit.  The analysis read the file as
 -- `userModuleId`, a name the diagnostic renderers print as "this program", so

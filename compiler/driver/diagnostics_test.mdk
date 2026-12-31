@@ -367,22 +367,23 @@ diagText (Diag _ code msg _ _ _ _) = "\{diagIdText code}: \{msg}"
 
 -- One single-file front-end run of [src] under `check`'s drive.
 frontOfFile : String -> String -> String -> FrontOutput CheckDump
-frontOfFile rsrc csrc src = frontEnd noStdlibExports (checkFrontDrive
-  "main.mdk"
-  []) FrontInput {
-  fiInputs = defaultDriveInputs,
-  fiAllowInternal = False,
-  fiTrusted = [],
-  fiClasses = noClasses,
-  fiRuntimeSrc = rsrc,
-  fiCoreSrc = csrc,
-  fiPolicy = NeverDriveRejected,
-  fiProgram = FrontFile LoadedDecls {
-    modId = "main",
-    path = "main.mdk",
-    decls = parseLocated src,
-  },
-}
+frontOfFile rsrc csrc src = frontEnd
+  noStdlibExports
+  (checkFrontDrive "main.mdk" [])
+  FrontInput {
+    fiInputs = defaultDriveInputs,
+    fiAllowInternal = False,
+    fiTrusted = [],
+    fiClasses = noClasses,
+    fiRuntimeSrc = rsrc,
+    fiCoreSrc = csrc,
+    fiPolicy = NeverDriveRejected,
+    fiProgram = FrontFile LoadedDecls {
+      modId = "main",
+      path = "main.mdk",
+      decls = parseLocated src,
+    },
+  }
 
 test "a derive error outside the drive withholds the checked program" = match (
   readFile "stdlib/runtime.mdk",
@@ -1784,18 +1785,19 @@ siblingFoldId rsrc csrc pairs =
   let roots = ["test/sibling_view_fixtures", "stdlib"]
   match loadWithSources (Ref omEmpty) (_ => None) target roots
     (Ok mods, _) =>
-      let front = frontEnd (stdlibExportsReader ["stdlib"]) (checkFrontDrive
-        "k"
-        []) FrontInput {
-        fiInputs = { defaultDriveInputs | diSibling = pairs },
-        fiAllowInternal = True,
-        fiTrusted = [],
-        fiClasses = noClasses,
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked "k" RecordSteps,
-        fiProgram = FrontGraph mods (desugaredModPairs mods),
-      }
+      let front = frontEnd
+        (stdlibExportsReader ["stdlib"])
+        (checkFrontDrive "k" [])
+        FrontInput {
+          fiInputs = { defaultDriveInputs | diSibling = pairs },
+          fiAllowInternal = True,
+          fiTrusted = [],
+          fiClasses = noClasses,
+          fiRuntimeSrc = rsrc,
+          fiCoreSrc = csrc,
+          fiPolicy = DriveUnblocked "k" RecordSteps,
+          fiProgram = FrontGraph mods (desugaredModPairs mods),
+        }
       let _ = front.foDiags
       foldCachedIdentity "bit_test"
     _ => None

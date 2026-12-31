@@ -783,16 +783,11 @@ test "a second project rule is evaluated over its own summaries and keeps --cach
     ),
     (
       "both rules' summaries survive a shard round trip",
-      expectEqual (Some
-        entry.summaries) (match (decodeEntry
-        "s"
-        "k"
-        noAnswers
-        "p"
-        "h"
-        (encodeEntry "s" entry))
-        ShardHit e => Some e.summaries
-        _ => None),
+      expectEqual
+        (Some entry.summaries)
+        (match decodeEntry "s" "k" noAnswers "p" "h" (encodeEntry "s" entry)
+          ShardHit e => Some e.summaries
+          _ => None),
     ),
     (
       "the cache is on whatever the roster holds",

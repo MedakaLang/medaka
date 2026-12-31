@@ -794,14 +794,17 @@ test "a choice a transferred relation names is solved by the enclosing scope" =
 -- Close a scope whose published type holds [row] in an argument.
 finishInput : SummarySolver c -> EffRow -> List (SummaryFailure c)
 finishInput solver row =
-  (closeSummaryScope solver M.empty M.empty noScopeRoles (M.insert
-    (effvarId (tailCell row))
-    ()
-    M.empty) (M.insert
-    (effvarId (tailCell row))
-    (tailCell row)
-    M.empty) capabilityEscape makeJoin makeResidual (_ q =>
-    q)).esoFailures
+  (closeSummaryScope
+    solver
+    M.empty
+    M.empty
+    noScopeRoles
+    (M.insert (effvarId (tailCell row)) () M.empty)
+    (M.insert (effvarId (tailCell row)) (tailCell row) M.empty)
+    capabilityEscape
+    makeJoin
+    makeResidual
+    (_ q => q)).esoFailures
 
 test "an input row bounded only from above is solved to the meet of its bounds" =
   let clock = atomBuiltin "Clock" PUnit

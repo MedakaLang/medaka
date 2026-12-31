@@ -1133,11 +1133,9 @@ leafFloatStrU = leafRuntimeProgram [
   synthBind "leafFloatStrNearestStringIo" [
     CClause
       [leafRuntimeArg]
-      (mkApp (mkApp (runtimeVar "readFile") [
-        CLit (LString "floatstr-nearest"),
-      ]) [
-        wholeDomain,
-      ]),
+      (mkApp
+        (mkApp (runtimeVar "readFile") [CLit (LString "floatstr-nearest")])
+        [wholeDomain]),
   ],
 ]
 
@@ -1172,11 +1170,11 @@ leafFileBytesReadP = leafRuntimeProgram [
   synthBind "leafFileBytesRead" [
     CClause
       [leafRuntimeArg]
-      (mkApp (mkApp (runtimeVar "readFileBytes") [
-        CLit (LString "filebytes-read-inert"),
-      ]) [
-        wholeDomain,
-      ]),
+      (mkApp
+        (mkApp (runtimeVar "readFileBytes") [
+          CLit (LString "filebytes-read-inert"),
+        ])
+        [wholeDomain]),
   ],
 ]
 
@@ -1185,13 +1183,13 @@ leafFileBytesWriteP = leafRuntimeProgram [
   synthBind "leafFileBytesWrite" [
     CClause
       [leafRuntimeArg]
-      (mkApp (mkApp (mkApp (runtimeVar "writeFileBytes") [
-        CLit (LString "filebytes-write-inert"),
-      ]) [
-        CArray [CLit (LInt 1)],
-      ]) [
-        wholeDomain,
-      ]),
+      (mkApp
+        (mkApp
+          (mkApp (runtimeVar "writeFileBytes") [
+            CLit (LString "filebytes-write-inert"),
+          ])
+          [CArray [CLit (LInt 1)]])
+        [wholeDomain]),
   ],
 ]
 
@@ -1200,11 +1198,9 @@ leafFileBytesU = leafRuntimeProgram [
   synthBind "leafFileBytesNearestIoString" [
     CClause
       [leafRuntimeArg]
-      (mkApp (mkApp (runtimeVar "readFile") [
-        CLit (LString "filebytes-nearest"),
-      ]) [
-        wholeDomain,
-      ]),
+      (mkApp
+        (mkApp (runtimeVar "readFile") [CLit (LString "filebytes-nearest")])
+        [wholeDomain]),
   ],
   synthBind "leafFileBytesNearestArray" [
     CClause [leafRuntimeArg] (CArray [CLit (LInt 1)]),
@@ -1407,13 +1403,11 @@ implSelfProgram : String -> Int -> Int -> CProgram
 implSelfProgram tag base depth =
   let self = CVar "self" (ALocal 0 0)
   let n = CVar "n" (ALocal 0 1)
-  let recurse = mkApp (mkApp (CMethod
-    "walk"
-    (MethodEvidence tag 2 (instanceRoute tag [] []) [] [])) [
-    self,
-  ]) [
-    CBinPrim "-" n (CLit (LInt 1)) "Int" noDeclLoc,
-  ]
+  let recurse = mkApp
+    (mkApp
+      (CMethod "walk" (MethodEvidence tag 2 (instanceRoute tag [] []) [] []))
+      [self])
+    [CBinPrim "-" n (CLit (LInt 1)) "Int" noDeclLoc]
   let body =
     CIf
       (CBinPrim "==" n (CLit (LInt 0)) "Int" noDeclLoc)
@@ -1556,16 +1550,16 @@ defaultStateInputU : WasmEmitInput
 defaultStateInputU = makeWasmEmitInput RawUnchecked PreludeFreeRuntime []
 
 defaultStateCall : String -> CExpr
-defaultStateCall tag = mkApp (CMethod
-  "synthDefault"
-  (MethodEvidence
-    "DefaultFace"
-    1
-    (instanceRoute "DefaultFace|\{tag}|" [] [])
-    []
-    [])) [
-  CLit LUnit,
-]
+defaultStateCall tag = mkApp
+  (CMethod
+    "synthDefault"
+    (MethodEvidence
+      "DefaultFace"
+      1
+      (instanceRoute "DefaultFace|\{tag}|" [] [])
+      []
+      []))
+  [CLit LUnit]
 
 defaultStateProgram : String -> Int -> CProgram
 defaultStateProgram tag bodyConstant =

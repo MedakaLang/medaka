@@ -2180,10 +2180,12 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
     go known ids (m :: rest) buckets =
       -- A test sibling's guard oracle binds its subject's private constructors.
       let sibling = isSome (passes.rpSubjectOf m.modId)
-      let (rawDiags, exp, ident) = servedPass foldSlot (map
-        (k => joinNl [k, boolKey sibling])
-        graph) ids m (_ =>
-        servedOrRawDiags passes known m)
+      let (rawDiags, exp, ident) = servedPass
+        foldSlot
+        (map (k => joinNl [k, boolKey sibling]) graph)
+        ids
+        m
+        (_ => servedOrRawDiags passes known m)
       let (tcErrs, tcWarns) = optionOr ([], []) (omLookup m.modId passes.rpTc)
       let tcReported = match lookup m.path buckets
         Some existing => not (resolveRejected existing)

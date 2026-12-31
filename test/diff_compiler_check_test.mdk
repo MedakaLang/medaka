@@ -1583,10 +1583,10 @@ stringEofRun () = match scratchDir ()
               map
                 ((verb, args) => (
                   name ++ verb,
-                  expectSpawnFailsAll (medakaBin ()) (verb
-                    :: args ++ ["\{dir}/\{name}"]) [
-                    "unterminated string literal",
-                  ],
+                  expectSpawnFailsAll
+                    (medakaBin ())
+                    (verb :: args ++ ["\{dir}/\{name}"])
+                    ["unterminated string literal"],
                 ))
                 [("check", []), ("run", []), ("build", [])])
             stringEofCases)

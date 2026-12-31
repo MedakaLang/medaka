@@ -1291,12 +1291,16 @@ fixtureLaws = [
       mpsRowIds = [7],
       mpsAuthIds = [9, 11],
     },
-  field "prefixes" (listSExp cDeclaredPrefixSExp) (listOfSExp
-    (nested cDeclaredPrefixOfSExp)) (map prefixView) [
-    CDPLen 2,
-    CDPUnknown,
-    CDPLen 0,
-  ],
+  field
+    "prefixes"
+    (listSExp cDeclaredPrefixSExp)
+    (listOfSExp (nested cDeclaredPrefixOfSExp))
+    (map prefixView)
+    [
+      CDPLen 2,
+      CDPUnknown,
+      CDPLen 0,
+    ],
   field
     "mixed classes"
     builtinClassesSExp
@@ -1309,11 +1313,15 @@ fixtureLaws = [
     (spellingPopOfSExp (nested recordInfoOfSExp))
     (popView recordView)
     collidedPop,
-  field "options" (listSExp (optionSExp SAtom)) (listOfSExp
-    (optionOfSExp expectAtom)) (map (o => debug o)) [
-    None,
-    Some "x",
-  ],
+  field
+    "options"
+    (listSExp (optionSExp SAtom))
+    (listOfSExp (optionOfSExp expectAtom))
+    (map (o => debug o))
+    [
+      None,
+      Some "x",
+    ],
   field
     "existentials"
     (intMapSExp unitSExp)

@@ -198,12 +198,11 @@ recvSettled closed slot = match !slot
 parkUntil : (Unit -> Bool) -> Event -> (Unit -> <e> Option r) -> Async e r
 parkUntil served turn settle = go ()
   where
-    go _ = deferThen (awaitHandOff
-      served
-      [waitEvent turn]
-      settle) (seen => match seen
-      Some r => deferPure r
-      None => go ())
+    go _ = deferThen
+      (awaitHandOff served [waitEvent turn] settle)
+      (seen => match seen
+        Some r => deferPure r
+        None => go ())
 
 -- Gives `x` to the first waiting receiver, or queues it when there is room.
 -- `False` when the channel is full.

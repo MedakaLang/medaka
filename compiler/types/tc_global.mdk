@@ -822,18 +822,24 @@ cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) IdMap.empty (
       | IdMap.has e.cePlace twins = go rest (cohIndexDrop e later) twins acc
       | otherwise =
         let after = cohIndexDrop e later
-        let (moreTwins, own) = cohScanInner sweep ranked e.ceImpl (cohCandidates
-          e
-          after) (
-          twins,
-          acc,
-        )
-        let (_, scanned) = cohScanInner sweep ranked e.ceImpl (cohCandidates
-          e
-          fixedIndex) (
-          IdMap.empty,
-          own,
-        )
+        let (moreTwins, own) = cohScanInner
+          sweep
+          ranked
+          e.ceImpl
+          (cohCandidates e after)
+          (
+            twins,
+            acc,
+          )
+        let (_, scanned) = cohScanInner
+          sweep
+          ranked
+          e.ceImpl
+          (cohCandidates e fixedIndex)
+          (
+            IdMap.empty,
+            own,
+          )
         go rest after moreTwins scanned
 
 -- An impl with what the index files it under: its place in the scan, its interface's

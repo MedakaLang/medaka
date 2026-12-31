@@ -3781,13 +3781,15 @@ ioJoinKeyedCheck name =
       (inputsUnder name)
       "io-join-profile-key"
       (Recording [Some "lib-v1", None])
-      (resolveGraph (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
-        4032,
-        4033,
-      )) [
-        ("lib", desugar (parseLocated lib)),
-        ("entry", desugar (parseLocated entry)),
-      ]))
+      (resolveGraph
+        (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
+          4032,
+          4033,
+        ))
+        [
+          ("lib", desugar (parseLocated lib)),
+          ("entry", desugar (parseLocated entry)),
+        ]))
 
 test "the memoized drive gives each profile its own result in one process" =
   let first = ioJoinKeyedCheck None
@@ -4646,10 +4648,11 @@ test "a literal applied as a function is rejected at its use" = expectEach [
 -- alias-head prelude; the whole report when no such line exists.
 superGoalScheme : String -> List String -> String
 superGoalScheme name source =
-  let report = checkModulesEntryReport defaultDriveInputs [] (desugar
-    (parseLocated aliasHeadPrelude)) [
-    ("super_goal", desugar (parseLocated (joinNl source))),
-  ]
+  let report = checkModulesEntryReport
+    defaultDriveInputs
+    []
+    (desugar (parseLocated aliasHeadPrelude))
+    [("super_goal", desugar (parseLocated (joinNl source)))]
   match filter (startsWith "\{name} : ") (splitNl report)
     line :: _ => line
     [] => report
@@ -5838,11 +5841,14 @@ methodEvInDecls target (_ :: rest) = methodEvInDecls target rest
 
 test "ordinary return shares declaration identity vector and goal destination" =
   let sink = beginMethodReturnTrace ()
-  let (typed, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    "identity_return",
-    desugar (parseLocated returnIdentitySource),
-  )
+  let (typed, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      "identity_return",
+      desugar (parseLocated returnIdentitySource),
+    )
   let trace =
     filter
       (entry => entry.mrtMethod == "choose")
@@ -5931,11 +5937,14 @@ test "ordinary return shares declaration identity vector and goal destination" =
 methodCarrierStages : String -> String -> List MethodReturnTraceEntry
 methodCarrierStages method source =
   let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    "method_carrier",
-    desugar (parseLocated source),
-  )
+  let (_, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      "method_carrier",
+      desugar (parseLocated source),
+    )
   filter
     (entry => entry.mrtMethod == method)
     (finishMethodReturnTrace sink evidence)
@@ -6225,11 +6234,14 @@ test "alias-qualified ordinary returns keep owner identity across import orders"
 freshMethodReturnStages : String -> List MethodReturnTraceStage
 freshMethodReturnStages moduleId =
   let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    moduleId,
-    desugar (parseLocated returnIdentitySource),
-  )
+  let (_, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      moduleId,
+      desugar (parseLocated returnIdentitySource),
+    )
   map
     (entry => entry.mrtStage)
     (filter
@@ -6253,13 +6265,15 @@ cachedMethodReturnObserved entrySource =
       False
       "method-return-identity-cache"
       (Recording [Some "stable-method-return-prefix-v1", None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        991,
-        997,
-      )) [
-        ("return_cache_prefix", desugar (parseLocated prefix)),
-        ("return_cache_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          991,
+          997,
+        ))
+        [
+          ("return_cache_prefix", desugar (parseLocated prefix)),
+          ("return_cache_entry", desugar (parseLocated entrySource)),
+        ])
   let stages =
     map
       (entry => entry.mrtStage)
@@ -6376,13 +6390,15 @@ returnMemoObservedGraph prefixSource entrySource stepKey =
       noValueMain
       "method-return-request-fence"
       (Recording [Some stepKey, None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        1091,
-        1093,
-      )) [
-        ("return_memo_prefix", desugar (parseLocated prefixSource)),
-        ("return_memo_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          1091,
+          1093,
+        ))
+        [
+          ("return_memo_prefix", desugar (parseLocated prefixSource)),
+          ("return_memo_entry", desugar (parseLocated entrySource)),
+        ])
   (
     ReturnMemoRequestView {
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
@@ -6590,13 +6606,15 @@ accDriveServed chainKey prefixSource entrySource stepKey =
       False
       chainKey
       (Recording [Some stepKey, None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        4053,
-        4055,
-      )) [
-        ("acc_prefix", desugar (parseLocated prefixSource)),
-        ("acc_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          4053,
+          4055,
+        ))
+        [
+          ("acc_prefix", desugar (parseLocated prefixSource)),
+          ("acc_entry", desugar (parseLocated entrySource)),
+        ])
   (report, methodReturnMemoCurrentViews gctx, length outputs.doServed)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked

@@ -545,16 +545,17 @@ emitValueW prog env0 d app0 = go env0 app0
     go env (CLet recF pat e1 e2) =
       let (prefix, env2) = emitLetBindingW prog env d recF pat e1
       prependValueW prefix (go env2 e2)
-    go env (CLetGroup binds body) = refOnlyValueW prog (CLetGroup
-      binds
-      body) (() =>
-      emitLetGroupWith
-        prog
-        env
-        d
-        (env2 b => emitRefExpr prog env2 d b)
-        binds
-        body)
+    go env (CLetGroup binds body) = refOnlyValueW
+      prog
+      (CLetGroup binds body)
+      (() =>
+        emitLetGroupWith
+          prog
+          env
+          d
+          (env2 b => emitRefExpr prog env2 d b)
+          binds
+          body)
     go env (CBlock stmts) = emitBlockRef prog env d stmts
     go env (app@(CApp _ _ _)) = programValueW prog (emitAppRef prog env d app)
     go env (node@(CDecision scrut arms tree)) =
@@ -893,13 +894,12 @@ locatedOperand prog env d site value = match siteLiteralLoc site
   Some loc =>
     emitRefExpr prog env d value
       ++ siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
-  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr
+  None => trapOperands
     prog
-    env
     d
-    value) [
-    rtCallW prog "mdk_write_err_loc" 1,
-  ]
+    (emitIntRawW prog env d site)
+    (emitRefExpr prog env d value)
+    [rtCallW prog "mdk_write_err_loc" 1]
 
 -- A comparison whose operands state no scalar type, through the runtime's
 -- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the

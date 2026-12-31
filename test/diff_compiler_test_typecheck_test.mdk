@@ -909,11 +909,12 @@ test "a test module's unbound name is refused with `medaka check`'s import remed
     ),
     (
       "accumulator-append: a tracked fixture that never imports `expectEqual`",
-      nameErrorOnBoth (underRoot
-        "test/lint_rule_fixtures/accumulator-append.mdk") [
-        "unbound variable `expectEqual`",
-        "help: add `import test.{expectEqual}`",
-      ],
+      nameErrorOnBoth
+        (underRoot "test/lint_rule_fixtures/accumulator-append.mdk")
+        [
+          "unbound variable `expectEqual`",
+          "help: add `import test.{expectEqual}`",
+        ],
     ),
   ])
 

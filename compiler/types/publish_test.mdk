@@ -254,30 +254,32 @@ test "entry-over-prelude and exact module identities use checked own rows" =
       inputs
       False
       None
-      (resolveGraph (openWalk
-        []
-        (desugar
-          (parseLocated
-            """
+      (resolveGraph
+        (openWalk
+          []
+          (desugar
+            (parseLocated
+              """
 pick : Unit -> <Clock> Unit
 pick _ = ()
 onlyCore : Unit -> <Clock> Unit
 onlyCore _ = ()
-"""))) [
-        (
-          "dep",
-          desugar
-            (parseLocated
-              """
+""")))
+        [
+          (
+            "dep",
+            desugar
+              (parseLocated
+                """
 export pick : Unit -> <Net "dep/*"> Unit
 pick _ = ()
 """),
-        ),
-        ("entry", desugar (parseLocated """
+          ),
+          ("entry", desugar (parseLocated """
 pick _ = ()
 main = ()
 """)),
-      ])
+        ])
   expectEach [
     ("checked", expectTrue (isSome report.trChecked)),
     (
@@ -1765,20 +1767,24 @@ ownDrive owned =
       False
       "own-chain"
       (Recording [Some "m-step", None])
-      (resolveGraph (keyedWalk (desugar (parse ownRuntime)) (desugar
-        (parse numericPreludeSource)) (
-        4337,
-        4338,
-      )) [
-        ("m", desugar (parseLocated ownMod)),
-        (
-          "e",
-          desugar (parseLocated """
+      (resolveGraph
+        (keyedWalk
+          (desugar (parse ownRuntime))
+          (desugar (parse numericPreludeSource))
+          (
+            4337,
+            4338,
+          ))
+        [
+          ("m", desugar (parseLocated ownMod)),
+          (
+            "e",
+            desugar (parseLocated """
 import m.{useX}
 entry = useX 1
 """),
-        ),
-      ])
+          ),
+        ])
   flatMap
     (md => map (d => codeText (tcCode d)) (ownErrs md))
     report.trDiagnostics

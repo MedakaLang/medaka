@@ -2600,13 +2600,15 @@ other : Int -> Int
 other n = n
 """)
       []
-  let c = buildExportsWith core omEmpty "c" (exportedDecls
-    """
+  let c = buildExportsWith
+    core
+    omEmpty
+    "c"
+    (exportedDecls """
 export interface Pick a where
   pick : a -> Int
-""") [
-    "pick",
-  ]
+""")
+    ["pick"]
   let f =
     buildExportsWith
       core
@@ -2620,15 +2622,18 @@ pick n = n
       []
   let known = omInsert "f" f (omInsert "c" c (omInsert "d" d omEmpty))
   let reexport mid src = buildExportsWith core known mid (exportedDecls src) []
-  let own = buildExportsWith core known "own" (exportedDecls
-    """
+  let own = buildExportsWith
+    core
+    known
+    "own"
+    (exportedDecls
+      """
 export import c.*
 
 export interface Pick2 a where
   pick : a -> Int
-""") [
-    "pick",
-  ]
+""")
+    ["pick"]
   fold
     (m (mid, exp) => omInsert mid exp m)
     known

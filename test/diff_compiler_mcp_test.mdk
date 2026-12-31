@@ -2193,12 +2193,14 @@ statedSources out =
   map
     (line => match parse line
       Err _ => Some "not JSON"
-      Ok message => andThen (get "result" message) (result => andThen (get
-        "_meta"
-        result) (meta => andThen (get
-        "medaka-lang.dev/identity"
-        meta) (identity => andThen (get "sources" identity) (sources =>
-        andThen (get "state" sources) asString)))))
+      Ok message => andThen
+        (get "result" message)
+        (result => andThen
+          (get "_meta" result)
+          (meta => andThen
+            (get "medaka-lang.dev/identity" meta)
+            (identity => andThen (get "sources" identity) (sources =>
+              andThen (get "state" sources) asString)))))
     (dropLastEmpty (split "\n" out))
 
 identityRow : String -> String -> String -> <Exec, IO, FileRead> Expectation

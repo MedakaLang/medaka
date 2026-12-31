@@ -840,10 +840,10 @@ prepareInvocation invocation sourcesMatch argv =
             target = target,
             jsonMode = jsonMode,
             link = link,
-            served = servedFor drive (optionOr
-              []
-              (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
-              programFrom (frontOf CheckAll)),
+            served = servedFor
+              drive
+              (optionOr [] (map (a => a.eaStdlibDecls) front.foDriven))
+              (_ => programFrom (frontOf CheckAll)),
           }
           let execute warnings =
             let perfTCheck = now ()

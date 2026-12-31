@@ -1040,17 +1040,19 @@ test "a package's name is offered as a key only when a manifest takes it" = with
 -- The root package's top-level entries shadow a key as the declaring package's
 -- do, though the declaring package is another.
 test "a name that shadows a top-level entry of the root package is no key" = withScratchDir
-  (dir => needs (writeTree dir [
-    ("root/foo/z.mdk", ""),
-    ("root/bar.mdk", ""),
-  ]) (_ =>
-    let accepts name =
-      keyAccepted (Some "stdlib") dir "\{dir}/root" "\{dir}/inner" name
-    expectEach [
-      ("a directory of the root package", expectTrue (not (accepts "foo"))),
-      ("a module of the root package", expectTrue (not (accepts "bar"))),
-      ("a name the root package lacks", expectTrue (accepts "baz")),
-    ]))
+  (dir => needs
+    (writeTree dir [
+      ("root/foo/z.mdk", ""),
+      ("root/bar.mdk", ""),
+    ])
+    (_ =>
+      let accepts name =
+        keyAccepted (Some "stdlib") dir "\{dir}/root" "\{dir}/inner" name
+      expectEach [
+        ("a directory of the root package", expectTrue (not (accepts "foo"))),
+        ("a module of the root package", expectTrue (not (accepts "bar"))),
+        ("a name the root package lacks", expectTrue (accepts "baz")),
+      ]))
 
 -- Writes each (path, text) of [files] below [dir], making its directory.
 writeTree : String -> List (String, String) -> <IO> Result String Unit
@@ -1093,76 +1095,80 @@ needs (Ok a) k = k a
 -- top-level directory of the root package `app`, is renamed; the nested package
 -- `bar` is offered a line.
 test "a dependency's nested package named like a directory of the root package is offered a rename" = withScratchDir
-  (dir => needs (writeTree dir [
-    ("app/medaka.toml", """
+  (dir => needs
+    (writeTree dir [
+      ("app/medaka.toml", """
 [dependencies]
 d = "../d"
 """),
-    ("app/foo/z.mdk", ""),
-    ("app/main.mdk", ""),
-    ("d/medaka.toml", """
+      ("app/foo/z.mdk", ""),
+      ("app/main.mdk", ""),
+      ("d/medaka.toml", """
 [package]
 name = "d"
 """),
-    ("d/foo/medaka.toml", """
+      ("d/foo/medaka.toml", """
 [package]
 name = "foo"
 """),
-    ("d/bar/medaka.toml", """
+      ("d/bar/medaka.toml", """
 [package]
 name = "bar"
 """),
-  ]) (_ =>
-    let d = "\{dir}/app/../d"
-    expectEach [
-      (
-        "named like a directory of the root package",
-        expectEqual "rename the package" (remedyFor dir d d "\{d}/foo"),
-      ),
-      (
-        "named like nothing there",
-        expectEqual "add a line" (remedyFor dir d d "\{d}/bar"),
-      ),
-    ]))
+    ])
+    (_ =>
+      let d = "\{dir}/app/../d"
+      expectEach [
+        (
+          "named like a directory of the root package",
+          expectEqual "rename the package" (remedyFor dir d d "\{d}/foo"),
+        ),
+        (
+          "named like nothing there",
+          expectEqual "add a line" (remedyFor dir d d "\{d}/bar"),
+        ),
+      ]))
 
 -- A key the importer's manifest declares already, for another directory, is
 -- no key for a nested package: the line would be declared twice.
 test "a nested package named like a key the importer declares is offered a rename" = withScratchDir
-  (dir => needs (writeTree dir [
-    (
-      "app/medaka.toml",
-      """
+  (dir => needs
+    (writeTree dir [
+      (
+        "app/medaka.toml",
+        """
 [dependencies]
 foo = "../other"
 """,
-    ),
-    ("app/main.mdk", ""),
-    ("app/sub/foo/medaka.toml", """
+      ),
+      ("app/main.mdk", ""),
+      ("app/sub/foo/medaka.toml", """
 [package]
 name = "foo"
 """),
-    ("app/sub/bar/medaka.toml", """
+      ("app/sub/bar/medaka.toml", """
 [package]
 name = "bar"
 """),
-    ("other/medaka.toml", """
+      ("other/medaka.toml", """
 [package]
 name = "foo"
 """),
-  ]) (_ =>
-    let app = "\{dir}/app"
-    expectEach [
-      (
-        "named like a declared key",
-        expectEqual
-          "rename the package"
-          (remedyFor dir app app "\{app}/sub/foo"),
-      ),
-      (
-        "named like no declared key",
-        expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
-      ),
-    ]))
+    ])
+    (_ =>
+      let app = "\{dir}/app"
+      expectEach [
+        (
+          "named like a declared key",
+          expectEqual
+            "rename the package"
+            (remedyFor dir app app "\{app}/sub/foo"),
+        ),
+        (
+          "named like no declared key",
+          expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
+        ),
+      ]))
 
 -- The (manifest, line, name) of a dependency line whose key is not its
 -- package's name.
@@ -1174,42 +1180,44 @@ keyFaultOf _ = []
 -- package `other` is refused at its line, and the same line for the package
 -- `foo` is not.
 test "a dependency declared under another name than its package's is a fault at its line" = withScratchDir
-  (dir => needs (writeTree dir [
-    ("app/medaka.toml", """
+  (dir => needs
+    (writeTree dir [
+      ("app/medaka.toml", """
 [dependencies]
 foo = "../other"
 """),
-    ("app/main.mdk", ""),
-    ("other/medaka.toml", """
+      ("app/main.mdk", ""),
+      ("other/medaka.toml", """
 [package]
 name = "other"
 """),
-    ("same/medaka.toml", """
+      ("same/medaka.toml", """
 [dependencies]
 foo = "../named"
 """),
-    ("same/main.mdk", ""),
-    ("named/medaka.toml", """
+      ("same/main.mdk", ""),
+      ("named/medaka.toml", """
 [package]
 name = "foo"
 """),
-  ]) (_ => expectEach [
-    (
-      "another name",
-      match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
-        Ok _ => fail "the tree was accepted"
-        Err errs =>
-          expectEqual
-            [("\{dir}/app/medaka.toml", 2, "other")]
-            (flatMap keyFaultOf errs),
-    ),
-    (
-      "its own name",
-      match packageGraphOf "\{dir}/same/main.mdk" ["\{dir}/same", "stdlib"]
-        Ok _ => pass
-        Err errs => expectEqual [] errs,
-    ),
-  ]))
+    ])
+    (_ => expectEach [
+      (
+        "another name",
+        match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+          Ok _ => fail "the tree was accepted"
+          Err errs =>
+            expectEqual
+              [("\{dir}/app/medaka.toml", 2, "other")]
+              (flatMap keyFaultOf errs),
+      ),
+      (
+        "its own name",
+        match packageGraphOf "\{dir}/same/main.mdk" ["\{dir}/same", "stdlib"]
+          Ok _ => pass
+          Err errs => expectEqual [] errs,
+      ),
+    ]))
 
 -- The text of a refused line of /m/medaka.toml at line 4.
 unreadText : String -> String -> String
@@ -1640,11 +1648,10 @@ test "a two-roots line is rewritten only as a name the manifest takes as a key" 
       "a name that is no key, in a fetched copy: another commit of the copy",
       expectEqual
         "\{neitherLead}/p/a/medaka.toml:5 is in a fetched copy of `alpha`, which is not edited: use another commit of it in which the package at /p/a/../g1 has a name a dependency can have, declared under that name (`list` cannot be a key: \{stdlibListWhy}), and rewrite /p/b/medaka.toml:5 as `delta = \"../g2\"`."
-        (neitherText (OwnName "list" (OwnKeyRefused stdlibListWhy)) (OwnName
-          "delta"
-          OwnKeyFree) [
-          ("/p/a/medaka.toml:5", InFetchedCopy),
-        ]),
+        (neitherText
+          (OwnName "list" (OwnKeyRefused stdlibListWhy))
+          (OwnName "delta" OwnKeyFree)
+          [("/p/a/medaka.toml:5", InFetchedCopy)]),
     ),
   ]
 
@@ -1825,10 +1832,11 @@ ownKeyKind dir name =
     OwnKeyRefused why => "refused: \{why}"
 
 test "the package name of a two-roots line is a key, a key the manifest holds, or none" = withScratchDir
-  (dir => needs (writeTree dir [
-    (
-      "app/medaka.toml",
-      """
+  (dir => needs
+    (writeTree dir [
+      (
+        "app/medaka.toml",
+        """
 [package]
 name = "app"
 
@@ -1837,30 +1845,31 @@ j = "../g1"
 gamma = "../other"
 list = "../other"
 """,
-    ),
-    ("g1/medaka.toml", """
+      ),
+      ("g1/medaka.toml", """
 [package]
 name = "delta"
 """),
-  ]) (_ => expectEach [
-    ("a free name", expectEqual "a key" (ownKeyKind dir "delta")),
-    (
-      "a name another line declares",
-      expectEqual "taken at line 6" (ownKeyKind dir "gamma"),
-    ),
-    (
-      "a stdlib module",
-      expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
-    ),
-    (
-      "a stdlib module another line declares: no key, whatever the manifest holds",
-      expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
-    ),
-    (
-      "an empty name",
-      expectEqual "refused: \{emptyNameWhy}" (ownKeyKind dir ""),
-    ),
-  ]))
+    ])
+    (_ => expectEach [
+      ("a free name", expectEqual "a key" (ownKeyKind dir "delta")),
+      (
+        "a name another line declares",
+        expectEqual "taken at line 6" (ownKeyKind dir "gamma"),
+      ),
+      (
+        "a stdlib module",
+        expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
+      ),
+      (
+        "a stdlib module another line declares: no key, whatever the manifest holds",
+        expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
+      ),
+      (
+        "an empty name",
+        expectEqual "refused: \{emptyNameWhy}" (ownKeyKind dir ""),
+      ),
+    ]))
 
 -- A git line of a manifest outside the package cache.
 outsideGitLine : DepLine
@@ -1895,57 +1904,58 @@ test "a line is in a fetched copy by where its manifest lies, not by what the li
   ]
 
 test "the line that holds a key is the fault's own directory, a key fault, or another package" = withScratchDir
-  (dir => needs (writeTree dir [
-    ("other/medaka.toml", """
+  (dir => needs
+    (writeTree dir [("other/medaka.toml", """
 [package]
 name = "other"
-"""),
-  ]) (_ =>
-    let named = pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "\{dir}/other"
-    expectEach [
-      (
-        "the same directory",
-        expectEqual (HeldSame sameHolder) (keyHolder [] keyedLine sameHolder),
-      ),
-      (
-        "a line that is itself a key fault",
-        expectEqual
-          (HeldFaulted otherHolder)
-          (keyHolder [KeyNotName otherHolder "other"] keyedLine otherHolder),
-      ),
-      (
-        "a line that is a key fault holding the key this one's package is, and so a ring",
-        expectEqual
-          (HeldRing swapHolder [(keyedLine, "gamma"), (swapHolder, "g")])
-          (keyHolder
-            [KeyNotName keyedLine "gamma", KeyNotName swapHolder "g"]
-            keyedLine
-            swapHolder),
-      ),
-      (
-        "another package, the line no fault",
-        expectEqual (HeldOther named) (keyHolder [] keyedLine named),
-      ),
-      (
-        "another package, a key fault at another line",
-        expectEqual
-          (HeldOther named)
-          (keyHolder
-            [
-              KeyNotName
-                (pathLineAt "/m/medaka.toml" 9 "gamma" "../x" "/m/../x")
-                "x",
-            ]
-            keyedLine
-            named),
-      ),
-      (
-        "a directory that does not exist names no package",
-        expectEqual
-          (HeldUnnamed otherHolder)
-          (keyHolder [] keyedLine otherHolder),
-      ),
-    ]))
+""")])
+    (_ =>
+      let named =
+        pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "\{dir}/other"
+      expectEach [
+        (
+          "the same directory",
+          expectEqual (HeldSame sameHolder) (keyHolder [] keyedLine sameHolder),
+        ),
+        (
+          "a line that is itself a key fault",
+          expectEqual
+            (HeldFaulted otherHolder)
+            (keyHolder [KeyNotName otherHolder "other"] keyedLine otherHolder),
+        ),
+        (
+          "a line that is a key fault holding the key this one's package is, and so a ring",
+          expectEqual
+            (HeldRing swapHolder [(keyedLine, "gamma"), (swapHolder, "g")])
+            (keyHolder
+              [KeyNotName keyedLine "gamma", KeyNotName swapHolder "g"]
+              keyedLine
+              swapHolder),
+        ),
+        (
+          "another package, the line no fault",
+          expectEqual (HeldOther named) (keyHolder [] keyedLine named),
+        ),
+        (
+          "another package, a key fault at another line",
+          expectEqual
+            (HeldOther named)
+            (keyHolder
+              [
+                KeyNotName
+                  (pathLineAt "/m/medaka.toml" 9 "gamma" "../x" "/m/../x")
+                  "x",
+              ]
+              keyedLine
+              named),
+        ),
+        (
+          "a directory that does not exist names no package",
+          expectEqual
+            (HeldUnnamed otherHolder)
+            (keyHolder [] keyedLine otherHolder),
+        ),
+      ]))
 
 -- The line that holds the key `gamma` beside `keyedLine`, whose package is `g`.
 swapHolder : DepLine
@@ -2050,15 +2060,18 @@ name = "gamma"
 -- a link to a module of `b`.
 withProjects : (String -> <IO, Exec, FileRead, FileWrite> Expectation) ->
   <IO, Exec, FileRead, FileWrite> Expectation
-withProjects body = withScratchDir (dir => needs (writeTree dir [
-  ("a/medaka.toml", ""),
-  ("a/src/x.mdk", ""),
-  ("b/medaka.toml", ""),
-  ("b/lib/y.mdk", ""),
-  ("loose/z.mdk", ""),
-]) (_ => match makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
-  Err e => fail e
-  Ok _ => body dir))
+withProjects body = withScratchDir
+  (dir => needs
+    (writeTree dir [
+      ("a/medaka.toml", ""),
+      ("a/src/x.mdk", ""),
+      ("b/medaka.toml", ""),
+      ("b/lib/y.mdk", ""),
+      ("loose/z.mdk", ""),
+    ])
+    (_ => match makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
+      Err e => fail e
+      Ok _ => body dir))
 
 -- A derived project that names a root no walk would find, so a row can tell
 -- an answer taken from it from one walked to.

@@ -131,39 +131,40 @@ test "frame let groups share recursive cells and keep nullary initializers eager
     synthBind "g" [CClause [p "x"] (v "f")],
     synthBind "value" [CClause [] (v "g")],
   ]
-  withBody [] (CLetGroup
-    binds
-    (v "value")) (frame body => match (body : FramedNode).functions
-    [(0, f), (1, g)] => expectAll [
-      expectEqual 3 frame.slotCount,
-      expectEqual
-        [Capture { name = "g", source = LocalSlot 1, cell = True }]
-        f.captures,
-      expectEqual
-        [Capture { name = "f", source = LocalSlot 0, cell = True }]
-        g.captures,
-      expectEqual
-        (Some [
-          FrameRead {
-            name = "g",
-            access = LocalSlot 1,
-            cell = True,
-            binder = None,
-          },
-        ])
-        (readsAt [GroupInitializer 2] body),
-      expectEqual
-        (Some [
-          FrameRead {
-            name = "value",
-            access = LocalSlot 2,
-            cell = True,
-            binder = None,
-          },
-        ])
-        (readsAt [LetBody] body),
-    ]
-    _ => fail "group must have two functions and one eager initializer")
+  withBody
+    []
+    (CLetGroup binds (v "value"))
+    (frame body => match (body : FramedNode).functions
+      [(0, f), (1, g)] => expectAll [
+        expectEqual 3 frame.slotCount,
+        expectEqual
+          [Capture { name = "g", source = LocalSlot 1, cell = True }]
+          f.captures,
+        expectEqual
+          [Capture { name = "f", source = LocalSlot 0, cell = True }]
+          g.captures,
+        expectEqual
+          (Some [
+            FrameRead {
+              name = "g",
+              access = LocalSlot 1,
+              cell = True,
+              binder = None,
+            },
+          ])
+          (readsAt [GroupInitializer 2] body),
+        expectEqual
+          (Some [
+            FrameRead {
+              name = "value",
+              access = LocalSlot 2,
+              cell = True,
+              binder = None,
+            },
+          ])
+          (readsAt [LetBody] body),
+      ]
+      _ => fail "group must have two functions and one eager initializer")
 
 test "frame captures include dictionary routes without variable nodes" =
   let evidence = MethodEvidence {
@@ -191,19 +192,19 @@ test "frame or-pattern candidates share owner pattern and guard slots by name" =
       (CTuple [v "x", v "y", v "z"]),
     CArmAlt (PTuple [p "y", p "x"]) [CGBind (p "z") (v "x")] 0,
   ]
-  withBody [] (CDecision
-    (CTuple [n 1, n 2])
-    arms
-    (CTLeaf 0)) (frame body => expectAll [
-    expectEqual 3 frame.slotCount,
-    expectEqual (Some [local "x" 0]) (readsAt [ArmGuard 1 0] body),
-    expectEqual (Some [local "x" 0]) (readsAt [ArmBody 0, Element 0] body),
-    expectEqual (Some [local "y" 1]) (readsAt [ArmBody 0, Element 1] body),
-    expectEqual (Some [local "z" 2]) (readsAt [ArmBody 0, Element 2] body),
-    expectEqual
-      []
-      (map fst (filter ((role, _) => role == ArmBody 1) body.children)),
-  ])
+  withBody
+    []
+    (CDecision (CTuple [n 1, n 2]) arms (CTLeaf 0))
+    (frame body => expectAll [
+      expectEqual 3 frame.slotCount,
+      expectEqual (Some [local "x" 0]) (readsAt [ArmGuard 1 0] body),
+      expectEqual (Some [local "x" 0]) (readsAt [ArmBody 0, Element 0] body),
+      expectEqual (Some [local "y" 1]) (readsAt [ArmBody 0, Element 1] body),
+      expectEqual (Some [local "z" 2]) (readsAt [ArmBody 0, Element 2] body),
+      expectEqual
+        []
+        (map fst (filter ((role, _) => role == ArmBody 1) body.children)),
+    ])
 
 test "an annotated parameter retains its argument slot between a wildcard and a structured pattern" =
   withBody
@@ -218,14 +219,13 @@ test "an annotated parameter retains its argument slot between a wildcard and a 
 
 test "frame raw or-pattern binders use the common pattern binding helper" =
   let pat = POr [PTuple [p "a", p "b"], PTuple [p "b", p "a"]]
-  withBody [] (CLet
-    False
-    pat
-    (CTuple [n 1, n 2])
-    (v "b")) (frame body => expectAll [
-    expectEqual 2 frame.slotCount,
-    expectEqual (Some [local "b" 1]) (readsAt [LetBody] body),
-  ])
+  withBody
+    []
+    (CLet False pat (CTuple [n 1, n 2]) (v "b"))
+    (frame body => expectAll [
+      expectEqual 2 frame.slotCount,
+      expectEqual (Some [local "b" 1]) (readsAt [LetBody] body),
+    ])
 
 test "frame malformed clause and alternative contracts are refused" = expectAll
   [
@@ -281,18 +281,17 @@ test "frame alternatives cannot omit a guard binding used by their shared body" 
     (Err [AlternativeGuardCount 1 1 0])
     (map (_ => ()) (layoutFunction noDeclLoc [CClause [] body]))
 
-test "frame recursive lets capture their shared cell" = withBody [] (CLet
-  True
-  (p "f")
-  (CLam [] (v "f"))
-  (v "f")) (_ body => match child LetRhs body
-  Some rhs => match rhs.functions
-    [(0, nested)] =>
-      expectEqual
-        [Capture { name = "f", source = LocalSlot 0, cell = True }]
-        nested.captures
-    _ => fail "missing recursive lambda"
-  None => fail "missing recursive RHS")
+test "frame recursive lets capture their shared cell" = withBody
+  []
+  (CLet True (p "f") (CLam [] (v "f")) (v "f"))
+  (_ body => match child LetRhs body
+    Some rhs => match rhs.functions
+      [(0, nested)] =>
+        expectEqual
+          [Capture { name = "f", source = LocalSlot 0, cell = True }]
+          nested.captures
+      _ => fail "missing recursive lambda"
+    None => fail "missing recursive RHS")
 
 test "frame lambda parameters shadow outer bindings without capturing them" =
   withBody
@@ -393,10 +392,10 @@ test "frame cells exist only for recursive lets, never for pattern sites emitPat
       (layoutFunction noDeclLoc [CClause [tuple] (n 1)]),
     withBody [] (CLet False tuple (CTuple [n 1, n 2]) (v "x")) (_ body =>
       expectEqual [False, False] (cellsIn body)),
-    withBody [] (CMatch (CTuple [n 1, n 2]) [
-      CArm tuple [CGBind (p "z") (v "x")] (v "z"),
-    ]) (_ body =>
-      expectEqual [False, False, False] (cellsIn body)),
+    withBody
+      []
+      (CMatch (CTuple [n 1, n 2]) [CArm tuple [CGBind (p "z") (v "x")] (v "z")])
+      (_ body => expectEqual [False, False, False] (cellsIn body)),
     withBody [] (CLet True (p "f") (CLam [] (v "f")) (v "f")) (_ body =>
       expectEqual [True] (cellsIn body)),
   ]

@@ -745,16 +745,17 @@ reportRowFailure mctx group failure =
     let fn = failure.esfContext.osFn
     let storesFunction =
       isEmptyL escaping && isEmptyL upper && isEmptyL upperCells
-    pushTypeErrorHelp mctx TEffectLaunder (effectInclusionMsg
-      fn
-      escaping
-      (ppEachShared (Ref names) (Ref 0) [
-        TEff failure.esfLower,
-        TEff failure.esfUpper,
-      ])) (if storesFunction then
-      storedFunctionHelp fn
-    else
-      "")
+    pushTypeErrorHelp
+      mctx
+      TEffectLaunder
+      (effectInclusionMsg
+        fn
+        escaping
+        (ppEachShared (Ref names) (Ref 0) [
+          TEff failure.esfLower,
+          TEff failure.esfUpper,
+        ]))
+      (if storesFunction then storedFunctionHelp fn else "")
   ()
 
 -- The names the signature of [fn] gives its row variables, each for the cell

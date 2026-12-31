@@ -134,13 +134,14 @@ checkJsonFileParts files allowInternal prelude target =
         prelude
         target
         modsWithPath
-        (served headed => DriveUnblockedServed (chainKeyOf
-          target
-          roots) NoSteps ServedFront {
-          sfServed = served,
-          sfHeaded = headed,
-          sfFull = _ => frontProgramOf modsWithPath [],
-        })
+        (served headed => DriveUnblockedServed
+          (chainKeyOf target roots)
+          NoSteps
+          ServedFront {
+            sfServed = served,
+            sfHeaded = headed,
+            sfFull = _ => frontProgramOf modsWithPath [],
+          })
       let (cj, hasErr) = match modsWithPath
         [LoadedDecls { decls, ... }] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)

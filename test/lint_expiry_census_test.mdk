@@ -57,29 +57,29 @@ test "an issue with no known state is an error, not a pass" =
     ])
     (Err "no state for #9")
 
-test "a reason may run over several lines" = expectEqual (conditions [
-  "-- Bound: a where-local loop allocates once per call until the",
-  "-- lambda-lift pass (#2); convert then.",
-  "-- lint-disable-next-line rule-x",
-]) [
-  [2],
-]
+test "a reason may run over several lines" = expectEqual
+  (conditions [
+    "-- Bound: a where-local loop allocates once per call until the",
+    "-- lambda-lift pass (#2); convert then.",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[2]]
 
-test "a directive with no reason waits on nothing" = expectEqual (conditions [
-  "f = 1",
-  "-- lint-disable-next-line rule-x",
-  "g = 2",
-]) [
-  [],
-]
+test "a directive with no reason waits on nothing" = expectEqual
+  (conditions [
+    "f = 1",
+    "-- lint-disable-next-line rule-x",
+    "g = 2",
+  ])
+  [[]]
 
-test "a comment block ends at a line of code" = expectEqual (conditions [
-  "-- waits on #2.",
-  "f = 1",
-  "-- lint-disable-next-line rule-x",
-]) [
-  [],
-]
+test "a comment block ends at a line of code" = expectEqual
+  (conditions [
+    "-- waits on #2.",
+    "f = 1",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[]]
 
 test "a reference in an earlier sentence is provenance" = expectEqual
   (conditions [
@@ -98,36 +98,36 @@ test "a reference in an earlier paragraph is provenance" = expectEqual
   ])
   [[]]
 
-test "a period inside a sentence does not end it" = expectEqual (conditions [
-  "-- the parser in parse.mdk rejects this layout, e.g. here (#2).",
-  "-- lint-disable-next-line rule-x",
-]) [
-  [2],
-]
+test "a period inside a sentence does not end it" = expectEqual
+  (conditions [
+    "-- the parser in parse.mdk rejects this layout, e.g. here (#2).",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[2]]
 
-test "a reference followed by a colon is a label" = expectEqual (conditions [
-  "-- #2: which engine the run reflects.",
-  "-- lint-disable-next-line rule-x",
-  "f = 1",
-  "-- same-spelled methods stay apart (#2, #3): a route names a type.",
-  "-- lint-disable-next-line rule-x",
-]) [
-  [],
-  [],
-]
+test "a reference followed by a colon is a label" = expectEqual
+  (conditions [
+    "-- #2: which engine the run reflects.",
+    "-- lint-disable-next-line rule-x",
+    "f = 1",
+    "-- same-spelled methods stay apart (#2, #3): a route names a type.",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [
+    [],
+    [],
+  ]
 
-test "several conditions, and a qualified reference" = expectEqual (conditions [
-  "-- blocked on #2 and MedakaLang/medaka#3, not on other/repo#1.",
-  "-- lint-disable-next-line rule-x",
-]) [
-  [2, 3],
-]
+test "several conditions, and a qualified reference" = expectEqual
+  (conditions [
+    "-- blocked on #2 and MedakaLang/medaka#3, not on other/repo#1.",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[2, 3]]
 
-test "a reason on the directive line, for a file directive" = expectEqual (sites
-  "a.mdk"
-  "-- lint-disable-file rule-x -- until #2") [
-  Site { path = "a.mdk", line = 1, rule = "rule-x", conditions = [2] },
-]
+test "a reason on the directive line, for a file directive" = expectEqual
+  (sites "a.mdk" "-- lint-disable-file rule-x -- until #2")
+  [Site { path = "a.mdk", line = 1, rule = "rule-x", conditions = [2] }]
 
 test "stacked directives share the reason above them" = expectEqual
   (conditions [
@@ -140,16 +140,16 @@ test "stacked directives share the reason above them" = expectEqual
 test "a directive quoted in a string is not one" =
   expectEqual (conditions ["s = \"-- lint-disable-next-line rule-x\""]) []
 
-test "wanted lists each number once" = expectEqual (wanted
-  (sites
-    "a.mdk"
-    (join "\n" [
-      "-- until #3 and #2",
-      "-- lint-disable-next-line rule-x",
-      "-- lint-disable-next-line rule-y",
-    ]))) [
-  2, 3
-]
+test "wanted lists each number once" = expectEqual
+  (wanted
+    (sites
+      "a.mdk"
+      (join "\n" [
+        "-- until #3 and #2",
+        "-- lint-disable-next-line rule-x",
+        "-- lint-disable-next-line rule-y",
+      ])))
+  [2, 3]
 
 test "the report groups by issue with counts" =
   expectEqual
@@ -195,11 +195,11 @@ test "a number the response leaves null is an error" =
 test "a response with no data is an error" =
   expectEqual (decode [1] "{}") (Err "lookup of #1 returned no usable state")
 
-test "fixtures and snapshots are not scanned" = expectEqual (map scanned [
-  "compiler/tools/lint_rule_fixtures_test.mdk",
-  "test/lint_fixtures/a.mdk",
-  "test/must_fail_fixtures/x/main.mdk",
-  "test/snapshots/a.mdk",
-]) [
-  True, False, False, False
-]
+test "fixtures and snapshots are not scanned" = expectEqual
+  (map scanned [
+    "compiler/tools/lint_rule_fixtures_test.mdk",
+    "test/lint_fixtures/a.mdk",
+    "test/must_fail_fixtures/x/main.mdk",
+    "test/snapshots/a.mdk",
+  ])
+  [True, False, False, False]

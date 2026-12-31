@@ -855,80 +855,102 @@ test "diff_compiler_check_policy: a table's pattern stays on the axis it names" 
   [
     (
       "a one-axis table bounds its own axis, not the first",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = \"pub/*\" }") 1 [
-        "rejected.", "Two B=\"pub/*\""
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = \"pub/*\" }")
+        1
+        ["rejected.", "Two B=\"pub/*\""],
     ),
     (
       "the same table in an array",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = [{ B = \"pub/*\" }]") 1 [
-        "rejected.", "Two B=\"pub/*\""
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = [{ B = \"pub/*\" }]")
+        1
+        ["rejected.", "Two B=\"pub/*\""],
     ),
     (
       "a one-axis table that covers the row's value on that axis",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = \"sec*\" }") 0 [
-        "accepted.",
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = \"sec*\" }")
+        0
+        ["accepted."],
     ),
     (
       "an axis granted whole beside a bounded one",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { A = \"pub/*\", B = true }") 0 [
-        "accepted.",
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { A = \"pub/*\", B = true }")
+        0
+        ["accepted."],
     ),
     (
       "a misspelled axis granted whole is no grant",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { Bz = true }") 1 [
-        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { Bz = true }")
+        1
+        ["rejected.", "unknown product axis `Bz`; declared axes: A, B"],
     ),
     (
       "a misspelled axis beside a good one",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { A = \"pub/*\", Bz = true }") 1 [
-        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { A = \"pub/*\", Bz = true }")
+        1
+        ["rejected.", "unknown product axis `Bz`; declared axes: A, B"],
     ),
     (
       "a table inside an axis is refused, under a misspelled key too",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = \"no/*\", Bz = { A = true } }") 1 [
-        "rejected.", "has a table inside it"
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = \"no/*\", Bz = { A = true } }")
+        1
+        ["rejected.", "has a table inside it"],
     ),
     (
       "an array on a prefix axis is alternatives, as `run --policy` reads it",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = [\"no/*\", \"sec*\"] }") 0 [
-        "accepted.",
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = [\"no/*\", \"sec*\"] }")
+        0
+        ["accepted."],
     ),
     (
       "and none of the alternatives covering the row refuses",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = [\"no/*\", \"pub/*\"] }") 1 [
-        "rejected. main requires",
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = [\"no/*\", \"pub/*\"] }")
+        1
+        ["rejected. main requires"],
     ),
     (
       "a second line grants its own label, not the first's",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { B = \"no/*\" }\nOther = [{ B = true }]") 1 [
-        "rejected.", "Two B=\"no/*\""
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { B = \"no/*\" }\nOther = [{ B = true }]")
+        1
+        ["rejected.", "Two B=\"no/*\""],
     ),
     (
       "a misspelled axis with a pattern",
-      verdictOf "two_axes" twoAxes (grants
-        "Stdout = true\nTwo = { Bz = \"pub/*\" }") 1 [
-        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
-      ],
+      verdictOf
+        "two_axes"
+        twoAxes
+        (grants "Stdout = true\nTwo = { Bz = \"pub/*\" }")
+        1
+        ["rejected.", "unknown product axis `Bz`; declared axes: A, B"],
     ),
   ]
 
@@ -936,24 +958,30 @@ test "diff_compiler_check_policy: a policy file's quoted key is read as the mani
   [
     (
       "the quoted key admits its own element",
-      verdictOf "own_label" ownLabel (grants
-        "Stdout = true\n\"own_label.FileRead\" = \"own/x\"") 0 [
-        "accepted.",
-      ],
+      verdictOf
+        "own_label"
+        ownLabel
+        (grants "Stdout = true\n\"own_label.FileRead\" = \"own/x\"")
+        0
+        ["accepted."],
     ),
     (
       "the quoted key granted whole, as a manifest prints a whole label",
-      verdictOf "own_label" ownLabel (grants
-        "Stdout = true\n\"own_label.FileRead\" = true") 0 [
-        "accepted.",
-      ],
+      verdictOf
+        "own_label"
+        ownLabel
+        (grants "Stdout = true\n\"own_label.FileRead\" = true")
+        0
+        ["accepted."],
     ),
     (
       "and refuses another",
-      verdictOf "own_label" ownLabel (grants
-        "Stdout = true\n\"own_label.FileRead\" = \"other/x\"") 1 [
-        "rejected.", "own_label.FileRead \"other/x\""
-      ],
+      verdictOf
+        "own_label"
+        ownLabel
+        (grants "Stdout = true\n\"own_label.FileRead\" = \"other/x\"")
+        1
+        ["rejected.", "own_label.FileRead \"other/x\""],
     ),
   ]
 
@@ -961,45 +989,59 @@ test "diff_compiler_check_policy: one key is judged against each label it names"
   [
     (
       "a table is read by the axes of each module's label, not the first's",
-      verdictOfModules bothHttp "cp_both" (grants
-        "Stdout = true\nHttp = { Token = true }") 1 [
-        "rejected.", "Http Token=*", "unknown product axis `Token`"
-      ],
+      verdictOfModules
+        bothHttp
+        "cp_both"
+        (grants "Stdout = true\nHttp = { Token = true }")
+        1
+        ["rejected.", "Http Token=*", "unknown product axis `Token`"],
     ),
     (
       "and so is each table of an array",
-      verdictOfModules bothHttp "cp_both" (grants
-        "Stdout = true\nHttp = [{ Token = true }, { Host = \"a.com\" }]") 1 [
-        "rejected.", "reached via: main → viaMethod"
-      ],
+      verdictOfModules
+        bothHttp
+        "cp_both"
+        (grants
+          "Stdout = true\nHttp = [{ Token = true }, { Host = \"a.com\" }]")
+        1
+        ["rejected.", "reached via: main → viaMethod"],
     ),
     (
       "each module's own key grants its own label",
-      verdictOfModules bothHttp "cp_both" (grants
-        "Stdout = true\n\"cp_token.Http\" = { Host = \"a.com\" }\n\"cp_method.Http\" = { Host = \"evil.com\" }") 0 [
-        "accepted.",
-      ],
+      verdictOfModules
+        bothHttp
+        "cp_both"
+        (grants
+          "Stdout = true\n\"cp_token.Http\" = { Host = \"a.com\" }\n\"cp_method.Http\" = { Host = \"evil.com\" }")
+        0
+        ["accepted."],
     ),
     (
       "a value covers a Prefix axis and a Set axis of the same name",
-      verdictOfModules mixedHttp "cp_mixed" (grants
-        "Stdout = true\nHttp = { Host = \"evil.com\" }") 0 [
-        "accepted.",
-      ],
+      verdictOfModules
+        mixedHttp
+        "cp_mixed"
+        (grants "Stdout = true\nHttp = { Host = \"evil.com\" }")
+        0
+        ["accepted."],
     ),
     (
       "a module key that grants nothing is not widened by the bare key",
-      verdictOfModules storeUser "cp_one" (grants
-        "Stdout = true\n\"cp_store.Store\" = []\nStore = \"a\"") 1 [
-        "rejected.", "cp_store.Store {}"
-      ],
+      verdictOfModules
+        storeUser
+        "cp_one"
+        (grants "Stdout = true\n\"cp_store.Store\" = []\nStore = \"a\"")
+        1
+        ["rejected.", "cp_store.Store {}"],
     ),
     (
       "the bare key alone grants the label",
-      verdictOfModules storeUser "cp_one" (grants
-        "Stdout = true\nStore = \"a\"") 0 [
-        "accepted.",
-      ],
+      verdictOfModules
+        storeUser
+        "cp_one"
+        (grants "Stdout = true\nStore = \"a\"")
+        0
+        ["accepted."],
     ),
     (
       "a key naming a module that declares no such label is refused",
@@ -1013,17 +1055,21 @@ test "diff_compiler_check_policy: a policy file's lines are read as `run --polic
   [
     (
       "a module key decides over the bare key",
-      verdictOfModules storeUser "cp_one" (grants
-        "Stdout = true\nStore = true\n\"cp_store.Store\" = \"b\"") 1 [
-        "rejected.", "cp_store.Store \"b\""
-      ],
+      verdictOfModules
+        storeUser
+        "cp_one"
+        (grants "Stdout = true\nStore = true\n\"cp_store.Store\" = \"b\"")
+        1
+        ["rejected.", "cp_store.Store \"b\""],
     ),
     (
       "`IO` under any value is refused beside a good entry",
-      verdictOfModules storeUser "cp_one" (grants
-        "Stdout = true\nStore = \"a\"\nIO = \"a\"") 1 [
-        "rejected.", "`IO` is shorthand"
-      ],
+      verdictOfModules
+        storeUser
+        "cp_one"
+        (grants "Stdout = true\nStore = \"a\"\nIO = \"a\"")
+        1
+        ["rejected.", "`IO` is shorthand"],
     ),
     (
       "a text that is no label is refused, not printed back as a grant",
@@ -1033,17 +1079,21 @@ test "diff_compiler_check_policy: a policy file's lines are read as `run --polic
     ),
     (
       "under a quoted key a value the file refuses is refused",
-      verdictOfModules storeUser "cp_one" (grants
-        "Stdout = true\n\"Store\" = false") 1 [
-        "rejected.", "grants nothing"
-      ],
+      verdictOfModules
+        storeUser
+        "cp_one"
+        (grants "Stdout = true\n\"Store\" = false")
+        1
+        ["rejected.", "grants nothing"],
     ),
     (
       "a key holding a comma is shown as one key",
-      verdictOf "git_user" gitUser (grants
-        "Stdout = true\n\"Stdin, Exec\" = true") 1 [
-        "rejected.", "{\"Stdin, Exec\", Stdout}"
-      ],
+      verdictOf
+        "git_user"
+        gitUser
+        (grants "Stdout = true\n\"Stdin, Exec\" = true")
+        1
+        ["rejected.", "{\"Stdin, Exec\", Stdout}"],
     ),
     (
       "a program's name grants that program",
@@ -1053,17 +1103,22 @@ test "diff_compiler_check_policy: a policy file's lines are read as `run --polic
     ),
     (
       "a product written as its own table refuses the other method",
-      verdictOf "put_user" putUser (grants
-        "Stdout = true\n[agent.capabilities.Http]\nHost = \"a.com\"\nMethod = [\"GET\"]") 1 [
-        "rejected.", "Http Host=\"a.com\" Method={\"GET\"}"
-      ],
+      verdictOf
+        "put_user"
+        putUser
+        (grants
+          "Stdout = true\n[agent.capabilities.Http]\nHost = \"a.com\"\nMethod = [\"GET\"]")
+        1
+        ["rejected.", "Http Host=\"a.com\" Method={\"GET\"}"],
     ),
     (
       "a manifest given as the policy is refused with the run's reason",
-      verdictOf "git_user" gitUser (Policy
-        "[package.capabilities]\nExec = \"git\"\nStdout = true\n") 1 [
-        "rejected.", "that table states what a program needs"
-      ],
+      verdictOf
+        "git_user"
+        gitUser
+        (Policy "[package.capabilities]\nExec = \"git\"\nStdout = true\n")
+        1
+        ["rejected.", "that table states what a program needs"],
     ),
   ]
 

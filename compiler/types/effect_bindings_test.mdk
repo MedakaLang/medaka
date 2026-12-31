@@ -1084,20 +1084,20 @@ test "a method nothing binds in a resolve-rejected module is an unbound-name dia
   -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
   -- rejects the bare `pick`, and the drive answers it as it answers a value
   -- nothing binds (`T-UNBOUND`).
-  let resolved = resolveGraph (openWalk
-    []
-    (desugar (parseLocated effectPrelude))) [
-    ("method", desugar (parseLocated aliasPickMethod)),
-    (
-      "entry",
-      desugar
-        (parseLocated
-          """import method.{AliasPick}
+  let resolved = resolveGraph
+    (openWalk [] (desugar (parseLocated effectPrelude)))
+    [
+      ("method", desugar (parseLocated aliasPickMethod)),
+      (
+        "entry",
+        desugar
+          (parseLocated
+            """import method.{AliasPick}
 main : Int
 main = pick 1 "x"
 """),
-    ),
-  ]
+      ),
+    ]
   let diags =
     flatMap
       moduleErrorsIn

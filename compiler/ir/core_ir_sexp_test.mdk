@@ -886,11 +886,14 @@ memoOriginRoundTrip () = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let dir = underRoot "test/llvm_fixtures_typed"
-  prog <- loweredEntry (desugar (parse rsrc)) (desugar
-    (parse csrc)) "\{dir}/disp_single.mdk" [
-    dir,
-    underRoot "stdlib",
-  ]
+  prog <- loweredEntry
+    (desugar (parse rsrc))
+    (desugar (parse csrc))
+    "\{dir}/disp_single.mdk"
+    [
+      dir,
+      underRoot "stdlib",
+    ]
   let text = cprogramToSexp prog
   Ok
     (expectAll [
@@ -910,11 +913,14 @@ loweredImplOwners () = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let dir = underRoot "test/llvm_fixtures_typed"
-  prog <- loweredEntry (desugar (parse rsrc)) (desugar
-    (parse csrc)) "\{dir}/disp_single.mdk" [
-    dir,
-    underRoot "stdlib",
-  ]
+  prog <- loweredEntry
+    (desugar (parse rsrc))
+    (desugar (parse csrc))
+    "\{dir}/disp_single.mdk"
+    [
+      dir,
+      underRoot "stdlib",
+    ]
   let (CProgram _ _ _ impls _ facts) = prog
   let defaults =
     filter
