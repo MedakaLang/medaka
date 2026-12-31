@@ -2,7 +2,7 @@
 -- local names that shadow a top-level one.
 
 import types.typecheck_test_support_test.{
-  arithmeticPreludeSource, numeric, numericErrorCodes, schemesOver
+  arithmeticPreludeSource, twoNumsPreludeSource, numericErrorCodes, schemesOver
 }
 import test.{expectAll, expectEach, expectEqual}
 import frontend.desugar.{desugar}
@@ -244,7 +244,8 @@ test "mutually recursive top-level and where bindings still form one group" =
 
 -- The codes of [source] over the two-instance `Num` prelude.
 numericCodes : List String -> List String
-numericCodes source = map fst (checkDiagsOver numeric (joinNl source))
+numericCodes source =
+  map fst (checkDiagsOver twoNumsPreludeSource (joinNl source))
 
 test "a tuple holding a literal generalizes its function and keeps the literal at Int" =
   let source = joinNl ["pair = (1, x => x)", "main = let p = (2, x => x) in p"]

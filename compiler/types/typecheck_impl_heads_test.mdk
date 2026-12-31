@@ -24,16 +24,16 @@ import list.{last}
 -- expansion (DICT-SEMANTICS §8 I4.3): `impl Nm LB` IS `impl Nm (List Bool)`.
 -- Each program is checked, then elaborated and evaluated, and observed as its
 -- error codes and the value of `main` (empty when the program is rejected).
-aliasHeadPrelude : String
-aliasHeadPrelude = joinNl [
+headPrelude : String
+headPrelude = joinNl [
   "export interface Shw a where",
   "  shw : a -> String",
   "impl Shw (List a) where",
   "  shw _ = \"general\"",
 ]
 
-aliasHeadOutcome : List (String, String) -> (List String, String)
-aliasHeadOutcome sources = preludeOutcome aliasHeadPrelude sources
+headOutcome : List (String, String) -> (List String, String)
+headOutcome sources = preludeOutcome headPrelude sources
 
 -- The outcome of [sources] checked, elaborated and evaluated over [prelude].
 preludeOutcome : String -> List (String, String) -> (List String, String)
@@ -69,8 +69,8 @@ preludeOutcome prelude sources =
   else
     (codes, "")
 
-aliasHeadModule : List String -> List (String, String)
-aliasHeadModule lines = [("alias_head", joinNl lines)]
+oneModule : List String -> List (String, String)
+oneModule lines = [("heads", joinNl lines)]
 
 test "an impl over an alias head is selected for the alias's expansion" = expectEach
   [
@@ -78,8 +78,8 @@ test "an impl over an alias head is selected for the alias's expansion" = expect
       "prelude interface beside the prelude's general impl",
       expectEqual
         ([], "LB")
-        (aliasHeadOutcome
-          (aliasHeadModule [
+        (headOutcome
+          (oneModule [
             "data Color = Red",
             "type LB = List Color",
             "impl Shw LB where",
@@ -91,8 +91,8 @@ test "an impl over an alias head is selected for the alias's expansion" = expect
       "user interface beside a general impl",
       expectEqual
         ([], "LB")
-        (aliasHeadOutcome
-          (aliasHeadModule [
+        (headOutcome
+          (oneModule [
             "type LB = List Bool",
             "interface Nm a where",
             "  nm : a -> String",
@@ -107,8 +107,8 @@ test "an impl over an alias head is selected for the alias's expansion" = expect
       "alias head alone",
       expectEqual
         ([], "LB")
-        (aliasHeadOutcome
-          (aliasHeadModule [
+        (headOutcome
+          (oneModule [
             "type LB = List Bool",
             "interface Nm a where",
             "  nm : a -> String",
@@ -137,8 +137,8 @@ aliasHeadIfaces = [
 
 aliasHeadSelection : Bool -> (List String, String)
 aliasHeadSelection aliased =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       (aliasHeadIfaces
         ++ [
           "impl Sup \{aliasHeadSpelling aliased} where",
@@ -150,8 +150,8 @@ aliasHeadSelection aliased =
 -- and the expansion are the same head, so they conflict under either spelling.
 aliasHeadCoherence : Bool -> (List String, String)
 aliasHeadCoherence aliased =
-  aliasHeadOutcome
-    (aliasHeadModule [
+  headOutcome
+    (oneModule [
       "type LB = List Bool",
       "interface Nm a where",
       "  nm : a -> String",
@@ -166,8 +166,8 @@ aliasHeadCoherence aliased =
 -- its super finds that impl through the alias.
 aliasHeadSuperExistence : Bool -> (List String, String)
 aliasHeadSuperExistence aliased =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       (aliasHeadIfaces
         ++ [
           "impl Sup \{aliasHeadSpelling aliased} where",
@@ -182,8 +182,8 @@ aliasHeadSuperExistence aliased =
 -- `Sup` impls at `List Bool`.
 aliasHeadSuperConstruction : Bool -> (List String, String)
 aliasHeadSuperConstruction aliased =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       (aliasHeadIfaces
         ++ [
           "impl Sup (List a) where",
@@ -199,8 +199,8 @@ aliasHeadSuperConstruction aliased =
 
 aliasHeadMinOrder : Bool -> (List String, String)
 aliasHeadMinOrder aliased =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       (aliasHeadIfaces
         ++ [
           "impl Sup (List a) where",
@@ -210,11 +210,21 @@ aliasHeadMinOrder aliased =
           "main = sup [True]",
         ]))
 
+-- One judgment's program reaches the outcome [expected] with either head: [observe]
+-- writes it with the head called [whenTrue] or the one called [whenFalse].
+sameOutcome : (String, String) ->
+  (List String, String) ->
+  (Bool -> (List String, String)) ->
+  Expectation
+sameOutcome (whenTrue, whenFalse) expected observe = expectEach [
+  (whenFalse, expectEqual expected (observe False)),
+  (whenTrue, expectEqual expected (observe True)),
+]
+
 aliasHeadVerdicts : (List String, String) ->
   (Bool -> (List String, String)) ->
   Expectation
-aliasHeadVerdicts expected observe =
-  expectEqual (expected, expected) (observe False, observe True)
+aliasHeadVerdicts = sameOutcome ("the alias", "its expansion")
 
 test "alias-head judgment matrix: selection" =
   aliasHeadVerdicts ([], "SUP") aliasHeadSelection
@@ -262,7 +272,7 @@ test "an impl over another module's same-spelled type is no super impl" = expect
       "parametric head",
       expectEqual
         (["T-MISSING-SUPER-IMPL"], "")
-        (aliasHeadOutcome [
+        (headOutcome [
           collisionLib ["impl Sup (Box a) where", "  sup _ = \"lib\""],
           collisionEntry "Box" [
             "impl Sub (Box a) where",
@@ -277,7 +287,7 @@ test "an impl over another module's same-spelled type is no super impl" = expect
       "concrete head",
       expectEqual
         (["T-MISSING-SUPER-IMPL"], "")
-        (aliasHeadOutcome [
+        (headOutcome [
           collisionLib ["impl Sup (Box a) where", "  sup _ = \"lib\""],
           collisionEntry "Box" [
             "impl Sub (Box Bool) where",
@@ -295,7 +305,7 @@ test "an impl over another module's same-spelled type is no super impl" = expect
 test "a receiver's own impl determines a multi-parameter goal beside a same-spelled type" =
   expectEqual
     ([], "beeint")
-    (aliasHeadOutcome [
+    (headOutcome [
       (
         "cv",
         joinNl [
@@ -344,12 +354,17 @@ test "a receiver's own impl determines a multi-parameter goal beside a same-spel
 collisionSpelling : Bool -> String
 collisionSpelling collides = if collides then "Box" else "Crate"
 
+collisionVerdicts : (List String, String) ->
+  (Bool -> (List String, String)) ->
+  Expectation
+collisionVerdicts = sameOutcome ("one spelling", "two spellings")
+
 -- `Box` sits below the head's root, so the bucket keyed on the root (`List`)
 -- admits `lib`'s impl and only the matcher can refuse it.
 collisionSelection : Bool -> (List String, String)
 collisionSelection collides =
   let ty = collisionSpelling collides
-  aliasHeadOutcome [
+  headOutcome [
     collisionLib ["impl Sup (List (Box Bool)) where", "  sup _ = \"lib\""],
     collisionEntry ty [
       "impl Sup (List (\{ty} a)) where",
@@ -361,7 +376,7 @@ collisionSelection collides =
 collisionCoherence : Bool -> (List String, String)
 collisionCoherence collides =
   let ty = collisionSpelling collides
-  aliasHeadOutcome [
+  headOutcome [
     collisionLib ["impl Sup (Box Bool) where", "  sup _ = \"lib\""],
     collisionEntry ty [
       "impl Sup (\{ty} Bool) where",
@@ -373,7 +388,7 @@ collisionCoherence collides =
 collisionSuperExistence : Bool -> (List String, String)
 collisionSuperExistence collides =
   let ty = collisionSpelling collides
-  aliasHeadOutcome [
+  headOutcome [
     collisionLib ["impl Sup (Box a) where", "  sup _ = \"lib\""],
     collisionEntry ty [
       "impl Sub (\{ty} a) where",
@@ -385,7 +400,7 @@ collisionSuperExistence collides =
 collisionSuperConstruction : Bool -> (List String, String)
 collisionSuperConstruction collides =
   let ty = collisionSpelling collides
-  aliasHeadOutcome [
+  headOutcome [
     collisionLib ["impl Sup (Box a) where", "  sup _ = \"lib\""],
     collisionEntry ty [
       "impl Sup (\{ty} a) where",
@@ -404,7 +419,7 @@ collisionSuperConstruction collides =
 collisionMinOrder : Bool -> (List String, String)
 collisionMinOrder collides =
   let ty = collisionSpelling collides
-  aliasHeadOutcome [
+  headOutcome [
     collisionLib [
       "impl Sup (List a) where",
       "  sup _ = \"general\"",
@@ -419,23 +434,23 @@ collisionMinOrder collides =
   ]
 
 test "spelling-collision judgment matrix: selection" =
-  aliasHeadVerdicts ([], "entry") collisionSelection
+  collisionVerdicts ([], "entry") collisionSelection
 
 test "spelling-collision judgment matrix: coherence" =
-  aliasHeadVerdicts ([], "entry") collisionCoherence
+  collisionVerdicts ([], "entry") collisionCoherence
 
 test "spelling-collision judgment matrix: super existence" =
-  aliasHeadVerdicts (["T-MISSING-SUPER-IMPL"], "") collisionSuperExistence
+  collisionVerdicts (["T-MISSING-SUPER-IMPL"], "") collisionSuperExistence
 
 test "spelling-collision judgment matrix: super construction" =
-  aliasHeadVerdicts ([], "entry") collisionSuperConstruction
+  collisionVerdicts ([], "entry") collisionSuperConstruction
 
 test "spelling-collision judgment matrix: min order" =
-  aliasHeadVerdicts ([], "entry") collisionMinOrder
+  collisionVerdicts ([], "entry") collisionMinOrder
 
 -- An arrow is a constructed head like any other: an impl over `(Int -> b)`
 -- is selected for a ground arrow goal, and that impl's `requires` are owed at the
--- use, as they are for `(Box b)` (#4045).
+-- use, as they are for `(Box b)`.
 arrowHeadShow : List String
 arrowHeadShow = [
   "interface Show2 a where",
@@ -451,8 +466,7 @@ arrowHeadShow = [
 ]
 
 arrowHeadShowOutcome : List String -> (List String, String)
-arrowHeadShowOutcome lines =
-  aliasHeadOutcome (aliasHeadModule (arrowHeadShow ++ lines))
+arrowHeadShowOutcome lines = headOutcome (oneModule (arrowHeadShow ++ lines))
 
 test "an arrow-headed impl's requires are checked at every use" = expectEach [
   (
@@ -524,6 +538,11 @@ arrowHeadGeneral arrow = if arrow then "(a -> b)" else "(Box b)"
 arrowHeadValue : Bool -> String
 arrowHeadValue arrow = if arrow then "isPos" else "(Box True)"
 
+arrowHeadVerdicts : (List String, String) ->
+  (Bool -> (List String, String)) ->
+  Expectation
+arrowHeadVerdicts = sameOutcome ("an arrow head", "a `Box` head")
+
 arrowHeadLib : List String
 arrowHeadLib = [
   "export interface Show2 a where",
@@ -558,8 +577,8 @@ arrowHeadLib = [
 -- may write an impl over it.
 arrowHeadEntry : List String -> (List String, String)
 arrowHeadEntry lines =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       (arrowHeadLib ++ ["isPos : Int -> Bool", "isPos _ = True"] ++ lines))
 
 arrowHeadSelection : Bool -> (List String, String)
@@ -624,46 +643,46 @@ arrowHeadMinOrder arrow = arrowHeadEntry [
 ]
 
 test "arrow-head judgment matrix: selection" =
-  aliasHeadVerdicts ([], "SPEC") arrowHeadSelection
+  arrowHeadVerdicts ([], "SPEC") arrowHeadSelection
 
 test "arrow-head judgment matrix: coherence" =
-  aliasHeadVerdicts (["T-CONFLICTING-IMPL"], "") arrowHeadCoherence
+  arrowHeadVerdicts (["T-CONFLICTING-IMPL"], "") arrowHeadCoherence
 
 test "arrow-head judgment matrix: super existence" =
-  aliasHeadVerdicts (["T-MISSING-SUPER-IMPL"], "") arrowHeadSuperExistence
+  arrowHeadVerdicts (["T-MISSING-SUPER-IMPL"], "") arrowHeadSuperExistence
 
 test "arrow-head judgment matrix: super construction" = expectEach [
   (
     "unsatisfied requires",
-    aliasHeadVerdicts (["T-NO-IMPL"], "") (arrowHeadSuperConstruction []),
+    arrowHeadVerdicts (["T-NO-IMPL"], "") (arrowHeadSuperConstruction []),
   ),
   (
     "satisfied requires",
-    aliasHeadVerdicts ([], "SUP") (arrowHeadSuperConstruction arrowHeadShowBool),
+    arrowHeadVerdicts ([], "SUP") (arrowHeadSuperConstruction arrowHeadShowBool),
   ),
 ]
 
 test "arrow-head judgment matrix: requires" = expectEach [
   (
     "unsatisfied requires",
-    aliasHeadVerdicts (["T-NO-IMPL"], "") (arrowHeadRequires []),
+    arrowHeadVerdicts (["T-NO-IMPL"], "") (arrowHeadRequires []),
   ),
   (
     "satisfied requires",
-    aliasHeadVerdicts ([], "R") (arrowHeadRequires arrowHeadShowBool),
+    arrowHeadVerdicts ([], "R") (arrowHeadRequires arrowHeadShowBool),
   ),
 ]
 
 test "arrow-head judgment matrix: min order" =
-  aliasHeadVerdicts ([], "SPEC") arrowHeadMinOrder
+  arrowHeadVerdicts ([], "SPEC") arrowHeadMinOrder
 
 -- A goal that mixes a constructed head with a variable defers to its use whatever
 -- the constructed head is: never called, `f` generalizes over the goal, and called,
 -- it is rejected at the call.
 arrowMixedProgram : String -> Bool -> (List String, String)
 arrowMixedProgram mainLine arrow =
-  aliasHeadOutcome
-    (aliasHeadModule [
+  headOutcome
+    (oneModule [
       "interface C a b where",
       "  c : a -> b -> String",
       "impl C Int Int where",
@@ -679,11 +698,11 @@ test "a mixed arrow goal defers to its use, as a mixed Box goal does" = expectEa
   [
     (
       "never called",
-      aliasHeadVerdicts ([], "ok") (arrowMixedProgram "main = \"ok\""),
+      arrowHeadVerdicts ([], "ok") (arrowMixedProgram "main = \"ok\""),
     ),
     (
       "called",
-      aliasHeadVerdicts (["T-NO-IMPL"], "") (arrowMixedProgram "main = f 1"),
+      arrowHeadVerdicts (["T-NO-IMPL"], "") (arrowMixedProgram "main = f 1"),
     ),
   ]
 
@@ -691,8 +710,8 @@ test "a mixed arrow goal defers to its use, as a mixed Box goal does" = expectEa
 -- there: a `requires` declares it, and otherwise it is rejected at the body.
 implMixedProgram : (Bool -> List String) -> Bool -> (List String, String)
 implMixedProgram lines arrow =
-  aliasHeadOutcome
-    (aliasHeadModule
+  headOutcome
+    (oneModule
       ([
           "interface C a b where",
           "  c : a -> b -> String",
@@ -727,7 +746,7 @@ mixedHeadValue arrow =
 test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   (
     "parametric head",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-IMPL-MISSING-REQUIRES"], "")
       (implMixedProgram (arrow => [
         "impl Q (Box a) where",
@@ -737,7 +756,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "blanket head",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-IMPL-MISSING-REQUIRES"], "")
       (implMixedProgram (arrow => [
         "impl Q a where",
@@ -747,7 +766,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "exact return",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-IMPL-MISSING-REQUIRES"], "")
       (implMixedProgram (arrow => [
         "impl Q (Box a) where",
@@ -759,7 +778,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "declared by requires",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       ([], "R")
       (implMixedProgram (arrow => [
         "impl C \{mixedType arrow} Int where",
@@ -771,7 +790,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "with a body variable no instance unifies with",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-NO-IMPL"], "")
       (implMixedProgram (arrow => [
         "impl Q (Box a) where",
@@ -781,7 +800,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "with a method variable no instance unifies with",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-IMPL-TOO-SPECIFIC"], "")
       (implMixedProgram (arrow => [
         "impl R (Box a) where",
@@ -791,7 +810,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   ),
   (
     "with a method variable and one nothing binds, no instance unifying",
-    aliasHeadVerdicts
+    arrowHeadVerdicts
       (["T-NO-IMPL"], "")
       (implMixedProgram (arrow => [
         "impl R (Box a) where",
@@ -804,8 +823,7 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
 -- A declared `Num` impl over a local `Box` answers a literal at that type; over an
 -- arrow, which has no declaring module, the impl is an orphan of the prelude's `Num`.
 arrowNumOutcome : List String -> (List String, String)
-arrowNumOutcome lines =
-  preludeOutcome numericPreludeSource (aliasHeadModule lines)
+arrowNumOutcome lines = preludeOutcome numericPreludeSource (oneModule lines)
 
 arrowNumImpl : Bool -> (List String, String)
 arrowNumImpl arrow =
@@ -852,19 +870,19 @@ test "a literal applied as a function is rejected at its use" = expectEach [
 ]
 
 -- The line `check` prints for [name]'s scheme in [source], checked over the
--- alias-head prelude; the whole report when no such line exists.
+-- head prelude; the whole report when no such line exists.
 superGoalScheme : String -> List String -> String
 superGoalScheme name source =
   let report = checkModulesEntryReport
     defaultDriveInputs
     []
-    (desugar (parseLocated aliasHeadPrelude))
+    (desugar (parseLocated headPrelude))
     [("super_goal", desugar (parseLocated (joinNl source)))]
   match filter (startsWith "\{name} : ") (splitNl report)
     line :: _ => line
     [] => report
 
--- #4044: `D b`, the super goal of `C (Box Bool) b`, has arguments that are all
+-- `D b`, the super goal of `C (Box Bool) b`, has arguments that are all
 -- variables.  The matched `impl C (Box a) b` has no context to answer it, so it is a
 -- selection: `impl D a` answers it at the binder and `impl D Int` at a use, so the
 -- goal is kept as written.
@@ -900,15 +918,14 @@ test "an all-variable super goal is a selection at a generalizing binder" = expe
       "satisfied use",
       expectEqual
         ([], "INTc")
-        (aliasHeadOutcome
-          (aliasHeadModule (blanketSuperProgram ["main = g (1 : Int)"]))),
+        (headOutcome (oneModule (blanketSuperProgram ["main = g (1 : Int)"]))),
     ),
     (
       "unsatisfied use",
       expectEqual
         (["T-NO-IMPL"], "")
-        (aliasHeadOutcome
-          (aliasHeadModule
+        (headOutcome
+          (oneModule
             (blanketSuperProgram [
               "interface Show2 a where",
               "  show2 : a -> String",
@@ -919,7 +936,7 @@ test "an all-variable super goal is a selection at a generalizing binder" = expe
     ),
   ]
 
--- #4043: the super goal `Sup2 (a -> <b> c)` of `Conv (Box Int) (a -> <b> c)` has an
+-- The super goal `Sup2 (a -> <b> c)` of `Conv (Box Int) (a -> <b> c)` has an
 -- arrow argument; `impl Sup2 (Int -> b)` can match it at a use, so the goal is kept.  Its
 -- row is the pure one the head of the `Conv` instance writes: no use has another.
 arrowSuperProgram : List String -> List String
@@ -956,8 +973,8 @@ test "an arrow super goal is a selection at a generalizing binder" = expectEach
       "uses",
       expectEqual
         ([], "INTFNconvINTFNconv")
-        (aliasHeadOutcome
-          (aliasHeadModule
+        (headOutcome
+          (oneModule
             (arrowSuperProgram [
               "main = g inc ++ useC (Box (1 : Int)) (y => inc y)",
             ]))),
@@ -1060,7 +1077,7 @@ superShapeVerdicts expected observe =
   expectEach (map (s => (s, expectEqual (expected s) (observe s))) superShapes)
 
 superShapeRun : List String -> (List String, String)
-superShapeRun program = aliasHeadOutcome (aliasHeadModule program)
+superShapeRun program = headOutcome (oneModule program)
 
 test "super-goal judgment matrix: stability test" = expectEach [
   (
@@ -1121,13 +1138,13 @@ test "super-goal judgment matrix: residual" =
         superShapeRun (program ++ ["main = g True"]),
       ))
 
--- The #4023 controls: a goal whose super selection is stable reduces at the
+-- A goal whose super selection is stable reduces at the
 -- binder, and each use builds the super its own instantiation selects.
 test "a stable super selection builds each use's super" =
   expectEqual
     ([], "supsub suptbsub")
-    (aliasHeadOutcome
-      (aliasHeadModule [
+    (headOutcome
+      (oneModule [
         "interface Show2 t where",
         "  show2 : t -> String",
         "impl Show2 Bool where",

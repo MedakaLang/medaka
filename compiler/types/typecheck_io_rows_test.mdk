@@ -1,7 +1,7 @@
 -- Effect leaks of a whole check, and the labels a written `IO` stands for under each target
 -- profile.
 
-import types.typecheck_test_support_test.{ioJoinErrors}
+import types.typecheck_test_support_test.{diagRows}
 import types.tc_types.{StepKeys(..), DriveInputs(..)}
 import test.{expectEach, expectEqual}
 import frontend.desugar.{desugar}
@@ -11,7 +11,6 @@ import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 import types.target_profile.{selectProfile}
 import support.util.{joinNl}
 
--- ── what `IO` joins follows the selected target profile ──────────────────────
 -- The label set of `wasmgc/node` excludes `Exec`, so there an `<IO>` bound does
 -- not cover `runIt`; with no profile, and on `llvm/native-posix`, it does.
 
@@ -36,7 +35,7 @@ ioJoinCheck : Option String ->
   List (String, String) ->
   List (String, Int, String, String)
 ioJoinCheck name sources =
-  ioJoinErrors
+  diagRows
     (checkModulesDiagsChain
       (inputsUnder name)
       ""
@@ -291,7 +290,7 @@ ioJoinKeyedCheck name =
     main : <IO> Unit
     main = say "hi"
     """
-  ioJoinErrors
+  diagRows
     (checkModulesDiagsChain
       (inputsUnder name)
       "io-join-profile-key"

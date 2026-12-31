@@ -1,7 +1,7 @@
 -- The wording of a whole check's rejections: what a message names and which remedy it offers.
 
 import types.typecheck_test.{checkModulesEntryReport, entryStickyDiags}
-import types.typecheck_test_support_test.{flatMessages, moduleIoJoinErrorsAs}
+import types.typecheck_test_support_test.{flatMessages, diagRowsAs}
 import types.tc_types.{StepKeys(..), DriveInputs(..)}
 import test.{expectAll, expectAtLeast, expectEach, expectEqual}
 import frontend.desugar.{desugar}
@@ -110,8 +110,8 @@ test "an else-less if names its missing branch and a written else does not" =
     )
 
 -- Each error as (module, line, code, shown), the message then its help.
-ioJoinErrorsShown : List ModDiags -> List (String, Int, String, String)
-ioJoinErrorsShown results = flatMap (moduleIoJoinErrorsAs shownDiag) results
+diagRowsShown : List ModDiags -> List (String, Int, String, String)
+diagRowsShown results = diagRowsAs shownDiag results
 
 -- A diagnostic as a reader sees it: the message, then its help on a line of its own.
 shownDiag : TcDiag -> String
@@ -158,7 +158,7 @@ main = add "a" NoDisp
         "no impl of Display for NoDisp\nhelp: add `deriving (Display)` to `NoDisp` or write `impl Display NoDisp`",
       ),
     ]
-    (ioJoinErrorsShown
+    (diagRowsShown
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
@@ -181,7 +181,7 @@ noImplMessages : DriveInputs -> String -> List String
 noImplMessages inputs entry =
   map
     ((_, _, _, msg) => msg)
-    (ioJoinErrorsShown
+    (diagRowsShown
       (checkModulesDiagsChain
         inputs
         ""

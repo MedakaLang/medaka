@@ -29,6 +29,5 @@ compiler/types/typecheck_core_test.mdk : checkOneDiags
 compiler/types/typecheck_generalization_test.mdk : checkOneDiags,checkOneSchemeFullK
 compiler/types/typecheck_instances_test.mdk : checkOneSchemeFullK
 compiler/types/typecheck_methods_test.mdk : checkOneDiags
-compiler/types/typecheck_numeric_test.mdk : checkOneSchemeFullK
 compiler/types/typecheck_residual_test.mdk : checkOneDiags
 compiler/types/typecheck_test_support_test.mdk : checkOneDiags,checkOneSchemeFullK

@@ -2,7 +2,7 @@
 -- request to the next.  The observers at the end reach the module's private drives, so the
 -- `typecheck_*_test` files that watch a drive from inside import them from here.
 
-import types.typecheck_test_support_test.{ioJoinErrors, stickyTypeErrorDiags}
+import types.typecheck_test_support_test.{diagRows, stickyTypeErrorDiags}
 import types.tc_types.{
   StepKeys(..), ElabResult(..), DriveArgs(..), DriveInputs(..), GraphCtx(..),
   MethodReturnMemoView(..)
@@ -122,7 +122,7 @@ test "every goal that writes a method cell notes into that cell's summary" =
       (sort (unique (map fst observed))),
   ]
 
--- #2705: every array indexed by evidence ordinals spans one graph lineage,
+-- Every array indexed by evidence ordinals spans one graph lineage,
 -- so repeating an unkeyed drive in one process leaves it the size the first drive
 -- left it, however many ordinals the earlier drives minted.
 spanProgram : (String, String)
@@ -200,13 +200,10 @@ firstModuleSeed _ =
       (resolveGraph (keyedWalk [] (seedCoreDecls ()) (4366, 4367)) [])
   (omKeys ctx.mcCells.matchOracle.value.ctorArity, matchWarningsNow ctx)
 
--- The record this drive hands its first module holds an empty oracle and no
--- match warnings, on the keyed miss and on the hit after it.  The oracle was
--- already empty at base; this row does not drive `cmCheckWorker`.  Core is
--- checked from an empty oracle, so its own record holds a spurious
--- non-exhaustive warning for every match on a prelude type; the blank record past
--- the core pass carries none, which is intended: they are not findings about any
--- user module.
+-- Core is checked from an empty oracle, so its own record holds a non-exhaustive
+-- warning for every match on a prelude type.  They are no findings about a user module,
+-- so the record handed to the first one carries none, on the keyed miss and on the hit
+-- after it.
 test "a zero-user-module record carries an empty oracle and no match warnings" =
   let miss = firstModuleSeed ()
   let hit = firstModuleSeed ()
@@ -769,7 +766,7 @@ main = g mkW
       (e => match e
         (mid, _, "T-FIELD-POSITION-DIFFERS", _) => [mid]
         _ => [])
-      (ioJoinErrors diags))
+      (diagRows diags))
 
 -- The prelude checked as the program: it declares the kinds the extern catalog's
 -- signatures index by, and no prelude comes before it.

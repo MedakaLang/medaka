@@ -7,7 +7,9 @@ import types.typecheck_test_support_test.{chainDiagsGraph}
 import types.tc_types.{
   AssumptionTraceEntry(..), AssumptionTraceKind(..), GraphCtx(..), TraceSink(..)
 }
-import test.{expectEach, expectEqual, expectGreaterThan}
+import test.{
+  expectAll, expectAtMost, expectEach, expectEqual, expectGreaterThan
+}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.evidence.{EvidenceBinderId(..)}
@@ -63,8 +65,7 @@ traceView gctx entry =
     tvBinder = entry.atBinder,
   }
 
--- This recursion forces every context projection before the next request can
--- reset the graph that owns the request-local ScopeIds.
+-- The scope ids of [entries] are read while [gctx], the graph that numbers them, is live.
 traceViewsNow : GraphCtx -> List AssumptionTraceEntry -> List TraceView
 traceViewsNow gctx entries = map (traceView gctx) entries
 
@@ -238,9 +239,6 @@ test "a one-argument context is a predicate and a superclass assumption is a pro
 requestProjection : RequestView -> (List ContextView, Int)
 requestProjection view = (withoutBinderIds view.rvTrace, view.rvFrameCount)
 
-sameProjection : RequestView -> RequestView -> Bool
-sameProjection left right = requestProjection left == requestProjection right
-
 test "fresh repeat and failed/conflicting intervening requests retain ownership" =
   let first = runObserved "trace_repeat" scalarSource
   let repeated = runObserved "trace_repeat" scalarSource
@@ -248,19 +246,24 @@ test "fresh repeat and failed/conflicting intervening requests retain ownership"
   let afterFailed = runObserved "trace_repeat" scalarSource
   let conflicting = runObserved "trace_conflict" conflictingSource
   let afterConflict = runObserved "trace_repeat" scalarSource
-  expectEqual
-    [True, True, True, True, True, True]
-    [
-      sameProjection first repeated,
-      sameProjection first afterFailed,
-      sameProjection first afterConflict,
-      failed.rvErrors > 0,
-      conflicting.rvErrors > 0,
-      first.rvFrameCount <= first.rvFrameCapacity
-        && repeated.rvFrameCount <= repeated.rvFrameCapacity
-        && afterFailed.rvFrameCount <= afterFailed.rvFrameCapacity
-        && afterConflict.rvFrameCount <= afterConflict.rvFrameCapacity,
-    ]
+  let again view =
+    expectEqual (requestProjection first) (requestProjection view)
+  let withinCapacity view = expectAtMost view.rvFrameCapacity view.rvFrameCount
+  expectEach [
+    ("a repeat is the first request again", again repeated),
+    ("so is one after a failing request", again afterFailed),
+    ("so is one after a conflicting request", again afterConflict),
+    ("the failing request reports errors", expectGreaterThan 0 failed.rvErrors),
+    (
+      "the conflicting request reports errors",
+      expectGreaterThan 0 conflicting.rvErrors,
+    ),
+    (
+      "each request stays within its frame capacity",
+      expectAll
+        (map withinCapacity [first, repeated, afterFailed, afterConflict]),
+    ),
+  ]
 
 test "served prefixes keep bounded scopes across failing entries" =
   let cold = runCachedObserved "entry = 0\n"
@@ -310,9 +313,8 @@ test "served prefixes keep bounded scopes across failing entries" =
     ),
     (
       "every run stays within its frame capacity",
-      expectEqual
-        (map (_ => True) runs)
-        (map (view => view.rvFrameCount <= view.rvFrameCapacity) runs),
+      expectAll
+        (map (view => expectAtMost view.rvFrameCapacity view.rvFrameCount) runs),
     ),
   ]
 

@@ -80,8 +80,6 @@ test "an attributed abstract record is as abstract to an importer as the bare on
       (reportFor "@deprecated \"old\""),
   ]
 
--- ── what a declaration guarantees of an Effect parameter ──────────────────
-
 -- A callback a constructor takes is run by whoever supplies it, so the labels beside the
 -- parameter there say nothing of what a value of the type performs.
 test "an occurrence no value performs neither adds to nor takes from a declaration's guarantee" =

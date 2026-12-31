@@ -5,16 +5,16 @@ import types.typecheck_test.{
   checkOneDiagsGraph, checkOneSchemesGraph, oneModuleArgs
 }
 import types.typecheck_test_support_test.{
-  arithmeticPreludeSource, chainDiagsGraph, localNumBlockRecSource, numeric,
-  numericErrorCodes, numericRouteView, schemesOver
+  arithmeticPreludeSource, chainDiagsGraph, blockRecSource,
+  twoNumsPreludeSource, numericErrorCodes, numericRouteView, schemesOver
 }
 import types.tc_types.{
   NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..), GraphCtx(..),
   TraceSink(..)
 }
 import test.{
-  expectAll, expectEach, expectEqual, expectGreaterThan, expectTrue,
-  expectNotEqual
+  expectNotEqual, expectSatisfies, Expectation, expectAll, expectEach,
+  expectEqual, expectGreaterThan, expectNotEqual
 }
 import frontend.ast.{Loc(..), Route(..), TyConOrigin(..)}
 import frontend.desugar.{desugar}
@@ -27,7 +27,7 @@ import types.tc_solve_test_support_test.{
   numericPreludeSource, traced, checkDiagsOver, routeWordsOver
 }
 import frontend.resolve.{openWalk, resolveFile}
-import types.typecheck.{checkOneSchemeFullK, defaultDriveInputs, tcMsg}
+import types.typecheck.{tcMsg}
 import support.util.{contains, joinNl, listLen}
 
 data AssumptionContext = AssumptionContext {
@@ -257,12 +257,12 @@ test "a Forge instance cannot discharge the numeric Num obligation" =
   ]
   let (errors, trace) = numericCheckObserved source
   expectAll [
-    expectTrue (listLen errors > 0),
-    expectTrue
-      (any
-        (view =>
-          view.ntvStage == NPTChecked && view.ntvInterface == "core::Num")
-        trace),
+    expectNotEqual [] errors,
+    expectSatisfies
+      "a `Num` goal to be checked"
+      (any (view =>
+        view.ntvStage == NPTChecked && view.ntvInterface == "core::Num"))
+      trace,
   ]
 
 test "numeric return forwards the in-scope Num dictionary" =
@@ -1007,99 +1007,67 @@ test "inferred numeric results still default without a declared caller channel" 
     expectEqual [(0, "Int -> Int")] (fst helper),
   ]
 
-localNumBlockLetSource : String
-localNumBlockLetSource = joinNl [
-  "value : Num a => a -> a",
-  "value x =",
-  "  let local = x + 0",
-  "  local",
+-- The binding `value x` written once with each form of local binding, by name.  The local
+-- holds [root], and `value` answers what [answer] makes of the local's use.
+localBoundaries : String -> (String -> String) -> List (String, String)
+localBoundaries root answer = [
+  (
+    "block recursive let",
+    "value x =\n  let local _ = \{root}\n  \{answer "local ()"}\n",
+  ),
+  ("block let", "value x =\n  let local = \{root}\n  \{answer "local"}\n"),
+  (
+    "inline recursive let",
+    "value x = let local _ = \{root} in \{answer "local ()"}\n",
+  ),
+  ("inline let", "value x = let local = \{root} in \{answer "local"}\n"),
+  (
+    "where group",
+    "value x = \{answer "local ()"}\n  where\n    local _ = \{root}\n",
+  ),
 ]
 
-localNumInferRecSource : String
-localNumInferRecSource = joinNl [
-  "value : Num a => a -> a",
-  "value x = let local _ = x + 0 in local ()",
-]
+-- The count of variables and the type in the scheme of `value`, for each boundary, are
+-- [expected].
+expectBoundaryScheme : (Int, String) -> List (String, String) -> Expectation
+expectBoundaryScheme expected boundaries =
+  expectEach
+    (map
+      ((name, source) => (
+        name,
+        expectEqual [expected] (fst (declaredNumSchemeObserved None source)),
+      ))
+      boundaries)
 
-localNumInferLetSource : String
-localNumInferLetSource = joinNl [
-  "value : Num a => a -> a",
-  "value x = let local = x + 0 in local",
-]
+-- Each boundary under the signature [signature] of `value`.
+signedAs : String -> List (String, String) -> List (String, String)
+signedAs signature boundaries =
+  map ((name, source) => (name, "value : \{signature}\n\{source}")) boundaries
 
-localNumGroupSource : String
-localNumGroupSource = joinNl [
-  "value : Num a => a -> a",
-  "value x = local ()",
-  "  where",
-  "    local _ = x + 0",
-]
-
-localNumFinalizedScheme : String -> List (Int, String)
-localNumFinalizedScheme source = fst (declaredNumSchemeObserved None source)
-
-test "block recursive let preserves an enclosing numeric root" =
-  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumBlockRecSource)
-
-test "block let preserves an enclosing numeric root" =
-  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumBlockLetSource)
-
-test "inline recursive let preserves an enclosing numeric root" =
-  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumInferRecSource)
-
-test "inline let preserves an enclosing numeric root" =
-  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumInferLetSource)
-
-test "where group preserves an enclosing numeric root" =
-  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumGroupSource)
-
-localNumInferredBlockRecSource : String
-localNumInferredBlockRecSource = joinNl [
-  "value x =",
-  "  let local _ = x + 0",
-  "  local ()",
-]
-
-localNumInferredBlockLetSource : String
-localNumInferredBlockLetSource = joinNl [
-  "value x =",
-  "  let local = x + 0",
-  "  local",
-]
-
-localNumInferredInferRecSource : String
-localNumInferredInferRecSource = "value x = let local _ = x + 0 in local ()\n"
-
-localNumInferredInferLetSource : String
-localNumInferredInferLetSource = "value x = let local = x + 0 in local\n"
-
-localNumInferredGroupSource : String
-localNumInferredGroupSource = joinNl [
-  "value x = local ()",
-  "  where",
-  "    local _ = x + 0",
-]
+test "each local boundary preserves an enclosing declared numeric root" =
+  expectBoundaryScheme
+    (1, "a -> a")
+    (signedAs "Num a => a -> a" (localBoundaries "x + 0" (use => use)))
 
 test "each local boundary retains an inferred outer numeric root" =
-  expectEqual
-    [
-      [(1, "a -> a")],
-      [(1, "a -> a")],
-      [(1, "a -> a")],
-      [(1, "a -> a")],
-      [(1, "a -> a")],
-    ]
-    [
-      localNumFinalizedScheme localNumInferredBlockRecSource,
-      localNumFinalizedScheme localNumInferredBlockLetSource,
-      localNumFinalizedScheme localNumInferredInferRecSource,
-      localNumFinalizedScheme localNumInferredInferLetSource,
-      localNumFinalizedScheme localNumInferredGroupSource,
-    ]
+  expectBoundaryScheme (1, "a -> a") (localBoundaries "x + 0" (use => use))
+
+test "each local boundary defaults its own numeric root to Int" =
+  expectBoundaryScheme (1, "a -> Int") (localBoundaries "1" (use => use))
+
+test "local numeric ownership does not admit explicit result mismatches" =
+  expectEach
+    (map
+      ((name, source) => (
+        name,
+        expectEqual ["T-TYPE-MISMATCH"] (numericErrorCodes source),
+      ))
+      (signedAs
+        "Num a => a -> (a, Bool)"
+        (localBoundaries "x + 0" (use => "(\{use}, 1)"))))
 
 test "block recursive arithmetic retains the outer predicate and route" =
-  let (errors, trace, assumptions) =
-    arithmeticTraceObserved localNumBlockRecSource
+  let (errors, trace, assumptions) = arithmeticTraceObserved blockRecSource
   let arithmetic = filter (view => view.ntvStage == NPTArithmetic) trace
   expectAll [
     expectEqual [] errors,
@@ -1122,67 +1090,6 @@ test "block recursive arithmetic retains the outer predicate and route" =
       assumptions,
   ]
 
-localNumOwnSource : String
-localNumOwnSource = joinNl [
-  "blockRec _ =",
-  "  let local _ = 1",
-  "  local ()",
-  "blockLet _ =",
-  "  let local = 1",
-  "  local",
-  "inferRec _ = let local _ = 1 in local ()",
-  "inferLet _ = let local = 1 in local",
-  "group _ = local ()",
-  "  where",
-  "    local _ = 1",
-]
-
-test "each local boundary defaults its own numeric root to Int" =
-  let (_, schemes) =
-    checkOneSchemeFullK
-      defaultDriveInputs
-      (resolveFile
-        (openWalk [] (desugar (parse numericPreludeSource)))
-        "local_numeric_own"
-        (desugar (parseLocated localNumOwnSource)))
-  let observed =
-    map (entry => (fst entry, ppScheme (snd entry).psScheme)) schemes
-  expectEqual
-    [
-      ("blockRec", "a -> Int"),
-      ("blockLet", "a -> Int"),
-      ("inferRec", "a -> Int"),
-      ("inferLet", "a -> Int"),
-      ("group", "a -> Int"),
-    ]
-    observed
-
-localNumMismatchCodes : String -> List String
-localNumMismatchCodes body =
-  numericErrorCodes
-    (joinNl [
-      "value : Num a => a -> (a, Bool)",
-      body,
-    ])
-
-test "local numeric ownership does not admit explicit result mismatches" =
-  expectEqual
-    [
-      ["T-TYPE-MISMATCH"],
-      ["T-TYPE-MISMATCH"],
-      ["T-TYPE-MISMATCH"],
-      ["T-TYPE-MISMATCH"],
-      ["T-TYPE-MISMATCH"],
-    ]
-    [
-      localNumMismatchCodes "value x =\n  let local _ = x + 0\n  (local (), 1)",
-      localNumMismatchCodes "value x =\n  let local = x + 0\n  (local, 1)",
-      localNumMismatchCodes "value x = let local _ = x + 0 in (local (), 1)",
-      localNumMismatchCodes "value x = let local = x + 0 in (local, 1)",
-      localNumMismatchCodes
-        "value x = (local (), 1)\n  where\n    local _ = x + 0",
-    ]
-
 -- The binding of [name] at type [ty] to the integer literal [value].
 literalAt : String -> String -> Int -> String
 literalAt name ty value =
@@ -1191,17 +1098,17 @@ literalAt name ty value =
 test "an integer literal is routed to the Num instance of the type it is used at" = expectAll
   [
     expectEqual
-      (routeWordsOver numeric (literalAt "y" "N" 1))
-      (routeWordsOver numeric (literalAt "z" "N" 2)),
+      (routeWordsOver twoNumsPreludeSource (literalAt "y" "N" 1))
+      (routeWordsOver twoNumsPreludeSource (literalAt "z" "N" 2)),
     expectNotEqual
-      (routeWordsOver numeric (literalAt "y" "N" 1))
-      (routeWordsOver numeric (literalAt "y" "Int" 1)),
+      (routeWordsOver twoNumsPreludeSource (literalAt "y" "N" 1))
+      (routeWordsOver twoNumsPreludeSource (literalAt "y" "Int" 1)),
   ]
 
 test "an integer literal at a type with no Num instance is a type mismatch" =
   expectEqual
     ["T-TYPE-MISMATCH"]
-    (map fst (checkDiagsOver numeric (literalAt "y" "Bool" 1)))
+    (map fst (checkDiagsOver twoNumsPreludeSource (literalAt "y" "Bool" 1)))
 
 -- A literal is `fromInt n` at the prelude's `Num`, its dictionary asked for where the
 -- literal stands, and an `Int` where there is no `Num`: with no operator beside it, its own

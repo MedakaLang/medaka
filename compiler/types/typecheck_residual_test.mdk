@@ -7,7 +7,8 @@ import types.typecheck_test_support_test.{
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import support.diag_codes.{codeText}
 import test.{
-  expectAll, expectEach, expectEqual, expectGreaterThan, expectLessThan
+  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
+  expectLessThan
 }
 import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugar}
@@ -282,60 +283,42 @@ scalingIncrements family start step =
   let (large, largeErrors) = scalingCheckAlloc (family (start + 2 * step))
   (middle - small, large - middle, smallErrors ++ middleErrors ++ largeErrors)
 
-test "a return-position requires chain checks in work linear in its depth" =
-  let (first, second, errors) = scalingIncrements returnChainSource 8 4
+-- Checking [family] at [start], and at one and two more [step]s, reports [errors] in all
+-- and allocates about as much for the second step as for the first.
+expectLinear : List String ->
+  (Int -> List String) ->
+  Int ->
+  Int ->
+  <IO> Expectation
+expectLinear errors family start step =
+  let (first, second, reported) = scalingIncrements family start step
   expectAll [
-    expectEqual [] errors,
+    expectEqual errors reported,
     expectGreaterThan 0.0 first,
     expectLessThan (first * 3.0 + 65536.0) second,
   ]
+
+test "a return-position requires chain checks in work linear in its depth" =
+  expectLinear [] returnChainSource 8 4
 
 test "branching requires check in work linear in the distinct goals" =
-  let (first, second, errors) = scalingIncrements branchingRequiresSource 6 3
-  expectAll [
-    expectEqual [] errors,
-    expectGreaterThan 0.0 first,
-    expectLessThan (first * 3.0 + 65536.0) second,
-  ]
+  expectLinear [] branchingRequiresSource 6 3
 
 test "branching requires reduce at a generalizing binder in work linear in depth" =
-  let (first, second, errors) = scalingIncrements branchingGeneralizedSource 8 4
-  expectAll [
-    expectEqual [] errors,
-    expectGreaterThan 0.0 first,
-    expectLessThan (first * 3.0 + 65536.0) second,
-  ]
+  expectLinear [] branchingGeneralizedSource 8 4
 
 test "branching requires reduce at a signed binder in work linear in depth" =
-  let (first, second, errors) = scalingIncrements branchingSignedSource 8 4
-  expectAll [
-    expectEqual [] errors,
-    expectGreaterThan 0.0 first,
-    expectLessThan (first * 3.0 + 65536.0) second,
-  ]
+  expectLinear [] branchingSignedSource 8 4
 
 test "branching requires reduce in an impl body in work linear in depth" =
-  let (first, second, errors) = scalingIncrements branchingImplBodySource 8 4
-  expectAll [
-    expectEqual [] errors,
-    expectGreaterThan 0.0 first,
-    expectLessThan (first * 3.0 + 65536.0) second,
-  ]
+  expectLinear [] branchingImplBodySource 8 4
 
 test "an undetermined goal's prerequisites are judged in work linear in depth" =
-  let (first, second, errors) =
-    scalingIncrements branchingUndeterminedSource 4 2
-  expectAll [
-    expectEqual
-      [
-        ambiguousMkMessage,
-        ambiguousMkMessage,
-        ambiguousMkMessage,
-      ]
-      errors,
-    expectGreaterThan 0.0 first,
-    expectLessThan (first * 3.0 + 65536.0) second,
-  ]
+  expectLinear
+    [ambiguousMkMessage, ambiguousMkMessage, ambiguousMkMessage]
+    branchingUndeterminedSource
+    4
+    2
 
 -- A closed goal that no instance row answers keeps no route.  What the program
 -- gets instead is the boundary's own located diagnostic: the first residual of

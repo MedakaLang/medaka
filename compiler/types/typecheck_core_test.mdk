@@ -2,12 +2,12 @@
 -- the dictionaries a local function captures, and the disposition table.
 
 import types.typecheck_test_support_test.{
-  arithmeticPreludeSource, localNumBlockRecSource, numericRouteView
+  arithmeticPreludeSource, blockRecSource, numericRouteView
 }
 import types.tc_types.{ElabResult(..)}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll,
-  expectSatisfies, expectTrue, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
+  expectTextContainsAll, expectSatisfies, expectTrue, fail, pass
 }
 import frontend.ast.{Route(..)}
 import frontend.desugar.{desugar}
@@ -31,9 +31,13 @@ import types.typecheck.{
 }
 import support.util.{contains, joinNl, listLen, lookupAssoc}
 
+-- [blockRecSource] used at a `Float`.
+blockRecFloatSource : String
+blockRecFloatSource = "\{blockRecSource}\nmain : Float\nmain = value 1.5\n"
+
 blockRecEvalValue : Float
 blockRecEvalValue =
-  let source = localNumBlockRecSource ++ "\nmain : Float\nmain = value 1.5\n"
+  let source = blockRecFloatSource
   let core = desugar (parse arithmeticPreludeSource)
   let program = desugar (parseLocated source)
   let (elaborated, facts) =
@@ -49,6 +53,20 @@ blockRecEvalValue =
 
 test "block recursive let executes with its captured Num dictionary" =
   expectEqual 1.5 blockRecEvalValue
+
+-- The Core binds of [source], a module named [name] over the prelude source [core]
+-- ("" is none), elaborated and lowered.
+loweredBinds : String -> String -> String -> List CBind
+loweredBinds core name source =
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        name
+        (desugar (parseLocated source)))
+  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts facts elaborated
+  binds
 
 wrappedReturnSource : Bool -> Bool -> String
 wrappedReturnSource hasInt hasBox =
@@ -86,24 +104,12 @@ returnBindRoutes (_ :: rest) = returnBindRoutes rest
 
 wrappedReturnRoutes : String -> Option (List String)
 wrappedReturnRoutes source =
-  let core = desugar (parse numericPreludeSource)
-  let program = desugar (parseLocated source)
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] core) "wrapped_return" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
-  returnBindRoutes binds
+  returnBindRoutes (loweredBinds numericPreludeSource "wrapped_return" source)
 
 wrappedReturnFlatRoutes : String -> Option (List String)
 wrappedReturnFlatRoutes source =
-  let program = desugar (parseLocated "\{numericPreludeSource}\n\{source}")
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] []) "wrapped_return_flat" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
-  returnBindRoutes binds
+  returnBindRoutes
+    (loweredBinds "" "wrapped_return_flat" "\{numericPreludeSource}\n\{source}")
 
 test "wrapped return prerequisites use the class parameter, not the result type" =
   expectEqual
@@ -159,7 +165,7 @@ test "wrapped return routes survive an intervening failed request" =
         (desugar (parseLocated (wrappedReturnSource False True))))
   let after = wrappedReturnRoutes (wrappedReturnSource True True)
   expectAll [
-    expectTrue (listLen errors > 0),
+    expectNotEqual [] (map tcMsg errors),
     expectEqual (Some ["wrapped_return::Seed|Int|[]"]) before,
     expectEqual before after,
   ]
@@ -185,29 +191,20 @@ bindMethodArity bindName method xs0 = go xs0
 
 loweredMethodArity : String -> String -> String -> Option Int
 loweredMethodArity source bindName method =
-  let core = desugar (parse numericPreludeSource)
-  let program = desugar (parseLocated source)
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] core) "method_arity" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
-  bindMethodArity bindName method binds
+  bindMethodArity
+    bindName
+    method
+    (loweredBinds numericPreludeSource "method_arity" source)
 
 -- The Core of the bind [name] in [source], elaborated and lowered, as text.
 loweredBindText : String -> String -> String
 loweredBindText source name =
-  let core = desugar (parse numericPreludeSource)
-  let program = desugar (parseLocated source)
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] core) "grant_join" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   joinNl
     (map
       (b => cprogramToSexp (CProgram [b] [] [] [] [] noDeclFacts))
-      (filter (b => bindNameOf b == name) binds))
+      (filter
+        (b => bindNameOf b == name)
+        (loweredBinds numericPreludeSource "grant_join" source)))
 
 bindNameOf : CBind -> String
 bindNameOf (CBind n _ _ _) = n
@@ -331,18 +328,10 @@ blockRecValueFacts _ = emptyLocalCoreFacts
 
 blockRecCoreFacts : LocalCoreFacts
 blockRecCoreFacts =
-  let source = localNumBlockRecSource ++ "\nmain : Float\nmain = value 1.5\n"
-  let core = desugar (parse arithmeticPreludeSource)
-  let program = desugar (parseLocated source)
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] core) "block_rec_core" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   fold
     (facts bind => mergeLocalCoreFacts facts (blockRecValueFacts bind))
     emptyLocalCoreFacts
-    binds
+    (loweredBinds arithmeticPreludeSource "block_rec_core" blockRecFloatSource)
 
 test "block recursive Core keeps dictionary methods inside the captured closure" =
   let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) =
@@ -376,17 +365,10 @@ lamThenRecBindFacts _ = emptyLocalCoreFacts
 
 lamThenRecCoreFacts : LocalCoreFacts
 lamThenRecCoreFacts =
-  let core = desugar (parse arithmeticPreludeSource)
-  let program = desugar (parseLocated lamThenRecSource)
-  let (elaborated, elabFacts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] core) "lam_then_group_core" program)
-  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   fold
     (facts bind => mergeLocalCoreFacts facts (lamThenRecBindFacts bind))
     emptyLocalCoreFacts
-    binds
+    (loweredBinds arithmeticPreludeSource "lam_then_rec_core" lamThenRecSource)
 
 test "a recursive let inside a lambda keeps dictionary dispatch in its own function" =
   let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) =
@@ -405,15 +387,9 @@ test "a recursive let inside a lambda keeps dictionary dispatch in its own funct
     ("no primitive-dispatch fallback", expectEqual 0 primCount),
   ]
 
--- Production-path observation of `buildDispositions`'
--- table, over a real multi-module elaboration. `elaborateModules` returns the
--- table it built (`types/typecheck.mdk`'s `driveGraphK`) as the sixth component
--- of its result.
---
--- Rows are matched by MODULE ID rather than by exact `InstId` (which also
--- carries a whole-graph-running `seq` the prelude's own impls advance), so a
--- future prelude change that adds or removes an `impl` cannot move these
--- numbers underneath the test.
+-- The disposition table `buildDispositions` leaves for the modules [sources].  The tests
+-- match its rows by module id: an `InstId` also counts the prelude's impls, so a new one
+-- there would move it.
 dispositionsAfter : List (String, String) -> DispositionTable
 dispositionsAfter sources =
   let ElabResult { erDispositions = dispositions, ... } =
@@ -456,14 +432,10 @@ anyMatchInheritedDefault wantMid wantIface wantMethod xs0 = go xs0
           go rest
       Supplied _ _ _ => go rest
 
--- The shape: `Dog` implements two DIFFERENT interfaces (`ifa::Speak`,
--- `ifb::Greet`) that happen to share the bare method name `speak`, both
--- method-less (both `InheritedDefault`). The disposition table keys on
--- INSTANCE identity (one row per `impl` declaration), so it must keep the two
--- rows apart by their declaring module — the (method, tag)-keyed collapse
--- #1265 pins is a Core IR default-registry defect, not one this table can
--- even express.
-test "#1265: two same-named methods of two different interfaces stay two rows" =
+-- `Dog` implements `ifa::Speak` and `ifb::Greet`, which share the method name `speak`, and
+-- inherits both bodies.  The table has one row for each `impl` declaration, so a method
+-- name and a type tag alone cannot merge the two.
+test "two same-named methods of two different interfaces stay two rows" =
   let table = dispositionsAfter [
     (
       "ifa",
@@ -504,11 +476,9 @@ test "#1265: two same-named methods of two different interfaces stay two rows" =
     anyMatchInheritedDefault "cb" "Greet" "speak" (dispositionRows table),
   ]
 
--- The cross-module shape: a cross-module `impl` overriding NOTHING
--- (`Speak Dog`) is `InheritedDefault`; a sibling overriding its one method
--- (`Loud Cat`) is `Supplied`; a second cross-module empty impl of the SAME
--- interface (`Loud Dog`) is `InheritedDefault` alongside it.
-test "#1020: cross-module empty and overriding impls disposition correctly" =
+-- An impl of an imported interface that writes no body (`Speak Dog`, `Loud Dog`) inherits
+-- the default; one that writes its method (`Loud Cat`) supplies it.
+test "cross-module empty and overriding impls disposition correctly" =
   let table = dispositionsAfter [
     (
       "dface",

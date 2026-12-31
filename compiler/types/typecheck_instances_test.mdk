@@ -13,7 +13,7 @@ import types.typecheck.{checkOneSchemeFullK, defaultDriveInputs}
 import support.util.{joinNl}
 import list.{get, reverse}
 
--- ── what a signature's givens accept and reject through one check ──
+-- # A signature's givens
 
 sizeable : String
 sizeable =
@@ -74,7 +74,7 @@ k : a -> Int
 k v = sz (Box v)
 """
 
--- ── what an instance, a given and a superclass entail, through one check ──
+-- # What an instance, a given and a superclass entail
 
 sizeableShapes : String
 sizeableShapes =
@@ -206,7 +206,7 @@ test "two matching instances neither of which is more specific are an ambiguous 
 test "a goal only one of two incomparable instances matches is not ambiguous" =
   expectChecks (joinNl [incomparable, "f : Int", "f = sz (Pair True 2)"])
 
--- ── the law ───────────────────────────────────────────────────────────────
+-- # The order of the instances
 
 -- The instance heads and goals of the property, as source text.  Each head overlaps some of
 -- the goals; `Pair a Int` and `Pair Int b` are incomparable where both match.
@@ -265,7 +265,7 @@ prop "a goal's route and verdict do not depend on the order its instances are de
           || routeWordsOf forward == routeWordsOf backward)
     _ => False
 
--- ── what the obligation checks accept and reject through one check ──
+-- # What a use, a body and an impl owe
 
 base : String
 base = joinNl [

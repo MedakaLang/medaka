@@ -21,6 +21,7 @@ import types.typecheck.{
 import support.util.{joinNl, joinWith}
 import types.publish.{ppPubScheme}
 
+-- A route as text, its prerequisites in brackets.
 export
 numericRouteView : Route -> String
 numericRouteView RNone = "none"
@@ -32,6 +33,7 @@ numericRouteView (RScalar name) = "scalar:" ++ name
 numericRouteView (RProj route path) =
   "projected:\{numericRouteView route}.\{joinWith "." (map intToString path)}"
 
+-- A `Num` with every operator, at `Int` and `Float`.
 export
 arithmeticPreludeSource : String
 arithmeticPreludeSource = joinNl [
@@ -72,9 +74,10 @@ export
 numericErrorCodes : String -> List String
 numericErrorCodes source = map fst (checkDiagsOver numericPreludeSource source)
 
+-- A recursive block binding that adds to the numeric parameter around it.
 export
-localNumBlockRecSource : String
-localNumBlockRecSource = joinNl [
+blockRecSource : String
+blockRecSource = joinNl [
   "value : Num a => a -> a",
   "value x =",
   "  let local _ = x + 0",
@@ -104,32 +107,37 @@ chainDiagsGraph inputs preludeKey chainKey stepKeys runtimeDecls coreDecls modul
         modules)
   (report.trDiagnostics, gctx)
 
+-- The messages of one check of [source] with no prelude.
 export
 flatMessages : String -> List String
 flatMessages source = map snd (checkDiags source)
 
 -- Each error as (module, line, code, message).
 export
-ioJoinErrors : List ModDiags -> List (String, Int, String, String)
-ioJoinErrors results = flatMap moduleIoJoinErrors results
+diagRows : List ModDiags -> List (String, Int, String, String)
+diagRows = diagRowsAs tcMsg
 
-moduleIoJoinErrors : ModDiags -> List (String, Int, String, String)
-moduleIoJoinErrors = moduleIoJoinErrorsAs tcMsg
-
+-- `diagRows` with each error's text read by [text].
 export
-moduleIoJoinErrorsAs : (TcDiag -> String) ->
-  ModDiags ->
+diagRowsAs : (TcDiag -> String) ->
+  List ModDiags ->
   List (String, Int, String, String)
-moduleIoJoinErrorsAs text row =
-  map (d => (row.modId, diagLine d, codeText (tcCode d), text d)) row.errors
+diagRowsAs text results =
+  flatMap
+    (row =>
+      map
+        (d => (row.modId, diagLine d, codeText (tcCode d), text d))
+        row.errors)
+    results
 
 diagLine : TcDiag -> Int
 diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _ _) = line
 diagLine _ = 0
 
+-- A `Num` with two instances, at `Int` and at the declared type `N`.
 export
-numeric : String
-numeric = joinNl [
+twoNumsPreludeSource : String
+twoNumsPreludeSource = joinNl [
   "export interface Num a where",
   "  fromInt : Int -> a",
   "impl Num Int where",
@@ -146,8 +154,8 @@ export
 stickyTypeErrorDiags : DriveOutputs -> List (String, TcDiag)
 stickyTypeErrorDiags o = stickyDiagsInPushOrder o.doStickyDiags
 
--- ── the literal gate and a drive with no prelude ──────────────────────────
-
+-- The messages and the `name : scheme` lines of one check of [src] over the core
+-- declarations of [core].
 export
 schemesOver : String -> String -> (List String, List String)
 schemesOver core src =

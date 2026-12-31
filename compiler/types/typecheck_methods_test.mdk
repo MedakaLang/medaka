@@ -9,7 +9,7 @@ import types.tc_types.{
 import support.diag_codes.{codeText}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
-  expectTrue, fail, expectNotEqual, pass
+  expectSatisfies, fail, expectNotEqual, pass
 }
 import frontend.ast.{
   Decl(..), EvId(..), Route(..), TyConOrigin(..), Expr(..), EvTable, EvVal(..)
@@ -33,8 +33,8 @@ import types.typecheck.{
   TcDiag(..), checkModulesChainReportFor, checkOneDiags, defaultDriveInputs,
   elaborateModules, elaborateOneFacts, tcCode
 }
-import support.util.{contains, joinNl, listLen, lookupAssoc}
-import list.{take}
+import support.util.{joinNl, listLen, lookupAssoc}
+import list.{drop, sort, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{TcReport(..)}
 import types.tc_solve_test.{finishMethodReturnTrace}
@@ -45,8 +45,14 @@ absentReturnCodes reverseImpls =
 
 test "absent return formal never fabricates a fresh instance parameter" = expectAll
   [
-    expectTrue (contains "T-AMBIGUOUS-INSTANCE" (absentReturnCodes False)),
-    expectTrue (contains "T-AMBIGUOUS-INSTANCE" (absentReturnCodes True)),
+    expectSatisfies
+      "T-AMBIGUOUS-INSTANCE to be reported"
+      (elem "T-AMBIGUOUS-INSTANCE")
+      (absentReturnCodes False),
+    expectSatisfies
+      "T-AMBIGUOUS-INSTANCE to be reported, the impls reversed"
+      (elem "T-AMBIGUOUS-INSTANCE")
+      (absentReturnCodes True),
   ]
 
 methodBodyThingDecls : Bool -> List String
@@ -294,8 +300,6 @@ test "a supplied and an inherited body ground a body-local literal alike" =
       placedNumInheritedValue,
     )
 
--- ── the method-return solver, the discharge memo and the route stamps through one check ──
-
 -- `elaborateOneFacts`'s decls beside the evidence table of the drive that built them.
 elaborateOneEvidence : DriveInputs ->
   List Decl ->
@@ -421,20 +425,25 @@ methodEvInDecls target ((DFunDef _ _ _ body _ _) :: rest) =
     None => methodEvInDecls target rest
 methodEvInDecls target (_ :: rest) = methodEvInDecls target rest
 
-test "ordinary return shares declaration identity vector and goal destination" =
+-- The declarations of [source], a module named [moduleId], elaborated, and the trace of
+-- the return-position goals [method] posed.
+returnTrace : String ->
+  String ->
+  String ->
+  (List Decl, List MethodReturnTraceEntry)
+returnTrace moduleId method source =
   let sink = beginMethodReturnTrace ()
   let (typed, evidence) = elaborateOneEvidence
     (traced sink)
     []
     (desugar (parse numericPreludeSource))
-    (
-      "identity_return",
-      desugar (parseLocated returnIdentitySource),
-    )
-  let trace =
-    filter
-      (entry => entry.mrtMethod == "choose")
-      (finishMethodReturnTrace sink evidence)
+    (moduleId, desugar (parseLocated source))
+  let entries = finishMethodReturnTrace sink evidence
+  (typed, filter (entry => entry.mrtMethod == method) entries)
+
+test "ordinary return shares declaration identity vector and goal destination" =
+  let (typed, trace) =
+    returnTrace "identity_return" "choose" returnIdentitySource
   let goals = map methodTraceGoalText trace
   let aggregate = map evIdText (methodEvInDecls "choose" typed)
   let wanted = map methodWantedView trace
@@ -481,10 +490,14 @@ test "ordinary return shares declaration identity vector and goal destination" =
       methodTraceUsesOneOutcome trace,
     ),
     (
-      "outcomes are None, an instance, then given",
-      expectTrue (match map methodOutcomeView trace
-        [None, Some (MOVInstance _ ["Int", "Bool"] []), Some _] => True
-        _ => False),
+      "the outcome is pending, then the instance at Int and Bool",
+      expectEqual
+        [
+          ("pending", [], []),
+          ("instance", ["Int", "Bool"], []),
+          ("instance", ["Int", "Bool"], []),
+        ]
+        (map methodOutcomeSemanticView trace),
     ),
     (
       "every clause wants the same Choose view",
@@ -518,18 +531,15 @@ test "ordinary return shares declaration identity vector and goal destination" =
 
 methodCarrierStages : String -> String -> List MethodReturnTraceEntry
 methodCarrierStages method source =
-  let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence
-    (traced sink)
-    []
-    (desugar (parse numericPreludeSource))
-    (
-      "method_carrier",
-      desugar (parseLocated source),
-    )
-  filter
-    (entry => entry.mrtMethod == method)
-    (finishMethodReturnTrace sink evidence)
+  snd (returnTrace "method_carrier" method source)
+
+-- What the third stage of [trace], the stamping, published: the kind of its route, and
+-- how many prerequisites came with it.
+stampedRoutes : List MethodReturnTraceEntry -> List (String, Int)
+stampedRoutes trace =
+  map
+    (entry => (methodRouteKind entry, listLen entry.mrtPrerequisites))
+    (drop 2 trace)
 
 test "ordinary return given evidence feeds checking and route publication" =
   let trace =
@@ -543,15 +553,10 @@ test "ordinary return given evidence feeds checking and route publication" =
       ])
   expectAll [
     methodTraceUsesOneOutcome trace,
-    expectTrue (match map methodOutcomeView trace
-      [None, Some (MOVGiven checked), Some (MOVGiven stamped)] =>
-        checked == stamped
-      _ => False),
-    expectTrue (match trace
-      [_, _, stamped] => match stamped.mrtRoute
-        Some (RDictFwd _) => listLen stamped.mrtPrerequisites == 0
-        _ => False
-      _ => False),
+    expectEqual
+      [("pending", [], []), ("given", [], []), ("given", [], [])]
+      (map methodOutcomeSemanticView trace),
+    expectEqual [("given-forwarded", 0)] (stampedRoutes trace),
   ]
 
 test "return-position standalone shadow bypasses the method-return trace" =
@@ -589,15 +594,14 @@ test "ordinary return instance evidence retains selected prerequisites" =
       ])
   expectAll [
     methodTraceUsesOneOutcome trace,
-    expectTrue (match map methodOutcomeView trace
-      [None, Some (MOVInstance _ ["Box Int"] [("Need", ["Int"])]), Some (MOVInstance _ ["Box Int"] [("Need", ["Int"])])] =>
-        True
-      _ => False),
-    expectTrue (match trace
-      [_, _, stamped] => match stamped.mrtRoute
-        Some (RKey _ _ _ _) => listLen stamped.mrtPrerequisites == 1
-        _ => False
-      _ => False),
+    expectEqual
+      [
+        ("pending", [], []),
+        ("instance", ["Box Int"], [("Need", ["Int"])]),
+        ("instance", ["Box Int"], [("Need", ["Int"])]),
+      ]
+      (map methodOutcomeSemanticView trace),
+    expectEqual [("instance", 1)] (stampedRoutes trace),
   ]
 
 test "ordinary return carrier distinguishes empty and absent-formal boundaries" =
@@ -653,19 +657,14 @@ test "absent return formal completes from the exact enclosing given" =
       methodTraceUsesOneOutcome trace,
     ),
     (
-      "the given and stamped outcomes agree",
-      expectTrue (match map methodOutcomeView trace
-        [None, Some (MOVGiven checked), Some (MOVGiven stamped)] =>
-          checked == stamped
-        _ => False),
+      "the outcome is pending, then the given",
+      expectEqual
+        [("pending", [], []), ("given", [], []), ("given", [], [])]
+        (map methodOutcomeSemanticView trace),
     ),
     (
       "the stamped clause routes through a dict-forward",
-      expectTrue (match trace
-        [_, _, stamped] => match stamped.mrtRoute
-          Some (RDictFwd _) => True
-          _ => False
-        _ => False),
+      expectEqual ["given-forwarded"] (map fst (stampedRoutes trace)),
     ),
   ]
 
@@ -684,11 +683,7 @@ test "absent return completion cannot leak from a sibling scope" =
       (filter
         (entry => entry.mrtStage == MRTChecked)
         (methodCarrierStages "hidden" source))
-  expectAll [
-    expectEqual 2 (listLen checkedArgs),
-    expectTrue
-      (checkedArgs == ["Bool", "Char"] || checkedArgs == ["Char", "Bool"]),
-  ]
+  expectEqual ["Bool", "Char"] (sort checkedArgs)
 
 methodTraceSecondArg : MethodReturnTraceEntry -> String
 methodTraceSecondArg entry = match methodTraceArgs entry
@@ -815,20 +810,9 @@ test "alias-qualified ordinary returns keep owner identity across import orders"
 
 freshMethodReturnStages : String -> List MethodReturnTraceStage
 freshMethodReturnStages moduleId =
-  let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence
-    (traced sink)
-    []
-    (desugar (parse numericPreludeSource))
-    (
-      moduleId,
-      desugar (parseLocated returnIdentitySource),
-    )
   map
     (entry => entry.mrtStage)
-    (filter
-      (entry => entry.mrtMethod == "choose")
-      (finishMethodReturnTrace sink evidence))
+    (snd (returnTrace moduleId "choose" returnIdentitySource))
 
 cachedMethodReturnObserved : String -> (Int, List MethodReturnTraceStage)
 cachedMethodReturnObserved entrySource =
