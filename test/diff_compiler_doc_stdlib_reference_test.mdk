@@ -179,16 +179,20 @@ spansIn (sp :: rest) = if sp == "" then spansOut rest else sp :: spansOut rest
 knownHere : S.Set String -> Walk -> String -> Bool
 knownHere exc st n = S.has n st.vis || S.has n st.allow || S.has n exc
 
-identFinding : String -> S.Set String -> Walk -> String -> Option String
-identFinding modName exc st sp =
+-- What stays fixed while one page is walked: the walk's phase, the module the
+-- page documents and its excused names.
+data Page = Page { phase : Int, modName : String, exc : S.Set String }
+
+identFinding : Page -> Walk -> String -> Option String
+identFinding (Page _ modName exc) st sp =
   if knownHere exc st sp then
     None
   else
     Some
       "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` names nothing visible on the page"
 
-qualFinding : String -> S.Set String -> Walk -> String -> Option String
-qualFinding modName exc st sp =
+qualFinding : Page -> Walk -> String -> Option String
+qualFinding (Page _ modName exc) st sp =
   if S.has sp exc
     || S.has (headOr "" (split "." sp)) st.allow
     || S.has (headOr "" (split "." sp)) st.vis then
@@ -197,50 +201,43 @@ qualFinding modName exc st sp =
     Some
       "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` qualifies with `\{headOr "" (split "." sp)}`, which is neither a stdlib module nor visible on the page"
 
-checkSpan : String -> S.Set String -> Walk -> String -> Option String
-checkSpan modName exc st sp =
+checkSpan : Page -> Walk -> String -> Option String
+checkSpan page st sp =
   if isIdent sp && hasLower sp then
-    identFinding modName exc st sp
+    identFinding page st sp
   else if isDotted sp then
-    qualFinding modName exc st sp
+    qualFinding page st sp
   else
     None
 
-checkProse : String -> S.Set String -> Walk -> String -> Walk
-checkProse modName exc st l =
-  { st | bad = st.bad ++ L.somes (map (checkSpan modName exc st) (spans l)) }
+checkProse : Page -> Walk -> String -> Walk
+checkProse page st l =
+  { st | bad = st.bad ++ L.filterMap (checkSpan page st) (spans l) }
 
-stepPlain : Int -> String -> S.Set String -> Walk -> String -> Walk
-stepPlain phase modName exc st l = match headingSpan l
-  Some (hw, s) => headingLine phase st hw s
+stepPlain : Page -> Walk -> String -> Walk
+stepPlain page st l = match headingSpan l
+  Some (hw, s) => headingLine page.phase st hw s
   None =>
     if startsWith "#" l then
       st
-    else if phase == 4 then
-      checkProse modName exc st l
+    else if page.phase == 4 then
+      checkProse page st l
     else
       st
 
-stepLine : Int -> String -> S.Set String -> Walk -> String -> Walk
-stepLine phase modName exc st l =
+stepLine : Page -> Walk -> String -> Walk
+stepLine page st l =
   if startsWith "```" l then
     toggleFence st l
   else if st.infence then
-    fenceLine phase st l
+    fenceLine page.phase st l
   else
-    stepPlain phase modName exc st l
+    stepPlain page st l
 
-walkLines : Int -> String -> S.Set String -> Walk -> List String -> Walk
-walkLines _ _ _ st [] = st
-walkLines phase modName exc st (l :: ls) =
-  walkLines phase modName exc (stepLine phase modName exc st l) ls
-
-walkFile : Int -> String -> S.Set String -> Walk -> List String -> Walk
-walkFile phase modName exc st ls =
-  walkLines
-    phase
-    modName
-    exc
+walkFile : Page -> Walk -> List String -> Walk
+walkFile page st ls =
+  fold
+    (stepLine page)
     { st | infence = False, lang = "", entry = "(module)" }
     ls
 
@@ -261,7 +258,10 @@ emptyWalk allow = Walk {
 -- seeded with the keywords, module ids and namespace directories.
 preludeWalk : S.Set String -> List String -> List String -> Walk
 preludeWalk seed coreLs rtLs =
-  walkFile 2 "" emptySet (walkFile 1 "" emptySet (emptyWalk seed) coreLs) rtLs
+  walkFile
+    (Page 2 "" emptySet)
+    (walkFile (Page 1 "" emptySet) (emptyWalk seed) coreLs)
+    rtLs
 
 allowOf : Walk -> S.Set String
 allowOf w = w.allow
@@ -284,12 +284,11 @@ pageFindings : String ->
   List String ->
   List String
 pageFindings modName allow excRows ls =
+  let exc = excFor modName excRows
   finalBad
     (walkFile
-      4
-      modName
-      (excFor modName excRows)
-      (walkFile 3 modName (excFor modName excRows) (emptyWalk allow) ls)
+      (Page 4 modName exc)
+      (walkFile (Page 3 modName exc) (emptyWalk allow) ls)
       ls)
 
 parseExc : List String -> List (String, String)

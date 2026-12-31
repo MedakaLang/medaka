@@ -35,7 +35,8 @@ import test.{
   expectLineContainsAll,
 }
 import string.{
-  join, contains, startsWith, endsWith, indexOf, take, drop, lines, split
+  join, contains, startsWith, endsWith, indexOf, take, drop, lines, split,
+  StrCursor, startCursor, nextChar
 }
 import list.{filter, span}
 import list as L
@@ -111,14 +112,12 @@ digitSet = "0123456789"
 
 -- Length of the longest prefix of s whose every character satisfies ok.
 leadLen : (String -> Bool) -> String -> Int
-leadLen ok s = leadGo ok s 0
+leadLen ok s = leadGo ok (startCursor s) 0
 
-leadGo : (String -> Bool) -> String -> Int -> Int
-leadGo ok s i =
-  if i < stringLength s && ok (stringSlice i (i + 1) s) then
-    leadGo ok s (i + 1)
-  else
-    i
+leadGo : (String -> Bool) -> StrCursor -> Int -> Int
+leadGo ok cursor n = match nextChar cursor
+  Some (c, rest) if ok (charToStr c) => leadGo ok rest (n + 1)
+  _ => n
 
 isDispSymbol : String -> Bool
 isDispSymbol l = contains "@mdk.dispatch." l
@@ -459,8 +458,7 @@ scanChecks table name =
 
 -- The spelling of a Core name in an LLVM symbol.
 hexOf : String -> String
-hexOf s =
-  join "" (map (c => hexPair (charCode c)) (toList (stringToChars s)))
+hexOf s = join "" (map (c => hexPair (charCode c)) (toList (stringToChars s)))
 
 hexPair : Int -> String
 hexPair n = "\{hexDigit (n / 16)}\{hexDigit (n % 16)}"

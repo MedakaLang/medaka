@@ -479,79 +479,73 @@ ledgeredNamed name issue pinned distinct =
     fail
       "\{name}: KNOWN-BAD \{issue}: the divergence MOVED. pinned and observed signatures differ.\n       pinned:   \{indentJoin pinned}\n       observed: \{indentJoin distinct}\n     Re-derive the right answer before re-pinning. STILL DIVERGENT IS NOT FIXED."
 
--- Runs every ordering of one case under `base`, the test's own scratch tree.
-caseOrders : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+-- One case directory `cdir`, called `name`, to be run under `base`, the test's
+-- own scratch tree, and graded against the ledger's `rows`.
+data CaseAt = CaseAt {
+  rows : List LedgerRow,
+  base : String,
+  name : String,
+  cdir : String,
+}
+
+-- Runs every ordering of one case.
+caseOrders : CaseAt ->
   String ->
   String ->
   List (List String) ->
   List (List Int) ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseOrders rows base name cdir entry what chunks ords =
-  match runOrders cdir "\{base}/\{name}" entry chunks ords 1
-    Err e => (0, fail "\{name}: PERMUTER could not write an ordering: \{e}")
-    Ok xs => judge rows name what xs
+caseOrders at entry what chunks ords =
+  match runOrders at.cdir "\{at.base}/\{at.name}" entry chunks ords 1
+    Err e => (0, fail "\{at.name}: PERMUTER could not write an ordering: \{e}")
+    Ok xs => judge at.rows at.name what xs
 
-caseChunks : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+caseChunks : CaseAt ->
   String ->
   String ->
   List (List String) ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseChunks rows base name cdir entry what chunks =
+caseChunks at entry what chunks =
   if count isIfaceChunk chunks < 2 then
     (
       0,
       fail
-        "\{name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (count isIfaceChunk chunks)}",
+        "\{at.name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (count isIfaceChunk chunks)}",
     )
   else
-    caseOrders
-      rows
-      base
-      name
-      cdir
-      entry
-      what
-      chunks
-      (orderSet (count isIfaceChunk chunks))
+    caseOrders at entry what chunks (orderSet (count isIfaceChunk chunks))
 
-caseEntry : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+caseEntry : CaseAt ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseEntry rows base name cdir entry what = match readFile "\{cdir}/\{entry}"
+caseEntry at entry what = match readFile "\{at.cdir}/\{entry}"
   Err _ => (
     0,
-    fail "\{name}: case.txt names entry \"\{entry}\", which is not a file here",
+    fail
+      "\{at.name}: case.txt names entry \"\{entry}\", which is not a file here",
   )
-  Ok text =>
-    caseChunks rows base name cdir entry what (groupChunks (S.lines text))
+  Ok text => caseChunks at entry what (groupChunks (S.lines text))
 
-caseSpec : List LedgerRow ->
-  String ->
-  String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseSpec rows base name cdir = match readFile (cdir ++ "/case.txt")
-  Err _ =>
-    (0, fail "\{name}: no case.txt (a case directory must declare its entry)")
-  Ok spec =>
-    caseEntry rows base name cdir (fieldOf "entry:" spec) (fieldOf "what:" spec)
+caseSpec : CaseAt -> <Exec, IO, FileRead, FileWrite> (Int, Expectation)
+caseSpec at = match readFile (at.cdir ++ "/case.txt")
+  Err _ => (
+    0,
+    fail "\{at.name}: no case.txt (a case directory must declare its entry)",
+  )
+  Ok spec => caseEntry at (fieldOf "entry:" spec) (fieldOf "what:" spec)
 
 -- (built count, verdict) for one case directory name under the corpus.
 caseRun : List LedgerRow ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseRun rows base name = caseSpec rows base name "\{corpus ()}/\{name}"
+caseRun rows base name = caseSpec CaseAt {
+  rows = rows,
+  base = base,
+  name = name,
+  cdir = "\{corpus ()}/\{name}",
+}
 
 -- Case directories, derived from the fixture file listing: the first path segment
 -- under the corpus root, for every file that sits at least one directory down.
