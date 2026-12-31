@@ -3831,7 +3831,7 @@ changedSaysWithout steps said unsaid = withScratchDir
             unsaid))
 
 test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
-  (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
+  "\{packageChain} && \{committed} && \{kernNamesShared}"
   [
     "Changed: deps/kern/medaka.toml\n",
     "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: deps/lib/medaka.toml.",
@@ -3843,12 +3843,7 @@ test "medaka check --changed judges a project that reaches an edited manifest th
 -- The package between is beside the working directory, so no manifest
 -- searched names the edited one.
 test "medaka check --changed from inside an edited package judges a project above that reaches it through a package beside" = changedSays
-  (packageChain
-    ++ " && "
-    ++ committed
-    ++ " && "
-    ++ kernNamesShared
-    ++ " && cd deps/kern")
+  "\{packageChain} && \{committed} && \{kernNamesShared} && cd deps/kern"
   [
     "Changed: medaka.toml\n",
     "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
@@ -3859,6 +3854,8 @@ test "medaka check --changed from inside an edited package judges a project abov
 -- The package between is one git ignores, which the search of manifests does
 -- not list.
 test "medaka check --changed follows a dependency through a package git ignores" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (packageChain
     ++ r#" && printf 'vendor/\n' > .gitignore && mkdir vendor && mv deps/lib vendor/lib && printf '[package]\nname = "lib"\n\n[dependencies]\nkern = "../../deps/kern"\n' > vendor/lib/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "vendor/lib"\n' > medaka.toml && "#
     ++ committed
@@ -3908,7 +3905,7 @@ test "medaka check --changed judges a project where a new directory has the name
         let (made, said) = row
         (
           made,
-          changedSays (shadowRepo ++ " && " ++ committed ++ " && " ++ made) [
+          changedSays "\{shadowRepo} && \{committed} && \{made}" [
             said,
             "Taken as a changed manifest, since",
             "has the name of a dependency, and the commit HEAD does not hold it:",
@@ -3944,7 +3941,7 @@ test "medaka check --changed judges a project where a new directory has the name
 -- The directory in the dependency's package is named once, as the reason for
 -- that package and for the root that reaches it.
 test "medaka check --changed gives a project that reaches a new directory the directory as its reason" = changedSays
-  (shadowRepo ++ " && " ++ committed ++ " && mkdir deps/util/kern")
+  "\{shadowRepo} && \{committed} && mkdir deps/util/kern"
   [
     "Taken as a changed manifest, since deps/util/kern has the name of a dependency, and the commit HEAD does not hold it: deps/util/medaka.toml, medaka.toml.\n",
     "the project, taken as changed,",
@@ -3958,7 +3955,7 @@ test "medaka check --changed finds nothing to check where the commit holds the e
     (map
       (made => (
         made,
-        changedSays (shadowRepo ++ " && " ++ made ++ " && " ++ committed) [
+        changedSays "\{shadowRepo} && \{made} && \{committed}" [
           "Nothing to check:",
           "exit 0",
         ],
@@ -4008,10 +4005,7 @@ nestedRepo =
 -- The commit holds a file where the directory is now: no `.mdk` file and no
 -- manifest differs.
 test "medaka check --changed judges a project where a file with a dependency's name became a directory" = changedSays
-  (shadowRepo
-    ++ " && echo x > util && "
-    ++ committed
-    ++ " && rm util && mkdir util")
+  "\{shadowRepo} && echo x > util && \{committed} && rm util && mkdir util"
   [
     "util is a directory now, and was not one.",
     "Taken as a changed manifest, since util has the name of a dependency, and the commit HEAD does not hold it: medaka.toml.\n",
@@ -4020,6 +4014,8 @@ test "medaka check --changed judges a project where a file with a dependency's n
 
 -- The directory came in a commit after the one the change is counted from.
 test "medaka check --changed --since counts a directory with a dependency's name that a later commit holds" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (shadowRepo
     ++ " && "
     ++ committed
@@ -4036,6 +4032,8 @@ test "medaka check --changed --since counts a directory with a dependency's name
 -- `tools` has no tag `v1`: the commit asked there is the one that `v1`
 -- records for `tools`, which holds the directory.
 test "medaka check --changed --since asks a repository of its own for the commit recorded there" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   ("mkdir tools && (cd tools && git init -q . && "
     ++ shadowRepo
     ++ " && mkdir util && echo x > util/notes.txt && "
