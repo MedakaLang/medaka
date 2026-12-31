@@ -112,10 +112,10 @@ import driver.loader.{
   loadErrorMessage,
 }
 import driver.diagnostics.{
-  analyzeProjectResolved, ProjectAnalysis(..), ProjectLoad(..),
-  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, InternalExterns(..),
-  FrontOutput(..), Diag(..), Places(..), DiagId(..), Severity(..),
-  internalFrontWalk
+  FileDiags(..), hasDiags, analyzeProjectResolved, ProjectAnalysis(..),
+  ProjectLoad(..), ProjectQuery(..), QueryTrust(..), freshLoad, fileFront,
+  InternalExterns(..), FrontOutput(..), Diag(..), Places(..), DiagId(..),
+  Severity(..), internalFrontWalk
 }
 import driver.stdlib_exports.{exportsAmong, sourcesMentioning}
 import driver.diag_json.{cjAllToJson}
@@ -309,15 +309,16 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
               Some (code, cmsg, cfile, csrc, cloc) =>
                 emitDiagnostics
                   (cjAllToJson [
-                    (
-                      cfile,
-                      optionOr tsrc csrc,
-                      [Diag SevError (Coded code) cmsg cloc None None Alone],
-                    ),
+                    FileDiags {
+                      path = cfile,
+                      source = optionOr tsrc csrc,
+                      diags =
+                        [Diag SevError (Coded code) cmsg cloc None None Alone],
+                    },
                   ])
               None => emitLoadFail entry (loadErrorMessage le)
-            Ok triples =>
-              let mods = map idAndDecls triples
+            Ok loaded =>
+              let mods = map idAndDecls loaded
               match mods
                 [_] =>
                   analyzeSingle
@@ -328,8 +329,8 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     entry
                     runtimeP
                     coreP
-                    (ownedOf triples)
-                    triples
+                    (ownedOf loaded)
+                    loaded
                     exportsFor
                 _ =>
                   analyzeMulti
@@ -341,8 +342,8 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     runtimeP
                     coreP
                     roots
-                    (ownedOf triples)
-                    triples
+                    (ownedOf loaded)
+                    loaded
                     exportsFor
 
 -- The loader's parse memo, kept for the life of the instance: the host
@@ -407,12 +408,14 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
       (parseLocated tsrc)
   let diags = flatMap snd front.foDiags
   match any isDiagError diags
-    True => emitDiagnostics (cjAllToJson [(entry, tsrc, diags)])
+    True =>
+      emitDiagnostics
+        (cjAllToJson [FileDiags { path = entry, source = tsrc, diags = diags }])
     False => guardedEmit front.foOutputs (resolveLoaded
       rsrc
       csrc
       (map idAndDecls loaded)) emit tsrc entry paths [] [
-      (entry, tsrc, filterWarnings diags),
+      FileDiags { path = entry, source = tsrc, diags = filterWarnings diags },
     ]
 
 -- The loader's modules resolved for the emit.  The analysis read the file as
@@ -455,7 +458,7 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded expor
   let outputs = match analysis.paKeyed
     Some ((_, o), _) => o
     None => emptyDriveOutputs ()
-  let triples = map readDiagSrc results
+  let files = map readDiagSrc results
   match (any cjHasErr results, analysis.paResolved)
     (False, Some resolvedProgram) =>
       guardedEmit
@@ -466,15 +469,15 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded expor
         entry
         paths
         owned
-        (map warnTriple triples)
-    _ => emitDiagnostics (cjAllToJson triples)
+        (map onlyWarnings files)
+    _ => emitDiagnostics (cjAllToJson files)
 
 -- Keep only non-error (i.e. warning) diagnostics for a single file's list.
 filterWarnings : List Diag -> List Diag
 filterWarnings diags = filter (d => not (isDiagError d)) diags
 
-warnTriple : (String, String, List Diag) -> (String, String, List Diag)
-warnTriple (p, s, ds) = (p, s, filterWarnings ds)
+onlyWarnings : FileDiags -> FileDiags
+onlyWarnings file = { file | diags = filterWarnings file.diags }
 
 -- ── main-shape guard (beginner-facing, pre-emit) ────────────────────────────
 -- A clean analyze (no ERROR diagnostic) is not sufficient to guarantee emit
@@ -488,10 +491,10 @@ warnTriple (p, s, ds) = (p, s, filterWarnings ds)
 -- reaching the emitter, as `run` and `build` do. (Mirrors driver/main_shape.mdk's `mainEntryError`; the
 -- function-shape half is duplicated per this entry's F5 self-contained
 -- convention, the missing-`main` half is the driver's `missingMainDiag`.)
--- `warnTriples` carries the (already error-filtered) warning diags per source
+-- `warned` carries the (already error-filtered) warning diags per source
 -- file, so a clean-but-warning program can still surface them once we reach
 -- `doEmit` below.  The main-shape guard runs FIRST and unconditionally blocks
--- on an ERROR — it never consults warnTriples.
+-- on an ERROR — it never consults warned.
 -- Runs in BOTH modes: W-MAIN-SHAPE / W-MAIN-MISSING are diagnostics the editor
 -- shows today, so `analyze` must report them exactly as `compile` does.
 guardedEmit : DriveOutputs ->
@@ -501,14 +504,16 @@ guardedEmit : DriveOutputs ->
   String ->
   List (String, String) ->
   List String ->
-  List (String, String, List Diag) ->
+  List FileDiags ->
   <IO> Unit
-guardedEmit outputs resolved emit tsrc entry paths owned warnTriples =
+guardedEmit outputs resolved emit tsrc entry paths owned warned =
   match parseLocatedResult tsrc
     Err pe => emitParseError entry tsrc pe
     Ok decls => match mainShapeError decls
-      Some d => emitDiagnostics (cjAllToJson [(entry, tsrc, [d])])
-      None => doEmit outputs resolved emit tsrc entry paths owned warnTriples
+      Some d =>
+        emitDiagnostics
+          (cjAllToJson [FileDiags { path = entry, source = tsrc, diags = [d] }])
+      None => doEmit outputs resolved emit tsrc entry paths owned warned
 
 -- Find a top-level `main` DFunDef among a module's raw decls (skipping @attr
 -- wrappers).  Returns its param list + body so callers can inspect arity and
@@ -574,9 +579,9 @@ doEmit : DriveOutputs ->
   String ->
   List (String, String) ->
   List String ->
-  List (String, String, List Diag) ->
+  List FileDiags ->
   <IO> Unit
-doEmit outputs resolved emit tsrc entry paths owned warnTriples =
+doEmit outputs resolved emit tsrc entry paths owned warned =
   -- `resolved` is the program the emit compiles: `analyzeMulti` hands over the
   -- value its analysis drove, `analyzeSingle` the loader's modules resolved.
   let modules = resolvedModules resolved
@@ -584,11 +589,12 @@ doEmit outputs resolved emit tsrc entry paths owned warnTriples =
     Some msg =>
       emitDiagnostics
         (cjAllToJson [
-          (
-            entry,
-            tsrc,
-            [Diag SevError (Coded EMainAsyncPayload) msg None None None Alone],
-          ),
+          FileDiags {
+            path = entry,
+            source = tsrc,
+            diags =
+              [Diag SevError (Coded EMainAsyncPayload) msg None None None Alone],
+          },
         ])
     None =>
       finishClean
@@ -596,7 +602,7 @@ doEmit outputs resolved emit tsrc entry paths owned warnTriples =
         WrittenEntry { wePath = entry, weSource = tsrc }
         paths
         owned
-        warnTriples
+        warned
         resolved
 
 -- The entry's path and source, where a refusal lands.
@@ -610,10 +616,10 @@ finishClean : Bool ->
   WrittenEntry ->
   List (String, String) ->
   List String ->
-  List (String, String, List Diag) ->
+  List FileDiags ->
   ResolvedProgram ->
   <IO> Unit
-finishClean emit written paths owned warnTriples resolved =
+finishClean emit written paths owned warned resolved =
   let runtimeDecls = resolvedRuntime resolved
   let coreDecls = resolvedCore resolved
   let modules = resolvedModules resolved
@@ -645,7 +651,7 @@ finishClean emit written paths owned warnTriples resolved =
             (executedMainRequirement modules)
             outputs
             paths
-            warnTriples
+            warned
             runtimeDecls
             elab
             executed
@@ -655,7 +661,7 @@ finishClean emit written paths owned warnTriples resolved =
       -- them; a file with no row of its own gets one.
       emitDiagnostics
         (cjAllToJson
-          (foldTargetDiags written.wePath written.weSource ds warnTriples))
+          (foldTargetDiags written.wePath written.weSource ds warned))
 
 -- The selected profile's refusals of the program, judged from its own
 -- elaboration as `check --target` judges it.
@@ -672,40 +678,33 @@ targetRefusalOf written paths analysis = match !selectedProfile
 -- there ARE warnings, and `{"files":[]}` when there are none — which is what
 -- `compile`'s bare `__MEDAKA_WAT__` means to the host (no diagnostics at all), so
 -- the two modes hand the caller the same diagnostic set either way.
-emitAnalyzeMarker : List (String, String, List Diag) -> <IO> Unit
-emitAnalyzeMarker warnTriples =
+emitAnalyzeMarker : List FileDiags -> <IO> Unit
+emitAnalyzeMarker warned =
   putStr "__MEDAKA_ANALYZE__\n"
-  match any tripleHasDiag warnTriples
-    True => putStr (cjAllToJson warnTriples ++ "\n")
+  match any hasDiags warned
+    True => putStr (cjAllToJson warned ++ "\n")
     False => putStr (cjAllToJson [] ++ "\n")
 
 -- Print the plain WAT marker when there are no warnings, else the combined
 -- marker (warnings JSON line, THEN the WAT) — the browser shows the warnings
 -- AND still runs the program.
-emitWatMarker : List (String, String, List Diag) -> <IO> Unit
-emitWatMarker warnTriples = match any tripleHasDiag warnTriples
+emitWatMarker : List FileDiags -> <IO> Unit
+emitWatMarker warned = match any hasDiags warned
   True =>
     putStr "__MEDAKA_WAT_DIAGS__\n"
-    putStr (cjAllToJson warnTriples ++ "\n")
+    putStr (cjAllToJson warned ++ "\n")
   False => putStr "__MEDAKA_WAT__\n"
-
-tripleHasDiag : (String, String, List Diag) -> Bool
-tripleHasDiag (_, _, ds) = nonEmptyDiags ds
-
-nonEmptyDiags : List Diag -> Bool
-nonEmptyDiags [] = False
-nonEmptyDiags _ = True
 
 runEmit : Bool ->
   ManifestRequirement ->
   DriveOutputs ->
   List (String, String) ->
-  List (String, String, List Diag) ->
+  List FileDiags ->
   List Decl ->
   ElabResult ->
   (List Decl, List (String, List Decl)) ->
   <IO> Unit
-runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
+runEmit emit requirement outputs paths warned runtimeDecls elab executed =
   let evTable = elab.erEvidence
   -- #2809: the program is elaborated as written (`finishClean`), then its
   -- elaborated trees are mangled.
@@ -754,7 +753,7 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
     let wat = emitProgram input plan reached
     match wat
       Ok text =>
-        emitWatMarker warnTriples
+        emitWatMarker warned
         putStr text
       Err defects => failWith (joinNl (renderSymbolDefects "" defects))
   else
@@ -766,7 +765,7 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
         plan
         reached
     match validation.defects
-      [] => emitAnalyzeMarker warnTriples
+      [] => emitAnalyzeMarker warned
       defects => failWith (stringConcat (map coreDefectMessage defects))
 
 -- ── diagnostics emit helpers ──────────────────────────────────────────────────
@@ -779,14 +778,25 @@ emitDiagnostics json =
 -- Parse error: single located diagnostic (mirrors medaka_cli runCheckJsonCmd).
 emitParseError : String -> String -> ParseError -> <IO> Unit
 emitParseError entry src pe =
-  emitDiagnostics (cjAllToJson [(entry, src, parseFailureDiags entry src pe)])
+  emitDiagnostics
+    (cjAllToJson [
+      FileDiags {
+        path = entry,
+        source = src,
+        diags = parseFailureDiags entry src pe,
+      },
+    ])
 
 -- A failed stdlib read becomes a single diagnostic too (never a trap).
 emitLoadFail : String -> String -> <IO> Unit
 emitLoadFail entry msg =
   emitDiagnostics
     (cjAllToJson [
-      (entry, "", [Diag SevError (Coded RModuleLoad) msg None None None Alone]),
+      FileDiags {
+        path = entry,
+        source = "",
+        diags = [Diag SevError (Coded RModuleLoad) msg None None None Alone],
+      },
     ])
 
 cjHasErr : (String, List Diag) -> Bool

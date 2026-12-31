@@ -39,7 +39,7 @@ import driver.loader.{
   readKeptTarget,
   readVerbTarget,
 }
-import driver.diagnostics.{Diag, diagIsError}
+import driver.diagnostics.{FileDiags(..), diagIsError}
 import driver.diag_text.{ppSeverity, ppDiagCliLines, ppDiagCliSrc, srcLinesArr}
 import driver.diag_json.{cjAllToJson}
 import support.cli_targets.{collectMdkFiles, expandLintTarget}
@@ -499,8 +499,9 @@ quadToSrc : LintedSource -> (String, String)
 quadToSrc file = (file.path, file.source)
 
 export
-dropQuadParse : LintedSource -> (String, String, List Diag)
-dropQuadParse file = (file.path, file.source, file.diags)
+dropQuadParse : LintedSource -> FileDiags
+dropQuadParse file =
+  FileDiags { path = file.path, source = file.source, diags = file.diags }
 
 -- Every file's diagnostics with its parse, which the project rules read, in order.
 export
@@ -527,13 +528,11 @@ applyBaselineQuad (Some (cwd, base)) file =
 
 -- Every file's diagnostics alone, for `--write-baseline`.
 export
-lintFilesToDiagTriples : LintRun ->
-  List String ->
-  <IO> List (String, String, List Diag)
+lintFilesToDiagTriples : LintRun -> List String -> <IO> List FileDiags
 lintFilesToDiagTriples run = map (file => dropQuadParse (fileDiagQuad run file))
 
-cjLintTripleHasErr : (String, String, List Diag) -> Bool
-cjLintTripleHasErr (_, _, diags) = anyList diagIsError diags
+cjLintTripleHasErr : FileDiags -> Bool
+cjLintTripleHasErr file = anyList diagIsError file.diags
 
 applyBaselineFindings : Option (String, LintBaseline) ->
   String ->
@@ -554,11 +553,9 @@ reportBaselineViolations key = each (over =>
   ePutStrLn "medaka lint: baseline: \{baselineViolationLine key over}")
 
 export
-baselineFileCodes : String ->
-  (String, String, List Diag) ->
-  (String, List String)
-baselineFileCodes cwd (path, _, diags) =
-  (baselineKeyOf cwd path, map diagCodeOf diags)
+baselineFileCodes : String -> FileDiags -> (String, List String)
+baselineFileCodes cwd file =
+  (baselineKeyOf cwd file.path, map diagCodeOf file.diags)
 
 -- Run the project-rule tier over the whole set from the summaries the per-file
 -- pass produced, cached and fresh alike: a cache hit has no parse to give the

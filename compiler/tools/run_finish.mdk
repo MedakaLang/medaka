@@ -14,10 +14,12 @@ import types.effect_domain.{Param}
 import types.capability_manifest.{EntryKey}
 import types.program_facts.{factsOfChecked, withSibling}
 import types.publish.{TcReport(..)}
-import driver.diagnostics.{FrontOutput(..), Diag, Severity(..), mkDiag}
+import driver.diagnostics.{
+  hasDiags, FrontOutput(..), FileDiags(..), Severity(..), mkDiag
+}
 import driver.diag_text.{readFileSafe}
 import driver.run_envelope.{flushRunEnvelope, peekRunEnvelopeFields}
-import driver.diag_report.{renderTripleWarnings}
+import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{stageReport}
@@ -97,7 +99,7 @@ refuseMain : String ->
   Bool ->
   Option (String, List Decl) ->
   (String -> <IO> Unit) ->
-  (List (String, String, List Diag) -> <IO> Unit) ->
+  (List FileDiags -> <IO> Unit) ->
   <IO> Unit
 refuseMain target jsonMode entry abort abortJson =
   match andThen entry ((_, edecls) => mainEntryError edecls)
@@ -105,7 +107,7 @@ refuseMain target jsonMode entry abort abortJson =
     Some d =>
       let tsrc = readFileSafe target
       if jsonMode then
-        abortJson [(target, tsrc, [d])]
+        abortJson [FileDiags { path = target, source = tsrc, diags = [d] }]
       else
         abort (ppMainEntryError tsrc target d)
 
@@ -115,9 +117,9 @@ export
 finishRun : RunOptions ->
   RunProgram ->
   Option (String, List Decl) ->
-  List (String, String, List Diag) ->
+  List FileDiags ->
   (String -> <IO> Unit) ->
-  (List (String, String, List Diag) -> <IO> Unit) ->
+  (List FileDiags -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
   <IO> (Unit -> <IO, FFI "c"> Unit)
 finishRun options program entry warnings abort abortJson postPerf =
@@ -127,11 +129,11 @@ finishRun options program entry warnings abort abortJson postPerf =
   let warningText =
     if jsonMode then
       ""
-    else match flatMap renderTripleWarnings warnings
+    else match flatMap renderFileWarnings warnings
       [] => ""
       lines => "\{join "\n" lines}\n"
   if jsonMode then
-    pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) warnings
+    pendingRunDiags := filter hasDiags warnings
   else if warningText /= "" then
     ePutStr warningText
   currentEvalFile := target
@@ -182,11 +184,12 @@ finishRun options program entry warnings abort abortJson postPerf =
               abortJson
                 (!pendingRunDiags
                   ++ [
-                    (
-                      target,
-                      readFileSafe target,
-                      [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
-                    ),
+                    FileDiags {
+                      path = target,
+                      source = readFileSafe target,
+                      diags =
+                        [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
+                    },
                   ])
             else
               abort ("VM: " ++ reason)

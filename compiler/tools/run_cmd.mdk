@@ -62,10 +62,10 @@ import driver.loader.{
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{
-  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
-  FrontPolicy(..), FrontOutput(..), noStoredModules, Diag(..), Severity(..),
-  mkDiag, emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn,
-  sourceReadDiag
+  FileDiags(..), hasDiags, preludeDriveInputs, frontEnd, frontNamedProgram,
+  FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules, Diag(..),
+  Severity(..), mkDiag, emitOverrideNotes, siblingPairsOf, diagIsError,
+  diagIsWarn, sourceReadDiag
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.stage_diags.{diagOfTypeError}
@@ -73,7 +73,7 @@ import driver.diag_text.{
   ppDiagCliLines, ppDiagBuckets, srcLinesArr, readFileSafe
 }
 import driver.run_envelope.{flushRunEnvelope}
-import driver.diag_report.{readDiagSrc, residualOrGeneric, relDiagTriple}
+import driver.diag_report.{readDiagSrc, residualOrGeneric, relFileDiags}
 import driver.main_shape.{mainEntryError}
 import driver.emit_child.{siblingPairsAt}
 import driver.check_json.{withModulesHelp}
@@ -172,7 +172,7 @@ runEvalPerf perfOn target marks _ =
 
 runTargetGate : RunTerms ->
   Bool ->
-  ((String, String, List Diag) -> (String, String, List Diag)) ->
+  (FileDiags -> FileDiags) ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
@@ -200,19 +200,19 @@ runTargetGate terms jsonMode rel target pathMap mods analysis =
         True => runAbortJson (map rel (foldTargetDiags target src ds []))
         False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
-runAbortJson : List (String, String, List Diag) -> <IO> Unit
-runAbortJson triples =
+runAbortJson : List FileDiags -> <IO> Unit
+runAbortJson files =
   emitAbortTotal ()
-  pendingRunDiags := nonEmptyTriples triples
+  pendingRunDiags := filter hasDiags files
   flushRunEnvelope !pendingRunDiags
   stageExit 1
 
-resolveErrorJsonTriples : List (String, List Diag) ->
-  <IO> List (String, String, List Diag)
-resolveErrorJsonTriples [] = []
-resolveErrorJsonTriples ((_, []) :: rest) = resolveErrorJsonTriples rest
-resolveErrorJsonTriples ((file, diags) :: rest) =
-  (file, readFileSafe file, diags) :: resolveErrorJsonTriples rest
+resolveErrorFiles : List (String, List Diag) -> <IO> List FileDiags
+resolveErrorFiles [] = []
+resolveErrorFiles ((_, []) :: rest) = resolveErrorFiles rest
+resolveErrorFiles ((file, diags) :: rest) =
+  FileDiags { path = file, source = readFileSafe file, diags = diags }
+    :: resolveErrorFiles rest
 
 genericResidualDiag : String -> Diag
 genericResidualDiag target =
@@ -225,34 +225,32 @@ genericResidualDiag target =
       ++ " and `medaka check` may not report it")
     None
 
-residualJsonTriples : String ->
+residualFiles : String ->
   List (String, String) ->
   List (String, TcDiag) ->
-  <IO> List (String, String, List Diag)
+  <IO> List FileDiags
 -- Keeping the recursion at module scope allows the backend to emit the cons loop.
 -- lint-disable-next-line rule-threaded-invariant
-residualJsonTriples entryFile _ [] =
-  [(entryFile, readFileSafe entryFile, [genericResidualDiag entryFile])]
-residualJsonTriples entryFile pathMap ((mid, d) :: rest) =
+residualFiles entryFile _ [] = [
+  FileDiags {
+    path = entryFile,
+    source = readFileSafe entryFile,
+    diags = [genericResidualDiag entryFile],
+  },
+]
+residualFiles entryFile pathMap ((mid, d) :: rest) =
   let file = optionOr entryFile (lookupAssoc mid pathMap)
-  (file, readFileSafe file, [diagOfTypeError d])
-    :: residualJsonTriples entryFile pathMap rest
+  FileDiags {
+      path = file,
+      source = readFileSafe file,
+      diags = [diagOfTypeError d],
+    }
+    :: residualFiles entryFile pathMap rest
 
-allWarnTriples : String ->
-  String ->
-  List Diag ->
-  List (String, String, List Diag)
-allWarnTriples src file diags = match filter diagIsWarn diags
+filesWithWarnings : String -> String -> List Diag -> List FileDiags
+filesWithWarnings src file diags = match filter diagIsWarn diags
   [] => []
-  ws => [(file, src, ws)]
-
-nonEmptyTriples : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-nonEmptyTriples ts = filter tripleHasDiags ts
-
-tripleHasDiags : (String, String, List Diag) -> Bool
-tripleHasDiags (_, _, []) = False
-tripleHasDiags _ = True
+  ws => [FileDiags { path = file, source = src, diags = ws }]
 
 data RunInvocation =
   | UserRun
@@ -556,7 +554,7 @@ prepareInvocation invocation sourcesMatch argv =
       EvalEngine
   perfSinkOn := jsonMode && perfOn
   let rejected message _ = runAbort message
-  let rejectedJson triples _ = runAbortJson triples
+  let rejectedJson files _ = runAbortJson files
   match runArgvFilter argv
     [] =>
       rejected
@@ -567,8 +565,13 @@ prepareInvocation invocation sourcesMatch argv =
       rejected (unknownFlagMessage runArgSpec target)
     target :: _ if (isSome (stringIndexOf "/" target) || endsWith ".mdk" target)
       && not (fileExists target) => match (jsonMode, readTargetE target)
-      (True, Err why) =>
-        rejectedJson [(target, "", [sourceReadDiag target why])]
+      (True, Err why) => rejectedJson [
+        FileDiags {
+          path = target,
+          source = "",
+          diags = [sourceReadDiag target why],
+        },
+      ]
       _ => rejected ("error: no such file: " ++ target)
     target :: _ if target == stdinEntry =>
       rejected
@@ -666,13 +669,18 @@ prepareInvocation invocation sourcesMatch argv =
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
             match readTargetE target
-              Err why if jsonMode && not isStdin =>
-                runAbortJson [(target, "", [sourceReadDiag target why])]
+              Err why if jsonMode && not isStdin => runAbortJson [
+                FileDiags {
+                  path = target,
+                  source = "",
+                  diags = [sourceReadDiag target why],
+                },
+              ]
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
             if jsonMode then
-              let (file, src, ds) =
+              let failed =
                 loadFailureDiags
                   (judgeText stdlibDir)
                   stdlibDir
@@ -680,7 +688,9 @@ prepareInvocation invocation sourcesMatch argv =
                   target
                   lerr
               runAbortJson [
-                (file, src, map (withModulesHelp stdlibDir lerr) ds),
+                { failed |
+                  diags = map (withModulesHelp stdlibDir lerr) failed.diags,
+                },
               ]
             else
               runAbort (loadFailureText stdlibDir tsrc target lerr)
@@ -863,8 +873,7 @@ prepareInvocation invocation sourcesMatch argv =
                   match isNone report.trChecked
                     True => match jsonMode
                       True =>
-                        rejectedJson
-                          (residualJsonTriples target pathMap residual)
+                        rejectedJson (residualFiles target pathMap residual)
                       False =>
                         rejected (residualOrGeneric pathMap target residual)
                     False =>
@@ -876,9 +885,11 @@ prepareInvocation invocation sourcesMatch argv =
                         pathMap
                         mods
                         analysis
-                      execute (allWarnTriples tsrc only.path diags)
+                      execute (filesWithWarnings tsrc only.path diags)
                 (errs, _) => match jsonMode
-                  True => rejectedJson [(target, tsrc, diags)]
+                  True => rejectedJson [
+                    FileDiags { path = target, source = tsrc, diags = diags },
+                  ]
                   False =>
                     rejected
                       (joinNl
@@ -889,9 +900,7 @@ prepareInvocation invocation sourcesMatch argv =
               None => match jsonMode
                 True =>
                   rejectedJson
-                    (map
-                      (relDiagTriple root)
-                      (resolveErrorJsonTriples front.foDiags))
+                    (map (relFileDiags root) (resolveErrorFiles front.foDiags))
                 False => rejected (ppDiagBuckets front.foDiags)
               Some analysis =>
                 let residual = analysis.eaElab.erResidual
@@ -900,26 +909,26 @@ prepareInvocation invocation sourcesMatch argv =
                 match locatedProjectDiags foreignOf front.foDiags
                   (Some errText, _, _) => match jsonMode
                     True =>
-                      let jsonTriples =
+                      let files =
                         map
-                          (relDiagTriple root)
-                          (nonEmptyTriples (map readDiagSrc front.foDiags))
-                      rejectedJson jsonTriples
+                          (relFileDiags root)
+                          (filter hasDiags (map readDiagSrc front.foDiags))
+                      rejectedJson files
                     False => rejected errText
                   (None, projWarns, _) => match isNone report.trChecked
                     True => match jsonMode
                       True =>
                         rejectedJson
                           (map
-                            (relDiagTriple root)
-                            (residualJsonTriples target pathMap residual))
+                            (relFileDiags root)
+                            (residualFiles target pathMap residual))
                       False =>
                         rejected (residualOrGeneric pathMap target residual)
                     False =>
                       runTargetGate
                         terms
                         jsonMode
-                        (relDiagTriple root)
+                        (relFileDiags root)
                         target
                         pathMap
                         mods

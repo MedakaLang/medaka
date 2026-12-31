@@ -155,7 +155,9 @@ import types.private_mangle.{mangleCtorCollisions, displayCtorName}
 -- Reused JSON diagnostic shaping for `medaka run --json`. diagnostics.mdk sits
 -- above frontend/types in the pipeline and does not import eval.mdk (no
 -- cycle) — verified by grep before adding this import.
-import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diagnostic_value.{
+  FileDiags(..), Diag(..), Places(..), DiagId(..), Severity(..)
+}
 import driver.diag_json.{cjAllToJsonWith}
 import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
 
@@ -3409,7 +3411,7 @@ runJsonMode = Ref False
 -- in its own envelope, and the driver writes them itself when the program ends without
 -- a panic.  Empty without `--json`.
 export
-pendingRunDiags : Ref (List (String, String, List Diag))
+pendingRunDiags : Ref (List FileDiags)
 pendingRunDiags = Ref []
 
 -- Update currentEvalLoc from an ELoc span, but IGNORE the placeholder span the
@@ -3471,10 +3473,10 @@ runtimePanic code msg = match !currentEvalLoc
           Alone
       -- `pendingRunDiags` FIRST, so the driver's pre-eval warnings and this runtime
       -- error ride ONE envelope (see that Ref's note).  Empty on every path that did
-      -- not stage anything, which makes this byte-identical to the old single-triple
+      -- not stage anything, which makes this byte-identical to the old single-file
       -- call for every fixture that has no warning.
       panic
-        "\{fmtSentinel}\{cjAllToJsonWith (runEnvelopeFields ()) (!pendingRunDiags ++ [(ff, "", [diag])])}"
+        "\{fmtSentinel}\{cjAllToJsonWith (runEnvelopeFields ()) (!pendingRunDiags ++ [FileDiags { path = ff, source = "", diags = [diag] }])}"
     else
       panic
         "\{fmtSentinel}\{ff}:\{intToString sl}:\{intToString sc}: runtime error [\{code}]: \{msg}"

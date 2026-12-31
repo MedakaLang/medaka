@@ -55,7 +55,7 @@ import driver.diagnostics.{
   emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn
 }
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
-import driver.diag_report.{renderTripleWarnings}
+import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainShapeWarnings}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
@@ -496,7 +496,7 @@ checkProjectReport foreignOf entry mods front = match front.foDriven
       checkTargetGate entry dump.cdDrive
       putStrLn (displayText report)
       putStrLn (checkOkLine entry.typed report)
-      emitWarningLines (flatMap renderTripleWarnings projWarns)
+      emitWarningLines (flatMap renderFileWarnings projWarns)
       -- A clean-looking report must not stand for warnings it left out.
       emitHiddenDiagNote hiddenCount
       -- The main-shape warning reads the entry module's raw decls alone, so its

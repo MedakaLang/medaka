@@ -62,10 +62,10 @@ import tools.prop_runner.{hasProps}
 import tools.eval_props.{EvalWorkerRows}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
 import driver.diagnostics.{
-  frontEnd, FrontInput(..), FrontDriveIn, FrontPolicy(..), FrontProgram(..),
-  FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf, graphIdOf,
-  savedTreeKeys, desugaredModPairs, diagIsError, guardedFrontWalk, checkDriveOf,
-  judgedInputs
+  FileDiags(..), frontEnd, FrontInput(..), FrontDriveIn, FrontPolicy(..),
+  FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
+  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, guardedFrontWalk,
+  checkDriveOf, judgedInputs
 }
 import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
@@ -262,7 +262,10 @@ singleFileGate prelude target =
   let diags = flatMap snd judged
   if isNonEmptyL (filter diagIsError diags) then
     let file = entryFileOf target.roots target.path
-    Err (TestDiagnosticError [(file, target.source, diags)])
+    Err
+      (TestDiagnosticError [
+        FileDiags { path = file, source = target.source, diags = diags },
+      ])
   else
     Ok (map fst front.foDriven)
 

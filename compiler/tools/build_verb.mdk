@@ -37,7 +37,9 @@ import args.{
 }
 import driver.loader.{readOnceFault, readTargetE, typedFile}
 import driver.front_gate.{GateAsk(..), envelopeWithNotes}
-import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diagnostic_value.{
+  FileDiags(..), Diag(..), Places(..), DiagId(..), Severity(..)
+}
 import driver.diag_json.{cjAllToJson}
 import json.{Json(..), jObject, render, parse as parseJson}
 
@@ -455,7 +457,11 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- compiler/DIAGNOSTIC-CODES-DESIGN.md.
 cjBuildFailedJson : String -> String -> String
 cjBuildFailedJson target msg = cjAllToJson [
-  (target, "", [Diag SevError (Coded RBuildFailed) msg None None None Alone]),
+  FileDiags {
+    path = target,
+    source = "",
+    diags = [Diag SevError (Coded RBuildFailed) msg None None None Alone],
+  },
 ]
 
 -- `medaka build --json`: one typecheck, in the emitter child, whose front-end

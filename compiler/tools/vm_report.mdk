@@ -1,5 +1,5 @@
-import driver.diagnostic_value.{Diag, Severity(..), mkDiag}
-import driver.diag_json.{cjFileEntry, cjAllToJsonWith}
+import driver.diagnostic_value.{FileDiags, Severity(..), mkDiag}
+import driver.diag_json.{cjFileDiags, cjFileEntry, cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
 import json.{Json, render}
@@ -7,7 +7,7 @@ import string.{replaceFirst, replaceAll}
 
 public export data VmReportSpec = VmReportSpec {
   target : String,
-  warnings : List (String, String, List Diag),
+  warnings : List FileDiags,
   notices : List (String, Json),
 }
 
@@ -39,12 +39,7 @@ export
 prepareVmReport : VmReportSpec -> VmReport
 prepareVmReport spec =
   let fallback = entryTemplate spec.target None
-  let warnings =
-    stringJoin
-      ","
-      (map
-        ((file, source, diags) => render (cjFileEntry file source diags))
-        spec.warnings)
+  let warnings = stringJoin "," (map (cjFileDiags >> render) spec.warnings)
   let prefix = if warnings == "" then "" else warnings ++ ","
   -- The serializer places the root files field first. Replace only that field;
   -- notices may themselves contain JSON objects with an empty files member.

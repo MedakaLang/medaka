@@ -23,8 +23,8 @@ import frontend.resolve.{
 }
 import frontend.resolve_trust.{TrustClasses(..)}
 import driver.diagnostics.{
-  Diag, TextJudge, emitOverrideNotes, guardedFrontWalk, siblingPairsOf,
-  loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
+  FileDiags(..), Diag, TextJudge, emitOverrideNotes, guardedFrontWalk,
+  siblingPairsOf, loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
 }
 import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
 import driver.diag_text.{
@@ -83,8 +83,8 @@ loadFailureTextBy : TextJudge ->
   LoadError ->
   <IO> String
 loadFailureTextBy judge stdlibDir tsrc target lerr =
-  let (file, src, ds) = loadFailureDiags judge stdlibDir tsrc target lerr
-  ppDiagsOrBare src file ds
+  let failed = loadFailureDiags judge stdlibDir tsrc target lerr
+  ppDiagsOrBare failed.source failed.path failed.diags
 
 -- The same failure as the diagnostics a `--json` envelope carries, with the file it
 -- belongs to and that file's source.
@@ -94,14 +94,18 @@ loadFailureDiags : TextJudge ->
   String ->
   String ->
   LoadError ->
-  <IO> (String, String, List Diag)
+  <IO> FileDiags
 loadFailureDiags judge stdlibDir tsrc target lerr = match (
   lerr,
   parseResult tsrc,
 )
   (LoadParseFailed _ _ _, _) =>
     loadErrorDiags judge (Some stdlibDir) tsrc target lerr
-  (_, Err e) => (target, tsrc, errorsBeside (judge target) target tsrc e)
+  (_, Err e) => FileDiags {
+    path = target,
+    source = tsrc,
+    diags = errorsBeside (judge target) target tsrc e,
+  }
   _ => loadErrorDiags judge (Some stdlibDir) tsrc target lerr
 
 -- The text of the parse error [e] of [target], for a verb that parses its target
@@ -414,8 +418,8 @@ frontJsonVerdict front mods buckets refusal =
     Some refused => Err refused
     None => match (refusal, cj)
       ([], _) => Ok cj
-      (ds, CjParts key triples) =>
-        Err (CjParts key (foldTargetDiags key (readFileSafe key) ds triples))
+      (ds, CjParts key files) =>
+        Err (CjParts key (foldTargetDiags key (readFileSafe key) ds files))
       _ => Ok cj
 
 -- `check --json`'s envelope over the front end's buckets, and whether it holds
@@ -452,7 +456,9 @@ mainRefusalJson : String -> List LoadedDecls -> <IO> Option CheckJson
 mainRefusalJson entry mods = do
   (_, LoadedDecls { decls, ... }) <- splitLast mods
   map
-    (d => CjParts entry [(entry, readFileSafe entry, [d])])
+    (d => CjParts entry [
+      FileDiags { path = entry, source = readFileSafe entry, diags = [d] },
+    ])
     (mainEntryError decls)
 
 -- The child's write: the key line, then the envelope.  A file it cannot write

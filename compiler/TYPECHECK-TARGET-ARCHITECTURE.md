@@ -832,7 +832,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    Shape (a) — the `medaka_emitter` child owns the whole verdict, the parent runs resolve
    only — was implemented in full: the child loads with `loadProgramFilesLocatedE`, renders
    its per-module diagnostics through `emitGateDiags` (the same `typecheckDiagsFold` +
-   `renderTriple*` face `check` uses), the #2089 gate is hard by default, the child signals a
+   `renderFile*` face `check` uses), the #2089 gate is hard by default, the child signals a
    located diagnostic with `emitDiagExitCode` and `build_cmd` forwards its stderr verbatim in
    both exit cases.  Two of the eight acceptance items pass: the build is clean and
    `selfcompile_fixpoint` reports **C3a PASS and C3b PASS** with the gate hard, and emitted IR

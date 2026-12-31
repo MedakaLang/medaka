@@ -22,11 +22,11 @@ import driver.diagnostics.{
   analyzeProjectKeyedSources, analyzeProjectResolved, rootsOwnership,
   graphIdSame, graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom,
   frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
-  FrontOutput(..), Diag(..), Places(..), diagIdText, desugaredModPairs,
-  checkedGuardLines, ChainSteps(..), DiagId(..), Severity(..), Fix(..),
-  internalFrontWalk, guardedFrontWalk, rawPassRows, servedResolve,
-  LibraryTrees(..), noLibraryTrees, desugarGraphSkipping, desugarGraph,
-  moduleDesugarCacheRef, messageText
+  FrontOutput(..), FileDiags(..), Diag(..), Places(..), diagIdText,
+  desugaredModPairs, checkedGuardLines, ChainSteps(..), DiagId(..),
+  Severity(..), Fix(..), internalFrontWalk, guardedFrontWalk, rawPassRows,
+  servedResolve, LibraryTrees(..), noLibraryTrees, desugarGraphSkipping,
+  desugarGraph, moduleDesugarCacheRef, messageText
 }
 import driver.stdlib_exports.{noStdlibExports, stdlibExportsReader}
 import driver.stage_diags.{
@@ -2592,11 +2592,13 @@ projectWarningCodes foreign =
   let (shown, hidden) =
     projectWarnings
       (_ => omFromNames foreign omEmpty)
-      [("lib.mdk", "", rawRows), ("main.mdk", "", rawRows)]
+      [FileDiags "lib.mdk" "" rawRows, FileDiags "main.mdk" "" rawRows]
   (
     map
-      ((path, _, ds) =>
-        (path, map ((Diag _ code _ _ _ _ _) => diagIdText code) ds))
+      (file => (
+        file.path,
+        map ((Diag _ code _ _ _ _ _) => diagIdText code) file.diags,
+      ))
       shown,
     hidden,
   )

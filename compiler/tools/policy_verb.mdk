@@ -40,7 +40,7 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{readFileSafe, ppDiagBuckets}
 import driver.diag_report.{
-  joinedOrNone, readDiagSrc, renderTripleErrors, residualOrGeneric
+  joinedOrNone, readDiagSrc, renderFileErrors, residualOrGeneric
 }
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
@@ -331,7 +331,7 @@ analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
     None => Err (ppDiagBuckets front.foDiags)
     Some analysis =>
       let residual = analysis.eaElab.erResidual
-      let errors = flatMap renderTripleErrors (map readDiagSrc front.foDiags)
+      let errors = flatMap renderFileErrors (map readDiagSrc front.foDiags)
       match joinedOrNone errors
         Some errText => Err errText
         None =>
