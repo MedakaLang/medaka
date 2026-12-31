@@ -61,7 +61,7 @@ import eval.eval.{
   externBindings, readOutput, resetOutput, moduleExports, importsMapFor,
   withSubjectFull, importFrameOf, ModExports(..), preludeShadowNames,
   globalFramesWith, moduleGlobalFrames, coreImportExports, moduleCoreExports,
-  CoreSurface(..), foreignCells, oneModuleFacts, initScope
+  CoreSurface(..), foreignCells
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
@@ -88,6 +88,7 @@ import eval.dict_params.{installDispatchTables}
 import eval.dicts.{methodAtNarrow, requireMethodRoute}
 import eval.expr.{applyDicts, applyMethodDicts, applyValues}
 import eval.impls.{coalesceImpls, implMethodNames}
+import eval.top_groups.{oneModuleFacts, initScope}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
