@@ -1,0 +1,547 @@
+-- compiler/tools/mcp_check.mdk — the MCP tool `medaka_check`: its schema, what its arguments
+-- ask to be checked, and one answer of the check with the formatting before it and the
+-- style findings after it.
+
+import driver.check_json.{checkJsonText, ppCheckJson}
+import driver.interface_files.{PreludeInputs}
+import hash_map as H
+import json.{
+  Json(..), jObject, jArray, render, parse, get, asString, asInt, asArray,
+  asObject
+}
+import list.{partition, take}
+import string as Str
+import support.path.{canonicalOrSelf}
+import support.util.{joinWith}
+import tools.agent_symbols.{Session, newSession}
+import tools.fmt.{formattedParseFault}
+import tools.lsp_message.{fieldStr}
+import tools.mcp_changed.{
+  Change, changeOf, changedSince, checkWithDependents, inProject,
+  manifestsByPlace, nothingChanged, placeOf
+}
+import tools.mcp_format.{fmtFiles}
+import tools.mcp_lint.{runLintTool}
+import tools.mcp_navigation.{boolField}
+import tools.mcp_programs.{checkedEach, startsProgram, checkedPrograms}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply(..), structuredParts, succeeded, toolArgError,
+  cannotReadFile, firstUnreadable
+}
+import tools.mcp_schema.{pathsArg}
+import tools.mcp_summary.{diagnosticsSummary, intField, items}
+import types.target_profile.{selectedProfile}
+
+-- ── medaka_check tool ─────────────────────────────────────────────────────────
+
+-- inputSchema: exactly one of `file` (path) or `source` (inline text).
+export
+medakaCheckSchema : Json
+medakaCheckSchema = jObject [
+  ("type", JString "object"),
+  (
+    "properties",
+    jObject [
+      (
+        "file",
+        jObject [
+          ("type", JString "string"),
+          ("description", JString "One .mdk file."),
+        ],
+      ),
+      (
+        "paths",
+        jObject [
+          ("type", JString "array"),
+          ("items", jObject [("type", JString "string")]),
+          (
+            "description",
+            JString "Several .mdk files.",
+          ),
+        ],
+      ),
+      (
+        "dependents",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "With `file` or `paths`: also check the files of the project that depend on them, as the default is where they are in a project. The answer says which it did not reach. `false` checks each file alone, with what it imports.",
+          ),
+        ],
+      ),
+      (
+        "since",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "With no file: the commit to compare with. Default HEAD; `origin/main` checks a branch's whole change.",
+          ),
+        ],
+      ),
+      (
+        "fix",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "Format the files in place first, as `medaka fmt --write` does.",
+          ),
+        ],
+      ),
+      (
+        "lint",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString "Add the style findings of `medaka lint` for the files.",
+          ),
+        ],
+      ),
+      (
+        "limit",
+        jObject [
+          ("type", JString "integer"),
+          (
+            "description",
+            JString
+              "The most files the checks of dependents may load. Default 5000.",
+          ),
+        ],
+      ),
+      (
+        "source",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString "Source text instead of a file.",
+          ),
+        ],
+      ),
+    ],
+  ),
+]
+
+-- medaka_check handler: run the check pipeline over `file` XOR `source` and return
+-- the {"files":[...]} document.
+-- Inline `source` is checked WITHOUT touching disk
+-- (checkJsonText), its diagnostics carrying the stable synthetic filename
+-- "<source>" and its imports resolving over the stdlib alone.  `file` is
+-- readFile'd FIRST (#333, as medaka_find and
+-- medaka_explain do) so a nonexistent/unreadable path returns a
+-- clean "cannot read file" toolArgError instead of falling into checkJsonFileParts'
+-- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
+-- diagnostic (checkJsonFileParts reads the path itself via readFileSafe, which swallows
+-- the error as "" — this guard only validates readability; the content it reads is
+-- discarded and checkJsonFileParts re-reads `path` for the real run, full import
+-- resolution).
+export
+runCheckTool : Session -> PreludeInputs -> Json -> <IO> ToolReply
+runCheckTool session toolchain args = match (
+  fieldStr "file" args,
+  get "paths" args,
+  fieldStr "source" args,
+)
+  (None, None, None) =>
+    match changedSince "." (optionOr "HEAD" (fieldStr "since" args))
+      Err why =>
+        toolArgError
+          "medaka_check: no `paths` were given, and \{why}, so which files changed is not known. Pass `paths`: the files you edited, and `dependents: true` to check every file that depends on them too."
+      Ok change if nothingChanged change =>
+        succeeded
+          (PlainText
+            "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
+      Ok change =>
+        let changed =
+          change.chFiles
+            ++ filter
+              (manifest =>
+                not (any (reached => fst reached == manifest) change.chReached))
+              change.chManifests
+            ++ map (path => "\{path} (gone)") change.chGone
+            ++ map (path => "\{path} (a link)") change.chLinks
+            ++ map (path => "\{path} (a repository of its own)") change.chRepos
+        withStyle True args change.chFiles (() =>
+          checkChanged
+            session
+            toolchain
+            args
+            (if isEmpty changed then
+              []
+            else
+              [
+                "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
+              ])
+            change)
+  (Some path, None, None) => checkAsked session toolchain args [path]
+  (None, Some _, None) => match pathsArg args
+    None | Some [] =>
+      toolArgError "medaka_check: 'paths' is a non-empty array of strings"
+    Some paths => checkAsked session toolchain args paths
+  (None, None, Some _) if any
+    (key => boolField key False args)
+    [
+      "fix",
+      "lint",
+      "dependents",
+    ] =>
+    toolArgError
+      "medaka_check: `fix`, `lint` and `dependents` are for files; `source` is text, checked alone"
+  (None, None, Some src) =>
+    -- Inline source belongs to no project, and this server has analyzed other
+    -- projects' files before it.
+    selectedProfile := None
+    let (cj, _) = checkJsonText toolchain src
+    succeeded (DiagnosticFiles (ppCheckJson cj))
+  _ =>
+    toolArgError
+      "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"
+
+mostChangedNamed : Int
+mostChangedNamed = 20
+
+-- The files the checks of a change may load, a file counted once for each program that
+-- reads it.  A test file is a program, so the bound is several of them and what they
+-- import.
+dependentsLimit : Int
+dependentsLimit = 5000
+
+-- How long a call goes on starting checks of dependents, unless it says.  A project's
+-- largest programs take most of a minute each to check.
+dependentsSeconds : Int
+dependentsSeconds = 60
+
+{- | `medaka check --changed`: the answer of a `medaka_check` with no file, for the
+   files that differ from the commit [since], and whether it holds an error.
+   `Err` says why no check was made. -}
+export
+checkChangedText : PreludeInputs -> String -> <IO> Result String (String, Bool)
+checkChangedText prelude since =
+  let reply =
+    runCheckTool
+      (newSession ())
+      prelude
+      (jObject [("since", JString since), ("seconds", JInt wholeDay)])
+  let (text, doc) = structuredParts reply.body
+  let hasError =
+    any
+      (file =>
+        any
+          (d => andThen (get "severity" d) asInt == Some 1)
+          (option [] toList (andThen (get "diagnostics" file) asArray)))
+      (option [] toList (andThen (andThen doc (get "files")) asArray))
+  if reply.isError then Err text else Ok (text, hasError)
+
+-- A process answers once, so no later call could go on from where a bound of time
+-- stopped this one.
+wholeDay : Int
+wholeDay = 86400
+
+andMore : Int -> String
+andMore n = if n > 0 then " and \{intToString n} more" else ""
+
+-- The files the caller named: each as a program of its own, or under `dependents`
+-- with the files of its project that depend on it.
+checkAsked : Session -> PreludeInputs -> Json -> List String -> <IO> ToolReply
+checkAsked session toolchain args paths = match firstUnreadable paths
+  Some (path, e) => cannotReadFile "medaka_check" path e
+  None =>
+    let files = distinctFiles paths
+    -- A session's check of a project serves what its last one recorded, and a check
+    -- of a file alone does not, so the project's is the default.
+    let dependents = match get "dependents" args
+      Some (JBool asked) => asked
+      _ => any (inProject toolchain.pnStdlibDir) files
+    withStyle False args files (() =>
+      if dependents then
+        checkChanged session toolchain args [] (changeOf files [])
+      else match checkedEach toolchain paths
+        Err reply => reply
+        Ok made => ToolReply {
+          body = DiagnosticFiles made.pcBody,
+          isError = hasManifestFault made.pcBody,
+          notices = made.pcNotices,
+        })
+
+-- A check of [files] with what `fix` and `lint` ask for: the files are formatted
+-- before they are checked, and their style findings follow the check's.  Under
+-- [says] a check that formats nothing still says which files are not formatted.
+withStyle : Bool ->
+  Json ->
+  List String ->
+  (Unit -> <IO> ToolReply) ->
+  <IO> ToolReply
+withStyle says args files check =
+  let fix = boolField "fix" False args
+  let formatting =
+    if (fix || says) && not (isEmpty files) then
+      let reply = fmtFiles (not fix) files
+      if fix || reply.isError || wouldChange reply then
+        [("format", reply)]
+      else
+        []
+    else
+      []
+  let checked = check ()
+  let style =
+    if boolField "lint" False args
+      && not checked.isError then match filter parses files
+      [] => []
+      parsed => [
+        (
+          "lint",
+          runLintTool (jObject [("paths", jArray (map JString parsed))]),
+        ),
+      ]
+    else
+      []
+  if checked.isError then checked else joined formatting checked style
+
+parses : String -> <IO> Bool
+parses path = match readFile path
+  Err _ => False
+  Ok src => isNone (formattedParseFault src)
+
+wouldChange : ToolReply -> Bool
+wouldChange reply =
+  any
+    (file => get "changed" file == Some (JBool True))
+    (option
+      []
+      toList
+      (andThen
+        (andThen (snd (structuredParts reply.body)) (get "files"))
+        asArray))
+
+-- One answer of a check and of what was done before and after it: the texts in
+-- order, each part's document under its name beside the check's own members.
+joined : List (String, ToolReply) ->
+  ToolReply ->
+  List (String, ToolReply) ->
+  ToolReply
+joined before checked after =
+  let parts = before ++ after
+  if isEmpty parts then
+    checked
+  else
+    let (text, doc) = structuredParts checked.body
+    let titled (name, reply) =
+      let said = fst (structuredParts reply.body)
+      if name == "lint" then "Style: \{said}" else said
+    let own = option [] toList (andThen doc asObject)
+    let others =
+      filterMap
+        ((name, reply) =>
+          map (d => (name, d)) (snd (structuredParts reply.body)))
+        parts
+    ToolReply {
+      body =
+        Worded
+          (joinWith "\n" (map titled before ++ [text] ++ map titled after))
+          (jObject (own ++ others)),
+      isError = any ((_, reply) => reply.isError) parts,
+      notices = checked.notices ++ flatMap ((_, reply) => reply.notices) parts,
+    }
+
+-- The check of [change], with the files that depend on its files, after the
+-- lines [said] first.
+checkChanged : Session ->
+  PreludeInputs ->
+  Json ->
+  List String ->
+  Change ->
+  <IO> ToolReply
+checkChanged session toolchain args said change =
+  let limit = max 1 (optionOr dependentsLimit (intField "limit" args))
+  let within = max 0 (optionOr dependentsSeconds (intField "seconds" args))
+  let started = monotonicSec ()
+  let inTime () = monotonicSec () - started < intToFloat within
+  let found =
+    checkWithDependents session toolchain limit (Some within) "." change
+  let alone = checkedPrograms toolchain startsProgram found.cdAlone
+  match alone found.cdReaders inTime
+    Err reply => reply
+    Ok made =>
+      let notices = made.pcNotices
+      let aloneDoc = match parse made.pcBody
+        Ok doc => doc
+        Err _ => jObject [("files", jArray [])]
+      -- A file checked alone is checked under the manifest of the project
+      -- above it, and reads that project's files: an error a part of the
+      -- project tells is not told again.
+      let told = H.new ()
+      each
+        (entry =>
+          let place =
+            placeOf (optionOr "" (andThen (get "file" entry) asString))
+          each
+            (d => H.insertInPlace (rangeMark place d) () told)
+            (errorsIn entry))
+        found.cdFiles
+      let (own, repeated) = withoutTold told aloneDoc
+      let named files =
+        "\{joinWith ", " (take 20 files)}\{if length files > 20 then " and \{intToString (length files - 20)} more" else ""}"
+      let insideLines = match made.pcInside
+        [] => []
+        inside => [
+          "Checked by a check that started in their own directory: \{named inside}",
+        ]
+      let apartLine (file, program, line) =
+        "\{file}, read by \{program}: \{line}"
+      let apartLines = match made.pcApart
+        [] => []
+        apart =>
+          "Not counted as errors. Each file below has no error in the program that reads it, which starts in another directory and reads its imports from there. It has one only when checked as a program of its own:"
+            :: map (entry => "  \{apartLine entry}") (take 20 apart)
+              ++ (if length apart > 20 then
+                ["  and \{intToString (length apart - 20)} more"]
+              else
+                [])
+      let ownLines =
+        if isEmpty made.pcChecked then
+          []
+        else
+          aloneLines found.cdUnread made.pcChecked
+            ++ insideLines
+            ++ (if repeated > 0 && isEmpty (items "files" own) then
+              []
+            else
+              [diagnosticsSummary own])
+            ++ (match repeated
+              0 => []
+              1 => ["1 error of these checks is told above, and not repeated."]
+              n => [
+                "\{intToString n} errors of these checks are told above, and not repeated.",
+              ])
+            ++ apartLines
+      -- A reader is a check of its own unless another check reads it: those
+      -- the call's seconds did not reach are named, before what was found.
+      let lateLine which files = match files
+        [] => []
+        late => [
+          "INCOMPLETE: these files \{which} and were NOT checked, the \{intToString within} seconds of the call being over (`seconds` gives it more): \{named late}",
+        ]
+      let (dotLate, bareLate) =
+        partition (file => any (== file) found.cdUnread) made.pcLate
+      let lateLines =
+        lateLine "with no manifest above them read a changed file" bareLate
+          ++ lateLine
+            "in a dot directory of a project write an import that names what the change reaches"
+            dotLate
+      let files =
+        found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
+      -- The document is all an older client is given, so what the lines say
+      -- was not checked, or is not counted, is in it as well.
+      let listed key lines =
+        if isEmpty lines then [] else [(key, jArray (map JString lines))]
+      let incomplete =
+        filter
+          (Str.startsWith "INCOMPLETE:")
+          (said ++ lateLines ++ found.cdLines)
+      ToolReply {
+        body =
+          Worded
+            (joinWith "\n" (said ++ lateLines ++ found.cdLines ++ ownLines))
+            (jObject
+              ([
+                  ("files", jArray files),
+                  ("projects", jArray found.cdProjects),
+                ]
+                ++ listed "incomplete" incomplete
+                ++ listed "notCounted" (map apartLine made.pcApart))),
+        isError = manifestFaultAmong files,
+        notices = notices,
+      }
+
+-- Why each of [checked] was checked alone: no manifest is above it, or the
+-- project above it did not read it, being one of [unread].
+aloneLines : List String -> List String -> List String
+aloneLines unread checked =
+  let (left, bare) = partition (file => any (== file) unread) checked
+  let line why files = match files
+    [] => []
+    [file] => ["Checked alone, \{why "it"}: \{file}"]
+    _ => ["Checked alone, \{why "them"}: \{joinWith ", " files}"]
+  line (which => "with no project manifest above \{which}") bare
+    ++ line
+      (which =>
+        "as the project above \{which} did not read \{which}, its walk having left \{which} out or stopped first")
+      left
+
+-- The errors of one file's member of a `{"files": [...]}` document.
+errorsIn : Json -> List Json
+errorsIn entry =
+  filter
+    (d => andThen (get "severity" d) asInt == Some 1)
+    (option [] toList (andThen (get "diagnostics" entry) asArray))
+
+-- What marks one error among those of several checks, whatever path each
+-- names its file by: the file's place, the error's range, its code and what
+-- it says (`manifestsByPlace`).
+rangeMark : String -> Json -> <IO> String
+rangeMark place d =
+  let text key = optionOr "" (andThen (get key d) asString)
+  "\{place}\t\{option "" render (get "range" d)}\t\{text "code"}\t\{manifestsByPlace (text "message")}"
+
+-- The `{"files": [...]}` document [doc] without the errors [told] holds, and
+-- how many they were.  A file left with no diagnostic by that is left out: it
+-- is not one the check found nothing in.
+withoutTold : H.HashMap String Unit -> Json -> <IO> (Json, Int)
+withoutTold told doc =
+  let dropped = Ref 0
+  let kept entry =
+    let place = placeOf (optionOr "" (andThen (get "file" entry) asString))
+    let isTold d =
+      andThen (get "severity" d) asInt == Some 1
+        && isSome (H.get (rangeMark place d) told)
+    let all = option [] toList (andThen (get "diagnostics" entry) asArray)
+    let left = filter (d => not (isTold d)) all
+    dropped := !dropped + (length all - length left)
+    if isEmpty left && not (isEmpty all) then
+      None
+    else
+      Some (withMember "diagnostics" (jArray left) entry)
+  let files =
+    filterMap kept (option [] toList (andThen (get "files" doc) asArray))
+  (withMember "files" (jArray files) doc, !dropped)
+
+-- The object [j] with its member [key] set to [value].
+withMember : String -> Json -> Json -> Json
+withMember key value (JObject members) =
+  jObject
+    (map ((k, v) => if k == key then (k, value) else (k, v)) (toList members))
+withMember _ _ j = j
+
+-- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
+-- file of such a project was checked, so the call was not done: its diagnostic says
+-- why, and is no report on the sources.
+hasManifestFault : String -> Bool
+hasManifestFault document = match parse document
+  Err _ => False
+  Ok doc =>
+    manifestFaultAmong (option [] toList (andThen (get "files" doc) asArray))
+
+-- Whether one of the `{"file", "diagnostics"}` entries [files] holds such a fault.
+manifestFaultAmong : List Json -> Bool
+manifestFaultAmong = any (file =>
+  any
+    (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+    (option [] toList (andThen (get "diagnostics" file) asArray)))
+
+-- [paths] without a second spelling of a file.
+distinctFiles : List String -> <IO> List String
+distinctFiles paths =
+  let seen = H.new ()
+  filter
+    (path =>
+      let key = canonicalOrSelf path
+      let isFirst = isNone (H.get key seen)
+      H.insertInPlace key () seen
+      isFirst)
+    paths

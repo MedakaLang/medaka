@@ -1,0 +1,350 @@
+-- compiler/tools/mcp_explain.mdk — the MCP tool `medaka_explain`: the type at a position or
+-- of a name on a line, beside the interface dispatches `tools/mcp_dispatch.mdk` finds there.
+
+import driver.interface_files.{PreludeInputs}
+import json.{Json(..), jObject, get, asInt, asArray}
+import list.{head, sortOn, zipWith}
+import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
+import support.util.{joinWith}
+import tools.lsp_hover.{typeAtPoint, typeAtPointsWithIndex}
+import tools.lsp_message.{fieldStr}
+import tools.mcp_dispatch.{
+  errorAtLine, explainReply, isTokenOnLine, refusedLines, saysWhere
+}
+import tools.mcp_navigation.{identifiersOnLine}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply, succeeded, toolArgError, cannotReadFile
+}
+import tools.mcp_summary.{intField}
+
+-- ── symbol-name addressing ──────────────────────────────────────────────────
+-- `medaka_explain` accepts an alternative to a numeric `col`: a `symbol` name to
+-- locate on `line`, so a caller that cannot reliably count characters names the
+-- identifier instead of computing an offset.  A miss names the identifiers that are
+-- on the line, so a wrong guess is self-correcting.
+
+-- The `symbol` argument, normalized: an empty string reads as "not
+-- provided" (same as absent), never as "search for the empty string" — this
+-- codebase has a documented trap where an empty-but-present JSON value
+-- silently behaves as "set", so both states must collapse to the same
+-- fallback (drop to 'col', or the "missing argument" error if neither was
+-- given).
+fieldSymbol : Json -> Option String
+fieldSymbol args = match fieldStr "symbol" args
+  Some "" => None
+  other => other
+
+-- The raw text of a zero-based line, excluding its line terminator.
+lineTextAt : String -> Int -> Option String
+lineTextAt src line = lineTextAtIndexed (indexSource src) src line
+
+lineTextAtIndexed : SourceIndex -> String -> Int -> Option String
+lineTextAtIndexed index src line =
+  map
+    (start =>
+      stringSlice
+        start
+        (lineTextEnd (stringToChars src) (stringLength src) start)
+        src)
+    (sourcePositionToOffset index (line + 1) 0)
+
+lineTextEnd : Array Char -> Int -> Int -> Int
+lineTextEnd arr len i0 = go i0
+  where
+    go i
+      | i >= len = len
+      | arrayGetUnsafe i arr == '\n' || arrayGetUnsafe i arr == '\r' = i
+      | otherwise = go (i + 1)
+
+-- Columns of the identifier tokens on a line that spell `symbol`; a word in a comment
+-- or a string is no token.
+symbolColumns : String -> Int -> String -> List Int
+symbolColumns src line symbol =
+  filterMap
+    ((name, col) => if name == symbol then Some col else None)
+    (identifiersOnLine src line)
+
+-- "name (col N), name (col N), …" for a miss-hint message; "(none)" for an
+-- identifier-free line.
+describeIdentifiers : List (String, Int) -> String
+describeIdentifiers [] = "(none)"
+describeIdentifiers ids = joinWith ", " (map identColDesc ids)
+
+identColDesc : (String, Int) -> String
+identColDesc pair =
+  stringConcat [fst pair, " (col ", intToString (snd pair), ")"]
+
+-- ── medaka_explain tool ───────────────────────────────────────────────────────
+
+-- medaka_explain handler: read `file` from disk and infer the type at `line`
+-- plus either `col` (UTF-16) or `symbol` (#849 — resolved to a column by
+-- searching the line's own text, so a caller never has to count characters).
+-- `symbol` matching MORE than one identifier on the line reports each match
+-- rather than silently picking one.  Any miss — off-identifier `col`, or a
+-- `symbol` absent from the line — is a CLEAN, ACTIONABLE result
+-- (isError=false, never a crash) naming the identifiers actually on that
+-- line, so a wrong guess is self-correcting.  A missing file or bad
+-- arguments ⇒ an isError result (the arguments were malformed, not the
+-- call).
+typeAt : PreludeInputs -> Json -> <IO> TypeAt
+typeAt prelude args = match (
+  fieldStr "file" args,
+  intField "line" args,
+)
+  (Some path, Some line) => match readFile path
+    Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
+    Ok src => match (intField "col" args, fieldSymbol args)
+      -- The name decides and the column chooses among its places on the line, so
+      -- a column counted another way still finds the name.
+      (Some col, Some symbol) =>
+        let nearest =
+          head (sortOn (c => abs (c - col)) (symbolColumns src line symbol))
+        -- An operator or a literal of the line is the place asked about, and has
+        -- no type of a name: the column is not read as another place.
+        if isNone nearest && isTokenOnLine src line symbol then
+          NoNameThere
+            "`\{symbol}` on line \{intToString (line + 1)} of '\{path}' is not a name, so it has no type here."
+        else
+          typeAtOneCol prelude path src line (optionOr col nearest)
+      (None, None) =>
+        TypeRefused
+          (toolArgError
+            "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)")
+      (Some col, None) => typeAtOneCol prelude path src line col
+      (None, Some symbol) =>
+        let index = indexSource src
+        match lineTextAtIndexed index src line
+          None =>
+            NoNameThere
+              (stringConcat [
+                "medaka_explain: line ",
+                intToString (line + 1),
+                " does not exist in '",
+                path,
+                "'",
+              ])
+          Some _ => match symbolColumns src line symbol
+            [] =>
+              NoNameThere
+                (stringConcat [
+                  "no identifier named '",
+                  symbol,
+                  "' on line ",
+                  intToString (line + 1),
+                  " of '",
+                  path,
+                  "' — identifiers on this line: ",
+                  describeIdentifiers (identifiersOnLine src line),
+                ])
+            [col] => typeAtOneCol prelude path src line col
+            cols => typeAtManyCols index prelude path src line symbol cols
+  _ =>
+    TypeRefused
+      (toolArgError
+        "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")
+
+-- Resolve one (line, col) via the existing stateless hover harness
+-- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
+-- on that line (#849) — applies to BOTH addressing modes, since a col-mode
+-- miss is exactly the ambiguity #849 reports.
+typeAtOneCol : PreludeInputs -> String -> String -> Int -> Int -> <IO> TypeAt
+typeAtOneCol prelude path src line col =
+  match typeAtPoint prelude path src line col
+    Some ty => TypeIs ty
+    None => NoNameThere (typeAtMissNote src line col)
+
+typeAtMissNote : String -> Int -> Int -> String
+typeAtMissNote src line col = match lineTextAt src line
+  None => stringConcat [
+    "no symbol at line ",
+    intToString (line + 1),
+    " col ",
+    intToString col,
+  ]
+  Some _ =>
+    let names = identifiersOnLine src line
+    -- A name at the column is a place the analysis gave no type: it did not
+    -- reach it, or the name is no value.
+    let lead = match find ((_, at) => at == col) names
+      Some (name, _) => "no type is recorded for `\{name}` at line "
+      None => "no symbol at line "
+    stringConcat [
+      lead,
+      intToString (line + 1),
+      " col ",
+      intToString col,
+      " — identifiers on this line: ",
+      describeIdentifiers names,
+    ]
+
+-- `symbol` matched more than one identifier on `line` — report EACH
+-- resolved type rather than silently picking the first (#849's "or all
+-- matches if ambiguous, returning each").
+typeAtManyCols : SourceIndex ->
+  PreludeInputs ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  List Int ->
+  <IO> TypeAt
+typeAtManyCols index prelude path src line symbol cols =
+  let header = stringConcat
+    [
+      "'",
+      symbol,
+      "' is ambiguous on line ",
+      intToString (line + 1),
+      " — ",
+      intToString (length cols),
+      " matches:",
+    ]
+  -- Every match is answered from one analysis of the file.
+  let answers = typeAtPointsWithIndex index prelude path src line cols
+  let bodies = zipWith typeAtColLine cols answers
+  TypeIs (joinWith "\n" (header :: bodies))
+
+typeAtColLine : Int -> Option String -> String
+typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
+typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
+
+-- ── medaka_explain tool: dispatch ──────────────────────────────────────────────
+
+-- medaka_explain: the type of the name at a place, and the dispatch there when the
+-- typechecker recorded one.
+export
+runExplainTool : PreludeInputs -> Json -> <IO> ToolReply
+runExplainTool prelude args =
+  if isSome (fieldStr "file" args)
+    && not (saysWhere args) then match explainReply prelude args
+    -- Every dispatch of a file or of a line: no one name is asked about, so no type.
+
+    Ok (text, doc) => succeeded (Worded text doc)
+    Err why => toolArgError why
+  else match typeAt prelude args
+    TypeRefused reply => reply
+    found =>
+      let explained = explainReply prelude args
+      let dispatch = match explained
+        Ok (text, doc) if saysDispatch doc => Some (text, doc)
+        _ => None
+      let (errors, refusals) = match explained
+        Ok (_, doc) => (countIn "errorCount" doc, countIn "targetRefusals" doc)
+        Err _ => (0, 0)
+      -- What is known of the errors: the declarations asked about that have one
+      -- of their own, and the first errors of the file.
+      let (ownErrors, firstErrors) = match explained
+        Ok (_, doc) =>
+          (placeNotes doc, map errorAtLine (itemsIn "firstErrors" doc))
+        Err _ => ([], [])
+      match (found, dispatch)
+        -- The type is read from an analysis that goes on past an error, so it is
+        -- given for a file `medaka check` refuses: the answer says so.
+        (TypeIs ty, None) if errors > 0 =>
+          let note =
+            "Note: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, so `medaka check` refuses it, and a type given here is not one of a program that checks: an error can change a type anywhere. medaka_check lists the errors."
+          succeeded (PlainText (joinWith "\n" (ty :: note :: ownErrors)))
+        (TypeIs ty, None) if refusals > 0 =>
+          let note =
+            "Note: the project's target profile refuses this program, so `medaka check` exits 1 on it with \{if refusals == 1 then "1 error" else "\{intToString refusals} errors"} that medaka_check lists. The type is as the check decided it."
+          succeeded (PlainText "\{ty}\n\{note}")
+        (TypeIs ty, Some (text, doc)) =>
+          succeeded
+            (Worded
+              "\{ty}\n\{text}"
+              (jObject [("type", JString ty), ("dispatch", doc)]))
+        (TypeIs ty, None) => succeeded (PlainText ty)
+        (NoNameThere _, Some (text, doc)) =>
+          succeeded (Worded text (jObject [("dispatch", doc)]))
+        (NoNameThere why, None) if errors > 0 =>
+          let count =
+            if errors == 1 then "1 error" else "\{intToString errors} errors"
+          let note = match firstErrors
+            [] => "Note: the program has \{count}, which medaka_check lists."
+            _ =>
+              "Note: the program has \{count}, which medaka_check lists. A name has no type where an error stopped the analysis. The first:"
+          succeeded (PlainText (joinWith "\n" (why :: note :: firstErrors)))
+        (NoNameThere why, None) if refusals > 0 =>
+          succeeded
+            (PlainText
+              "\{why}\nNote: the project's target profile refuses this program, as medaka_check says.")
+        (NoNameThere why, None) => succeeded (PlainText why)
+        (TypeRefused reply, _) => reply
+
+-- The error a dispatch answer reports over the place asked about, as the line
+-- its text has for it.
+errorHereLine : Json -> String
+errorHereLine d = match get "message" d
+  Some (JString message) => "error here: \{message}"
+  _ => "error here"
+
+-- What a dispatch answer knows of the errors at its one place: the error over
+-- it, and the declarations asked about that have an error of their own.
+notesOf : Json -> List String
+notesOf doc =
+  let listed key = option [] toList (andThen (get key doc) asArray)
+  map errorHereLine (listed "diagnostics")
+    ++ flatMap refusedLines (listed "refusedDeclarations")
+
+-- The same of an answer about a name: its one place, or, of a name that is on
+-- the line more than once, each place's own under the columns it holds for.
+placeNotes : Json -> List String
+placeNotes doc = match option [] toList (andThen (get "matches" doc) asArray)
+  [] => notesOf doc
+  places =>
+    let noted =
+      filterMap
+        (place => match (andThen (get "col" place) asInt, get "result" place)
+          (Some col, Some result) => match notesOf result
+            [] => None
+            notes => Some (joinWith "\n" notes, col)
+          _ => None)
+        places
+    flatMap
+      ((cols, notes) =>
+        ["At col \{joinWith ", " (map intToString cols)}:", notes])
+      (sortOn fst (sameNotes (sortOn fst noted)))
+
+-- The columns of each run of places with the same notes.
+sameNotes : List (String, Int) -> List (List Int, String)
+sameNotes [] = []
+sameNotes ((notes, col) :: rest) = match sameNotes rest
+  (cols, same) :: more if same == notes => (col :: cols, same) :: more
+  others => ([col], notes) :: others
+
+-- What the type lookup found at a place.  [NoNameThere] says what names the line
+-- has: an operator or a literal is such a place, and may have a dispatch all the same.
+data TypeAt = TypeIs String | NoNameThere String | TypeRefused ToolReply
+
+-- The count a dispatch answer gives under [key], of the one place it is about
+-- or of the first of several.
+countIn : String -> Json -> Int
+countIn key doc =
+  let counted d = andThen (get key d) asInt
+  let places = option [] toList (andThen (get "matches" doc) asArray)
+  optionOr
+    0
+    (orElse
+      (counted doc)
+      (head (filterMap (place => andThen (get "result" place) counted) places)))
+
+-- The list a dispatch answer gives under [key], of the one place it is about
+-- or of the first of several.
+itemsIn : String -> Json -> List Json
+itemsIn key doc =
+  let listed d = andThen (get key d) asArray
+  let places = option [] toList (andThen (get "matches" doc) asArray)
+  option
+    []
+    toList
+    (orElse
+      (listed doc)
+      (head (filterMap (place => andThen (get "result" place) listed) places)))
+
+saysDispatch : Json -> Bool
+saysDispatch doc =
+  let dispatches d = get "answer" d == Some (JString "dispatches")
+  dispatches doc
+    || any
+      (place => option False dispatches (get "result" place))
+      (option [] toList (andThen (get "matches" doc) asArray))

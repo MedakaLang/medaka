@@ -64,7 +64,7 @@ import driver.check_json.{
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
-import tools.mcp.{checkChangedText}
+import tools.mcp_check.{checkChangedText}
 
 -- ── check ─────────────────────────────────────────────────────────────────
 

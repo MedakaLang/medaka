@@ -1,0 +1,373 @@
+-- compiler/tools/mcp_run_tests.mdk — the MCP tool `medaka_test`: its schema, the run of one
+-- file's tests, and the report as JSON.
+
+import driver.diag_json.{cjFileDiags}
+import driver.diagnostic_value.{messageText, diagIsError, FileDiags(..)}
+import driver.errors_beside.{errorsBeside}
+import driver.interface_files.{PreludeInputs}
+import driver.judge_text.{judgeText}
+import driver.loader.{targetSearchRoots}
+import frontend.desugar.{desugarStamped}
+import frontend.parser.{parseResult}
+import json.{Json(..), jObject, jArray, get}
+import support.util.{joinWith}
+import tools.doctest.{
+  Example, ExResult(..), exResultJsonFields, RunResult(..), Engine(..),
+  engineName, exampleInput, exampleLine, runPassed, runFailed, runErrors,
+  runDetails
+}
+import tools.eval_props.{propFailureKindJson}
+import tools.lsp_message.{fieldStr}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply, succeeded, toolArgError, cannotReadFile
+}
+import tools.prop_runner.{
+  propResultName, propResultDetail, propResultEngine, propResultSeed,
+  propResultCases, propResultFailureKind
+}
+import tools.target_parse.{TestTarget(..), singleRootId}
+import tools.test_cmd.{runTestGradedReport}
+import tools.test_gate.{TestReportError(..)}
+import tools.test_json.{
+  cliAllDoctestRunsOk, cliNotRunField, cliPrimaryEngineName, noneNotRun
+}
+import tools.test_options.{PhaseScope(..), TestOptions(..)}
+import tools.test_pins_report.{
+  GradedTest, gradedTestIssue, gradedTestPinDetail, gradedTestRaw,
+  gradedTestStatus, knownRedCountTests, GradedProp, gradedPropRaw,
+  gradedPropPassed, gradedPropStatus, gradedPropRawStatus, gradedPropIssue,
+  gradedPropPinDetail, knownRedCountProps
+}
+import tools.test_report.{
+  GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
+  cliCountPassedGradedProps, cliCountFailedGradedProps, gradedRows,
+  propLineField
+}
+
+-- ── medaka_test tool ──────────────────────────────────────────────────────────
+
+-- The engine `medaka_test` runs when the caller names none: native, the same
+-- default `medaka test` has (`parseTestEngines`, tools/test_options.mdk), so an
+-- agent and a human running the same file get the same verdict.  The optional
+-- `engine` argument ("native" | "eval") opts into the interpreter.  The tool
+-- description and the payload's `engine`/`note` fields are DERIVED from the
+-- engine list that was asked for / actually ran, never a hand-written literal.
+mcpTestDefaultEngines : List Engine
+mcpTestDefaultEngines = [EngNative]
+
+mcpTestEngineHasNative : List Engine -> Bool
+mcpTestEngineHasNative [] = False
+mcpTestEngineHasNative (EngNative :: _) = True
+mcpTestEngineHasNative (_ :: rest) = mcpTestEngineHasNative rest
+
+-- The `engine` argument: a missing key selects the default; a present value
+-- must be the string "native" or "eval".  Anything else, including a non-string
+-- value and an explicit null, is an argument error, not a silent fallback to the
+-- default.
+mcpTestEnginesArg : Json -> Result String (List Engine)
+mcpTestEnginesArg args = match get "engine" args
+  None => Ok mcpTestDefaultEngines
+  Some (JString "native") => Ok [EngNative]
+  Some (JString "eval") => Ok [EngInterp]
+  Some (JString other) =>
+    Err
+      "medaka_test: unknown engine '\{other}' — 'engine' must be \"native\" (default) or \"eval\""
+  Some _ =>
+    Err
+      "medaka_test: 'engine' must be a string, \"native\" (default) or \"eval\""
+
+-- The caveat sentence, derived from `engines`: an interpreter-only run keeps
+-- the original #81 warning; a run that includes the native engine says which
+-- engine produced both its doctest and property verdicts.
+mcpTestCaveat : List Engine -> String
+mcpTestCaveat engines
+  | mcpTestEngineHasNative engines =
+    "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for doctests, property tests and `test` blocks. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead."
+  | otherwise =
+    "⚠️ RESULTS ARE UNDER THE INTERPRETER (\{engineName EngInterp}), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."
+
+export
+mcpTestDescription : String
+mcpTestDescription =
+  "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\"."
+
+-- inputSchema: `file` (path), required.
+export
+medakaTestSchema : Json
+medakaTestSchema = jObject [
+  ("type", JString "object"),
+  (
+    "properties",
+    jObject [
+      (
+        "file",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString "The .mdk file.",
+          ),
+        ],
+      ),
+      (
+        "engine",
+        jObject [
+          ("type", JString "string"),
+          ("enum", jArray [JString "native", JString "eval"]),
+          (
+            "description",
+            JString "\"native\" is the default.",
+          ),
+        ],
+      ),
+      (
+        "filter",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "Run only the doctests, properties and tests whose name holds this text.",
+          ),
+        ],
+      ),
+    ],
+  ),
+  ("required", jArray [JString "file"]),
+]
+
+exampleJson : (Example, ExResult) -> Json
+-- The CLI's `cliExampleJson` (test_json.mdk) renders the same fields through
+-- the shared `exResultJsonFields`; it keeps the unadjusted `line` and adds an
+-- `engine` per row, which this one-engine call omits.
+exampleJson (ex, res) =
+  jObject
+    ([("line", JInt (exampleLine ex - 1)), ("input", JString (exampleInput ex))]
+      ++ exResultJsonFields res)
+
+doctestsJson : RunResult -> Json
+-- test_json.mdk's `cliDoctestsJson` builds the same four counts from the merged
+-- per-engine runs; sharing them would add an export to tools/doctest.mdk for
+-- two four-line bodies.
+doctestsJson run = jObject [
+  ("total", JInt (runPassed run + runFailed run + runErrors run)),
+  ("passed", JInt (runPassed run)),
+  ("failed", JInt (runFailed run)),
+  ("errors", JInt (runErrors run)),
+  ("examples", jArray (map exampleJson (runDetails run))),
+]
+
+propJson : List (String, Int) -> GradedProp -> Json
+-- Same fields as test_json.mdk's private `cliGradedPropJson`; each module owns
+-- its own `--json` envelope, and exporting the CLI's row builder for one
+-- ten-line function is not worth the widened surface.
+-- lint-disable-next-line rule-duplicate-body
+propJson lines row =
+  let p = gradedPropRaw row
+  jObject
+    ([
+        ("engine", JString (propResultEngine p)),
+        ("name", JString (propResultName p)),
+      ]
+      ++ propLineField lines row
+      ++ [
+        ("status", JString (gradedPropStatus row)),
+        ("rawStatus", JString (gradedPropRawStatus row)),
+        ("detail", JString (propResultDetail p)),
+        ("failureKind", propFailureKindJson (propResultFailureKind p)),
+        ("seed", JInt (propResultSeed p)),
+        ("cases", JInt (propResultCases p)),
+      ]
+      ++ issueField (gradedPropIssue row)
+      ++ pinField (gradedPropPinDetail row))
+
+issueField : Option Int -> List (String, Json)
+issueField None = []
+issueField (Some issue) = [("issue", JInt issue)]
+
+pinField : Option String -> List (String, Json)
+pinField None = []
+pinField (Some detail) = [("pin", JString detail)]
+
+-- The first (a call runs exactly one engine) doctest run, keyed off whichever engine actually
+-- ran it — `runTestGradedReport` tags each `RunResult` by the `Engine`
+-- that produced it, so this never has to assume which one that was.
+primaryDoctestRun : List (Engine, RunResult) -> RunResult
+primaryDoctestRun [] = RunResult 0 0 0 0 []
+primaryDoctestRun ((_, run) :: _) = run
+
+-- The run OVERALL passed iff the module type-checked
+-- AND every engine's doctest run and every property passed.  A refused file ran
+-- no phase, so it did not pass.
+testReportOk : Result TestReportError GradedReport -> Bool
+testReportOk (Err _) = False
+testReportOk (Ok graded) =
+  cliAllDoctestRunsOk graded.doctests
+    && all gradedPropPassed graded.props
+    && cliCountFailedGradedTests graded.tests == 0
+    && noneNotRun graded.notRun
+
+-- Setup, parse, and typecheck failures expose `typeError`; on rejection,
+-- `doctests`/`properties`/`summary` are then the untouched empty defaults
+-- (mirrors the CLI's `runTest`, which never reaches `driveAll` on a gate
+-- failure either). Diagnostic messages and structured ranges are separate;
+-- setup errors retain their original text.
+typeErrorField : Result TestReportError a -> List (String, Json)
+typeErrorField (Ok _) = []
+typeErrorField (Err (TestSetupError errText)) = [("typeError", JString errText)]
+typeErrorField (Err (TestDiagnosticError files)) = [
+  (
+    "typeError",
+    JString (joinWith "\n" (flatMap testDiagnosticMessages files)),
+  ),
+  ("typeDiagnostics", jArray (map cjFileDiags files)),
+]
+
+testDiagnosticMessages : FileDiags -> List String
+testDiagnosticMessages file = map messageText (filter diagIsError file.diags)
+
+-- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
+-- and what a passing comparison compared is not what a caller reads.
+testRowJson : GradedTest -> Json
+testRowJson row =
+  let (_, name, line, raw) = gradedTestRaw row
+  let operands = match raw
+    Pass _ _ => []
+    Fail detail expected actual =>
+      [("expected", JString expected), ("actual", JString actual)]
+        ++ (if detail == "" then [] else [("detail", JString detail)])
+    Errored detail => [("detail", JString detail)]
+  jObject
+    ([
+        ("name", JString name),
+        ("line", JInt line),
+        ("status", JString (gradedTestStatus row)),
+      ]
+      ++ operands
+      ++ option [] (n => [("issue", JInt n)]) (gradedTestIssue row)
+      ++ option [] (text => [("pin", JString text)]) (gradedTestPinDetail row))
+
+-- The full structured result body.  `note` reaches only a session answered in
+-- `JsonText` style; the summary of a `Structured` one names the engine instead.
+-- `engine`/`note` carry the engine
+-- caveat INTO the payload (not just the tool description) so a consumer that
+-- never read the description is still told what these results cover — and,
+-- like the description, both are DERIVED from the engines that actually ran
+-- (the doctest runs), or for a file refused before any engine touched it
+-- from the engines that would have run (`requested`).
+testReportJson : String ->
+  List Engine ->
+  Result TestReportError GradedReport ->
+  Json
+testReportJson path requested outcome =
+  let GradedReport { doctests, props, propLines, tests, notRun } =
+    gradedRows outcome
+  let engines = if isOk outcome then map fst doctests else requested
+  jObject
+    ([
+        ("file", JString path),
+        ("engine", JString (cliPrimaryEngineName engines)),
+        ("note", JString (mcpTestCaveat engines)),
+      ]
+      ++ typeErrorField outcome
+      ++ [
+        ("doctests", doctestsJson (primaryDoctestRun doctests)),
+        ("properties", jArray (map (propJson propLines) props)),
+        ("tests", jArray (map testRowJson tests)),
+      ]
+      ++ cliNotRunField notRun
+      ++ [
+        (
+          "summary",
+          jObject [
+            (
+              "passed",
+              JInt
+                (runPassed (primaryDoctestRun doctests)
+                  + cliCountPassedGradedProps props
+                  + cliCountPassedGradedTests tests),
+            ),
+            (
+              "failed",
+              JInt
+                (runFailed (primaryDoctestRun doctests)
+                  + runErrors (primaryDoctestRun doctests)
+                  + cliCountFailedGradedProps props
+                  + cliCountFailedGradedTests tests),
+            ),
+            (
+              "knownRed",
+              JInt (knownRedCountProps props + knownRedCountTests tests),
+            ),
+            ("ok", JBool (testReportOk outcome)),
+          ],
+        ),
+      ])
+
+-- medaka_test handler: read `file`, run its doctests + props through the
+-- non-printing reporter (`runTestGradedReport`, tools.test_cmd), and return
+-- the per-example/per-property JSON.  A module that fails the typecheck gate
+-- `medaka test` gates on (#1443), or a failed example or property, is in the
+-- report's `summary.ok`, not in `isError`.  A missing or unreadable file is an
+-- argument error.  Which engines ran is in `engine` and `note`, derived from the
+-- requested `engine` (default native).
+--
+-- Neither engine evaluates anything here: a compiled probe is a process of its
+-- own, and so is the interpreter's child (`tools/test_worker.mdk`).
+export
+runTestTool : PreludeInputs -> Json -> <IO> ToolReply
+runTestTool prelude args = match fieldStr "file" args
+  None =>
+    toolArgError
+      "medaka_test: missing or invalid argument — require 'file' (string)"
+  Some path => match mcpTestEnginesArg args
+    Err msg => toolArgError msg
+    Ok engines => match readFile path
+      Err e => cannotReadFile "medaka_test" path e
+      Ok tsrc =>
+        testReply
+          (testFileReport prelude engines (fieldStr "filter" args) path tsrc)
+
+-- A report as the tool's reply: its verdict is in the report, not in `isError`.
+testReply : Json -> ToolReply
+testReply report = succeeded (TestReport report)
+
+-- What `medaka test <file>` runs: doctests, properties and `test "…"` declarations,
+-- those whose name holds [only] when it is given.
+testFileReport : PreludeInputs ->
+  List Engine ->
+  Option String ->
+  String ->
+  String ->
+  <IO> Json
+testFileReport prelude engines only path tsrc =
+  let outcome = match parseResult tsrc
+    Err err =>
+      let judge = judgeText prelude.pnStdlibDir path
+      Err
+        (TestDiagnosticError [
+          FileDiags {
+            path = path,
+            source = tsrc,
+            diags = errorsBeside judge path tsrc err,
+          },
+        ])
+    Ok decls =>
+      let roots = targetSearchRoots prelude.pnStdlibDir path
+      let moduleId = singleRootId roots path
+      runTestGradedReport
+        TestOptions {
+          engines = engines,
+          cases = 100,
+          filter = only,
+          phases = PropsAndTests,
+        }
+        prelude
+        TestTarget {
+          path = path,
+          source = tsrc,
+          decls = desugarStamped moduleId "" decls,
+          roots = roots,
+          moduleId = moduleId,
+        }
+  testReportJson path engines outcome

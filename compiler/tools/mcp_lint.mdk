@@ -1,0 +1,113 @@
+-- compiler/tools/mcp_lint.mdk — the style findings a check is asked for: those of some
+-- files, as `medaka lint --json` makes them.
+
+import driver.diag_json.{cjAllToJson}
+import driver.diagnostic_value.{FileDiags(..)}
+import json.{Json}
+import tools.lint.{
+  Finding, LintedSource, mergeProjectIntoTriples, splitLintNames,
+  StdlibIndexError(..), indexForRun, StdlibIndex
+}
+import tools.lint_cmd.{
+  lintFilesToDiagQuads, lintRunOf, projectJsonFindings, dropQuadParse
+}
+import tools.lsp_message.{fieldStr}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply, succeeded, failed, toolArgError, cannotReadFile,
+  firstUnreadable
+}
+import tools.mcp_schema.{pathsArg}
+
+-- Optional comma-separated rule-name-list argument -> `List String`. Absent or
+-- empty-string -> `[]` (no filtering); reuses `tools.lint.splitLintNames` (the
+-- splitter of the CLI's `--deny`, `--only` and `--disable` flags) so the CLI and MCP surfaces can never parse "a,b,c"
+-- differently.
+lintNameListArg : String -> Json -> List String
+lintNameListArg key args = match fieldStr key args
+  None => []
+  Some "" => []
+  Some s => splitLintNames s
+
+-- Sequence `lintFileDiagTripleParsed` over every target path, in order (same
+-- explicit-recursion idiom `medaka_cli.mdk`'s `lintFilesToDiagTriples` uses —
+-- `map` over an effectful function is not how this codebase sequences an
+-- `<IO>` list traversal).  Carries the parse (`Positions`, `List Decl`) along
+-- so the cross-file tier can reuse it — the SAME no-second-parse discipline
+-- `lint_cmd.mdk`'s `lintFilesToDiagQuads` uses.
+--
+-- `idx` is the stdlib reference index, built ONCE by the caller and threaded:
+-- it is the same value for every path in the request, and rebuilding it per
+-- path would re-parse the whole stdlib once per target file.  Exported so
+-- `compiler/tools/lint_test.mdk`'s renderer-parity property can call the SAME
+-- function `runLintTool` calls, rather than a reimplementation.
+export
+lintPathsToDiagQuads : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  List String ->
+  <IO> List LintedSource
+lintPathsToDiagQuads idx disable only deny paths =
+  lintFilesToDiagQuads (lintRunOf idx disable only deny) paths
+
+-- The project rules' findings of a request, as `medaka lint --json` makes them.
+export
+projectMcpFindings : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  List LintedSource ->
+  <IO> List Finding
+projectMcpFindings idx disable only deny =
+  projectJsonFindings (lintRunOf idx disable only deny)
+
+-- The handler of `lint`: run the lint pipeline (all rules, inline
+-- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)
+-- over every path in `paths` and return the SAME `{"files":[...]}` envelope
+-- `medaka_check`/`medaka lint --json` emit (via `cjAllToJson`) — one schema
+-- across all three surfaces. Each `Finding` becomes a `Diag` via
+-- `findingToDiag` (inside `lintFileDiagTripleParsed`), which stamps the lint
+-- RULE NAME into the diagnostic's `code`. Cross-file rules participate too
+-- (#2701 leg 3, parity with `medaka lint --json`): `lintPathsToDiagQuads`
+-- keeps each path's parse, `projectMcpFindings` runs `runProjectRules`
+-- over their summaries, and `mergeProjectIntoTriples` folds each finding into its own
+-- file's `diagnostics` array — its synthesized-entry fallback for a
+-- duplicate's partner file lying outside `paths` is unreachable here, since
+-- `paths` is exactly the set every cross-file rule runs over.
+export
+runLintTool : Json -> <IO> ToolReply
+runLintTool args = match pathsArg args
+  None =>
+    toolArgError
+      "medaka_check: missing or invalid argument — require 'paths' (array of strings)"
+  Some paths => match firstUnreadable paths
+    Some (path, e) => cannotReadFile "medaka_check" path e
+    None => lintReadable paths args
+
+lintReadable : List String -> Json -> <IO> ToolReply
+lintReadable paths args =
+  let disable = lintNameListArg "disable" args
+  let only = lintNameListArg "only" args
+  let deny = lintNameListArg "deny" args
+  -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
+  -- not at all when no index reader is active for these paths (see
+  -- `indexForRun`).
+  let indexResult = indexForRun False only disable paths
+  match indexResult
+    Err faults =>
+      failed
+        (DiagnosticFiles
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
+              faults)))
+    Ok idx =>
+      let quads = lintPathsToDiagQuads idx disable only deny paths
+      let perFile = map dropQuadParse quads
+      let cross = projectMcpFindings idx disable only deny quads
+      let merged = mergeProjectIntoTriples cross perFile
+      succeeded (DiagnosticFiles (cjAllToJson merged))
