@@ -62,9 +62,9 @@ import tools.refindex_data.{
   DeclForm(..), Declared(..), ImplSite(..), LooseUse(..), RefIndex(..)
 }
 import tools.refindex.{
-  SymbolSources(..), Held, binaryKey, buildSymbolIndex, doctestDecls, unaryKey,
-  enumerateWithin
+  SymbolSources(..), Held, buildSymbolIndex, doctestDecls, enumerateWithin
 }
+import tools.refindex_walk.{binaryKey, unaryKey}
 import tools.refindex_keys.{mkKey, nsCtor, nsEffect, nsField, nsMethod, nsTy}
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}

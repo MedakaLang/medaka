@@ -1,0 +1,393 @@
+-- compiler/tools/refindex_decl_walk.mdk — the uses in declarations: signatures, bodies,
+-- `impl` heads, `deriving` entries and import members.
+
+import frontend.ast.{
+  implIfaceLoc, Loc, Ty(..), UseMember, UsePath(..), useMemberLoc,
+  useMemberOrigin, useMemberLocal, PropParam(..), MethodDefault(..),
+  IfaceMethod(..), ImplMethod(..), Field(..), ConPayload(..), Variant(..),
+  Decl(..), ExternDecl(..), Require, DeriveRef(..), KindAnn, Attr(..)
+}
+import frontend.parser.{DeclPos, declPosLine, declPosEndLine}
+import list.{findMap}
+import support.util.{splitLast}
+import tools.refindex_context.{bump, hmGetC, hmSetC, originFor}
+import tools.refindex_data.{ImplSite(..)}
+import tools.refindex_keys.{
+  nsVal, nsTy, nsCtor, nsMethod, nsEffect, mkKey, extKey, ifaceTyKey, joinDotL
+}
+import tools.refindex_record.{
+  W(..), recordDef, recordRef, recordInert, pushRow, pushOcc, resolveIn,
+  resolveIface, ifaceModId, recordIfaceMention, mkNamedFrame, ctxOf, uriOf,
+  locWithUriOf
+}
+import tools.refindex_sites.{
+  withUri, patBinders, endToken, headToken, lastSegment, ppNameLoc, bareDecl,
+  nameLocOf, childLocsOf, childLocOr
+}
+import tools.refindex_walk.{
+  walkExpr, walkBinds, walkClauses, walkPat, walkTy, walkTyParams, walkTys
+}
+
+-- ── body walk over decls (uses the assembled useEnv) ─────────────────────────
+-- `recordImplHeads` runs HERE, not in `defsOfDecl`, for two reasons: it needs the
+-- assembled the module's scope (only available in this phase — `collectDefs` runs before
+-- `processImports`) to reach the interface's origin key, and it needs the decl's
+-- CHILD name `Loc`s, which `walkDeclBody` is not handed.  See `recordImplHeads`.
+export
+walkDecls : W -> List (Decl, DeclPos) -> Unit
+walkDecls _ [] = ()
+walkDecls w ((d, p) :: rest) =
+  let loc = nameLocOf (uriOf w) p
+  openSpan w p
+  recordImplHeads w d loc p
+  recordSigName w d loc
+  recordAlias w d
+  walkDeclBody w d loc
+  walkDecls w rest
+
+openSpan : W -> DeclPos -> Unit
+openSpan w p =
+  let ctx = ctxOf w
+  let lines = (declPosLine p, declPosEndLine p)
+  ctx.span := lines
+  pushRow ctx ctx.spans (uriOf w) lines
+
+recordAlias : W -> Decl -> Unit
+recordAlias w d = match bareDecl d
+  DTypeAlias { tyAliasName, tyAliasRhs, ... } => match headTypeKey w tyAliasRhs
+    Some key =>
+      let (W ctx mid _ _ _ _) = w
+      hmSetC ctx ctx.aliases (mkKey mid nsTy tyAliasName) key
+    None => ()
+  _ => ()
+
+-- `walkDecls` over a library module: what it declares and which instances it gives,
+-- not what its bodies use.
+export
+walkSurface : W -> List (Decl, DeclPos) -> Unit
+walkSurface _ [] = ()
+walkSurface w ((d, p) :: rest) =
+  let loc = nameLocOf (uriOf w) p
+  openSpan w p
+  recordImplHeads w d loc p
+  recordSigName w d loc
+  recordAlias w d
+  recordInstances w loc d
+  walkSurface w rest
+
+-- A value signature's name token is a def site of the binding it types, under
+-- the SAME key as the binding's clause heads (#1025): rename must rewrite it,
+-- or the orphaned signature silently stops constraining the renamed binding.
+recordSigName : W -> Decl -> Loc -> Unit
+recordSigName w decl0 loc = go decl0
+  where
+    go (DTypeSig _ n _ _) =
+      let (W ctx mid uri _ _ _) = w
+      recordDef ctx (mkKey mid nsVal n) uri loc
+    go (DAttrib _ inner) = go inner
+    go _ = ()
+
+-- ── impl-method clause heads (#1002) ────────────────────────────────────────
+-- An `impl`'s method heads are recorded as NEITHER a def nor a use by default — the
+-- def pass returns `[]` for `DImpl` and the body walk discards the method NAME —
+-- so `impl Sized Box where sizeOf Small = 1 / sizeOf Big = 100` would put nothing at
+-- all in the index.  references on sizeOf would then return the interface
+-- declaration and the call sites but NOT the impls, and a rename off that set
+-- would rename the interface method while leaving every `impl` defining the OLD
+-- name — the #964 failure mode, one namespace over.
+--
+-- KEYING (the decision that makes rename correct): a head lands on the SAME
+-- BinderKey as the interface's method declaration, NOT an impl-qualified key.
+-- An impl method is not an independent binder; it is a definition OF that
+-- method, and renaming the method must edit every one of them or the program
+-- silently changes meaning.  It is also what references should return — the
+-- LSP convention is that find-references on an interface method includes its
+-- implementations.  Distinguishing WHICH impl a head belongs to stays expressible
+-- from the head's own `Loc`, which is inside exactly one `impl`.
+--
+-- WHICH interface's key is decided by the impl header's OWN interface name via
+-- `ifaceModId` — see there for why the bare method name is not a usable handle
+-- (two interfaces declaring `tag` share one the module's scope slot, and an impl need not
+-- import the method name at all).
+--
+-- Accumulating (post-#964): K impls × N clauses each all coexist under the one
+-- key at K×N distinct `Loc`s, and `pushDef`'s dedup only ever collapses two
+-- records of the SAME (uri, span) — which distinct clause heads never are.
+--
+-- Runs for the DImpl arm only; every other decl is a no-op.  `DAttrib` is peeled
+-- because `declChildNameIdxs` itself derives child spans from the INNER decl.
+-- The interface's module id is resolved ONCE per impl decl, not per method.
+recordImplHeads : W -> Decl -> Loc -> DeclPos -> Unit
+recordImplHeads w x0 loc p = go x0
+  where
+    go (DAttrib _ inner) = go inner
+    go (DImpl { iface, implSource, tys, methods, ... }) =
+      let locs = childLocsOf (uriOf w) p
+      implHeadsGo w (ifaceModId w iface) loc methods locs
+      pushInstance
+        w
+        False
+        iface
+        (childLocOr loc (map (locWithUriOf w) (implIfaceLoc implSource)))
+        (filterMap (headTypeKey w) tys)
+        (methodHeads methods locs)
+    go _ = ()
+
+    methodHeads [] _ = []
+    methodHeads ((ImplMethod n _ _) :: ms) [] = (n, loc) :: methodHeads ms []
+    methodHeads ((ImplMethod n _ _) :: ms) (l :: ls) =
+      (n, childLocOr loc l) :: methodHeads ms ls
+
+pushInstance : W ->
+  Bool ->
+  String ->
+  Loc ->
+  List String ->
+  List (String, Loc) ->
+  Unit
+pushInstance w derived iface loc types methods =
+  let ctx = ctxOf w
+  let (first, last) = !ctx.span
+  bump ctx
+  ctx.impls :=
+    ImplSite {
+        isIface = ifaceTyKey (resolveIface w iface),
+        isTypes = types,
+        isUri = uriOf w,
+        isLoc = loc,
+        isMethods = methods,
+        isDerived = derived,
+        isFirst = first,
+        isLast = last,
+      }
+      :: !ctx.impls
+
+-- the key of the type constructor at the head of [ty], when it has one.
+headTypeKey : W -> Ty -> Option String
+headTypeKey w (TyCon { tyConName = name }) = Some (resolveIn w nsTy name)
+headTypeKey w (TyApp f _) = headTypeKey w f
+headTypeKey w (TyQual t _ _) = headTypeKey w t
+headTypeKey _ _ = None
+
+-- The interface uses in a declaration's head: `impl I T`, and each `deriving` entry
+-- with the instance it stands for.
+recordInstances : W -> Loc -> Decl -> Unit
+recordInstances w loc decl = match bareDecl decl
+  DImpl { iface, implSource, tys, ... } =>
+    recordImplIfaceUse w iface (implIfaceLoc implSource)
+    walkTys w loc tys
+  DData { dataName, dataDerives, ... } =>
+    each (recordDerive w dataName) dataDerives
+  DNewtype { newtypeName, newtypeDerives, ... } =>
+    each (recordDerive w newtypeName) newtypeDerives
+  _ => ()
+
+recordDerive : W -> String -> DeriveRef -> Unit
+recordDerive w _ (DeriveRef iface None) = recordIfaceMention w iface
+recordDerive w tyName (DeriveRef iface (Some l)) =
+  let loc = endToken (lastSegment iface) (locWithUriOf w l)
+  recordRef (ctxOf w) (ifaceTyKey (resolveIface w iface)) (uriOf w) loc
+  pushInstance w True iface loc [resolveIn w nsTy tyName] []
+
+-- Zip methods with child `Loc`s POSITIONALLY: `methodNameIdxs` (parser.mdk)
+-- emits one index per clause line of the `where` body, and `ImplMethod` is one
+-- CLAUSE (`ImplMethod String (List Pat) Expr` — no clause list), so the two run
+-- 1:1.  Defensive on a short/absent child list — fall back to the decl's own
+-- `Loc` rather than dropping the head, so a parser gap costs precision, never
+-- the whole entry (the same posture `zipFieldIdxs` takes).
+implHeadsGo : W -> String -> Loc -> List ImplMethod -> List (Option Loc) -> Unit
+implHeadsGo w ifaceMid loc xs0 xs1 = go xs0 xs1
+  where
+    go [] _ = ()
+    go ((ImplMethod n _ _) :: rest) [] =
+      recordImplHead w ifaceMid n loc
+      go rest []
+    go ((ImplMethod n _ _) :: rest) (c :: cs) =
+      recordImplHead w ifaceMid n (childLocOr loc c)
+      go rest cs
+
+-- The `Sized` token of `impl Sized Box` is a USE of the interface (#1014).  The
+-- interface's one recorded binder lives in `nsTy` (see `nsIface`: no def is ever
+-- recorded under `nsIface`), so the use is filed under the `nsTy` twin of the key
+-- `resolveIface` found, which is the key references on the declaration reads.
+-- `None` for a compiler-generated impl (`deriving`), which has no token.
+recordImplIfaceUse : W -> String -> Option Loc -> Unit
+recordImplIfaceUse _ _ None = ()
+recordImplIfaceUse w iface (Some l) =
+  recordRef
+    (ctxOf w)
+    (ifaceTyKey (resolveIface w iface))
+    (uriOf w)
+    (endToken (lastSegment iface) (locWithUriOf w l))
+
+recordImplHead : W -> String -> String -> Loc -> Unit
+recordImplHead w ifaceMid n loc =
+  recordDef (ctxOf w) (mkKey ifaceMid nsMethod n) (uriOf w) loc
+
+walkDeclBody : W -> Decl -> Loc -> Unit
+walkDeclBody w x0 loc = go x0
+  where
+    go (DFunDef _ _ pats body _ _) =
+      each (walkPat w loc) pats
+      let frame = mkNamedFrame w (flatMap (patBinders loc) pats)
+      walkExpr w [frame] loc body
+    go (DTypeSig _ _ ty _) = walkTy w loc ty
+    go (DExtern (ExternDecl { edTy = ty, edBinds, ... })) =
+      walkTy w loc ty
+      each (b => each (recordInert w) ["bind", b.ebHost]) edBinds
+    go (d@(DData { dataParams, dataParamKinds, dataCtors = variants, dataCtorBinders, ... })) =
+      walkTyParams w dataParams dataParamKinds
+      each (walkCtorBinders w) dataCtorBinders
+      walkVariants w loc variants
+      recordInstances w loc d
+    go (d@(DNewtype { newtypeParams, newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy = fieldTy, ... })) =
+      walkTyParams w newtypeParams newtypeParamKinds
+      walkCtorBinders w newtypeCtorBinders
+      walkTy w loc fieldTy
+      recordInstances w loc d
+    go (DTypeAlias { tyAliasParams, tyAliasParamKinds, tyAliasRhs = rhs, ... }) =
+      walkTyParams w tyAliasParams tyAliasParamKinds
+      walkTy w loc rhs
+    go (DEffect _ _ domain axes _ _) =
+      each (recordInert w) (toList domain)
+      each
+        ((axis, kind) =>
+          recordInert w axis
+          recordInert w kind)
+        axes
+    go (DUse _ path useLoc) = walkImport w (withUri (uriOf w) useLoc) path
+    go (DInterface { typarams, typaramKinds, supers, methods, ... }) =
+      walkTyParams w typarams typaramKinds
+      each
+        (s =>
+          recordIfaceMention w s.superHead
+          each (recordInert w) s.superParams)
+        supers
+      walkIfaceMethods w loc methods
+    go (d@(DImpl { reqs, methods, ... })) =
+      recordInstances w loc d
+      each (walkRequire w loc) reqs
+      walkImplMethods w loc methods
+    go (DProp _ _ params _ body) =
+      each ((PropParam _ _ _ ty) => walkTy w loc ty) params
+      let frame = mkNamedFrame w (map ppNameLoc params)
+      walkExpr w [frame] loc body
+    go (DTest _ _ _ body) = walkExpr w [] loc body
+    go (DLetGroup _ binds) = walkBinds w [] loc binds
+    go (DAttrib attrs inner) =
+      each (attributeName >> recordInert w) attrs
+      go inner
+
+attributeName : Attr -> String
+attributeName (AttrDeprecated _) = "deprecated"
+attributeName AttrInline = "inline"
+attributeName AttrMustUse = "must_use"
+attributeName AttrNoInline = "noinline"
+
+walkCtorBinders : W -> List (String, KindAnn) -> Unit
+walkCtorBinders w binders =
+  walkTyParams w (map fst binders) (map (b => Some (snd b)) binders)
+
+walkRequire : W -> Loc -> Require -> Unit
+walkRequire w loc r =
+  recordIfaceMention w r.requireHead
+  walkTys w loc r.requireArgs
+
+walkVariants : W -> Loc -> List Variant -> Unit
+walkVariants w loc xs0 = go xs0
+  where
+    go [] = ()
+    go ((Variant _ payload) :: rest) =
+      walkPayload w loc payload
+      go rest
+
+walkPayload : W -> Loc -> ConPayload -> Unit
+walkPayload w loc (ConPos tys) = walkTys w loc tys
+walkPayload w loc (ConNamed fields _) = walkFieldTys w loc fields
+
+walkFieldTys : W -> Loc -> List Field -> Unit
+walkFieldTys w loc xs0 = go xs0
+  where
+    go [] = ()
+    go ((Field _ ty) :: rest) =
+      walkTy w loc ty
+      go rest
+
+walkIfaceMethods : W -> Loc -> List IfaceMethod -> Unit
+walkIfaceMethods w loc xs0 = go xs0
+  where
+    go [] = ()
+    go ((IfaceMethod _ ty mdef _) :: rest) =
+      walkTy w loc ty
+      walkMethodDefault w loc mdef
+      go rest
+
+walkMethodDefault : W -> Loc -> Option MethodDefault -> Unit
+walkMethodDefault _ _ None = ()
+walkMethodDefault w loc (Some (MethodDefault clauses)) =
+  walkClauses w [] loc clauses
+
+walkImplMethods : W -> Loc -> List ImplMethod -> Unit
+walkImplMethods w loc xs0 = go xs0
+  where
+    go [] = ()
+    go ((ImplMethod _ pats body) :: rest) =
+      each (walkPat w loc) pats
+      let frame = mkNamedFrame w (flatMap (patBinders loc) pats)
+      walkExpr w [frame] loc body
+      go rest
+
+-- The names an import is written with.  A member names a declaration, so its token
+-- answers a position, and it is kept apart from the uses; the alias `g` of `f as g` is
+-- answered by `f`'s declaration too.
+walkImport : W -> Loc -> UsePath -> Unit
+walkImport _ _ (UseName [] | UseName [_]) = ()
+walkImport w loc (UseName ns) = match splitLast ns
+  Some (pre, nm) => recordImported w (joinDotL pre) nm (endToken nm loc)
+  None => ()
+walkImport w _ (UseGroup srcPath members) =
+  each (recordImportMember w (joinDotL srcPath)) members
+walkImport _ _ (UseWild _) = ()
+walkImport w _ (UseAlias _ alias) = recordInert w alias
+
+recordImportMember : W -> String -> UseMember -> Unit
+recordImportMember (w@(W ctx _ uri _ _ _)) srcMod m =
+  let name = useMemberOrigin m
+  let alias = useMemberLocal m
+  let written = withUri uri (useMemberLoc m)
+  recordImported w srcMod name (headToken name written)
+  match memberKey w srcMod name
+    Some key if alias /= name =>
+      pushOcc ctx uri (endToken alias written) key
+      hmSetC
+        ctx
+        ctx.renames
+        key
+        (alias :: optionOr [] (hmGetC ctx ctx.renames key))
+    _ => ()
+
+-- One imported name, at its token.
+recordImported : W -> String -> String -> Loc -> Unit
+recordImported w srcMod name site =
+  let ctx = ctxOf w
+  let key = match memberKey w srcMod name
+    None => extKey nsVal name
+    Some known => known
+  pushOcc ctx (uriOf w) site key
+  pushRow ctx ctx.imports key (uriOf w, site)
+
+memberKey : W -> String -> String -> Option String
+memberKey (W ctx me _ _ _ _) srcMod name =
+  findMap (ns => originFor ctx me srcMod ns name) importMemberNamespaces
+
+-- `nsIface` is left out: an interface is also in `nsTy`, the key its uses carry.
+importMemberNamespaces : List String
+importMemberNamespaces = [nsTy, nsVal, nsMethod, nsCtor, nsEffect]
+
+-- A doctest's expression is code of its module's scope: the names in it are uses.
+export
+walkExample : W -> (Decl, DeclPos) -> Unit
+walkExample w (d, p) =
+  let ctx = ctxOf w
+  ctx.span := (declPosLine p, declPosEndLine p)
+  walkDeclBody w d (nameLocOf (uriOf w) p)
