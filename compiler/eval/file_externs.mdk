@@ -1,0 +1,241 @@
+-- The externs that read, write, make or remove a file by its path.
+
+import eval.array_externs.{doSetRef}
+import eval.marshal.{
+  tokenErr, resultToValue, unitResultToValue, mapResultOk, vStringList,
+  vIntArray, unIntArray
+}
+import eval.value.{Value(..)}
+
+-- ── run-path real-I/O externs (B2, RUN-EFFECTS) ────────────────────────────
+-- Real-I/O primitives installed ONLY by `medaka run`'s driver
+-- (evalModulesOutputRunFacts) — never by the differential-oracle drivers, so the
+-- oracle never performs real I/O regardless of what `e` is otherwise instantiated at.
+--
+-- evalModulesWith installs `externBindings () ++ extraExterns` through the index
+-- in list order: it selects the first cell and writes each duplicate entry in
+-- turn, so the last entry wins. An extern
+-- present in BOTH tables resolves to the ioExternBindings one under `medaka run`
+-- and to the externBindings one under the oracle.  That is deliberate for the
+-- clock/GC/stderr prims: the oracle keeps its DETERMINISTIC frozen constants (it
+-- diffs output, so a real clock would make it nondeterministic), while `run` — the
+-- production engine — gets the real host clock.  Before this seam existed the
+-- frozen constants were the ONLY implementation, so `medaka run` silently reported
+-- every elapsed interval as 0.0 and silently discarded every byte of stderr.
+--
+-- Stderr is unbuffered, stdout is not.  putStr/putStrLn append to `outputChunks` and
+-- the CLI prints the buffer after `main` returns; ePutStr/ePutStrLn below write
+-- through to the host stderr IMMEDIATELY.  Streaming is the right call for a
+-- diagnostic channel: a log line that only appears after the program finishes is
+-- much less useful, and — unlike buffered stdout, which is lost when a program
+-- panics — a streamed stderr line survives the abort.  The cost is that stdout and
+-- stderr do not interleave in real time when both are redirected to one file;
+-- that is a property of the buffered-stdout design, tracked separately as
+-- "`run` drops stdout on panic", and streaming stderr is a step toward, not away
+-- from, fixing it.
+export
+pReadFile : Value e -> <FileRead | e> Value e
+pReadFile (VString path) = match readFile path
+  Ok s => VCon "Ok" [VString s]
+  Err m => VCon "Err" [VString m]
+pReadFile _ = panic "readFile: not a String"
+
+-- The tree evaluator has no pool: a start makes the blocking read and answers a
+-- job that holds its result, so no take finds one in flight.  The texts of a
+-- second take and of a take after a cancel are `mdk_read_job_take`'s.
+startedRead : Value e -> Value e
+startedRead result = VCon "Ok" [VCon "Some" [VRef (Ref result)]]
+
+export
+pReadFileStart : Value e -> <FileRead | e> Value e
+pReadFileStart path = startedRead (pReadFile path)
+
+export
+pReadFileBlockStart : Value e -> <FileRead | e> Value e
+pReadFileBlockStart (VString path) =
+  startedRead (resultToValue (mapResultOk VByteBlock (readFileBytes path)))
+pReadFileBlockStart _ = panic "readFileBlockStartRaw: not a String"
+
+-- A job's cell holds the result not yet taken, or one of these two.
+jobTaken : Value e
+jobTaken = VCon "$taken" []
+
+jobCancelled : Value e
+jobCancelled = VCon "$cancelled" []
+
+export
+pReadJobTake : Value e -> <e> Value e
+pReadJobTake (VRef cell) =
+  let held = !cell
+  let answer = match held
+    VCon "$cancelled" _ => tokenErr "ECANCELED" "the read was cancelled"
+    VCon "$taken" _ =>
+      tokenErr "EINVAL" "the result of the read was taken before"
+    result =>
+      let _ = doSetRef cell jobTaken
+      result
+  VCon "Some" [answer]
+pReadJobTake _ = panic "readJobTakeRaw: not a read job"
+
+export
+pReadJobCancel : Value e -> <e> Value e
+pReadJobCancel (VRef cell) =
+  let _ = doSetRef cell jobCancelled
+  VBool True
+pReadJobCancel _ = panic "readJobCancelRaw: not a read job"
+
+export
+pHashFile : Value e -> <FileRead | e> Value e
+pHashFile (VString path) = match hashFile path
+  Ok s => VCon "Ok" [VString s]
+  Err m => VCon "Err" [VString m]
+pHashFile _ = panic "hashFile: not a String"
+
+-- ── File ──────────────────────────────────────────────────────────────────
+export
+pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
+pCopyFile (VString src) (VString dst) = unitResultToValue (copyFileRaw src dst)
+pCopyFile _ _ = panic "copyFileRaw: expected String String"
+
+export
+pReadFileBytes : Value e -> <FileRead | e> Value e
+pReadFileBytes (VString path) =
+  resultToValue (mapResultOk vIntArray (readFileBytes path))
+pReadFileBytes _ = panic "readFileBytes: not a String"
+
+export
+pFileExists : Value e -> <FileRead | e> Value e
+pFileExists (VString path) = VBool (fileExists path)
+pFileExists _ = panic "fileExists: not a String"
+
+export
+pPathEntryExists : Value e -> <FileRead | e> Value e
+pPathEntryExists (VString path) = VBool (pathEntryExists path)
+pPathEntryExists _ = panic "pathEntryExists: not a String"
+
+export
+pFileMode : Value e -> <FileRead | e> Value e
+pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
+pFileMode _ = panic "fileMode: not a String"
+
+export
+pIsSymlink : Value e -> <FileRead | e> Value e
+pIsSymlink (VString path) = resultToValue (mapResultOk VBool (isSymlink path))
+pIsSymlink _ = panic "isSymlink: not a String"
+
+export
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetFileMode (VString path) (VInt mode) =
+  unitResultToValue (setFileMode path mode)
+pSetFileMode _ _ = panic "setFileMode: expected String Int"
+
+export
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir (VString prefix) =
+  resultToValue (mapResultOk VString (makeTempDir prefix))
+pMakeTempDir _ = panic "makeTempDir: not a String"
+
+export
+pReadLink : Value e -> <FileRead | e> Value e
+pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
+pReadLink _ = panic "readLink: not a String"
+
+export
+pCreateSymlink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
+pCreateSymlink (VString target) (VString path) =
+  unitResultToValue (createSymlink target path)
+pCreateSymlink _ _ = panic "createSymlink: expected String String"
+
+export
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime (VString path) (VFloat seconds) =
+  unitResultToValue (setModifiedTime path seconds)
+pSetModifiedTime _ _ = panic "setModifiedTime: expected String Float"
+
+export
+pCanonicalizePath : Value e -> <FileRead | e> Value e
+pCanonicalizePath (VString path) =
+  resultToValue (mapResultOk VString (canonicalizePath path))
+pCanonicalizePath _ = panic "canonicalizePath: not a String"
+
+export
+pListDir : Value e -> <FileRead | e> Value e
+pListDir (VString path) = resultToValue (mapResultOk vStringList (listDir path))
+pListDir _ = panic "listDir: not a String"
+
+-- statFile : String -> Result String (Int, Bool, Bool, Float)  (size, isDir, isFile, mtime)
+export
+pStatFile : Value e -> <FileRead | e> Value e
+pStatFile (VString path) = resultToValue (mapResultOk statTuple (statFile path))
+pStatFile _ = panic "statFile: not a String"
+
+statTuple : (Int, Bool, Bool, Float) -> Value e
+statTuple (sz, isDir, isFile, mtime) =
+  VTuple [VInt sz, VBool isDir, VBool isFile, VFloat mtime]
+
+export
+pWriteFile : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFile (VString path) (VString s) = unitResultToValue (writeFile path s)
+pWriteFile _ _ = panic "writeFile: expected String String"
+
+export
+pWriteFileBytes : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileBytes (VString path) bs =
+  unitResultToValue (writeFileBytes path (unIntArray bs))
+pWriteFileBytes _ _ = panic "writeFileBytes: expected String (Array Int)"
+
+export
+pWriteFileMode : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileMode (VString path) (VInt mode) (VString s) =
+  unitResultToValue (writeFileMode path mode s)
+pWriteFileMode _ _ _ = panic "writeFileMode: expected String Int String"
+
+export
+pAppendFile : Value e -> Value e -> <FileWrite | e> Value e
+pAppendFile (VString path) (VString s) = unitResultToValue (appendFile path s)
+pAppendFile _ _ = panic "appendFile: expected String String"
+
+export
+pAppendFileExceptStdout : Value e -> Value e -> <FileWrite | e> Value e
+pAppendFileExceptStdout (VString path) (VString s) =
+  unitResultToValue (appendFileExceptStdout path s)
+pAppendFileExceptStdout _ _ =
+  panic "appendFileExceptStdout: expected String String"
+
+export
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreatePrivateEntry (VString path) (VBool directory) =
+  match createPrivateEntryRaw path directory
+    Ok created => VCon "Ok" [VBool created]
+    Err reason => VCon "Err" [VString reason]
+pCreatePrivateEntry _ _ = panic "createPrivateEntryRaw: expected String Bool"
+
+export
+pMakeDir : Value e -> <FileWrite | e> Value e
+pMakeDir (VString path) = unitResultToValue (makeDir path)
+pMakeDir _ = panic "makeDir: not a String"
+
+export
+pRemoveFile : Value e -> <FileWrite | e> Value e
+pRemoveFile (VString path) = unitResultToValue (removeFile path)
+pRemoveFile _ = panic "removeFile: not a String"
+
+export
+pRemoveDir : Value e -> <FileWrite | e> Value e
+pRemoveDir (VString path) = unitResultToValue (removeDir path)
+pRemoveDir _ = panic "removeDir: not a String"
+
+export
+pRename : Value e -> Value e -> <FileWrite | e> Value e
+pRename (VString old) (VString new) = unitResultToValue (rename old new)
+pRename _ _ = panic "rename: expected String String"
+
+export
+pRenameLink : Value e -> Value e -> <FileWrite, FileLink | e> Value e
+pRenameLink (VString old) (VString new) = unitResultToValue (renameLink old new)
+pRenameLink _ _ = panic "renameLink: expected String String"
+
+export
+pFsync : Value e -> <FileWrite | e> Value e
+pFsync (VString path) = unitResultToValue (fsync path)
+pFsync _ = panic "fsync: expected String"
