@@ -185,14 +185,10 @@ issueRe = compileOrPanic "^#[0-9]"
 -- ── small helpers ─────────────────────────────────────────────────────────
 
 nthOf : Int -> List a -> a
-nthOf i xs = match head (drop i xs)
-  Some x => x
-  None => panic "nthOf: index out of range"
+nthOf i xs = optionOrPanic "nthOf: index out of range" (head (drop i xs))
 
 lastOf : List a -> a
-lastOf xs = match head (reverse xs)
-  Some x => x
-  None => panic "lastOf: empty list"
+lastOf xs = optionOrPanic "lastOf: empty list" (head (reverse xs))
 
 firstOr : a -> List a -> a
 firstOr d xs = optionOr d (head xs)

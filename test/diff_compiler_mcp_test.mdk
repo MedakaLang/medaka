@@ -2541,7 +2541,7 @@ fmtInPlaceRun dir =
           expectEqual (Some (JBool False)) (answerIsError written),
         ],
       ),
-      ("the CLI changes it", expectTrue (wanted /= unformattedSource)),
+      ("the CLI changes it", expectNotEqual wanted unformattedSource),
       ("the written file", expectEqual (Ok wanted) (readFile messy)),
       ("the formatted file", expectEqual (Ok "g = 1\n") (readFile tidy)),
       (

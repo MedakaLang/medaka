@@ -76,7 +76,7 @@ import string.{
 import int
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
-  expectTextContainsAll, fail, labelFail, pass, expectTrue
+  expectTextContainsAll, fail, labelFail, pass, expectTrue, expectNotEqual
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnOk, makeSymlink, medakaBin,
@@ -5950,7 +5950,7 @@ test "add: an annotated tag is peeled to the commit it tags" = withScratchDir
       "rev-parse", "v1"
     ]) (tagObject => thenAll (labelFail
       "the tag object is not the commit"
-      (expectFalse (tagObject == old))) (_ =>
+      (expectNotEqual tagObject old)) (_ =>
       addGrades
         dir
         "\{dir}/app"

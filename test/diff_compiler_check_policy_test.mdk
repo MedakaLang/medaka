@@ -467,7 +467,7 @@ sampleFails file entry why =
     Err e => fail "\{entry}: could not spawn: \{e}"
     Ok (code, out, err) => match lines (trim out)
       [verdict, sample] => expectAll [
-        expectTrue (code == 0),
+        expectEqual 0 code,
         expectEqualText "accepted. \{entry} requires only pure" verdict,
         expectTextContainsAll
           [

@@ -26,7 +26,7 @@ import string.{
 import int.{groupThousands}
 import test.{
   expectAll, expectAtLeast, expectEach, expectEqual, expectTextContainsAll,
-  expectTrue, fail, labelFail, expectFalse
+  expectTrue, fail, labelFail, expectFalse, Expectation
 }
 import test_process.{boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot}
 
@@ -40,6 +40,7 @@ chomp : String -> String
 chomp s = optionOr s (stripSuffix "\n" s)
 
 -- The absolute form of a path whose directory exists.
+absOf : String -> <Exec> Result String String
 absOf path = match runVerb "sh" [
   "-c",
   "cd \"$(dirname \"$1\")\" && echo \"$(pwd)/$(basename \"$1\")\"",
@@ -53,28 +54,41 @@ absOf path = match runVerb "sh" [
 
 -- A shell body run in a fresh empty directory. In it, $0 is the absolute
 -- medaka binary and $1 the absolute program file.
+inScratch : String -> String
 inScratch body =
   "d=$(mktemp -d); cd \"$d\" || exit 99; \{body}; rc=$?; cd /; rm -rf \"$d\"; exit $rc"
 
+runIn : String -> String
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
 
 -- The run under the policy file beside the program.
+runUnderPolicy : String
 runUnderPolicy = "MEDAKA_STRICT=1 \"$0\" run --policy \"${1%.mdk}.toml\" \"$1\""
 
+buildIn : String -> String
 buildIn pre =
   "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && \{pre}./prog"
 
+spawnBody : String ->
+  String ->
+  String ->
+  <Exec> Result String (Int, String, String)
 spawnBody bin file body =
   boundedVerbSeconds 300 "sh" ["-c", inScratch body, bin, file]
 
 -- Stdout of a spawn that exited 0 with nothing on stderr, else why it did not.
+clean : Result String (Int, String, String) -> Result String String
 clean (Err e) = Err e
 clean (Ok (0, out, "")) = Ok out
 clean (Ok (code, out, err)) =
   Err "exit \{intToString code}, stdout \{debug out}, stderr \{debug err}"
 
+fixture : String -> <IO> String
 fixture name = "\{medakaRoot ()}/\{dirRel}/\{name}"
 
+withBinAndFile : String ->
+  (String -> String -> <Exec, FileRead, IO> Expectation) ->
+  <Exec, FileRead, IO> Expectation
 withBinAndFile name k = match absOf (medakaBin ())
   Err e => fail e
   Ok bin => match absOf (fixture "\{name}.mdk")
@@ -82,18 +96,25 @@ withBinAndFile name k = match absOf (medakaBin ())
     Ok file => k bin file
 
 -- The program `name` under `body`, graded against `<recorded>.out`.
+gradedAs : String -> String -> String -> <Exec, FileRead, IO> Expectation
 gradedAs recorded name body = withBinAndFile
   name
   (bin file => match readFile (fixture "\{recorded}.out")
     Err e => fail "cannot read \{recorded}.out: \{e}"
     Ok want => expectEqual (Ok want) (clean (spawnBody bin file body)))
 
+graded : String -> String -> <Exec, FileRead, IO> Expectation
 graded name body = gradedAs name name body
 
 -- The program `name` under `body` must fail with stderr containing `needle`.
+rejected : String -> String -> String -> <Exec, FileRead, IO> Expectation
 rejected name body needle = rejectedAll name body [needle]
 
 -- As `rejected`, with every one of `needles` in the stderr.
+rejectedAll : String ->
+  String ->
+  List String ->
+  <Exec, FileRead, IO> Expectation
 rejectedAll name body needles = withBinAndFile
   name
   (bin file => match spawnBody bin file body
@@ -101,6 +122,7 @@ rejectedAll name body needles = withBinAndFile
     Ok (0, out, _) => fail "\{name} was accepted: stdout \{debug out}"
     Ok (_, _, err) => expectTextContainsAll needles err)
 
+pageText : Unit -> <FileRead, IO> Result String String
 pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
   Err e => Err "cannot read \{pageRel}: \{e}"
   Ok text => Ok (replaceAll "\\|" "|" text)
@@ -772,6 +794,7 @@ test "the page quotes every compiler message the programs produce" =
 cellMarker : String
 cellMarker = "  -- cells\n"
 
+cheatParts : String -> <FileRead, IO> Result String (String, List String)
 cheatParts name = match readFile (fixture "\{name}.mdk")
   Err e => Err e
   Ok text => match split cellMarker text

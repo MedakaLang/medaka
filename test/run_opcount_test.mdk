@@ -58,6 +58,9 @@ opsFloor : Int
 opsFloor = 1000000
 
 -- (exit code, stdout, stderr) of `medaka run file`, with `pre` env settings.
+runWith : List String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
 runWith pre file =
   boundedVerbSeconds
     300

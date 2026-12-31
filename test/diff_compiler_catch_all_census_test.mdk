@@ -366,7 +366,7 @@ flushTop cur acc = if isEmpty cur then acc else acc ++ [fromChars cur]
 tupleParts : String -> Option (List String)
 tupleParts s =
   if startsWith "(" s && endsWith ")" s then
-    keepTuple (commaParts (innerChars s))
+    keepTuple (commaParts (stripEnds s))
   else
     None
 
@@ -384,8 +384,8 @@ commaGo depth cur acc (c :: rest) =
   else
     commaGo (depth + bracketDelta c) (cur ++ [c]) acc rest
 
-innerChars : String -> List Char
-innerChars s = initChars (tailChars (toList (toChars s)))
+stripEnds : String -> List Char
+stripEnds s = initChars (tailChars (toList (toChars s)))
 
 tailChars : List Char -> List Char
 tailChars [] = []
@@ -412,7 +412,7 @@ afterFirst sep p = match split sep p
 unwrapParens : String -> String
 unwrapParens p =
   if startsWith "(" p && endsWith ")" p && isNone (tupleParts p) then
-    unwrapParens (trim (fromChars (innerChars p)))
+    unwrapParens (trim (fromChars (stripEnds p)))
   else
     p
 
