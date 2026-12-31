@@ -618,7 +618,7 @@ public export data ServedFront = ServedFront {
 -- the identity given there, checks and records the rest, each under the digest
 -- [content] gives of what importers read of it.  [expected] gives the identity
 -- the store's files were recorded against for a module that has none of its own
--- (`types.tc_types.StepKeys`).
+-- (`types.tc_drive.StepKeys`).
 public export data ChainSteps =
   | RecordSteps
   | RecordFiles (OrdMap String)

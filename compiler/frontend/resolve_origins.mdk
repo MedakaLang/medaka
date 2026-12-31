@@ -34,7 +34,7 @@ stampTyOrigins = stampTyOriginsWith (_ => None)
 
 -- What a module's scope binds a spelling to in a namespace: the declaration, or
 -- none when it binds nothing or two declarations (a reported resolve error).
--- The same alias as `types.tc_types.PreludeAnswer`: `frontend` may not import
+-- The same alias as `types.tc_mark_sets.PreludeAnswer`: `frontend` may not import
 -- `types`, so each side declares its own.
 type ScopeAnswer = Ns -> String -> Option NameRef
 

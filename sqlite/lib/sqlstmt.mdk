@@ -481,7 +481,7 @@ aliasWord =
     (w => if isReserved w || isNonAliasKeyword w then None else Some w)
     word
 
--- SQL keywords that `lib.sqlparse.isReserved` does NOT cover (they belong to
+-- SQL keywords that `lib.sqltoken.isReserved` does NOT cover (they belong to
 -- constructs this engine rejects — set operators, unsupported join modifiers,
 -- `USING`, CTEs) but which must still never be swallowed as a table/column
 -- alias.  Without this, `FROM a RIGHT JOIN b` would silently parse as `a` aliased

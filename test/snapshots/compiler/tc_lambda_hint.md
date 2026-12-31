@@ -49,7 +49,7 @@ refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfWholeHeldLabel msg
 refusesAtBound _ = False
 
 -- Whether the effect leak message [msg] performs the whole of a label that its row
--- holds.  The wording is `types.tc_unify.effectLeakMsg`'s, "performs <A> where only <B>
+-- holds.  The wording is `types.tc_unify_rows.effectLeakMsg`'s, "performs <A> where only <B>
 -- is allowed": a message worded otherwise is no such leak, so a change of that wording
 -- ends this help and nothing else.
 leakOfWholeHeldLabel : String -> Bool
