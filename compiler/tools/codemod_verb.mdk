@@ -9,7 +9,7 @@ import support.replace_file.{rewriteSource}
 import list.{uniqueOn}
 import frontend.ast.{Decl(..)}
 import frontend.parser.{parseWithPositions}
-import driver.loader.{readSourceE}
+import driver.source_read.{readSourceE}
 import driver.front_gate.{ppParseError}
 import tools.codemod.{
   findCodemod, codemodMk, codemodWarnDecls, codemodListing, codemodSource,

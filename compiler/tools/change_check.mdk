@@ -23,7 +23,10 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.main_shape.{mainShapeWarnings}
-import driver.loader.{idAndDecls, readDeps, stdlibOwnership, targetSearchRoots}
+import driver.load_records.{idAndDecls}
+import driver.project_manifest.{readDeps}
+import driver.module_trust.{stdlibOwnership}
+import driver.search_roots.{targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import frontend.ast.{Decl, Loc(..), Ns(..)}
 import frontend.name_scope.{declaredNames}

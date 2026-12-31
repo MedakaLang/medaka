@@ -12,7 +12,8 @@ import frontend.import_qualifier.{moduleQualifier}
 import list.{last, partition}
 import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import driver.loader.{readsStdlib, availableModuleIds, moduleFileOf}
+import driver.import_spelling.{readsStdlib, moduleFileOf}
+import driver.missing_module.{availableModuleIds}
 import support.util.{listLen, filterList, contains}
 import backend.llvm_symbols as LlvmSymbols
 

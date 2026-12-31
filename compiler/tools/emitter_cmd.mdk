@@ -39,7 +39,7 @@ import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
-import driver.loader.{LoadedDecls(..), idAndDecls}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,

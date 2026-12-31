@@ -12,7 +12,7 @@ import support.replace_file.{rewriteSource}
 import string.{lines}
 import args.{ArgSpec, Args(..), spec, switch, unknownFlagMessage}
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import driver.loader.{readSourceE, readTargetE}
+import driver.source_read.{readSourceE, readTargetE}
 import driver.front_gate.{ppParseError}
 import support.cli_targets.{expandLintTarget}
 

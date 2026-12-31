@@ -19,16 +19,11 @@
 -- through its imports, and is a certain answer only when there is one.
 
 import array.{get as arrayAt}
-import driver.loader.{
-  DerivedProject(..),
-  canonicalPathId,
-  deriveProject,
-  importSpellings,
-  moduleFileOf,
-  projectDirOf,
-  readDeps,
-  rekeyImports,
-}
+import driver.search_roots.{DerivedProject(..), deriveProject, projectDirOf}
+import driver.module_mint.{canonicalPathId}
+import driver.import_edges.{importSpellings, rekeyImports}
+import driver.import_spelling.{moduleFileOf}
+import driver.project_manifest.{readDeps}
 import driver.diagnostic_value.{Diag}
 import frontend.ast.{
   Decl(..), Loc(..), binopDispatchMethod, locLine, unopMethod

@@ -16,10 +16,11 @@ import types.target_profile.{selectedProfile}
 import types.typecheck.{
   elaborateModulesWithReport, checkedFfiExternTypeNamesModules
 }
-import driver.loader.{
-  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
-  stdlibOwnership, idAndPath, idAndDecls, loadedSourceOf
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
+import driver.entry_file.{stdinEntry, stdinReadOverride}
+import driver.module_trust.{stdlibOwnership}
+import driver.load_records.{idAndPath, idAndDecls, loadedSourceOf}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }

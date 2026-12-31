@@ -36,7 +36,7 @@ import backend.package_plan.{
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emit_child.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
 import path.{dirname}
-import driver.loader.{
+import driver.load_records.{
   LoadedDecls(..), idAndDecls, loadedSourceDigest, loadedSourceOf
 }
 import support.replace_file.{writeAllAtomically}

@@ -1,0 +1,91 @@
+-- Reads the text of a source file: from disk for a load, for a verb's target, and
+-- for a file a verb reads again or writes back.
+
+import support.stage_count.{stageBump}
+import support.path.{hostTextAt}
+import fs.{errCode}
+import support.util.{
+  startsWith,
+}
+
+-- The text of a Medaka source file, or why it could not be read: `Err None`
+-- for a file that is not valid UTF-8, `Err (Some msg)` with the host's text of
+-- `readFile`'s message (`hostTextAt`: no error token, no path) for any other failure.
+-- `readFile` words the encoding refusal for a library caller (use
+-- `readFileBytes`); a source file wants the compiler's own wording, and `--json`
+-- its own code.
+export
+readSourceE : String -> <FileRead> Result (Option String) String
+readSourceE path =
+  stageBump "read.source"
+  match readFile path
+    Ok src => Ok src
+    Err e =>
+      if errCode e == "EILSEQ" then Err None else Err (Some (hostTextAt path e))
+
+-- Why [path] cannot be the file of a load, or of a verb that reads its target
+-- again or writes it back, or `None`.  A pipe or another special file gives its text once and is
+-- empty after that, and where opening a descriptor's name shares its offset
+-- (macOS) so does a regular file under `/dev/stdin` or `/dev/fd/`: the second
+-- reader would judge an empty program.
+export
+readOnceFault : String -> <FileRead> Option String
+readOnceFault path =
+  let special = match statFile path
+    Ok (_, isDirectory, isRegular, _) => not isDirectory && not isRegular
+    Err _ => False
+  if special || path == stdinPath || startsWith "/dev/fd/" path then
+    Some
+      "a pipe or another special file gives its text only once; save the program to a file"
+  else
+    None
+
+-- The file name of standard input.
+export
+stdinPath : String
+stdinPath = "/dev/stdin"
+
+-- `readSourceE` for a file that is read again or written back
+-- (`readOnceFault`).
+export
+readTargetE : String -> <FileRead> Result (Option String) String
+readTargetE path = match readOnceFault path
+  Some why => Err (Some why)
+  None => readSourceE path
+
+-- The message for a source file that is not valid UTF-8.
+export
+sourceNotUtf8Message : String -> String
+sourceNotUtf8Message path =
+  "\{path}: not valid UTF-8; re-save the file as UTF-8"
+
+-- `readSourceE` with the failure as the line a verb prints: the encoding
+-- refusal as an `Error:` naming the path, any other failure as `<path>: <reason>`.
+export
+readSource : String -> <FileRead> Result String String
+readSource path = match readSourceE path
+  Ok src => Ok src
+  Err None => Err "Error: \{sourceNotUtf8Message path}"
+  Err (Some e) => Err "\{path}: \{e}"
+
+-- The text of a verb's target file. A file that cannot be read fails with
+-- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
+-- its own. A file that is not valid UTF-8 keeps `readSource`'s line, which
+-- already names the path.
+export
+readVerbTarget : String -> String -> <FileRead> Result String String
+readVerbTarget verb path = verbRead verb path (readSourceE path)
+
+-- `readVerbTarget` for a verb that reads the file again or writes it back
+-- (`readOnceFault`).
+export
+readKeptTarget : String -> String -> <FileRead> Result String String
+readKeptTarget verb path = verbRead verb path (readTargetE path)
+
+verbRead : String ->
+  String ->
+  Result (Option String) String ->
+  Result String String
+verbRead _ _ (Ok src) = Ok src
+verbRead _ path (Err None) = Err "Error: \{sourceNotUtf8Message path}"
+verbRead verb path (Err (Some e)) = Err "medaka \{verb}: \{path}: \{e}"

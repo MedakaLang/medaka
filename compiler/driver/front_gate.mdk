@@ -37,20 +37,16 @@ import driver.check_json.{
   CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
   cjWithOverrideNotes, ppCheckJson
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.load_error.{LoadError(..)}
 import driver.loader.{
-  LoadedDecls(..),
-  LoadError(..),
-  ModuleParser,
-  loadProgramFilesUsing,
-  OverrideNote,
-  idAndDecls,
-  targetSearchRoots,
-  loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
-  idAndPath,
-  projectTrust,
-  readSource,
+  ModuleParser, loadProgramFilesUsing, loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE
 }
+import driver.override_notes.{OverrideNote}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{projectTrust}
+import driver.source_read.{readSource}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}

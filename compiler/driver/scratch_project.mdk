@@ -7,7 +7,8 @@ import driver.build_output.{firstWriteError}
 import driver.link_inputs.{targetGraph, PlanSite(..), judgedPlanOf}
 import fs.{makeDirAll}
 import support.util.{joinNl}
-import driver.loader.{findProjectRootOrSelf, readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
+import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
 import driver.link_libraries.{ForeignLib(..)}
 import support.manifest.{keyValueLine}

@@ -1,0 +1,207 @@
+-- The words of a fault of an import that names or reaches a package, and what
+-- those words read from the disk (`ImportNotes`), which `driver.import_faults`
+-- finds where the fault is raised: the text is a pure function of the fault and
+-- its notes.
+
+import support.path.{stripMdk}
+import driver.package_graph.{ImportTarget(..)}
+import string as Str
+import list.{take}
+import support.util.{
+  joinWith,
+}
+
+import driver.module_path.{slashToDot}
+import driver.package_fault_text.{lineRef}
+
+-- For an import that names a package: the modules of that package, and for a
+-- package the importer does not declare, the names of the declaring package and
+-- of the importer, the importer's manifest and the path that manifest should
+-- give the package.  For an import that finds nothing in a dependency: the
+-- dependency's name, its directory and the names it declares.  For an import
+-- that reaches a file of another package: the importer's name, the directory of
+-- its package and its manifest (`inHasManifest`: the root package may have none),
+-- the name of the package the file belongs to (`None` for the stdlib), the path
+-- the importer's manifest should give it, and the step the reader takes
+-- (`OtherRemedy`); `inRename`, the step for a package whose name is no key
+-- that manifest takes (`None`: it is one).
+public export data ImportNotes = ImportNotes {
+  inModules : List String,
+  inDeclarer : Option String,
+  inImporter : Option String,
+  inManifest : Option String,
+  inPath : Option String,
+  inRoot : Option String,
+  inDeclares : List String,
+  inOwner : Option String,
+  inRootDir : Option String,
+  inHasManifest : Bool,
+  inRemedy : OtherRemedy,
+  inRename : Option String,
+}
+
+-- What the reader does about a file of another package, decided where the
+-- fault is raised and worded by `importErrorText`.  `DeclaredAs k`: the
+-- importer's package declares that package under `k`.  `OwnPackage`: the file
+-- is the importer's own package's, reached through a dependency on its parent.
+-- `Overridden k by path`: the importer declares it as `k`, and the root
+-- package `by` replaces that line with `path`.  `FetchedImporter why`: the
+-- importer is a fetched copy, so its manifest is not the one to edit; `why` is
+-- `None` when the package's name is a key a manifest of it can write, else the
+-- reason it is not.  `FetchedBoundary key`: the package lies
+-- inside the fetched copy the importer's package declares as `key`.
+-- `SameName`: the package has the importer's own name.  `RenamePackage`: its
+-- name is no key a manifest accepts (`keyAccepted`), so the package is renamed
+-- in its own manifest.  `AddLine`: its name is a key.
+public export data OtherRemedy =
+  | NoRemedy
+  | DeclaredAs String
+  | OwnPackage
+  | Overridden String String String
+  | FetchedImporter (Option String)
+  | FetchedBoundary (Option String)
+  | SameName
+  | RenamePackage
+  | AddLine
+
+export
+noImportNotes : ImportNotes
+noImportNotes = ImportNotes {
+  inModules = [],
+  inDeclarer = None,
+  inImporter = None,
+  inManifest = None,
+  inPath = None,
+  inRoot = None,
+  inDeclares = [],
+  inOwner = None,
+  inRootDir = None,
+  inHasManifest = True,
+  inRemedy = NoRemedy,
+  inRename = None,
+}
+
+export
+importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+importErrorText written _ (NotInPackage name _) notes
+  | written == name = match notes.inModules
+    [] =>
+      "import `\{written}`: `\{name}` is a package, not a module, and it has no modules."
+    m :: _ =>
+      "import `\{written}`: `\{name}` is a package, not a module. Import one of its modules, for example `import \{name}.\{m}`."
+importErrorText written importer (NotInPackage name root) notes =
+  let missing = optionOr written (Str.stripPrefix "\{name}." written)
+  "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
+importErrorText written importer (Undeclared l) notes =
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); \{ownText notes} does not declare it. \{addLineText l.dlName notes}"
+importErrorText written importer (OtherPackage file boundary) notes =
+  let own = noteText notes.inImporter
+  let rest =
+    slashToDot (stripMdk (optionOr file (Str.stripPrefix "\{boundary}/" file)))
+  let at = "import `\{written}`\{inImporter importer}: \{file} belongs to"
+  match notes.inOwner
+    None => "\{at} the stdlib, not to `\{own}`. Write `import \{rest}`."
+    Some name => match notes.inRemedy
+      OwnPackage =>
+        "\{at} this package, `\{own}` (\{boundary}), which a dependency on its parent reaches. Write `import \{rest}`."
+      SameName =>
+        "\{at} a different package that is also named `\{own}` (\{boundary}), not to the one that imports it. \{packageStepText rest notes}"
+      remedy =>
+        let first =
+          "\{at} package `\{name}` (\{boundary}), not to \{ownText notes}."
+        "\{first} \{otherRemedyText name rest notes remedy}"
+importErrorText written importer _ notes =
+  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
+
+-- The importer's package as a fault names it: by its name, and by its
+-- directory when it has no manifest to hold the name.
+ownText : ImportNotes -> String
+ownText notes =
+  let own = noteText notes.inImporter
+  if notes.inHasManifest then
+    "`\{own}`"
+  else
+    "`\{own}` (\{noteText notes.inRootDir})"
+
+-- The step that makes an import of a file of the package [name] load.
+otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
+otherRemedyText _ rest notes (DeclaredAs k) =
+  "`\{noteText notes.inImporter}` declares it as `\{k}`: write `import \{k}.\{rest}`."
+otherRemedyText _ rest notes (Overridden k by path) =
+  "`\{noteText notes.inImporter}` declares it as `\{k}`, but `\{by}` overrides `\{k}` to `\{path}`. \{packageStepText rest notes}"
+otherRemedyText name _ notes (FetchedImporter why) =
+  let fetched =
+    "`\{noteText notes.inImporter}` is a fetched, immutable copy, so its manifest is not edited here"
+  match why
+    None =>
+      "\{fetched}: use a commit of it whose `[dependencies]` hold `\{name} = \"\{noteText notes.inPath}\"`."
+    Some reason =>
+      "\{fetched}, and `\{name}` cannot be the key of that line: \{reason}. The package is renamed in its own manifest, and a commit of `\{noteText notes.inImporter}` declares it under its new name."
+otherRemedyText name _ _ (FetchedBoundary (Some k)) =
+  "`\{name}` is inside the fetched copy of `\{k}` and is reached through `\{k}`; a path into the cache is not a line to commit. Depend on `\{name}` from its own source, or use what `\{k}` offers."
+otherRemedyText name _ _ (FetchedBoundary None) =
+  "`\{name}` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `\{name}` from its own source."
+otherRemedyText _ rest notes RenamePackage = packageStepText rest notes
+otherRemedyText name _ notes AddLine = addLineText "\{name}" notes
+otherRemedyText _ _ _ OwnPackage = ""
+otherRemedyText _ _ _ SameName = ""
+otherRemedyText _ _ _ NoRemedy = ""
+
+-- Add the line `[key] = "<path>"` to the importer's manifest, which may not
+-- exist yet.
+addLineText : String -> ImportNotes -> String
+addLineText key notes = addLineThen key notes "."
+
+-- `addLineText`, ending in [tail].
+addLineThen : String -> ImportNotes -> String -> String
+addLineThen key notes tail =
+  let line = "`\{key} = \"\{noteText notes.inPath}\"`"
+  let manifest = noteText notes.inManifest
+  if notes.inHasManifest then
+    "Add \{line} under `[dependencies]` in \{manifest}\{tail}"
+  else
+    "Create \{manifest} with \{line} under `[dependencies]`\{tail}"
+
+-- The step that makes an import of [rest] from a package the importer's
+-- manifest does not declare load: a line under the package's own name, when a
+-- manifest accepts it as a key (`inRename` is `None`), else the package is
+-- renamed.
+packageStepText : String -> ImportNotes -> String
+packageStepText rest notes = match notes.inRename
+  Some rename => rename
+  None =>
+    addLineThen
+      (noteText notes.inOwner)
+      notes
+      ", then write `import \{noteText notes.inOwner}.\{rest}`."
+
+-- A note a fault's wording reads; the fault's own arm fills every note it reads.
+noteText : Option String -> String
+noteText note = optionOr "" note
+
+-- The sentence naming the dependencies a package declares.
+declaresText : String -> List String -> String
+declaresText package [] = "`\{package}` declares no dependencies."
+declaresText package names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  "`\{package}` declares: \{quoted}."
+
+-- The sentence naming a package's modules, at most [modulesShown] of them.
+modulesText : List String -> String
+modulesText [] = "It has no modules."
+modulesText ms =
+  let shown = take modulesShown ms
+  let more = length ms - length shown
+  let names = joinWith ", " (map (m => "`\{m}`") shown)
+  if more > 0 then
+    "Its modules: \{names} and \{intToString more} more."
+  else
+    "Its modules: \{names}."
+
+modulesShown : Int
+modulesShown = 20
+
+export
+inImporter : String -> String
+inImporter "" = ""
+inImporter importer = " in \{importer}"

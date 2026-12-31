@@ -1,0 +1,131 @@
+-- The step offered to an importer that reaches a package it does not declare.
+
+import test.{expectEach, expectEqual}
+import test_process.{withScratchDir}
+import list.{last}
+import string.{split}
+import driver.import_fault_text.{OtherRemedy(..)}
+import driver.import_faults.{ForeignReach(..), otherRemedy}
+import driver.package_graph.{packageGraphOf}
+import support.path.{relativeBetween}
+
+import driver.written_tree_test_support_test.{writeTree, needs}
+
+-- ── the path from one directory to another ───────────────────────────────────
+
+test "a sibling directory is one step up and one down" =
+  expectEqual "../gamma" (relativeBetween "/r/alpha" "/r/gamma")
+
+test "a deeper importer climbs one step for each of its own directories" =
+  expectEqual "../../gamma" (relativeBetween "/r/libs/alpha" "/r/gamma")
+
+test "a directory below the importer is written downward" =
+  expectEqual "./vendor/gamma" (relativeBetween "/r/app" "/r/app/vendor/gamma")
+
+test "a directory is its own relative path" =
+  expectEqual "." (relativeBetween "/r/app" "/r/app")
+
+test "a directory above the importer is only steps up" =
+  expectEqual "../.." (relativeBetween "/r/a/b" "/r")
+
+remedyKind : OtherRemedy -> String
+remedyKind AddLine = "add a line"
+remedyKind RenamePackage = "rename the package"
+remedyKind _ = "other"
+
+-- The step offered for the package at [boundary], named by its last segment,
+-- to the module of the package at [dir] that the load of `app/main.mdk` under
+-- [base] reaches under [root].
+remedyFor : String -> String -> String -> String -> <IO> String
+remedyFor base root dir boundary =
+  match packageGraphOf "\{base}/app/main.mdk" ["\{base}/app", "stdlib"]
+    Err _ => "a rejected tree"
+    Ok g =>
+      remedyKind
+        (otherRemedy ForeignReach {
+          stdlib = Some "stdlib",
+          graph = g,
+          root = root,
+          dir = dir,
+          boundary = boundary,
+          name = optionOr "" (last (split "/" boundary)),
+        })
+
+-- An importer in the dependency `d`, whose nested package `foo` is named as a
+-- top-level directory of the root package `app`, is renamed; the nested package
+-- `bar` is offered a line.
+test "a dependency's nested package named like a directory of the root package is offered a rename" = withScratchDir
+  (dir => needs
+    (writeTree dir [
+      ("app/medaka.toml", """
+[dependencies]
+d = "../d"
+"""),
+      ("app/foo/z.mdk", ""),
+      ("app/main.mdk", ""),
+      ("d/medaka.toml", """
+[package]
+name = "d"
+"""),
+      ("d/foo/medaka.toml", """
+[package]
+name = "foo"
+"""),
+      ("d/bar/medaka.toml", """
+[package]
+name = "bar"
+"""),
+    ])
+    (_ =>
+      let d = "\{dir}/app/../d"
+      expectEach [
+        (
+          "named like a directory of the root package",
+          expectEqual "rename the package" (remedyFor dir d d "\{d}/foo"),
+        ),
+        (
+          "named like nothing there",
+          expectEqual "add a line" (remedyFor dir d d "\{d}/bar"),
+        ),
+      ]))
+
+-- A key the importer's manifest declares already, for another directory, is
+-- no key for a nested package: the line would be declared twice.
+test "a nested package named like a key the importer declares is offered a rename" = withScratchDir
+  (dir => needs
+    (writeTree dir [
+      (
+        "app/medaka.toml",
+        """
+[dependencies]
+foo = "../other"
+""",
+      ),
+      ("app/main.mdk", ""),
+      ("app/sub/foo/medaka.toml", """
+[package]
+name = "foo"
+"""),
+      ("app/sub/bar/medaka.toml", """
+[package]
+name = "bar"
+"""),
+      ("other/medaka.toml", """
+[package]
+name = "foo"
+"""),
+    ])
+    (_ =>
+      let app = "\{dir}/app"
+      expectEach [
+        (
+          "named like a declared key",
+          expectEqual
+            "rename the package"
+            (remedyFor dir app app "\{app}/sub/foo"),
+        ),
+        (
+          "named like no declared key",
+          expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
+        ),
+      ]))

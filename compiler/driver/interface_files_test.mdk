@@ -15,9 +15,9 @@ import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.prelude_sources.{readPreludeSourcesAs}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesLocatedE, loadErrorMessage
-}
+import driver.load_records.{LoadedDecls(..)}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),

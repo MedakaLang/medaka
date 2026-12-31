@@ -48,11 +48,14 @@ import types.capability_manifest.{
   EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
   InvocationProtocol(..)
 }
-import driver.loader.{
-  loadProgramFilesLocatedE, loadErrorMessage, idAndDecls, LoadedDecls(..),
-  stdlibOwnership, idAndPath, moduleFileOf, canonicalPathId, readDeps,
-  findProjectRootOrSelf
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
+import driver.load_records.{idAndDecls, LoadedDecls(..), idAndPath}
+import driver.module_trust.{stdlibOwnership}
+import driver.import_spelling.{moduleFileOf}
+import driver.module_mint.{canonicalPathId}
+import driver.project_manifest.{readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
 import support.path.{dirOf}
 import list.{last, init}
 import string.{join, lines, startsWith, replaceFirst, trim}

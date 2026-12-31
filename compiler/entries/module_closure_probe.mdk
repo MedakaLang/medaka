@@ -26,9 +26,10 @@
 -- line.  With no root given the entry's own directory is the home, so the default
 -- roots do not follow an entry that is a link into another package.
 
-import driver.loader.{
-  LoadedDecls(..), entrySearchRoots, loadProgramFilesE, loadErrorMessage
-}
+import driver.load_records.{LoadedDecls(..)}
+import driver.search_roots.{entrySearchRoots}
+import driver.loader.{loadProgramFilesE}
+import driver.load_error.{loadErrorMessage}
 import driver.package_graph.{entryDirOfRoots}
 import support.path.{dirOf}
 import string.{unlines}

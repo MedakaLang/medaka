@@ -3,7 +3,8 @@
 import driver.stdlib_exports.{
   exportsAmong, moduleExports, spellsName, stdlibExportsReader, stdlibExportsRef
 }
-import driver.loader.{availableModuleIds, moduleFileOf}
+import driver.missing_module.{availableModuleIds}
+import driver.import_spelling.{moduleFileOf}
 import support.ordmap.{omInsert, omLookup}
 import test_process.{withScratchDir}
 import test.{expectAll, expectAtLeast, expectEqual, fail}

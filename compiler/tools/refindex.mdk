@@ -84,13 +84,10 @@ import frontend.parser.{
   declPosLine,
   declPosEndLine,
 }
-import driver.loader.{
-  LoadedDecls(..),
-  siblingPairsAmong,
-  siblingPairsOf,
-  loadProgramFilesLocatedCachedE,
-  canonicalPathId,
-}
+import driver.load_records.{LoadedDecls(..)}
+import driver.test_siblings.{siblingPairsAmong, siblingPairsOf}
+import driver.loader.{loadProgramFilesLocatedCachedE}
+import driver.module_mint.{canonicalPathId}
 import frontend.import_qualifier.{qualifierAliases}
 import frontend.visibility.{
   carriedRows,

@@ -10,7 +10,7 @@ import frontend.ast.{Decl}
 import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
-import driver.loader.{readSource}
+import driver.source_read.{readSource}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}

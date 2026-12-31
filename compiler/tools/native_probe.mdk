@@ -30,7 +30,7 @@ import driver.build_request.{
   probeBuildPaths, BuildOptions(..), probeBuildOptions
 }
 import driver.scratch_project.{ScratchProbe(..), scratchProbeManifest}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import list.{zip}

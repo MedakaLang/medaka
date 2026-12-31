@@ -32,13 +32,9 @@ import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
 import driver.parse_failures.{parseFailureDiags}
 import frontend.parser.{ParseError, Positions}
-import driver.loader.{
-  findProjectRoot,
-  findProjectRootOrSelf,
-  manifestLintInternal,
-  readKeptTarget,
-  readVerbTarget,
-}
+import driver.search_roots.{findProjectRoot, findProjectRootOrSelf}
+import driver.project_manifest.{manifestLintInternal}
+import driver.source_read.{readKeptTarget, readVerbTarget}
 import driver.diagnostics.{FileDiags(..), diagIsError}
 import driver.diag_text.{ppSeverity, ppDiagCliLines, ppDiagCliSrc, srcLinesArr}
 import driver.diag_json.{cjAllToJson}

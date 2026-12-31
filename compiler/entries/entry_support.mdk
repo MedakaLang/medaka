@@ -137,21 +137,14 @@ import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts}
 import eval.top_groups.{funNamesOf, dropShadowed}
 import driver.package_graph.{entryDirOf}
-import driver.loader.{
-  LoadedDecls(..),
-  idAndDecls,
-  foreignFiles,
-  LoadError(..),
-  loadErrorMessage,
-  loadProgramFilesLocatedE,
-  loadProgramFilesUsing,
-  findProjectRoot,
-  manifestSiteRoot,
-  idAndPath,
-  scratchOwnership,
-  standInOwnership,
-  stdlibOwnership,
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.module_trust.{
+  foreignFiles, scratchOwnership, standInOwnership, stdlibOwnership
 }
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.loader.{loadProgramFilesLocatedE, loadProgramFilesUsing}
+import driver.search_roots.{findProjectRoot}
+import driver.project_manifest.{manifestSiteRoot}
 import types.private_mangle.{mangleUnitsEvFor, MangledUnits(..)}
 import driver.main_autoprint.{
   valueMainCandidate,

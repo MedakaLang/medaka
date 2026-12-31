@@ -70,16 +70,25 @@ import types.tc_types.{
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
+import driver.source_read.{sourceNotUtf8Message}
+import driver.load_graph.{GraphJudged}
 import driver.loader.{
-  sourceNotUtf8Message, GraphJudged, JudgedLoad(..), LoadError(..),
-  LoadedDecls(..), ModuleParser, OverrideNote(..), loadErrorSite,
-  loadErrorMessage, loadProgramFilesLocatedCachedNotesE,
-  loadProgramFilesLocatedCachedSourcesJudgedE, loadedSourceOf,
-  parseCachedLocated, idAndDecls, projectTrust, stdlibOwnership,
-  nestedImportNote, availableModulesHint, entryDirectory, importWritten,
-  missingModuleHelp, idAndPath, findProjectRootOrSelf
+  JudgedLoad(..), ModuleParser, loadProgramFilesLocatedCachedNotesE,
+  loadProgramFilesLocatedCachedSourcesJudgedE
 }
-export import driver.loader.{siblingPairsOf}
+import driver.load_error.{LoadError(..), loadErrorSite, loadErrorMessage}
+import driver.load_records.{
+  LoadedDecls(..), loadedSourceOf, idAndDecls, idAndPath
+}
+import driver.override_notes.{OverrideNote(..)}
+import driver.parse_memo.{parseCachedLocated}
+import driver.module_trust.{projectTrust, stdlibOwnership}
+import driver.missing_module.{
+  nestedImportNote, availableModulesHint, importWritten, missingModuleHelp
+}
+import driver.entry_file.{entryDirectory}
+import driver.search_roots.{findProjectRootOrSelf}
+export import driver.test_siblings.{siblingPairsOf}
 import support.util.{
   joinNl, listLen, lookupAssoc, anyList, allList, filterList, reverseL
 }

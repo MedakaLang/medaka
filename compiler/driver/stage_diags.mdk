@@ -17,7 +17,8 @@ import frontend.resolve_error_text.{
 }
 import types.publish.{Behind(..)}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{OverrideNote(..), moduleNameOf}
+import driver.override_notes.{OverrideNote(..)}
+import driver.load_records.{moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
 import frontend.exhaust.{ExhaustWarning(..)}
 import frontend.marker.{ShadowedMethod(..)}

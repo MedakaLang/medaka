@@ -17,9 +17,10 @@
 
 import driver.diagnostic_value.{Diag(..), diagIdText}
 import driver.diagnostics.{diagIsError, loadErrorDiag}
-import driver.loader.{
-  importSpellings, packageFaultsOf, readDeps, targetSearchRoots
-}
+import driver.import_edges.{importSpellings}
+import driver.load_graph.{packageFaultsOf}
+import driver.project_manifest.{readDeps}
+import driver.search_roots.{targetSearchRoots}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}

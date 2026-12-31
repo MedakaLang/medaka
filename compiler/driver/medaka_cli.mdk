@@ -40,7 +40,7 @@ import support.stage_count.{stageCountInit, stageDump, stageExit}
 import driver.source_stamp.{BuildSources(..)}
 import args.{ArgSpec, Args(..), spec, oneOf, lastValue, unknownFlagMessage}
 import frontend.desugar_cache.{desugaredPrelude}
-import driver.loader.{EntryTrust}
+import driver.module_trust.{EntryTrust}
 import tools.test_options.{testHelpText, Report(..)}
 import tools.probe_transcript.{PolicySource(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}

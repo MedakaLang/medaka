@@ -1,0 +1,91 @@
+-- The file an import reads, and the import that reaches a file, for a caller outside
+-- a load.
+
+import support.path.{canonicalOrSelf}
+import driver.package_graph.{ImportTarget(..), declaredContext, resolveImport}
+import list.{last}
+import support.util.{
+  joinDot,
+}
+
+import driver.module_path.{
+  fileOfModuleId, segmentsUnder, isImportSegment, underDir
+}
+
+-- The file an `import` spelled `spelling` reads in a load with `deps` and the
+-- search `roots`: a declared dependency's module when its first segment is a
+-- declared name, else the first root holding it (`resolveImport`).  This is how a module outside the loader turns a module name
+-- into a file.
+export
+moduleFileOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Option String
+moduleFileOf deps roots spelling =
+  match resolveImport (declaredContext deps roots) spelling
+    Found file _ => Some file
+    _ => None
+
+-- Whether an `import` spelled [mid], the id of a module of the stdlib, reads that
+-- module in a load over the search [roots], whose last is the stdlib: a project's
+-- own file of the spelling is read before it.  No dependency has such a name.
+export
+readsStdlib : List String -> String -> <IO> Bool
+readsStdlib roots mid = match last roots
+  Some stdlibDir =>
+    map canonicalOrSelf (moduleFileOf [] roots mid)
+      == Some (canonicalOrSelf (fileOfModuleId stdlibDir mid))
+  None => False
+
+-- The spelling an `import` in a load with `deps` and the search `roots` reaches
+-- the file at `path` by: the first of its paths below a dependency's root
+-- (prefixed by the dependency's name), then below a search root, written with
+-- dots, whose segments are each one import identifier and which
+-- `moduleFileOf` resolves back to that file, compared by realpath.  `Err`
+-- says why there is none.  This is how a module outside the loader turns a
+-- file into an import it can write.
+export
+importSpellingOf : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Result String String
+importSpellingOf deps roots path =
+  let cPath = canonicalOrSelf path
+  let paths =
+    flatMap (depSpelling cPath) deps ++ flatMap (rootSpelling cPath) roots
+  match paths
+    [] => Err "no search root holds it"
+    first :: _ => match filter (all isImportSegment) paths
+      [] =>
+        let bad = optionOr "" (find (seg => not (isImportSegment seg)) first)
+        Err
+          "no import can write its path below a search root, because `\{bad}` is not one identifier"
+      written@(shown :: _) =>
+        match find (readsFile deps roots cPath) (map joinDot written)
+          Some spelling => Ok spelling
+          None => Err (readsOther deps roots (joinDot shown))
+
+-- Why the import spelled `spelling` does not reach the file it spells.
+readsOther : List (String, String) -> List String -> String -> <IO> String
+readsOther deps roots spelling = match moduleFileOf deps roots spelling
+  Some file =>
+    "the import `\{spelling}` reads `\{canonicalOrSelf file}` instead"
+  None => "the import `\{spelling}` reads no module"
+
+depSpelling : String -> (String, String) -> <IO> List (List String)
+depSpelling cPath (name, root) =
+  let cRoot = canonicalOrSelf root
+  if underDir cRoot cPath then [name :: segmentsUnder cRoot cPath] else []
+
+rootSpelling : String -> String -> <IO> List (List String)
+rootSpelling cPath root =
+  let cRoot = canonicalOrSelf root
+  if underDir cRoot cPath then [segmentsUnder cRoot cPath] else []
+
+readsFile : List (String, String) ->
+  List String ->
+  String ->
+  String ->
+  <IO> Bool
+readsFile deps roots cPath spelling =
+  map canonicalOrSelf (moduleFileOf deps roots spelling) == Some cPath

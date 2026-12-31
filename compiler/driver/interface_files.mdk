@@ -11,11 +11,14 @@ import support.ordmap.{
 import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
 }
-import driver.loader.{
-  LoadedDecls(..), ModuleParser, JudgedLoad(..), idAndDecls,
-  loadProgramFilesLocatedCachedSourcesJudgedE, loadErrorMessage, loadedSourceOf,
-  loadedSourceDigest, availableModuleIds
+import driver.load_records.{
+  LoadedDecls(..), idAndDecls, loadedSourceOf, loadedSourceDigest
 }
+import driver.loader.{
+  ModuleParser, JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
+}
+import driver.load_error.{loadErrorMessage}
+import driver.missing_module.{availableModuleIds}
 import io.{runCommandOk}
 import frontend.visibility.{declUseIds, exportedValueNames, useModuleIds}
 import types.effect_rows.{Atom}

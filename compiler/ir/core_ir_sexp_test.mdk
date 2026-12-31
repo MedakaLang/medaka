@@ -56,12 +56,10 @@ import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.dce.{dceFilter}
 import backend.core_validate.{validateBinderStamps}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
-import driver.loader.{
-  idAndDecls,
-  loadErrorMessage,
-  loadProgramFilesLocatedE,
-  stdlibOwnership,
-}
+import driver.load_records.{idAndDecls}
+import driver.load_error.{loadErrorMessage}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.module_trust.{stdlibOwnership}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{elaborateModulesWithReport, driveInputsFor}
 import frontend.desugar.{desugarIn}

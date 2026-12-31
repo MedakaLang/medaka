@@ -145,7 +145,7 @@ import tools.lint.{
   indexForRun,
   StdlibIndex,
 }
-import driver.loader.{targetSearchRoots}
+import driver.search_roots.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..), singleRootId}
 import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}

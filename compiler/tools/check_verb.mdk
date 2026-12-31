@@ -44,11 +44,12 @@ import args.{
 }
 import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
 import frontend.resolve_trust.{moduleTrusted}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesUsing, heldSourceOverride, readTargetE,
-  readKeptTarget, typedFile, targetSearchRoots, idAndDecls, foreignFiles,
-  projectTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.loader.{loadProgramFilesUsing}
+import driver.entry_file.{heldSourceOverride, typedFile}
+import driver.source_read.{readTargetE, readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{foreignFiles, projectTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText, loadFailureTextBy}
 import driver.diagnostics.{
   CheckDrive(..), CheckDump(..), FrontProgram(..), FrontOutput(..), Diag(..),

@@ -16,7 +16,7 @@ import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.core_ir.{LinkedRows}
 import tools.vm_run.{

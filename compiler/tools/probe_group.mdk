@@ -43,7 +43,7 @@ import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.emit_child.{standInText}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{
   probeNameNonce, runtimeAlias, runtimeDependencyName, runtimeShimModule
