@@ -14,7 +14,7 @@ import frontend.ast.{
   Decl(..),
 }
 import types.route_key.{implRouteKeyWord}
-import eval.eval.{buildMethodReqCounts}
+import eval.dict_params.{buildMethodReqCounts}
 import list.{lookup}
 
 boxTy : Ty

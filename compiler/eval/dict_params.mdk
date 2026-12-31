@@ -1,0 +1,153 @@
+-- How many dictionaries an impl's method takes before its own arguments, indexed by
+-- method and instance word.
+
+import frontend.ast.{
+  ifaceMethodName, Pat(..), FunClause(..), IfaceMethod(..), MethodDefault(..),
+  ImplMethod(..), Decl(..)
+}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
+import support.util.{reverseL, startsWith}
+import types.dispatch_keys.{buildIfaceDispatch}
+import types.disposition.{DispositionTable, inheritorsOf}
+import types.route_key.{implRouteKeyWord, ifaceWordOf}
+
+-- ARGSTAMP-UNIFY / genuine #21: per (impl-method-name, route-word) the number of
+-- LEADING dict params the elaborated impl method consumes.  An arg-position RDict site
+-- forwards the dispatch dict's nested reqs, but the dict can be OVER-provisioned
+-- (the structural dict route + the requires-only impl table can attribute an
+-- element req to a List-tagged dict even when THIS method's List impl has no
+-- `requires` — two interfaces sharing the head tag).  Emit tolerates this (its
+-- dispatch chain loads only reqCount of the matched impl); eval must too: forward
+-- only the first reqCount of the dict's reqs.  None ⇒ no entry ⇒ method takes 0
+-- leading dicts (forward none).
+methodReqCountRef : Ref (OrdMap (OrdMap Int))
+methodReqCountRef = Ref omEmpty
+
+-- The dispatch table and the req-count index applyMethodDicts consults are derived
+-- from the SAME decl list and are only correct together, so every driver installs
+-- them through ONE call.  (#413's fix shipped as a shared `applyMethodDicts` that both interpreters
+-- call — but only eval.mdk's drivers filled methodReqCountRef, so on the Core-IR
+-- interpreter the lookup always returned None and the fix was INERT.  Sharing the
+-- code is not sharing the DATA: bind them here so a driver cannot install one
+-- without the other.)  [dispositions] is the elaboration's table, `None` for an
+-- untyped program.
+export
+installDispatchTables : Option DispositionTable ->
+  List Decl ->
+  List ((String, String, String), List Int)
+installDispatchTables dispositions allDecls =
+  let disp = buildIfaceDispatch allDecls
+  methodReqCountRef :=
+    methodReqCountIndex (buildMethodReqCounts dispositions allDecls)
+  inheritedEntryRef :=
+    methodReqCountIndex (flatMap (inheritedEntryRows dispositions) allDecls)
+  disp
+
+-- Per (method, instance word): the entries that are an inherited default rather
+-- than a method the instance supplies.  Such an entry's leading dictionary after
+-- its method-level ones is its RECEIVER -- the dictionary that selected it -- where
+-- a supplied method takes that dictionary's `requires` (`applyMethodDicts`).
+inheritedEntryRef : Ref (OrdMap (OrdMap Int))
+inheritedEntryRef = Ref omEmpty
+
+inheritedEntryRows : Option DispositionTable ->
+  Decl ->
+  List ((String, String), Int)
+inheritedEntryRows dt (DAttrib _ d) = inheritedEntryRows dt d
+inheritedEntryRows (Some dt) (DInterface { name, ifaceOrigin, methods, ... }) =
+  flatMap
+    (m =>
+      map
+        (shape => ((ifaceMethodName m, shape.isWord), 1))
+        (inheritorsOf (ifaceWordOf ifaceOrigin name) (ifaceMethodName m) dt))
+    methods
+inheritedEntryRows _ _ = []
+
+export
+isInheritedEntry : String -> String -> Bool
+isInheritedEntry mname word = match omLookup mname !inheritedEntryRef
+  Some words => omHasKey word words
+  None => False
+
+export
+buildMethodReqCounts : Option DispositionTable ->
+  List Decl ->
+  List ((String, String), Int)
+buildMethodReqCounts dispositions prog =
+  flatMap (implMethodReqCounts dispositions) prog
+
+-- Each defined impl method is addressed by the word a dictionary for its instance
+-- carries: the instance's canonical interface/type key.
+implMethodReqCounts : Option DispositionTable ->
+  Decl ->
+  List ((String, String), Int)
+implMethodReqCounts dt (DAttrib _ d) = implMethodReqCounts dt d
+implMethodReqCounts _ (DImpl { iface, tys, methods, implOrigin, ... }) =
+  let key = implRouteKeyWord implOrigin iface tys None
+  map (implMethodReqCountEntry key) methods
+-- an inherited default's entry takes its receiver after its own method-level
+-- dictionaries (`inheritedDefaultEntries`)
+implMethodReqCounts (Some dt) (DInterface { name, ifaceOrigin, methods, ... }) =
+  flatMap (inheritedDefaultReqCounts dt (ifaceWordOf ifaceOrigin name)) methods
+implMethodReqCounts _ _ = []
+
+inheritedDefaultReqCounts : DispositionTable ->
+  String ->
+  IfaceMethod ->
+  List ((String, String), Int)
+inheritedDefaultReqCounts dt ifaceWord (IfaceMethod mname _ (Some (MethodDefault ((FunClause pats _) :: _))) _) =
+  map
+    (shape => ((mname, shape.isWord), leadingImplDictPats pats + 1))
+    (inheritorsOf ifaceWord mname dt)
+inheritedDefaultReqCounts _ _ _ = []
+
+implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)
+implMethodReqCountEntry key (ImplMethod mname pats _) =
+  ((mname, key), leadingImplDictPats pats)
+
+-- Count the ABI already written into the dict-passed definition.  Deriving this
+-- from a bare method-name signature is ambiguous when unrelated interfaces reuse a
+-- method name, the same collision that makes the canonical alias live.
+export
+leadingImplDictPats : List Pat -> Int
+leadingImplDictPats ((PVar x _ _) :: rest) =
+  if startsWith "$dict" x then 1 + leadingImplDictPats rest else 0
+leadingImplDictPats _ = 0
+
+-- Preserve the row builder's first-match semantics while indexing its two existing
+-- String keys.  The reverse is performed once at installation because omInsert is
+-- last-write-wins.
+methodReqCountIndex : List ((String, String), Int) -> OrdMap (OrdMap Int)
+methodReqCountIndex rows = methodReqCountIndexGo (reverseL rows) omEmpty
+
+methodReqCountIndexGo : List ((String, String), Int) ->
+  OrdMap (OrdMap Int) ->
+  OrdMap (OrdMap Int)
+methodReqCountIndexGo [] index = index
+methodReqCountIndexGo (((mname, route), count) :: rest) index =
+  let routes = optionOr omEmpty (omLookup mname index)
+  methodReqCountIndexGo
+    rest
+    (omInsert mname (omInsert route count routes) index)
+
+export
+subClampZero : Int -> Int -> Int
+subClampZero a b = if a - b < 0 then 0 else a - b
+
+-- #413: Option-returning.  A MISSING entry (a route word no impl of this method is
+-- filed under — a tag the route never narrowed) must stay distinguishable from a
+-- genuine reqCount of 0:
+--   * Some 0 = "this impl DOES define the method, and it declares NO leading dict
+--     params" (a terminal body like `s _ = 2`, which dict_pass gave none because it
+--     reads none) ⇒ the call site's impl dicts must be DROPPED, or the dict lands in
+--     the first value param.  That is #413.
+--   * None  = no entry answers, and the call site's dicts pass through unchanged.
+-- Every inherited default has an entry too: it takes its method-level dictionaries
+-- and then one more, its receiver (`inheritedDefaultReqCounts`).
+-- Callers take the indexed Option once and derive every consumer from it (see
+-- applyMethodDicts).
+export
+lookupMethodReqCountOpt : String -> String -> Option Int
+lookupMethodReqCountOpt mname tag = do
+  routes <- omLookup mname !methodReqCountRef
+  omLookup tag routes

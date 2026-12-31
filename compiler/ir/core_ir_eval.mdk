@@ -59,11 +59,11 @@ import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
   externBindings, readOutput, resetOutput, applyDicts, applyMethodDicts,
-  coalesceImpls, installDispatchTables, implMethodNames, moduleExports,
-  importsMapFor, withSubjectFull, importFrameOf, ModExports(..), methodAtNarrow,
-  requireMethodRoute, applyValues, preludeShadowNames, globalFramesWith,
-  moduleGlobalFrames, coreImportExports, moduleCoreExports, CoreSurface(..),
-  foreignCells, oneModuleFacts, initScope
+  coalesceImpls, implMethodNames, moduleExports, importsMapFor, withSubjectFull,
+  importFrameOf, ModExports(..), methodAtNarrow, requireMethodRoute,
+  applyValues, preludeShadowNames, globalFramesWith, moduleGlobalFrames,
+  coreImportExports, moduleCoreExports, CoreSurface(..), foreignCells,
+  oneModuleFacts, initScope
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
@@ -86,6 +86,7 @@ import eval.operators.{
 }
 import eval.clauses.{isNullary}
 import eval.dispatch.{narrowToIface}
+import eval.dict_params.{installDispatchTables}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
