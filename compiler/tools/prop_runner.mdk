@@ -21,10 +21,11 @@ import frontend.ast.{
   PropParam(..),
   Ty(..),
 }
-import eval.eval.{apply, eval, readOutput, recordCreateValue, resetOutput}
+import eval.eval.{apply, eval, readOutput, resetOutput}
 import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
 import eval.render.{ppValue}
 import eval.env.{extendEnv, envFrameCells, lookupEnv, lookupRuntimeBinding}
+import eval.records.{recordCreateValue}
 import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}

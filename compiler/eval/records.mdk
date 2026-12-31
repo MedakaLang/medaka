@@ -1,0 +1,120 @@
+-- Records and variants with named fields: building one, reading a field and
+-- updating fields.
+
+import eval.abort.{updateEvalLoc, runtimePanic}
+import eval.constructors.{ctorFieldOrdersRef, namedCtorFields}
+import eval.render.{ppValue}
+import eval.value.{Value(..)}
+import frontend.ast.{Loc}
+import list.{zipWith}
+import support.diag_codes.{DiagCode(..)}
+import support.ordmap.{omLookup}
+import support.util.{lookupAssoc}
+import types.private_mangle.{displayCtorName}
+
+-- A named-field constructor (registered in ctorFieldOrdersRef) builds the same
+-- positional VCon its positional application builds, the field assignments
+-- reordered into declaration order, so every reader sees one shape however the
+-- value was built.  A constructor the table does not hold builds a VRecord.
+export
+recordCreateValue : String -> List (String, Value e) -> Value e
+recordCreateValue name assigns = match omLookup name !ctorFieldOrdersRef
+  Some order => VCon name (recordCreateVals name order assigns)
+  None => VRecord name assigns
+
+recordCreateVals : String ->
+  List String ->
+  List (String, Value e) ->
+  List (Value e)
+recordCreateVals _ fields assigns = go fields
+  where
+    go [] = []
+    go (f :: fs) = match lookupAssoc f assigns
+      Some v => v :: go fs
+      None => panic ("missing field: " ++ f)
+
+export
+evalRecordUpdate : Value e -> List (String, Value e) -> Value e
+evalRecordUpdate (VRecord name existing) updates =
+  VRecord name (map (mergeField updates) existing)
+evalRecordUpdate (VCon name vals) updates =
+  match omLookup name !ctorFieldOrdersRef
+    Some order => VCon name (applyVariantUpdates updates order vals)
+    None => panic "record update on non-record"
+evalRecordUpdate _ _ = panic "record update on non-record"
+
+mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
+mergeField updates (k, v) = match lookupAssoc k updates
+  Some v2 => (k, v2)
+  None => (k, v)
+
+-- The update `Con {..}` met a value built by another constructor: E-VARIANT-UPDATE at
+-- [site], the start of the update's base, naming the constructor the update requires.
+export
+variantUpdateMiss : Loc -> String -> a
+variantUpdateMiss site con =
+  updateEvalLoc site
+  runtimePanic
+    EVariantUpdateMiss
+    "variant update expects a value built by constructor \{displayCtorName con}"
+
+-- The base of an update `Con {..}`, checked before the replacements are evaluated, as the
+-- Core decision does.
+export
+variantReceiver : Loc -> String -> Value e -> Value e
+variantReceiver site con (v@(VCon con' _ | VRecord con' _))
+  | con /= con' = variantUpdateMiss site con
+  | otherwise = v
+variantReceiver _ _ v = v
+
+-- variant (named-field constructor) update: `Con { base | f = v … }`.
+-- Looks up the constructor's field order from ctorFieldOrdersRef, then replaces
+-- positional values for the named fields in `updates`, keeping the rest.
+export
+evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
+evalVariantUpdate con (VCon _ vals) updates =
+  VCon con (applyVariantUpdates updates (ctorFieldOrderFor con) vals)
+-- A constructor `ctorFieldOrdersRef` does not hold builds a `VRecord`
+-- (`recordCreateValue`); mirror `evalRecordUpdate`'s merge, keeping the tag.
+evalVariantUpdate _ (VRecord con' fields) updates =
+  VRecord con' (map (mergeField updates) fields)
+evalVariantUpdate con v _ =
+  panic "evalVariantUpdate: not a constructor: \{con} got \{ppValue v}"
+
+ctorFieldOrderFor : String -> List String
+ctorFieldOrderFor con = match omLookup con !ctorFieldOrdersRef
+  Some fs => fs
+  None => panic ("evalVariantUpdate: unknown constructor " ++ con)
+
+applyVariantUpdates : List (String, Value e) ->
+  List String ->
+  List (Value e) ->
+  List (Value e)
+applyVariantUpdates updates fs vs = zipWith (applyFieldUpdate updates) fs vs
+
+applyFieldUpdate : List (String, Value e) -> String -> Value e -> Value e
+applyFieldUpdate updates field old = optionOr old (lookupAssoc field updates)
+
+export
+evalValueField : Value e -> Value e
+evalValueField (VRef cell) = !cell
+evalValueField (VRecord _ fields) =
+  optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+evalValueField (VCon name vals) = match namedCtorFields name vals
+  Some fields =>
+    optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+  None => panic "field access on non-record/ref"
+evalValueField _ = panic "field access on non-record/ref"
+
+export
+evalField : Value e -> String -> Value e
+evalField (VRecord _ fields) field = fieldOr fields field
+evalField (VCon name vals) field = match namedCtorFields name vals
+  Some fields => fieldOr fields field
+  None => panic "field access on non-record"
+evalField _ _ = panic "field access on non-record"
+
+fieldOr : List (String, Value e) -> String -> Value e
+fieldOr fields field = match lookupAssoc field fields
+  Some v => v
+  None => panic ("unknown field: " ++ field)

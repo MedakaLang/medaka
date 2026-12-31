@@ -59,14 +59,12 @@ import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
   evalArithAt, evalUnopAt, consVal, appendVal, externBindings, isNullary,
-  readOutput, resetOutput, evalRange, rangeListMk, rangeArrayMk,
-  evalRecordUpdate, recordCreateValue, evalValueField, evalField, applyDicts,
+  readOutput, resetOutput, evalRange, rangeListMk, rangeArrayMk, applyDicts,
   applyMethodDicts, coalesceImpls, installDispatchTables, implMethodNames,
   moduleExports, importsMapFor, withSubjectFull, importFrameOf, narrowToIface,
-  ModExports(..), evalVariantUpdate, variantUpdateMiss, methodAtNarrow,
-  requireMethodRoute, applyValues, preludeShadowNames, globalFramesWith,
-  moduleGlobalFrames, coreImportExports, moduleCoreExports, CoreSurface(..),
-  foreignCells, oneModuleFacts, initScope
+  ModExports(..), methodAtNarrow, requireMethodRoute, applyValues,
+  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
+  moduleCoreExports, CoreSurface(..), foreignCells, oneModuleFacts, initScope
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
@@ -79,6 +77,10 @@ import eval.env.{
   ffiExternNamesRef, externDeclNamesOfDecls
 }
 import eval.patterns.{matchPat}
+import eval.records.{
+  evalRecordUpdate, recordCreateValue, evalValueField, evalField,
+  evalVariantUpdate, variantUpdateMiss
+}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
