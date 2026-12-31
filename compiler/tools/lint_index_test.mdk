@@ -17,6 +17,7 @@ import test.{
   expectEqual,
   expectTrue,
   expectFalse,
+  expectNone,
   expectNotEqual,
   expectEach,
   fail,
@@ -36,8 +37,8 @@ import tools.lint_index.{
   rowShardPath, rowsNamed, rowsIn, stdlibRowsNamed, stdlibRows, projectRows,
   ProjectIndex, Query(..), Scope(..), mkProjectIndexWith, mkProjectIndexRoots,
   mkProjectIndexDeps, projectRowsNamed, indexFingerprint, fileRootOf,
-  rootRowsNamed, rootKnowsWord, FileRoot(..), recording, recordedAnswers,
-  answersHold, Answer(..)
+  rootRowsNamed, rootKnowsWord, rootModuleRowsNamed, FileRoot(..), recording,
+  recordedAnswers, answersHold, Answer(..)
 }
 import tools.lint.{
   StdlibIndex, Rule, Finding(..), Category(..), Scope(..), Ratchet(..),
@@ -305,6 +306,43 @@ test "a word is known as a record field or a module segment of the file's root o
     (
       "the other root's own field",
       expectTrue (rootKnowsWord idx (FileRoot "/r/b") "delta"),
+    ),
+  ]
+
+-- `f` in `tools.m` and in `ir.n` of one project, beside a stdlib module `list`.
+twoModules : ProjectIndex
+twoModules = mkProjectIndexRoots "" (parseRows "list" intId) [
+  ("/r", ["a1"], parseRows "tools.m" intId ++ parseRows "ir.n" stringId),
+]
+
+-- The modules that declare `name`: those `path` names, then the others.
+modulesOf : String -> String -> String -> Option (List String, List String)
+modulesOf file path name =
+  map
+    ((here, elsewhere) => (map modOf here, map modOf elsewhere))
+    (rootModuleRowsNamed twoModules file path name)
+
+test "the rows of a name are parted by the module a path names" =
+  let below = "/r/tools/x.mdk"
+  expectEach [
+    (
+      "a whole module id",
+      expectEqual (Some (["tools.m"], ["ir.n"])) (modulesOf below "tools.m" "f"),
+    ),
+    (
+      "the last segment of one",
+      expectEqual (Some (["ir.n"], ["tools.m"])) (modulesOf below "n" "f"),
+    ),
+    (
+      "a name the project does not declare",
+      expectEqual (Some ([], [])) (modulesOf below "n" "gone"),
+    ),
+    ("no such module", expectNone (modulesOf below "nope" "f")),
+    ("a stdlib module", expectNone (modulesOf below "list" "f")),
+    ("a directory of modules", expectNone (modulesOf below "tools" "m")),
+    (
+      "a file in the root directory itself",
+      expectNone (modulesOf "/r/x.mdk" "n" "f"),
     ),
   ]
 
@@ -1219,8 +1257,11 @@ otherSource = "public export data P = P { delta : Int }\n"
 -- The stale-backtick findings for `proj/a.mdk` against an index built from the
 -- projects of `paths`, with no stdlib.
 staleSeen : String -> List String -> <IO, FileRead> List String
-staleSeen dir paths =
-  let path = "\{dir}/proj/a.mdk"
+staleSeen dir paths = staleSeenIn "\{dir}/proj/a.mdk" dir paths
+
+-- `staleSeen` for the file `path`.
+staleSeenIn : String -> String -> List String -> <IO, FileRead> List String
+staleSeenIn path dir paths =
   let rule = StaleBacktick.rule
   match (
     indexForRostersIn "\{dir}/no-stdlib" "" [rule] [] "" False [] [] paths,
@@ -1272,6 +1313,91 @@ name = "o"
     ),
     ("control: declared in its own project, no finding", expectEqual [] own),
   ]
+
+-- `proj/tools/a.mdk` over a project where `cacheKey` is declared by `ir.keys`,
+-- `probeKey` only by a test module and `base` too.
+qualifiedSource : String
+qualifiedSource =
+  """
+-- moved away: `old_keys.cacheKey` and `ir.old_keys.cacheKey`; gone: `old_keys.lostKey`
+-- live: `ir.keys.cacheKey`, `keys.cacheKey`; a module of its own: `ir.keys`
+-- another language's: `record.lostKey`, `Keys.cacheKey`, `keys.mdk`, `nowhere.cacheKey`
+-- a plain qualifier and a name found nowhere: `keys.lostKey`
+-- in a string of this file: `keys.shownKey`
+-- only a test's helper: `probeKey`; a plain word a test declares too: `base`
+f : String -> String
+f x = "keys.shownKey" ++ x
+"""
+
+qualifiedCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
+qualifiedCase dir =
+  each
+    (d => resultOrPanic "test setup: makeDir \{d}" (makeDir "\{dir}/\{d}"))
+    ["proj", "proj/ir", "proj/tools"]
+  each
+    ((path, text) =>
+      resultOrPanic
+        "test setup: writeFile \{path}"
+        (writeFile "\{dir}/proj/\{path}" text))
+    [
+      ("medaka.toml", "[package]\nname = \"p\"\n"),
+      ("ir/keys.mdk", """
+        export
+        cacheKey : Int
+        cacheKey = 1
+        """),
+      ("ir/old_keys.mdk", """
+        export
+        other : Int
+        other = 1
+        """),
+      (
+        "ir/keys_test.mdk",
+        """
+        probeKey : Int
+        probeKey = 1
+
+        base : Int
+        base = 1
+        """,
+      ),
+      ("tools/a.mdk", qualifiedSource),
+      ("tools/a_test.mdk", qualifiedSource),
+    ]
+  let paths =
+    map
+      (p => "\{dir}/proj/\{p}")
+      ["ir/keys.mdk", "ir/old_keys.mdk", "ir/keys_test.mdk", "tools/a.mdk"]
+  let qualified = [
+    "`old_keys.cacheKey` in this comment: the module `old_keys` declares no `cacheKey`",
+    "`ir.old_keys.cacheKey` in this comment: the module `ir.old_keys` declares no `cacheKey`",
+    "`old_keys.lostKey` in this comment: the module `old_keys` declares no `lostKey`",
+  ]
+  let testOnly =
+    "`probeKey` in this comment is declared only for tests, in `ir.keys_test`"
+  expectEach [
+    (
+      "a module file",
+      expectEqual
+        (qualified ++ [testOnly])
+        (staleSeenIn "\{dir}/proj/tools/a.mdk" dir paths),
+    ),
+    (
+      "linted alone: the same findings",
+      expectEqual
+        (qualified ++ [testOnly])
+        (staleSeenIn "\{dir}/proj/tools/a.mdk" dir ["\{dir}/proj/tools/a.mdk"]),
+    ),
+    (
+      "a test file may name a test's helper",
+      expectEqual
+        qualified
+        (staleSeenIn "\{dir}/proj/tools/a_test.mdk" dir paths),
+    ),
+  ]
+
+test "a comment that names a function by a module that does not declare it is stale" =
+  withScratchDir qualifiedCase
 
 -- The index of the stdlib's rows and the project's rows.
 export
