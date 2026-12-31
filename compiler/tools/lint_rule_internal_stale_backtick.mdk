@@ -1,16 +1,12 @@
--- lint rule rule-comment-stale-backtick: a backticked name in a comment is declared nowhere, only for tests, or not by the module it is qualified with (#4319). Name the declaration that is live now.
+-- lint rule rule-comment-stale-backtick: a backticked identifier in a comment names nothing the project or the stdlib declares (#4319).
 
 import frontend.ast.{Loc(..), Decl(..)}
 import driver.diagnostics.{Severity(..)}
 import frontend.lexer.{Comment, Token(..), commentLine, commentText, tokenize}
 import frontend.parser.{Positions(..)}
-import support.util.{
-  allList, anyList, filterList, splitNl, listLen, isEmptyL, isNonEmptyL
-}
-import support.char.{isAlnum, isLower, isUpper, isDigit}
-import string.{
-  endsWith, split, startsWith, contains, lastIndexOf, stripPrefix, trim
-}
+import support.util.{anyList, filterList, splitNl, listLen, isEmptyL}
+import support.char.{isAlnum, isLower, isDigit}
+import string.{split, startsWith, contains, stripPrefix, trim}
 import hash_set.{HashSet, new, fromList, has, insertInPlace}
 import list.{mapWithIndex, drop, filterMap}
 import tools.lint_core.{
@@ -37,12 +33,10 @@ import tools.lint_core.{
 import tools.lint_index.{
   ProjectIndex,
   FileRoot,
-  IndexRow(..),
   Ns(..),
   fileRootOf,
   rootRowsNamed,
   rootKnowsWord,
-  rootModuleRowsNamed,
 }
 import tools.lint_shared.{lineLoc, ruleNameCommentStaleBacktick}
 
@@ -53,9 +47,9 @@ rule =
     RuleMeta {
       name = ruleNameCommentStaleBacktick,
       summary =
-        "a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, or a `module.name` names a module that does not declare it, and it occurs in no code line or doctest of the file (#4319)",
+        "a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)",
       doc =
-        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nTwo more kinds of name are findings. A camelCase name that only `_test` modules declare is one in a comment of any file that is not itself a test, since no other module can import it. So is a qualified `module.name`, where the module part is a module id of the project or its last segments, and that module declares no such name: write the module that declares it, not one that exports it again. A qualified name is skipped when the index cannot vouch for it: a stdlib module, a path that is itself a module, a name declared nowhere under a qualifier of one plain word, a span that stands on a code line of the file, or a file that lies directly in its project's root directory.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
+        "A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.\n\nBefore:\n  -- see `oldHelper` for the cache key\nAfter:\n  -- see `cacheKey` for the cache key",
       category = Style,
       scope = Internal,
       ratchet = Gated,
@@ -77,32 +71,29 @@ ruleStaleBacktick idx path facts _ _ =
   let ix = projectIndexOf idx
   let file = if facts.ffCanonPath == "" then path else facts.ffCanonPath
   let root = memoNew (_ => fileRootOf ix file)
-  let code = memoNew (_ => codeLinesOf (factCodeLines facts) prose)
-  let words = memoNew (_ => codeWords (memoGet code))
-  let problem =
-    span =>
-      if isIdentifier span then
-        staleName ix file root words span
-      else
-        staleQualified ix file code span
-  flatMap (commentFindings problem) (prose.proseBlocks ++ prose.proseLines)
+  let code = memoNew (_ => codeWords (factCodeLines facts) prose)
+  flatMap
+    (commentFindings (isStale ix root code))
+    (prose.proseBlocks ++ prose.proseLines)
 
--- The file's code lines and doctest inputs.  The lines a block comment continues
--- onto are left out: `factCodeLines` keeps them whole, as if they were code.
-codeLinesOf : Array String -> ProseComments -> List String
-codeLinesOf lines prose =
-  let kept = filterList (i => not (has i inBlock)) [0..arrayLength lines]
-  map (i => arrayGetUnsafe i lines) kept ++ doctestInputs prose
+-- Every whole word on the file's code lines and doctest inputs, built for the
+-- first name the index does not resolve.  The lines a block comment continues
+-- onto are skipped: `factCodeLines` keeps them whole, as if they were code.
+-- Only a word that could be asked about is kept: four characters or more,
+-- starting lowercase.
+codeWords : Array String -> ProseComments -> HashSet String
+codeWords lines prose = go 0
   where
     inBlock = fromList (flatMap continuationLines prose.proseBlocks)
-
--- Every whole word on `lines` that could be asked about: four characters or more,
--- starting lowercase.
-codeWords : List String -> HashSet String
-codeWords lines =
-  let words = new ()
-  each (l => lineWordsInto l words) lines
-  words
+    words = new ()
+    go i
+      | i >= arrayLength lines =
+        each (l => lineWordsInto l words) (doctestInputs prose)
+        words
+      | has i inBlock = go (i + 1)
+      | otherwise =
+        lineWordsInto (arrayGetUnsafe i lines) words
+        go (i + 1)
 
 -- The inputs of the file's doctests, `-- > e` or `> e` inside a block comment.
 -- `medaka test` runs them, so a name one binds or uses is as live as code.
@@ -143,32 +134,41 @@ continuationLines c =
   let first = commentLine c
   [first..first + listLen (splitNl (commentText c)) - 1]
 
-commentFindings : (String -> Option String) -> Comment -> List Finding
-commentFindings problem c =
+commentFindings : (String -> Bool) -> Comment -> List Finding
+commentFindings stale c =
   if contains "`" (commentText c) then
     flatMap
-      ((i, l) =>
-        map (finding (commentLine c + i)) (filterMap problem (backticked l)))
+      ((i, l) => lineFindings stale (commentLine c + i) l)
       (mapWithIndex (i l => (i, l)) (splitNl (commentText c)))
   else
     []
 
--- The backticked spans of one comment line.  A line with an odd number of
--- backticks pairs them unreliably (a span wrapped from the line above), so it
--- yields none.
-backticked : String -> List String
-backticked text =
-  let parts = split "`" text
-  if isEven (listLen parts) then [] else everyOther (drop 1 parts)
+lineFindings : (String -> Bool) -> Int -> String -> List Finding
+lineFindings stale line text =
+  map (finding line) (filterList stale (candidates text))
 
 finding : Int -> String -> Finding
-finding line message = Finding {
+finding line name = Finding {
   rule = ruleNameCommentStaleBacktick,
-  message = message,
+  message =
+    "`\{name}` in this comment names nothing declared in this file's project or the stdlib",
   severity = SevWarning,
   loc = Some (lineLoc "" line),
   fix = noFix,
 }
+
+-- The backticked identifiers of one comment line.  A line with an odd number of
+-- backticks pairs them unreliably (a span wrapped from the line above), so it
+-- yields none.
+candidates : String -> List String
+candidates text = if contains "`" text then backticked (split "`" text) else []
+
+backticked : List String -> List String
+backticked parts =
+  if isEven (listLen parts) then
+    []
+  else
+    filterList isIdentifier (everyOther (drop 1 parts))
 
 everyOther : List a -> List a
 everyOther [] = []
@@ -180,93 +180,21 @@ isIdentifier s =
   let cs = stringToChars s
   arrayLength cs > 0 && isLower (arrayGetUnsafe 0 cs) && all isAlnum cs
 
--- A test module, or a module kept beside the tests to serve them.
-isTestFile : String -> Bool
-isTestFile file = endsWith "_test.mdk" file || contains "/test/" file
-
--- What is wrong with a name.  The questions about the code of the file come last:
--- they read the whole of it.
-staleName : ProjectIndex ->
-  String ->
+-- `root` is the file's own project root in the index (`fileRootOf`), whose
+-- scope holds its declared dependencies too: a name that only an undeclared
+-- project of the run declares is as stale here as one nobody declares.
+isStale : ProjectIndex ->
   Memo FileRoot ->
   Memo (HashSet String) ->
   String ->
-  Option String
-staleName ix file root words name =
-  if foreignShape name then
-    None
-  else
-    let rows =
-      rootRowsNamed ix (memoGet root) NsValue name
-        ++ rootRowsNamed ix (memoGet root) NsType name
-    if not (goneFrom file name rows)
-      || rootKnowsWord ix (memoGet root) name
-      || isKeyword name
-      || has name (memoGet words) then
-      None
-    else match rows
-      [] =>
-        Some
-          "`\{name}` in this comment names nothing declared in this file's project or the stdlib"
-      row :: _ =>
-        Some
-          "`\{name}` in this comment is declared only for tests, in `\{row.ixrModule}`"
-
--- Whether `rows`, the declarations of `name`, leave a comment of `file` nothing to
--- speak of: there are none, or all are in test modules, which no other module can
--- import.  A test's helper with a name of one plain word (`base`) says nothing: the
--- comment uses the word for something else.
-goneFrom : String -> String -> List IndexRow -> Bool
-goneFrom file name rows =
-  isEmptyL rows
-    || not (isTestFile file)
-      && any isUpper (stringToChars name)
-      && allList (row => endsWith "_test" row.ixrModule) rows
-
--- A span `module.name` where no module so spelled declares the name.  A span that
--- stands on a code line, in a string say, names something of the program's own.
-staleQualified : ProjectIndex ->
-  String ->
-  Memo (List String) ->
-  String ->
-  Option String
-staleQualified ix file code span = match qualifiedName span
-  Some (path, name) if isStaleIn ix file path name
-    && not (anyList (contains span) (memoGet code)) =>
-    Some "`\{span}` in this comment: the module `\{path}` declares no `\{name}`"
-  _ => None
-
--- `(a.b, name)` of the span `a.b.name`: a dotted path whose module part is written
--- in lowercase, as a module id is.
-qualifiedName : String -> Option (String, String)
-qualifiedName span = do
-  dot <- lastIndexOf "." span
-  let path = stringSlice 0 dot span
-  let name = stringSlice (dot + 1) (stringLength span) span
-  if all isIdentifier (split "." path) && isName name then
-    Some (path, name)
-  else
-    None
-
-isName : String -> Bool
-isName s =
-  let cs = stringToChars s
-  arrayLength cs > 0
-    && isAlnum (arrayGetUnsafe 0 cs)
-    && not (isDigit (arrayGetUnsafe 0 cs))
-    && all isAlnum cs
-
--- Whether the module `path` once held `name`: it declares none now, and either
--- another module of the project does, or `path` is spelled as only a module id is
--- (`core_validate`, `tools.lint`).  A name found nowhere under a qualifier of one
--- plain word is as likely of another language (`repo.getRecords`, `main.users`).
-isStaleIn : ProjectIndex -> String -> String -> String -> Bool
-isStaleIn ix file path name =
+  Bool
+isStale ix root code name =
   not (foreignShape name)
-    && (match rootModuleRowsNamed ix file path name
-      Some ([], elsewhere) =>
-        isNonEmptyL elsewhere || contains "_" path || contains "." path
-      _ => False)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsValue name)
+    && isEmptyL (rootRowsNamed ix (memoGet root) NsType name)
+    && not (rootKnowsWord ix (memoGet root) name)
+    && not (isKeyword name)
+    && not (has name (memoGet code))
 
 -- Names that are not Medaka declarations by their spelling: a placeholder of
 -- at most three characters (`x`, `acc`), a mangled name (`core__map`), a

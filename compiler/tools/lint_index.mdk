@@ -77,10 +77,10 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
 }
-import string.{trimAscii, split, splitOnce, endsWith}
+import string.{trimAscii, split}
 import hash_map.{HashMap, new, insertInPlace, has, getOr, entries}
-import list.{partition, sortBy, reverse, unique, lookup}
-import path.{basename, dirname}
+import list.{sortBy, reverse, unique, lookup}
+import path.{basename}
 import fs.{makeDirAll}
 import io.{runVerb}
 import frontend.parser.{Positions, ParseError}
@@ -679,7 +679,6 @@ data IndexScope = IndexScope {
   ixsNames : List String,
   ixsModules : List String,
   ixsWords : Ref (Option (HashMap String Unit)),
-  ixsModulePaths : Ref (Option (HashMap String Unit)),
   ixsDigest : String,
 }
 
@@ -716,7 +715,6 @@ emptyScope = IndexScope {
   ixsNames = [],
   ixsModules = [],
   ixsWords = Ref None,
-  ixsModulePaths = Ref None,
   ixsDigest = "",
 }
 
@@ -854,7 +852,6 @@ mkScope digest rows =
     ixsNames = sortedUnique (map rowName signed),
     ixsModules = sortedUnique (map rowModule signed),
     ixsWords = Ref None,
-    ixsModulePaths = Ref None,
     ixsDigest = if digest == "" then rowsDigest rows else digest,
   }
 
@@ -878,24 +875,6 @@ wordsInto prev (r :: rest) words =
   insertNames r.ixrFields words
   if r.ixrModule == prev then () else insertNames (split "." r.ixrModule) words
   wordsInto r.ixrModule rest words
-
--- Every spelling a scope's module ids answer to: `a.b.c`, `b.c` and `c` for the
--- module `a.b.c`.  Built on the first `QModule` question.
-scopeModulePaths : IndexScope -> HashMap String Unit
-scopeModulePaths s = match !s.ixsModulePaths
-  Some paths => paths
-  None =>
-    let paths = new ()
-    each
-      (m => insertNames (pathTails m) paths)
-      (sortedUnique (map rowModule s.ixsRows))
-    s.ixsModulePaths := Some paths
-    paths
-
-pathTails : String -> List String
-pathTails path = match splitOnce "." path
-  Some (_, rest) => path :: pathTails rest
-  None => [path]
 
 isExportedSigValue : IndexRow -> Bool
 isExportedSigValue r = r.ixrKind == RkValue && r.ixrExported && rowHasSig r
@@ -982,8 +961,7 @@ scopeDigestOf ix scope =
 
 -- Every question a rule can ask: the rows of a scope named `name` in `ns`;
 -- every row of a scope; whether a word is a record field or module segment of
--- a scope (`QWord`); whether a dotted path is a module id of a scope or the last
--- segments of one (`QModule`); whether any row of the project or stdlib scope is in a
+-- a scope (`QWord`); whether any row of the project or stdlib scope is in a
 -- module; whether a stdlib module exports a signed value; whether a module the
 -- file imports with `*` is a file of the project (`QLocalMod`, answered from
 -- the states `withLocalModStates` was given); which root of the index a file
@@ -996,7 +974,6 @@ data Query =
   | QValueModule String
   | QLocalMod String
   | QWord Scope String
-  | QModule Scope String
   | QOwner String
 
 -- What the index returns for a `Query`.  The constructors are kinds of reply,
@@ -1019,8 +996,6 @@ answerOf ix (QValueModule modId) =
   AYes (elem modId std.ixsModules)
 answerOf ix (QLocalMod modId) = AYes (localModState ix modId == Some True)
 answerOf ix (QWord scope word) = AYes (has word (scopeWords (scopeOf ix scope)))
-answerOf ix (QModule scope path) =
-  AYes (has path (scopeModulePaths (scopeOf ix scope)))
 answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
   AText (ownerRootOf roots path)
 
@@ -1054,7 +1029,6 @@ queryKey (QKnows modId) = "k:\{modId}"
 queryKey (QValueModule modId) = "m:\{modId}"
 queryKey (QLocalMod modId) = "l:\{modId}"
 queryKey (QWord scope word) = "w\{scopeTag scope}:\{word}"
-queryKey (QModule scope path) = "p\{scopeTag scope}:\{path}"
 queryKey (QOwner path) = "o:\{path}"
 
 scopeTag : Scope -> String
@@ -1092,10 +1066,6 @@ readQuery root key =
     map
       (scope => QWord scope (stringSlice 3 n key))
       (scopeOfTag root (stringSlice 1 2 key))
-  else if tag == "p" && n >= 3 && stringSlice 2 3 key == ":" then
-    map
-      (scope => QModule scope (stringSlice 3 n key))
-      (scopeOfTag root (stringSlice 1 2 key))
   else if tag == "o" && n >= 2 && stringSlice 1 2 key == ":" then
     Some (QOwner (stringSlice 2 n key))
   else
@@ -1125,7 +1095,6 @@ scopesOf (QKnows _) = [ProjectScope, StdlibScope]
 scopesOf (QValueModule _) = [StdlibScope]
 scopesOf (QLocalMod _) = []
 scopesOf (QWord scope _) = [scope]
-scopesOf (QModule scope _) = [scope]
 scopesOf (QOwner _) = []
 
 -- The one way any accessor reads the index: answers `q`, and on a recording
@@ -1305,35 +1274,6 @@ rootKnowsWord : ProjectIndex -> FileRoot -> String -> Bool
 rootKnowsWord ix (FileRoot root) word =
   yesAsked ix (QWord (RootScope root) word)
     || yesAsked ix (QWord StdlibScope word)
-
--- The rows named `name` in the project of the file at canonical `file`, parted into
--- those of the modules `path` names, by a whole id (`tools.lint`) or its last
--- segments (`lint`), and the rest.  `None` when the index cannot vouch for the
--- answer:
---   * `path` names no module there, or `path.name` is a module itself;
---   * `path` names a stdlib module, of which the index holds only the exports;
---   * the file lies in the root directory itself.  For a file under no manifest
---     that is any directory, and the ones below it are no part of its project.
-export
-rootModuleRowsNamed : ProjectIndex ->
-  String ->
-  String ->
-  String ->
-  Option (List IndexRow, List IndexRow)
-rootModuleRowsNamed ix file path name =
-  let root = textAsked ix (QOwner file)
-  let scope = RootScope root
-  if dirname file /= root
-    && not (yesAsked ix (QModule StdlibScope path))
-    && yesAsked ix (QModule scope path)
-    && not (yesAsked ix (QModule scope "\{path}.\{name}")) then
-    Some
-      (partition
-        (r => r.ixrModule == path || endsWith ".\{path}" r.ixrModule)
-        (rowsAsked ix (QNamed scope NsValue name)
-          ++ rowsAsked ix (QNamed scope NsType name)))
-  else
-    None
 
 -- The same index told which modules a file imports with `*` are files of the
 -- project (`True`) and which are not.  A module the states do not name answers
