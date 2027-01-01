@@ -58,13 +58,14 @@ exec node "$SCRIPT_DIR/render_docs.mjs" \
   --exclude STDLIB.md,FP-STDLIB-DESIGN.md,P1-STDLIB-DESIGN.md \
   --title "The Medaka Standard Library" \
   --repo-root "$REPO_ROOT" \
-  --nav-link "Guide=../guide/index.html" \
-  --nav-link "Advanced=../advanced/index.html" \
-  --nav-link "Blog=../blog/index.html" \
-  --nav-link "GitHub=https://github.com/MedakaLang/medaka" \
+  --description "Every module of the Medaka standard library, with the signature of each name it exports." \
+  --sidebar-group "Modules=*" \
+  --sidebar-group "About the library=ENGINES" \
+  --sidebar-hide fs_host,env_host,grapheme_data,checksum.crc_table,test_process \
   --site-url "https://medaka-lang.dev/stdlib" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language." \
+  --route "docs/spec/SYNTAX.md=../reference/syntax" \
   --sibling "guide=../guide" \
   --sibling-exclude "guide=OUTLINE.md" \
   --sibling "advanced=../advanced" \

@@ -2,35 +2,50 @@
 //
 // Renders every `.md` file in a doc-set directory into a standalone HTML page,
 // using the committed `marked` bundle at vendor/marked/marked.js (no network, no
-// npm install at render time).
+// npm install at render time), and writes a Markdown copy beside each page.
 //
-// It is deliberately doc-set-agnostic: the input directory is an argument, so the
-// same generator serves docs/guide today and the ~28-page stdlib reference later
-// (#2384) without a second implementation.
+// It is doc-set-agnostic: the input directory is an argument, and the guide, the
+// advanced topics, the stdlib reference, the reference section and the blog are
+// five calls of it. What every page of the site shares (navigation, theme,
+// footer) is in site_shell.mjs; the stylesheet is docs.css, over theme.css.
 //
 //   node render_docs.mjs --src <dir> --out <dir> [options]
+//   node render_docs.mjs --fill <template.html> <out.html>
+//                      fill a hand-written page's <!-- site-head --> and
+//                      <!-- site-header --> comments (404.html)
 //
 // Options
 //   --src <dir>        input directory to enumerate `*.md` from   (required)
 //   --out <dir>        output directory for the rendered pages    (required)
-//   --exclude <a,b>    basenames NOT to render (still link-rewritable? no — an
-//                      excluded page is not in the rendered set, so links to it
-//                      fall through to the external rule below)
-//   --title <text>     doc-set title, used in <title> and the page header
+//   --exclude <a,b>    basenames NOT to render; a link to one takes the
+//                      external rule below
+//   --page <name>=<path>  one more page of this set, rendered from a file that
+//                      lives elsewhere in the repository (path from the repo
+//                      root): `--page syntax=docs/spec/SYNTAX.md`. Repeatable.
+//   --title <text>     doc-set title, used in <title> and the page list
+//   --description <text>  what the doc set is, in a sentence: the index page's
+//                      description, and its opening line when it is synthetic
+//   --sidebar-group <Label>=<a,b>  a labelled group of the page list, by page
+//                      name without `.md`; `*` stands for every page no group
+//                      names. Groups and pages appear in the order given, and
+//                      previous/next follow it. A name with no page is skipped,
+//                      so a group may name a chapter that is still to be written.
+//                      Repeatable; with none, the list is flat and sorted.
+//   --sidebar-hide <a,b>  pages that are rendered but not listed: no entry in the
+//                      page list, no previous/next, and noindex. Each must exist.
 //   --repo-url <url>   base URL that repo-relative links which leave the doc set
 //                      are rewritten against (default: the GitHub blob URL for
 //                      `main`). Pass `--repo-url ''` to leave them untouched.
 //   --repo-root <dir>  repo root used to resolve those out-of-set links
 //                      (default: the parent of this script's directory)
-//   --playground-url <href>  href to the playground's index.html from a
-//                      rendered page, used for the "open in playground" links
-//                      and the back-to-playground nav (default: '../index.html')
+//   --root-url <href>  href of the site's root from a rendered page (default
+//                      '../': a doc set is one directory below it)
 //   --css-name <file>  basename of the stylesheet this doc set emits and links
 //                      (default: 'guide.css'). Two doc sets rendered into the
 //                      same directory must not both claim one filename.
 //   --sibling <name>=<href>  a SIBLING doc set rendered beside this one: a link
 //                      to `../<name>/X.md` (a page of `docs/<name>/`, resolved
-//                      from the source's parent) is rewritten to `<href>/X.html`
+//                      from the source's parent) is rewritten to `<href>/X`
 //                      instead of to the repository, so the guide and the
 //                      advanced topics reach each other's rendered pages. The
 //                      source page must exist; a link to a missing one still
@@ -41,6 +56,9 @@
 //                      stdlib notes). A link to one of them is not a page on the
 //                      site, so it takes the repository rule like any other
 //                      out-of-set link. Repeatable; must name a declared sibling.
+//   --route <path>=<href>  a repository file another set renders with --page:
+//                      `--route docs/spec/SYNTAX.md=../reference/syntax`.
+//                      Repeatable.
 //   --dist <dir>       the directory of `.mdk` modules the playground page SHIPS
 //                      (playground/dist, staged by build_playground_wasm.sh).
 //                      Optional: given, a block importing a module that is not
@@ -50,37 +68,49 @@
 //   --no-run-links     emit no "open in playground" footer under Medaka blocks
 //                      (a doc set of prose whose code is illustration, not lessons).
 //   --site-url <url>   the ABSOLUTE url this doc set is served at (e.g.
-//                      https://medaka-lang.dev/guide). Given, every page gets
-//                      link-preview tags (og:*, twitter:card) so a shared link
-//                      renders a card; scrapers do not resolve relative urls.
+//                      https://medaka-lang.dev/guide). Given, every page gets a
+//                      canonical link and link-preview tags (og:*, twitter:card),
+//                      and the links in the Markdown copies become absolute.
 //   --og-image <url>   absolute url of the 1200x630 card image; needs --site-url.
 //   --og-image-alt <text>  alt text for that image.
 //   --no-pager         omit the previous/next links at the foot of each page
 //                      (a doc set whose pages are not read in order, like a blog).
-//   --no-toc           omit the "On this page" box above each page's article.
+//   --no-toc           omit "On this page".
 //
-// A page's og:description is the `<!-- description: … -->` comment in its source
+// A page's description is the `<!-- description: … -->` comment in its source
 // when there is one, else its first prose paragraph; `<!-- og-image: <file> -->`
 // gives that page its own card image, relative to --site-url, and
 // `<!-- og-image-alt: … -->` its alt text.
+//
+// ADDRESSES. A page is the file `X.html`, which a static host also serves at
+// `X`; Cloudflare Pages answers `X.html` with a redirect to `X`. Links are
+// therefore written without the extension, and old `.html` addresses keep working.
 //
 // Besides one page per source `.md`, the renderer emits a doc-set INDEX page at
 // `index.html`: a static host serves nothing at a bare directory URL without
 // one, so `/guide/` would 404 for anyone who types the route rather than
 // following a link into a specific chapter.
 //
-// Output contract (S-2 "open in playground" links and S-3 site wiring depend on
-// this shape — see playground/NOTES.md):
+// Output contract (the playground's "Open in Playground" round trip,
+// guide_wasm_differential.mjs and the e2e harness depend on this shape):
 //
-//   <div class="codeblock" data-lang="medaka" data-fence="medaka"
-//        data-source="<HTML-escaped raw fence body>">
+//   <div class="codeblock kind-medaka" data-lang="medaka" data-fence="medaka"
+//        data-source="<HTML-escaped raw fence body>" …>
 //     <pre><code class="language-medaka">…escaped source…</code></pre>
 //   </div>
 //
 // `data-source` carries the exact fence body, so a later pass can recover the
 // program text without re-parsing the Markdown. `data-lang` is the normalized
 // fence label (the token before any `:` or whitespace); `data-fence` is the raw
-// info string.
+// info string. `data-copy`, where present, asks docs.js for a copy button and
+// names the block.
+//
+// SCROLLING BLOCKS. A block that scrolls has to be a tab stop and one that fits
+// should not be, and only the browser knows which is which. So the page ships
+// `tabindex="0"` on every block whose longest line could overflow the narrowest
+// window supported (SCROLLS_OVER below), which errs on the side of reachable, and
+// docs.js measures and corrects it. Without script, no scrolling block is
+// unreachable; a few that fit are extra stops.
 //
 // Fence labels are a CLOSED SET (KNOWN_FENCES below). An unknown label is a hard
 // error, not a silent fall-through to unhighlighted prose: a doc that grows a new
@@ -90,9 +120,10 @@ import { readdirSync, readFileSync, mkdirSync, writeFileSync, rmSync, existsSync
 import { join, resolve, dirname, basename, relative, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Marked } from './vendor/marked/marked.js';
+import { Marked, marked } from './vendor/marked/marked.js';
 import { highlightMedaka } from './highlight_medaka.mjs';
 import { withheldExterns, WASM_GAP_EXTERNS } from './medaka_host.mjs';
+import { REPO, buildStamp, escapeHtml, headLinks, siteFooter, siteHeader } from './site_shell.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -105,13 +136,16 @@ const KNOWN_FENCES = {
   'medaka-project': 'medaka',    // a multi-file project listing
   'medaka-nocheck': 'medaka',    // a fragment, deliberately not standalone
   'toml': 'toml',                // a medaka.toml manifest
+  'sh': 'shell',                 // commands to type, with nothing else among them
+  'python': 'foreign',           // another language's code, for comparison
+  'text': 'plain',               // a diagram, a table of characters, output
   '': 'plain',                   // an unlabelled fence (shell transcripts, trees)
 };
 
-// ── tiny helpers ────────────────────────────────────────────────────────────
-const escapeHtml = (s) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+// The longest line, in characters, that fits a code block at the narrowest window
+// the site supports: 320px less the page's and the block's padding, over the
+// width of one character at the code size.
+const SCROLLS_OVER = 28;
 
 // ── "open in playground" runnability partition ─────────────────────────────
 // A fenced block is RUNNABLE in the browser playground iff ALL of:
@@ -243,11 +277,12 @@ export function markDoctestFences(tokens) {
   return tokens;
 }
 
-function runnableFooter(status, text, playgroundUrl) {
+function runnableFooter(status, text, playgroundUrl, name) {
   if (status.runnable) {
     const href = `${playgroundUrl}#code=${encodeProgram(text)}`;
     return `<div class="codeblock-actions">`
-      + `<a class="pg-run" href="${escapeHtml(href)}" rel="noopener">&#9654; Open in Playground</a>`
+      + `<a class="pg-run" href="${escapeHtml(href)}" rel="noopener" aria-label="Open in Playground: ${escapeHtml(name)}">`
+      + `<span aria-hidden="true">&#9654; </span>Open in Playground</a>`
       + `</div>`;
   }
   return `<div class="codeblock-actions">`
@@ -288,39 +323,33 @@ function slugger() {
   };
 }
 
+// A `#fragment` written for GitHub's slugs, which keep the run of hyphens that
+// dropped punctuation leaves (`#removed--do-not-use`), as one of ours.
+const siteFragment = (frag) =>
+  frag && `#${frag.slice(1).replace(/-+/g, '-').replace(/^-|-$/g, '')}`;
+
+const list = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
+
 function parseArgs(argv) {
   const opts = {
-    src: null, out: null, exclude: [], title: null,
-    repoUrl: 'https://github.com/MedakaLang/medaka/blob/main',
+    src: null, out: null, exclude: [], title: null, description: null,
+    repoUrl: `${REPO}/blob/main`,
     repoRoot: resolve(HERE, '..'),
-    // Relative (or absolute) href to the playground's index.html, from a
-    // rendered page. Default assumes the convention `build_site.sh` (S-3) is
-    // expected to follow: this doc set's pages land one directory below the
-    // playground root (e.g. site/guide/*.html next to site/index.html).
-    playgroundUrl: '../index.html',
+    rootUrl: '../',
     cssName: 'guide.css',
-    // Extra header links, rendered after the doc-set title in the order given.
-    // Each is Label=href; hrefs are relative to a rendered page, like
-    // --playground-url. The renderer knows nothing about sibling doc sets, so
-    // the caller that lays them out beside each other supplies the links.
-    navLinks: [],
+    extraPages: [], sidebarGroups: [], sidebarHide: [], routes: [],
     // false = no "open in playground" footer under any Medaka block (--no-run-links).
     runLinks: true,
     // Absolute base url + card image for link-preview tags; null = no tags.
-    siteUrl: null,
-    ogImage: null,
-    ogImageAlt: '',
-    // false = no previous/next links at the foot of a page (--no-pager).
+    siteUrl: null, ogImage: null, ogImageAlt: '',
     pager: true,
-    // false = no "On this page" box (--no-toc).
     toc: true,
     // Sibling doc sets, {name, href, exclude}: see --sibling above. Empty = every
-    // out-of-set link goes to the repository, exactly as before.
+    // out-of-set link goes to the repository.
     siblings: [],
     // null = "this caller does not know the shipped-module set", which SKIPS the
     // unshipped-import conjunct rather than asserting an empty set (which would
-    // call every importing block not-runnable). Same default-preserves-behavior
-    // discipline as --css-name.
+    // call every importing block not-runnable).
     distDir: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -329,41 +358,51 @@ function parseArgs(argv) {
       if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
       return argv[++i];
     };
+    const pair = (shape) => {
+      const v = next();
+      const eq = v.indexOf('=');
+      if (eq <= 0 || eq === v.length - 1) throw new Error(`${a} needs ${shape}, got: ${v}`);
+      return [v.slice(0, eq), v.slice(eq + 1)];
+    };
     switch (a) {
       case '--src': opts.src = resolve(next()); break;
       case '--out': opts.out = resolve(next()); break;
-      case '--exclude': opts.exclude = next().split(',').map((s) => s.trim()).filter(Boolean); break;
-      case '--title': opts.title = next(); break;
-      case '--repo-url': opts.repoUrl = next().replace(/\/+$/, ''); break;
-      case '--repo-root': opts.repoRoot = resolve(next()); break;
-      case '--playground-url': opts.playgroundUrl = next(); break;
-      case '--css-name': opts.cssName = next(); break;
-      case '--nav-link': {
-        const v = next();
-        const eq = v.indexOf('=');
-        if (eq <= 0 || eq === v.length - 1) throw new Error(`--nav-link needs Label=href, got: ${v}`);
-        opts.navLinks.push({ label: v.slice(0, eq), href: v.slice(eq + 1) });
+      case '--exclude': opts.exclude = list(next()); break;
+      case '--page': {
+        const [name, path] = pair('name=path');
+        opts.extraPages.push({ name, path });
         break;
       }
+      case '--title': opts.title = next(); break;
+      case '--description': opts.description = next(); break;
+      case '--sidebar-group': {
+        const [label, names] = pair('Label=a,b');
+        opts.sidebarGroups.push({ label, names: list(names) });
+        break;
+      }
+      case '--sidebar-hide': opts.sidebarHide = list(next()); break;
+      case '--repo-url': opts.repoUrl = next().replace(/\/+$/, ''); break;
+      case '--repo-root': opts.repoRoot = resolve(next()); break;
+      case '--root-url': opts.rootUrl = next(); break;
+      case '--css-name': opts.cssName = next(); break;
       case '--sibling': {
-        const v = next();
-        const eq = v.indexOf('=');
-        if (eq <= 0 || eq === v.length - 1) throw new Error(`--sibling needs name=href, got: ${v}`);
-        const name = v.slice(0, eq);
+        const [name, href] = pair('name=href');
         if (name.includes('/') || name.includes('\\')) {
           throw new Error(`--sibling name must be a bare directory name under docs/, not a path: ${name}`);
         }
-        opts.siblings.push({ name, href: v.slice(eq + 1).replace(/\/+$/, ''), exclude: [] });
+        opts.siblings.push({ name, href: href.replace(/\/+$/, ''), exclude: [] });
         break;
       }
       case '--sibling-exclude': {
-        const v = next();
-        const eq = v.indexOf('=');
-        if (eq <= 0 || eq === v.length - 1) throw new Error(`--sibling-exclude needs name=a,b, got: ${v}`);
-        const name = v.slice(0, eq);
+        const [name, files] = pair('name=a,b');
         const sib = opts.siblings.find((s) => s.name === name);
         if (!sib) throw new Error(`--sibling-exclude names \`${name}\`, which no earlier --sibling declared`);
-        sib.exclude.push(...v.slice(eq + 1).split(',').map((s) => s.trim()).filter(Boolean));
+        sib.exclude.push(...list(files));
+        break;
+      }
+      case '--route': {
+        const [path, href] = pair('path=href');
+        opts.routes.push({ path, href });
         break;
       }
       case '--dist': opts.distDir = resolve(next()); break;
@@ -380,12 +419,12 @@ function parseArgs(argv) {
   if (opts.cssName.includes('/') || opts.cssName.includes('\\')) {
     throw new Error(`--css-name must be a bare filename, not a path: ${opts.cssName}`);
   }
-  // A --dist that is not there is a hard error, never a silent skip: the caller
-  // asked for the check, so failing to perform it must be loud.
   for (const [flag, v] of [['--site-url', opts.siteUrl], ['--og-image', opts.ogImage]]) {
     if (v !== null && !/^https?:\/\//.test(v)) throw new Error(`${flag} must be an absolute url, got: ${v}`);
   }
   if (opts.ogImage && !opts.siteUrl) throw new Error('--og-image needs --site-url');
+  // A --dist that is not there is a hard error, never a silent skip: the caller
+  // asked for the check, so failing to perform it must be loud.
   if (opts.distDir && !existsSync(opts.distDir)) {
     throw new Error(`--dist does not exist: ${opts.distDir}`);
   }
@@ -393,78 +432,136 @@ function parseArgs(argv) {
 }
 
 // ── the renderer ────────────────────────────────────────────────────────────
+// The href of page `name` from a page of the same set.
+const pageHref = (name) => (name === 'index' ? './' : name);
+
 export function renderDocSet(opts) {
-  const { src, out, exclude, repoUrl, repoRoot, playgroundUrl = '../index.html',
-          cssName = 'guide.css', navLinks = [], siblings = [], distDir = null, runLinks = true, siteUrl = null, ogImage = null, ogImageAlt = '', pager = true, toc: showToc = true } = opts;
-  const og = siteUrl ? { siteUrl, ogImage, ogImageAlt } : null;
+  const { src, out, exclude = [], repoUrl, repoRoot, rootUrl = '../', cssName = 'guide.css',
+          extraPages = [], sidebarGroups = [], sidebarHide = [], routes = [], siblings = [],
+          distDir = null, runLinks = true, siteUrl = null, ogImage = null, ogImageAlt = '',
+          pager = true, toc = true, description = null, stamp = null } = opts;
   if (!existsSync(src)) throw new Error(`--src does not exist: ${src}`);
-
-  // A sibling doc set's SOURCE directory sits beside this one (docs/guide next
-  // to docs/advanced), so it is resolved from the source's parent, never from
-  // the repo root: pointing the renderer at a scratch copy of a doc set keeps
-  // its siblings scratch-relative too.
-  const siblingDirs = siblings.map(({ name, href, exclude = [] }) =>
-    ({ dir: resolve(src, '..', name), href, exclude: new Set(exclude) }));
-
-  const shipped = shippedModules(distDir);
 
   // Enumerate the doc set from the DIRECTORY — never a hardcoded chapter list, so
   // a new chapter appears on the site by existing.
   const pages = readdirSync(src)
     .filter((f) => f.endsWith('.md'))
     .filter((f) => !exclude.includes(f))
-    .sort();
+    .sort()
+    .map((file) => ({ name: file.replace(/\.md$/, ''), file, path: join(src, file) }));
+  for (const { name, path } of extraPages) {
+    const abs = resolve(repoRoot, path);
+    if (!existsSync(abs)) throw new Error(`--page ${name} names ${path}, which does not exist`);
+    if (pages.some((p) => p.name === name)) throw new Error(`--page ${name} is already a page of ${src}`);
+    pages.push({ name, file: basename(path), path: abs });
+  }
   if (pages.length === 0) throw new Error(`no .md files to render in ${src}`);
+  for (const p of pages) {
+    p.markdown = readFileSync(p.path, 'utf8');
+    // The page list shows a page by its H1, never by its filename.
+    p.title = pageTitleOf(p.markdown, p.name);
+  }
 
-  // The rendered set, by source basename — the link rewriter's authority for
-  // "is this target one of my own pages?".
-  const inSet = new Set(pages);
-  const docTitle = opts.title ?? basename(src);
+  const set = {
+    src, pages, repoUrl, repoRoot, rootUrl, cssName, runLinks, siteUrl, ogImage, ogImageAlt, toc, stamp, description,
+    title: opts.title ?? basename(src),
+    section: siteUrl ? new URL(siteUrl).pathname.slice(1) : basename(src),
+    shipped: shippedModules(distDir),
+    byPath: new Map(pages.map((p) => [p.path, pageHref(p.name)])),
+    // A sibling doc set's SOURCE directory sits beside this one (docs/guide next
+    // to docs/advanced), so it is resolved from the source's parent, never from
+    // the repo root: pointing the renderer at a scratch copy of a doc set keeps
+    // its siblings scratch-relative too.
+    siblingDirs: siblings.map((s) =>
+      ({ dir: resolve(src, '..', s.name), href: s.href, exclude: new Set(s.exclude ?? []) })),
+    routes: new Map(routes.map((r) => [resolve(repoRoot, r.path), r.href])),
+  };
+  set.groups = sidebar(pages, sidebarGroups, sidebarHide);
+  set.hidden = new Set(sidebarHide);
+  // Previous/next follow the page list; an authored index.md is the doc set's
+  // landing page, not a chapter, so it is not in the sequence.
+  set.sequence = pager ? set.groups.flatMap((g) => g.pages) : [];
 
-  // Chapter titles come from each page's H1, not its filename: the sidebar
-  // shows "Quick Start", never "01-quick-start". Read up front so the shell of
-  // the first page already knows the title of the last.
-  const titles = new Map(pages.map((file) => [file, pageTitleOf(readFileSync(join(src, file), 'utf8'), file)]));
-
-  const rendered = pages.map((file) =>
-    renderPage({ src, file, inSet, repoUrl, repoRoot, docTitle, pages, titles, playgroundUrl, navLinks, cssName, shipped, siblingDirs, runLinks, og, pager, showToc }));
+  const rendered = pages.map((page) => renderPage(set, page));
 
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  for (const page of rendered) writeFileSync(join(out, page.outFile), page.html);
   // The doc-set index. A static host serves a directory URL from its index.html
   // or not at all, so without this the bare `/guide/` route is a 404 even though
-  // every chapter page is present — see playground/NOTES.md.
+  // every chapter page is present.
   //
-  // ⚠️ Only when the doc set does NOT supply one. `docs/guide` has no
-  // `index.md`, so the synthetic contents page is the only candidate there; the
-  // stdlib reference (#2384) DOES ship one — `docs/stdlib/index.md`, ~905
-  // per-entry deep links generated by `medaka doc` — and it renders to
-  // `index.html` like any other page. Writing the synthetic page
-  // unconditionally overwrote that, silently replacing every deep link with a
-  // 31-item chapter list. A doc set that authors its own index wins: it is
-  // strictly more informative than a list this renderer can synthesize from
-  // basenames, and the renderer must not clobber generated content.
-  if (!inSet.has('index.md')) {
-    writeFileSync(join(out, 'index.html'),
-      indexPage({ docTitle, rendered, pages, titles, playgroundUrl, navLinks, cssName, og }));
+  // ⚠️ Only when the doc set does NOT supply one. `docs/stdlib/index.md` is the
+  // generated library index, with a link for every entry, and a synthetic page
+  // written over it would drop all of them.
+  const index = pages.some((p) => p.name === 'index') ? [] : [indexPage(set)];
+  for (const page of [...rendered, ...index]) {
+    writeFileSync(join(out, page.outFile), page.html);
+    writeFileSync(join(out, page.outFile.replace(/\.html$/, '.md')), page.markdown);
   }
-  writeFileSync(join(out, cssName), STYLESHEET);
-
+  writeFileSync(join(out, cssName), readFileSync(join(HERE, 'docs.css')));
   return rendered;
 }
 
-// A page's title is its first H1 with inline code marks stripped (`do` and
-// Thenables -> do and Thenables); the basename is the fallback for a page with
-// no H1 at all.
-function pageTitleOf(markdown, file) {
-  return (markdown.match(/^#\s+(.+)$/m)?.[1] ?? basename(file, '.md')).replace(/`/g, '').trim();
+// The page list: [{label, pages}]. `label` is null for the one flat list a set
+// with no --sidebar-group gets.
+function sidebar(pages, groups, hide) {
+  const byName = new Map(pages.map((p) => [p.name, p]));
+  for (const name of hide) {
+    if (!byName.has(name)) throw new Error(`--sidebar-hide names \`${name}\`, which is not a page of this set`);
+  }
+  const listed = pages.filter((p) => p.name !== 'index' && !hide.includes(p.name));
+  if (groups.length === 0) return [{ label: null, pages: listed }];
+  const named = new Set(groups.flatMap((g) => g.names));
+  const rest = listed.filter((p) => !named.has(p.name));
+  if (rest.length > 0 && !named.has('*')) {
+    throw new Error(`no --sidebar-group lists ${rest.map((p) => p.name).join(', ')}; name them, or give one group \`*\``);
+  }
+  return groups
+    .map(({ label, names }) => ({
+      label,
+      pages: names.flatMap((n) => (n === '*' ? rest : listed.filter((p) => p.name === n))),
+    }))
+    .filter((g) => g.pages.length > 0);
 }
 
-function renderPage({ src, file, inSet, repoUrl, repoRoot, docTitle, pages, titles, playgroundUrl, navLinks, cssName, shipped, siblingDirs = [], runLinks = true, og = null, pager = true, showToc = true }) {
-  const markdown = readFileSync(join(src, file), 'utf8');
+// A page's title is its first H1 with inline code marks stripped (`do` and
+// Thenables -> do and Thenables); the name is the fallback for a page with no
+// H1 at all.
+function pageTitleOf(markdown, name) {
+  return (markdown.match(/^#\s+(.+)$/m)?.[1] ?? name).replace(/`/g, '').trim();
+}
+
+// What to call a code block when something has to name it: the first thing it
+// defines, or else the section it is in. `taken` keeps the names of one page apart.
+function blockName(kind, text, section, taken) {
+  let name = section;
+  if (kind === 'medaka') {
+    for (const line of text.split('\n')) {
+      const m = line.match(/^(?:(?:public|export)\s+)*(?:data|newtype|type|interface|effect)\s+([A-Z]\w*)/)
+        ?? line.match(/^(?:export\s+)?([a-z]\w*)\b[^=:]*(?:=|:)/);
+      if (m && !['main', 'import', 'impl', 'test', 'prop', 'bench'].includes(m[1])) { name = m[1]; break; }
+    }
+  }
+  const n = (taken.get(name) ?? 0) + 1;
+  taken.set(name, n);
+  return n === 1 ? name : `${name} (${n})`;
+}
+
+// What docs.js turns into a tab stop when the element scrolls, and the attributes
+// of one that is a stop to begin with.
+function scrollAttrs(role, label, stop) {
+  const l = escapeHtml(label);
+  return ` data-scroll-role="${role}" data-scroll-label="${l}"`
+    + (stop ? ` tabindex="0" role="${role}" aria-label="${l}"` : '');
+}
+
+function renderPage(set, page) {
+  const { file, name, markdown } = page;
   const slug = slugger();
   const toc = [];
+  const blockNames = new Map();
+  let section = page.title;
+  let tables = 0;
   const md = new Marked({ gfm: true, breaks: false });
   // Errors are COLLECTED, not thrown from inside a renderer hook: marked wraps a
   // throw from a hook with "Please report this to markedjs/marked", which points
@@ -476,12 +573,15 @@ function renderPage({ src, file, inSet, repoUrl, repoRoot, docTitle, pages, titl
     renderer: {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens);
-        const plain = this.parser.parseInline(tokens).replace(/<[^>]*>/g, '');
+        const plain = text.replace(/<[^>]*>/g, '');
         const id = slug(plain);
+        section = decodeEntities(plain);
         if (depth >= 2 && depth <= 3) toc.push({ id, depth, text: plain });
-        return `<h${depth} id="${id}">`
-          + `<a class="anchor" href="#${id}" aria-label="Permalink">#</a>${text}`
-          + `</h${depth}>\n`;
+        const heading = `<h${depth} id="${id}">${text}</h${depth}>`;
+        if (depth === 1) return `${heading}\n`;
+        // `plain` is already escaped: it is rendered inline text without its tags.
+        return `<div class="heading h${depth}">${heading}`
+          + `<a class="anchor" href="#${id}" aria-label="Link to section ${plain}">#</a></div>\n`;
       },
 
       code({ text, lang, isDoctest }) {
@@ -496,27 +596,43 @@ function renderPage({ src, file, inSet, repoUrl, repoRoot, docTitle, pages, titl
             `silently render as unhighlighted prose.`);
         }
         const kind = KNOWN_FENCES[label] ?? 'unknown';
-        const footer = kind === 'medaka' && !isDoctest && runLinks
-          ? runnableFooter(classifyRunnable(label, text, shipped), text, playgroundUrl)
+        // Copy buttons go on what a reader would paste: a program, a manifest,
+        // commands. A doctest is a transcript and an unlabelled block is output
+        // or a signature.
+        const copied = (kind === 'medaka' && !isDoctest) || kind === 'toml' || kind === 'shell';
+        const called = copied ? blockName(kind, text, section, blockNames) : section;
+        const scrollLabel = kind === 'output' ? `Output: ${called}` : `Code: ${called}`;
+        const wide = text.split('\n').some((line) => line.length > SCROLLS_OVER);
+        const footer = kind === 'medaka' && !isDoctest && set.runLinks
+          ? runnableFooter(classifyRunnable(label, text, set.shipped), text, set.rootUrl, called)
           : '';
         return `<div class="codeblock kind-${kind}"`
           + ` data-lang="${escapeHtml(label || 'plain')}"`
           + ` data-fence="${escapeHtml(info)}"`
-          + ` data-source="${escapeHtml(text)}">`
-          + `<pre tabindex="0"><code class="language-${escapeHtml(label || 'plain')}">`
+          + ` data-source="${escapeHtml(text)}"`
+          + (copied ? ` data-copy="${escapeHtml(called)}"` : '') + '>'
+          + (kind === 'output' ? '<p class="codeblock-caption">Output</p>' : '')
+          + `<pre${scrollAttrs('group', scrollLabel, wide)}><code class="language-${escapeHtml(label || 'plain')}">`
           // Only real Medaka source is highlighted. `kind === 'medaka'` covers
           // `medaka`/`medaka-project`/`medaka-nocheck` (KNOWN_FENCES above);
-          // `medaka-expect` is documented stdout, not source, and `toml`/`plain`
-          // are neither — all three keep the flat plain-escaped body. The
+          // `medaka-expect` is documented stdout, not source, and the others
+          // are not Medaka: all keep the flat plain-escaped body. The
           // `data-source` attribute above is ALWAYS `escapeHtml(text)`, never
           // highlighted: it is what the playground round-trip and the wasm
           // differential read back as the block's source.
           + `${kind === 'medaka' ? highlightMedaka(text) : escapeHtml(text)}</code></pre>${footer}</div>\n`;
       },
 
+      table(token) {
+        tables++;
+        const html = marked.Renderer.prototype.table.call(this, token);
+        // Which tables scroll is a layout question, so docs.js settles it.
+        return `<div class="table-scroll"${scrollAttrs('region', `Table ${tables}: ${section}`, true)}>\n${html}</div>\n`;
+      },
+
       link({ href, title, tokens }) {
         const body = this.parser.parseInline(tokens);
-        const rewritten = rewriteHref(href, { file, src, inSet, repoUrl, repoRoot, errors, siblingDirs });
+        const rewritten = rewriteHref(href, set, page, errors);
         const t = title ? ` title="${escapeHtml(title)}"` : '';
         const ext = /^https?:/.test(rewritten) ? ' rel="noopener"' : '';
         return `<a href="${escapeHtml(rewritten)}"${t}${ext}>${body}</a>`;
@@ -526,32 +642,37 @@ function renderPage({ src, file, inSet, repoUrl, repoRoot, docTitle, pages, titl
 
   const body = md.parse(markdown);
   if (errors.length > 0) throw new Error(errors.join('\n  '));
-  const outFile = file.replace(/\.md$/, '.html');
-  const pageTitle = titles.get(file);
+  const index = name === 'index';
 
   return {
     srcFile: file,
-    outFile,
-    title: pageTitle,
+    name,
+    outFile: `${name}.html`,
+    title: page.title,
     toc,
-    html: pageShell({ pageTitle, docTitle, body, toc: showToc ? toc : [], outFile, pages, titles, playgroundUrl, navLinks, cssName,
-                      og: pageOg(og, markdown), description: pageDescription(markdown), pager }),
+    markdown: markdownCopy(set, page),
+    html: pageShell(set, {
+      name, title: page.title, body, toc: set.toc ? toc : [], ...pageOg(set, markdown),
+      description: index && set.description && !/<!--\s*description:/.test(markdown)
+        ? set.description : pageDescription(markdown),
+      source: `blob/main/${relative(set.repoRoot, page.path).split(/[\\/]/).join(posix.sep)}`,
+    }),
   };
 }
 
 // A page's own card image, `<!-- og-image: <file> -->`, resolved against the doc
 // set's --site-url, replaces the doc set's --og-image for that page alone.
-function pageOg(og, markdown) {
+function pageOg({ siteUrl, ogImage, ogImageAlt }, markdown) {
   const own = markdown.match(/<!--\s*og-image:\s*(\S+)\s*-->/);
-  if (!og || !own) return og;
-  const url = /^https?:\/\//.test(own[1]) ? own[1] : `${og.siteUrl}/${own[1]}`;
+  if (!siteUrl || !own) return { ogImage, ogImageAlt };
+  const url = /^https?:\/\//.test(own[1]) ? own[1] : `${siteUrl}/${own[1]}`;
   const alt = markdown.match(/<!--\s*og-image-alt:\s*([\s\S]*?)-->/);
-  return { ...og, ogImage: url, ogImageAlt: alt ? alt[1].trim() : og.ogImageAlt };
+  return { ogImage: url, ogImageAlt: alt ? alt[1].trim() : ogImageAlt };
 }
 
-// A page's link-preview description: its `<!-- description: … -->` comment, else
-// the first prose paragraph with the Markdown syntax stripped, cut at a word
-// boundary near 200 characters.
+// A page's description: its `<!-- description: … -->` comment, else the first
+// prose paragraph with the Markdown syntax stripped, cut at a word boundary near
+// 200 characters.
 export function pageDescription(markdown) {
   const explicit = markdown.match(/<!--\s*description:\s*([\s\S]*?)-->/);
   const paragraph = explicit ? explicit[1]
@@ -567,360 +688,238 @@ export function pageDescription(markdown) {
 }
 
 // Rewrite one href.
-//   - in-set `.md` (optionally with a #fragment)  → the sibling `.html` page
+//   - a page of this set                          → that page
+//   - a file another set renders (--route)        → that page
 //   - a page of a --sibling doc set               → that set's rendered page
-//   - out-of-set repo-relative path               → repoUrl + the repo-relative path
+//   - any other repo-relative path                → repoUrl + the repo-relative path
 //   - anything else (absolute URL, bare #anchor)  → untouched
+// each with its #fragment kept. Pages are linked without `.html` (ADDRESSES, above).
 //
 // The SOURCE `.md` files are never edited — `make docs-links` gates those, and the
 // rewrite lives entirely in the rendered output.
-function rewriteHref(href, { file, src, inSet, repoUrl, repoRoot, errors, siblingDirs = [] }) {
-  if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) {
-    return href;
-  }
+function rewriteHref(href, set, page, errors) {
+  if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) return href;
+  if (href.startsWith('#')) return siteFragment(href);
   const hash = href.indexOf('#');
   const path = hash === -1 ? href : href.slice(0, hash);
   const frag = hash === -1 ? '' : href.slice(hash);
-  if (!path) return href;
+  const abs = resolve(dirname(page.path), path);
 
-  // A bare sibling name that is one of our own rendered pages.
-  if (!path.includes('/') && path.endsWith('.md')) {
-    if (!inSet.has(path)) {
-      // A cross-chapter link naming a sibling that is not in the rendered set is
-      // a BROKEN link, not an out-of-set one. Falling through to the repository
-      // rewrite below would quietly turn it into a plausible-looking GitHub URL
-      // that 404s, so refuse instead.
-      errors.push(
-        `${file}: cross-chapter link \`${href}\` names \`${path}\`, which is not ` +
-        `in the rendered doc set (missing, or excluded from rendering).`);
-      return href;
-    }
-    return path.replace(/\.md$/, '.html') + frag;
+  const own = set.byPath.get(abs) ?? set.routes.get(abs);
+  if (own !== undefined) return own + siteFragment(frag);
+
+  // A cross-chapter link naming a sibling that is not in the rendered set is a
+  // BROKEN link, not an out-of-set one. Falling through to the repository rewrite
+  // below would quietly turn it into a plausible-looking GitHub URL that 404s, so
+  // refuse instead.
+  if (!path.includes('/') && path.endsWith('.md') && dirname(page.path) === set.src) {
+    errors.push(
+      `${page.file}: cross-chapter link \`${href}\` names \`${path}\`, which is not ` +
+      `in the rendered doc set (missing, or excluded from rendering).`);
+    return href;
   }
 
-  const abs = resolve(dirname(join(src, file)), path);
-
-  // A page of a sibling doc set rendered beside this one (--sibling): the
-  // guide's ../advanced/effects-1-rows.md is a rendered page at
-  // ../advanced/effects-1-rows.html on the deployed site. Only a `.md` DIRECTLY
-  // inside the sibling's directory qualifies, and only if it exists and the
-  // sibling's builder renders it (--sibling-exclude) — a missing or unrendered
-  // one falls through to the repository rule below rather than becoming a
+  // Only a `.md` DIRECTLY inside a sibling's directory qualifies, and only if it
+  // exists and the sibling's builder renders it (--sibling-exclude) — a missing or
+  // unrendered one falls through to the repository rule rather than becoming a
   // plausible-looking 404 on our own site.
   if (path.endsWith('.md')) {
-    for (const { dir, href: base, exclude } of siblingDirs) {
+    for (const { dir, href: base, exclude } of set.siblingDirs) {
       if (dirname(abs) === dir && existsSync(abs) && !exclude.has(basename(abs))) {
-        return `${base}/${basename(abs).replace(/\.md$/, '.html')}${frag}`;
+        const name = basename(abs, '.md');
+        return `${base}/${name === 'index' ? '' : name}${siteFragment(frag)}`;
       }
     }
   }
 
-  // Everything else relative points OUT of the doc set (../spec/SYNTAX.md,
-  // ../../stdlib/core.mdk, …). Those pages are not rendered here, so a `.html`
-  // rewrite would manufacture a 404; send them at the repository instead.
-  if (!repoUrl) return href;
-  const rel = relative(repoRoot, abs);
+  // Everything else relative points OUT of the doc set (../../stdlib/core.mdk, …).
+  // Those files are not rendered, so send them at the repository instead.
+  if (!set.repoUrl) return href;
+  const rel = relative(set.repoRoot, abs);
   if (rel.startsWith('..')) return href;   // escapes the repo — leave it alone
-  return `${repoUrl}/${rel.split(/[\\/]/).join(posix.sep)}${frag}`;
+  return `${set.repoUrl}/${rel.split(/[\\/]/).join(posix.sep)}${frag}`;
+}
+
+// ── the Markdown copy ───────────────────────────────────────────────────────
+// The page's source with its links resolved, so that a reader who fetched
+// `/guide/03-functions.md` can follow them: a link to a page of the site becomes
+// the absolute address of that page's own Markdown copy, and any other relative
+// link the repository address the HTML page uses. Fenced code and code spans are
+// copied as they are, and authoring comments (`<!-- og-image: … -->`) are dropped.
+function markdownCopy(set, page) {
+  const resolveLink = (href) => {
+    const to = rewriteHref(href, set, page, []);
+    if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(to) || !set.siteUrl) return to;
+    const url = new URL(to, `${set.siteUrl}/`);
+    url.pathname += url.pathname.endsWith('/') ? 'index.md' : '.md';
+    return url.href;
+  };
+  const prose = (text) => text
+    .replace(/<!--[\s\S]*?-->\n*/g, '')
+    .replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)|\]\(([^()\s]+)(\s+"[^"]*")?\)/g,
+      (all, tick, href, title = '') => (tick ? all : `](${resolveLink(href)}${title})`));
+  const out = [];
+  let chunk = [];
+  let fence = null;
+  const flush = () => { if (chunk.length) out.push(prose(chunk.join('\n'))); chunk = []; };
+  for (const line of page.markdown.split('\n')) {
+    const mark = line.match(/^\s*(?:>\s?)*(```+|~~~+)/)?.[1];
+    if (fence !== null) {
+      out.push(line);
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+    } else if (mark) {
+      flush();
+      out.push(line);
+      fence = mark;
+    } else chunk.push(line);
+  }
+  flush();
+  return out.join('\n').replace(/\n*$/, '\n') + markdownFooter(set, page.name);
+}
+
+function markdownFooter({ siteUrl, stamp }, name) {
+  if (!siteUrl) return '';
+  const built = stamp ? `Medaka ${stamp.version}, commit ${stamp.commit}, ${stamp.date}. ` : '';
+  return `\n---\n\n${built}Web page: ${siteUrl}/${name === 'index' ? '' : name}\n`;
 }
 
 // ── page shell ──────────────────────────────────────────────────────────────
-function pageShell({ pageTitle, docTitle, body, toc, outFile, pages, titles, playgroundUrl, navLinks = [], cssName = 'guide.css',
-                    og = null, description = '', pager = false }) {
-  // Previous/next follow the sidebar's chapter order; an authored index.md is
-  // the doc set's landing page, not a chapter, so it is not in the sequence.
-  const sequence = pages.filter((p) => p !== 'index.md');
-  const at = sequence.findIndex((p) => p.replace(/\.md$/, '.html') === outFile);
+function pageShell(set, { name, title, body, toc, ogImage, ogImageAlt, description, source }) {
+  const at = set.sequence.findIndex((p) => p.name === name);
   const step = (p, cls, label) => !p ? '' :
-    `<a class="${cls}" href="${escapeHtml(p.replace(/\.md$/, '.html'))}">`
-    + `<span class="pager-label">${label}</span>${escapeHtml(titles.get(p))}</a>`;
-  const pagerHtml = !pager || at < 0 || sequence.length < 2 ? '' :
-    `<nav class="pager" aria-label="Chapter">\n`
-    + step(sequence[at - 1], 'pager-prev', '&larr; Previous')
-    + step(sequence[at + 1], 'pager-next', 'Next &rarr;')
-    + `\n</nav>\n`;
-  const fullTitle = pageTitle === docTitle ? pageTitle : `${pageTitle} — ${docTitle}`;
-  const ogHtml = !og ? '' : [
+    `<a class="${cls}" href="${escapeHtml(p.name)}"><span class="pager-label">${label}</span>${escapeHtml(p.title)}</a>\n`;
+  const pagerHtml = at < 0 || set.sequence.length < 2 ? '' :
+    `<nav class="pager" aria-label="Previous and next page">\n`
+    + step(set.sequence[at - 1], 'pager-prev', 'Previous')
+    + step(set.sequence[at + 1], 'pager-next', 'Next')
+    + `</nav>\n`;
+
+  const url = set.siteUrl && `${set.siteUrl}/${name === 'index' ? '' : name}`;
+  const meta = !url ? '' : [
+    `<link rel="canonical" href="${escapeHtml(url)}">`,
     `<meta name="description" content="${escapeHtml(description)}">`,
+    ...(set.hidden.has(name) ? [`<meta name="robots" content="noindex">`] : []),
     `<meta property="og:type" content="article">`,
-    `<meta property="og:url" content="${escapeHtml(`${og.siteUrl}/${outFile.replace(/(?:^|\/)index\.html$|\.html$/, "")}`)}">`,
-    `<meta property="og:title" content="${escapeHtml(pageTitle)}">`,
+    `<meta property="og:url" content="${escapeHtml(url)}">`,
+    `<meta property="og:title" content="${escapeHtml(title)}">`,
     `<meta property="og:description" content="${escapeHtml(description)}">`,
-    ...(og.ogImage ? [
-      `<meta property="og:image" content="${escapeHtml(og.ogImage)}">`,
+    ...(ogImage ? [
+      `<meta property="og:image" content="${escapeHtml(ogImage)}">`,
       `<meta property="og:image:width" content="1200">`,
       `<meta property="og:image:height" content="630">`,
-      `<meta property="og:image:alt" content="${escapeHtml(og.ogImageAlt)}">`,
+      `<meta property="og:image:alt" content="${escapeHtml(ogImageAlt)}">`,
       `<meta name="twitter:card" content="summary_large_image">`,
     ] : []),
   ].join('\n') + '\n';
-  // The link list is emitted twice: a row for wide viewports and, for phones, the
-  // same links inside a <details> menu behind a hamburger. CSS shows exactly one
-  // of the two at any width; a closed <details> cannot be forced open from CSS,
-  // which is why the row is not simply restyled.
-  const linksHtml = navLinks.map(({ label, href }) => {
-    const ext = /^https?:\/\//.test(href) ? ' target="_blank" rel="noopener"' : '';
-    return `<a href="${escapeHtml(href)}"${ext}>${escapeHtml(label)}</a>`;
-  }).join('\n');
-  const navHtml = navLinks.length === 0 ? '' :
-    `<nav class="site-nav-links" aria-label="Site">\n${linksHtml}\n</nav>\n`
-    + `<details class="site-nav-menu">\n<summary aria-label="Site menu">\u2630</summary>\n`
-    + `<nav class="site-nav-menu-links" aria-label="Site">\n${linksHtml}\n</nav>\n</details>\n`;
-  const tocHtml = toc.length === 0 ? '' :
-    `<nav class="toc" aria-label="On this page">\n<h2>On this page</h2>\n<ul>\n`
-    + toc.map((h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`).join('\n')
-    + `\n</ul>\n</nav>\n`;
 
-  const chapters = pages.map((p) => {
-    const href = p.replace(/\.md$/, '.html');
-    const here = href === outFile ? ' class="here" aria-current="page"' : '';
-    return `<li><a href="${href}"${here}>${escapeHtml(titles.get(p))}</a></li>`;
-  }).join('\n');
+  // "On this page" is there twice and the stylesheet shows one: a closed
+  // <details> under the title, or the same list in the right margin of a wide
+  // window. One entry is no list.
+  const entries = toc.map((h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`).join('\n');
+  const hasToc = toc.length > 1;
+  const tocInline = `<details class="toc">\n<summary>On this page</summary>\n<ul>\n${entries}\n</ul>\n</details>\n`;
+  const tocSide = `<nav class="toc toc-side" aria-labelledby="toc-title">\n`
+    + `<p class="nav-title" id="toc-title">On this page</p>\n<ul>\n${entries}\n</ul>\n</nav>\n`;
+  // Cloudflare rewrites anything shaped like an email address in HTML, and
+  // `billing@v0.2.0` is one to it. These comments switch that off for a region:
+  // https://developers.cloudflare.com/waf/tools/scrape-shield/email-address-obfuscation/
+  const afterTitle = body.includes('</h1>\n') ? body.indexOf('</h1>\n') + '</h1>\n'.length : -1;
+  const article = '<!--email_off-->\n'
+    + (!hasToc ? body : afterTitle === -1 ? tocInline + body
+      : body.slice(0, afterTitle) + tocInline + body.slice(afterTitle))
+    + '<!--/email_off-->\n';
+
+  const entry = (p) => `<li><a href="${escapeHtml(pageHref(p.name))}"${p.name === name ? ' aria-current="page"' : ''}>${escapeHtml(p.title)}</a></li>`;
+  const pageList = set.groups.map((g, i) => (g.label === null ? '<ul>\n'
+    : `<p class="nav-group" id="group-${i + 1}">${escapeHtml(g.label)}</p>\n<ul aria-labelledby="group-${i + 1}">\n`)
+    + g.pages.map(entry).join('\n') + '\n</ul>\n').join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(fullTitle)}</title>
-${ogHtml}<link rel="stylesheet" href="${escapeHtml(cssName)}">
+<title>${escapeHtml(title === set.title ? title : `${title} — ${set.title}`)}</title>
+${meta}<link rel="alternate" type="text/markdown" href="${escapeHtml(name)}.md">
+${headLinks(set.rootUrl, set.cssName)}
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
-<header class="site-nav">
-<a class="site-nav-back" href="${escapeHtml(playgroundUrl)}">&larr; Playground</a>
-<a class="site-nav-title" href="index.html">${escapeHtml(docTitle)}</a>
-${navHtml}</header>
-<div class="layout">
-<nav class="chapters" aria-label="Chapters">
-<h2>${escapeHtml(docTitle)}</h2>
-<ul>
-${chapters}
-</ul>
-</nav>
+<a class="skip-link" href="#content">Skip to content</a>
+<a class="skip-link" href="#pages">Skip to the list of pages</a>
+${siteHeader({ root: set.rootUrl, repoRoot: set.repoRoot, here: `${set.section}/${name === 'index' ? '' : name}` })}
+<div class="layout${hasToc ? ' has-toc' : ''}">
 <main id="main">
-${tocHtml}<article>
-${body}</article>
+<article id="content" tabindex="-1">
+${article}</article>
 ${pagerHtml}</main>
+${hasToc ? tocSide : ''}<nav class="chapters" id="pages" tabindex="-1" aria-labelledby="pages-title">
+<p class="nav-title" id="pages-title"><a href="./"${name === 'index' ? ' aria-current="page"' : ''}>${escapeHtml(set.title)}</a></p>
+${pageList}</nav>
 </div>
+${siteFooter({ stamp: set.stamp, sourceUrl: source && `${REPO}/${source}`, markdownHref: `${name}.md` })}
+<div class="visually-hidden" role="status" id="page-status"></div>
 </body>
 </html>
 `;
 }
 
-// The doc-set index: a real contents page listing every rendered chapter by its
-// own H1, in render order. It is SYNTHETIC — it has no source `.md` — so it is
-// emitted rather than mapped from the source set, which also keeps every count
-// that derives from `docs/guide/*.md` honest. It is written ONLY for a doc set
-// with no `index.md` of its own (see the guard in `renderDocSet`): where a set
-// authors one, that page is the index and this function is never called.
-function indexPage({ docTitle, rendered, pages, titles, playgroundUrl, navLinks, cssName, og = null }) {
-  const items = rendered.map((p) =>
-    `<li><a href="${escapeHtml(p.outFile)}">${escapeHtml(p.title)}</a></li>`).join('\n');
-  const body = `<h1>${escapeHtml(docTitle)}</h1>\n`
-    + `<p>${escapeHtml(`${rendered.length} chapters. Start at the top, or jump in anywhere.`)}</p>\n`
-    + `<ol class="chapter-index">\n${items}\n</ol>\n`;
-  return pageShell({
-    pageTitle: docTitle, docTitle, body, toc: [],
-    outFile: 'index.html', pages, titles, playgroundUrl, navLinks, cssName, og,
-    description: `${docTitle}: ${rendered.length} pages.`,
-  });
+// The doc-set index: a real contents page listing every listed chapter by its own
+// H1, in the page list's order and groups. It is SYNTHETIC — it has no source
+// `.md` — so it is emitted rather than mapped from the source set, which also
+// keeps every count that derives from `docs/guide/*.md` honest. It is written ONLY
+// for a doc set with no `index.md` of its own (see the guard in `renderDocSet`).
+function indexPage(set) {
+  const { title, groups, siteUrl } = set;
+  const description = set.description ?? title;
+  const body = `<h1 id="contents">${escapeHtml(title)}</h1>\n`
+    + (set.description ? `<p>${escapeHtml(description)}</p>\n` : '')
+    + groups.map((g) => (g.label === null ? '' : `<h2>${escapeHtml(g.label)}</h2>\n`)
+      + `<ul class="chapter-index">\n`
+      + g.pages.map((p) => `<li><a href="${escapeHtml(p.name)}">${escapeHtml(p.title)}</a></li>`).join('\n')
+      + '\n</ul>\n').join('');
+  const markdown = `# ${title}\n`
+    + (set.description ? `\n${description}\n` : '')
+    + groups.map((g) => (g.label === null ? '' : `\n## ${g.label}\n`) + '\n'
+      + g.pages.map((p) => `- [${p.title}](${siteUrl ? `${siteUrl}/` : ''}${p.name}.md)`).join('\n') + '\n').join('');
+  return {
+    outFile: 'index.html',
+    markdown: markdown + markdownFooter(set, 'index'),
+    html: pageShell(set, {
+      name: 'index', title, body, toc: [], ogImage: set.ogImage, ogImageAlt: set.ogImageAlt, description,
+      source: `tree/main/${relative(set.repoRoot, set.src).split(/[\\/]/).join(posix.sep)}`,
+    }),
+  };
 }
 
-// Design tokens copied VERBATIM from playground/index.html's `:root` (~line 39)
-// — same dark chrome, same fixed (non-media-query) theme; the playground itself
-// has no light-mode arm, so the guide doesn't invent one either.
-const STYLESHEET = `/* Generated by playground/render_docs.mjs — do not edit by hand. */
-:root {
-  --bg: #121826;
-  --panel: #181f30;
-  --panel-2: #1e2638;
-  --line: #2b3550;
-  --ink: #e4e9f2;
-  --muted: #9ba6ba;
-  --faint: #8590a6;
-  --accent: #5fd38f;
-  --accent-bright: #8ee8b3;
-  --accent-deep: #2fae68;
-    --ok: #6fcf97;
-  --err: #f47067;
-  --code-bg: #0e1320;
-  --mono: "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
-  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
-
-  /* Syntax-highlighting palette, copied VERBATIM from the values in
-     playground/medaka_lang.js's \`medakaHighlightStyle\` — the table CodeMirror
-     paints the LIVE editor with. One token class per entry, same names the
-     tokenizer returns, so a read-only guide block and the same code typed into
-     the playground look identical. \`--tok-keyword\` sharing the accent family is
-     deliberate continuity with the site chrome, not a duplicate to collapse:
-     the two are free to diverge, and this block's job is to track the editor. */
-  --tok-keyword: #5fd38f;
-  --tok-comment: #8a94a6;
-  --tok-string: #f0c674;
-  --tok-character: #f0c674;
-  --tok-interpolation: #ffb86c;
-  --tok-escape: #ffb86c;
-  --tok-number: #79c0ff;
-  --tok-bool: #8ab4ff;
-  --tok-typeName: #8ab4ff;
-  --tok-constructor: #d29cf5;
-  --tok-variableName: #d6dde8;
-  --tok-operator: #a9b1ba;
-  --tok-punctuation: #8b949e;
-  --tok-typeVar: #6fc7d9;
-  --tok-effectLabel: #f58fb0;
-  --tok-effectVar: #b8c97a;
-  --tok-declKeyword: #3fc1a5;
-  --tok-interface: #a8a4ff;
-  --tok-moduleName: #9fb3c8;
-  --tok-field: #e3b9a0;
-  --tok-attribute: #ff9e80;
+// 404.html is written by hand and served at any address, so its links start at
+// the root. Only the parts every page shares are filled in.
+export function fillTemplate(html, repoRoot) {
+  const parts = {
+    '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
+    '<!-- site-header -->': siteHeader({ root: '/', repoRoot }),
+  };
+  for (const [mark, text] of Object.entries(parts)) {
+    if (html.split(mark).length !== 2) throw new Error(`the template must contain ${mark} once`);
+    html = html.replace(mark, () => text);
+  }
+  return html;
 }
-*, *::before, *::after { box-sizing: border-box; }
-html { background: #0c1019; scroll-padding-top: 4.5rem; } /* clear the sticky .site-nav on #anchor jumps */
-body { margin:0; color:var(--ink); background:var(--bg); font:16px/1.65 var(--ui); }
-a { color:var(--accent); text-decoration:none; }
-a:hover { color:var(--accent-bright); text-decoration:underline; }
-/* Prose links are underlined so they are distinguishable without colour. */
-article a:not(.pg-run):not(.anchor) { text-decoration:underline; text-decoration-thickness:1px;
-       text-underline-offset:.18em; }
-.skip-link { position:absolute; left:-999px; top:.5rem; z-index:30; padding:.5rem .75rem;
-       background:var(--panel); color:var(--ink); border:1px solid var(--accent); border-radius:6px; }
-.skip-link:focus { left:.75rem; }
-
-.site-nav { display:flex; align-items:center; gap:1rem; padding:.85rem 1.25rem;
-       background:var(--panel); border-bottom:1px solid var(--line); position:sticky; top:0;
-       z-index:10; }
-.site-nav-links { margin-left:auto; display:flex; gap:1rem; font-size:.8rem; }
-.site-nav-links a { color:var(--muted); padding:.3rem 0; }
-.site-nav-links a:hover { color:var(--accent); text-decoration:none; }
-.site-nav-back { color:var(--muted); font:500 .85rem var(--ui); white-space:nowrap; padding:.3rem 0; }
-.site-nav-back:hover { color:var(--ink); }
-.site-nav-title:hover { color:var(--ink); text-decoration:none; }
-.site-nav-title { color:var(--faint); font-size:.8rem; text-transform:uppercase;
-       letter-spacing:.06em; padding:.3rem 0; }
-.site-nav-menu { display:none; margin-left:auto; position:relative; }
-.site-nav-menu summary { list-style:none; cursor:pointer; color:var(--muted); font-size:1.15rem;
-       line-height:1; padding:.3rem .5rem; border:1px solid var(--line); border-radius:6px; }
-.site-nav-menu summary::-webkit-details-marker { display:none; }
-.site-nav-menu[open] summary { color:var(--ink); }
-.site-nav-menu-links { position:absolute; right:0; top:calc(100% + .5rem); display:flex;
-       flex-direction:column; gap:.7rem; min-width:11rem; padding:.8rem 1rem; font-size:.95rem;
-       background:var(--panel); border:1px solid var(--line); border-radius:8px;
-       box-shadow:0 8px 24px rgba(0,0,0,.35); z-index:20; }
-.site-nav-menu-links a { color:var(--muted); padding:.25rem 0; }
-.site-nav-menu-links a:hover { color:var(--accent); text-decoration:none; }
-@media (max-width:700px) {
-  /* One row, always: back link, the set title truncated, a hamburger. The full
-     link row would overflow the viewport and make the whole page scroll sideways. */
-  .site-nav { gap:.75rem; padding:.7rem 1rem; }
-  .site-nav-links { display:none; }
-  .site-nav-menu { display:block; }
-  .site-nav-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-}
-.pager { display:flex; gap:1rem; margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--line); }
-.pager a { flex:1; display:flex; flex-direction:column; gap:.2rem; padding:.75rem 1rem;
-       border:1px solid var(--line); border-radius:8px; color:var(--ink); }
-.pager a:hover { border-color:var(--accent); text-decoration:none; }
-.pager-next { text-align:right; margin-left:auto; }
-.pager-label { font-size:.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
-
-.layout { display:flex; gap:2.5rem; max-width:1180px; margin:0 auto; padding:2rem 1.25rem; }
-.chapters { flex:0 0 15rem; font-size:.88rem; }
-.chapters h2, .toc h2 { font-size:.75rem; text-transform:uppercase; letter-spacing:.06em;
-       color:var(--faint); margin:0 0 .6rem; }
-.chapters ul, .toc ul { list-style:none; margin:0; padding:0; }
-.chapters li { margin:.1rem 0; }
-.chapters a { color:var(--muted); display:inline-block; padding:.25rem 0; }
-.chapters a:hover { color:var(--ink); }
-.chapters a.here { color:var(--accent); font-weight:600; }
-main { flex:1 1 auto; min-width:0; max-width:42rem; }
-
-h1,h2,h3 { line-height:1.3; margin:2rem 0 .75rem; color:var(--ink); }
-h1 { margin-top:0; font-size:1.7rem; }
-h2 { font-size:1.3rem; border-bottom:1px solid var(--line); padding-bottom:.3rem; }
-h3 { font-size:1.05rem; }
-h1 .anchor, h2 .anchor, h3 .anchor { float:left; margin-left:-1.15em; padding-right:.3em;
-       color:var(--faint); opacity:0; text-decoration:none; }
-h1:hover .anchor, h2:hover .anchor, h3:hover .anchor { opacity:1; }
-p, li { color:var(--ink); }
-
-.toc { border:1px solid var(--line); background:var(--panel); border-radius:8px;
-       padding:.85rem 1.1rem; margin-bottom:2rem; font-size:.88rem; }
-.toc li { margin:0; }
-.toc a { color:var(--muted); display:inline-block; padding:.25rem 0; }
-.toc a:hover { color:var(--accent); }
-.toc .toc-h3 { padding-left:1rem; }
-
-.codeblock { margin:1.1rem 0; border:1px solid var(--line); border-radius:8px;
-       overflow:hidden; background:var(--code-bg); }
-.codeblock pre { margin:0; padding:.9rem 1.1rem; overflow-x:auto; background:var(--code-bg); }
-.codeblock.kind-output pre { background:var(--panel-2); }
-.codeblock.kind-output { border-color:var(--line); }
-
-/* Token spans emitted by playground/highlight_medaka.mjs, on \`kind-medaka\`
-   blocks only. \`comment\` also carries the italic \`medakaHighlightStyle\` gives
-   it. Any class without a rule here would render as plain body text — i.e.
-   silently unhighlighted — so this list must stay in step with the token census
-   in medaka_tokenizer.js's header (highlight_medaka.mjs throws on a stray one). */
-.codeblock .tok-keyword       { color:var(--tok-keyword); }
-.codeblock .tok-comment       { color:var(--tok-comment); font-style:italic; }
-.codeblock .tok-string        { color:var(--tok-string); }
-.codeblock .tok-character     { color:var(--tok-character); }
-.codeblock .tok-interpolation { color:var(--tok-interpolation); }
-.codeblock .tok-escape        { color:var(--tok-escape); }
-.codeblock .tok-number        { color:var(--tok-number); }
-.codeblock .tok-bool          { color:var(--tok-bool); }
-.codeblock .tok-typeName      { color:var(--tok-typeName); }
-.codeblock .tok-constructor   { color:var(--tok-constructor); }
-.codeblock .tok-variableName  { color:var(--tok-variableName); }
-.codeblock .tok-operator      { color:var(--tok-operator); }
-.codeblock .tok-punctuation   { color:var(--tok-punctuation); }
-.codeblock .tok-typeVar     { color:var(--tok-typeVar); }
-.codeblock .tok-effectLabel { color:var(--tok-effectLabel); }
-.codeblock .tok-effectVar   { color:var(--tok-effectVar); }
-.codeblock .tok-declKeyword { color:var(--tok-declKeyword); }
-.codeblock .tok-interface { color:var(--tok-interface); }
-.codeblock .tok-moduleName { color:var(--tok-moduleName); }
-.codeblock .tok-field { color:var(--tok-field); }
-.codeblock .tok-attribute { color:var(--tok-attribute); }
-code, pre { font-family:var(--mono); font-size:.88em; }
-:not(pre) > code { background:var(--panel-2); color:var(--ink); padding:.15em .4em;
-       border-radius:4px; }
-
-.codeblock-actions { border-top:1px solid var(--line); background:var(--panel);
-       padding:.5rem .9rem; font:500 .8rem var(--ui); }
-.pg-run { color:var(--accent); display:inline-block; padding:.3rem 0; }
-.pg-run:hover { color:var(--accent-bright); }
-.pg-not-runnable { color:var(--faint); font-style:italic; }
-
-.chapter-index { padding-left:1.4rem; }
-.chapter-index li { margin:.45rem 0; }
-
-table { border-collapse:collapse; }
-th, td { border:1px solid var(--line); padding:.4rem .7rem; text-align:left; }
-blockquote { margin:1.1rem 0; padding:.65rem 1.1rem; border:1px solid var(--line);
-       border-left:3px solid var(--accent); border-radius:8px; background:var(--panel);
-       color:var(--muted); }
-blockquote > :first-child { margin-top:0; }
-blockquote > :last-child { margin-bottom:0; }
-@media (max-width:820px) {
-  .layout { flex-direction:column; }
-  /* Prose first on a phone; the chapter list follows the page instead of
-     pushing it a full screen down. The header title links to the index. */
-  .chapters { flex:none; order:2; margin-top:2rem; padding-top:1rem; border-top:1px solid var(--line); }
-  main { max-width:none; }
-}
-`;
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   try {
-    const opts = parseArgs(process.argv.slice(2));
-    const pages = renderDocSet(opts);
-    for (const p of pages) console.log(`  ${p.srcFile} -> ${p.outFile}  (${p.toc.length} TOC entries)`);
-    console.log(`rendered ${pages.length} page(s) into ${opts.out}`);
+    const argv = process.argv.slice(2);
+    if (argv[0] === '--fill') {
+      if (argv.length !== 3) throw new Error('usage: --fill <template.html> <out.html>');
+      writeFileSync(argv[2], fillTemplate(readFileSync(argv[1], 'utf8'), resolve(HERE, '..')));
+    } else {
+      const opts = parseArgs(argv);
+      const stamp = buildStamp(opts.repoRoot);
+      if (!stamp) console.error('render_docs: not a git checkout, so the pages name no commit');
+      const pages = renderDocSet({ ...opts, stamp });
+      for (const p of pages) console.log(`  ${p.srcFile} -> ${p.outFile}  (${p.toc.length} TOC entries)`);
+      console.log(`rendered ${pages.length} page(s) into ${opts.out}`);
+    }
   } catch (err) {
     console.error(`render_docs: ${err.message}`);
     process.exit(1);

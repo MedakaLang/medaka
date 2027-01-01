@@ -316,6 +316,11 @@ playground/build_stdlib_docs     renders docs/stdlib/*.md into playground/site-s
                                  output live in playground/guide_render_test.mjs, which grades the
                                  stdlib render (index-link resolution, doctest-footer suppression,
                                  design-doc exclusion) alongside the guide's.
+playground/build_reference_docs  renders docs/reference/*.md and docs/spec/SYNTAX.md into
+                                 playground/site-reference/ via playground/render_docs.mjs. The
+                                 fourth sibling of build_guide above: a build step for
+                                 build_site.sh that asserts nothing. Its render IS graded, by
+                                 test/diff_compiler_guide_render.sh's reference arm.
 playground/verify_stdlib_deploy  checks a LIVE origin's /stdlib/ against this checkout's
                                  docs/stdlib (#2384, S-prove-the-origin): the bare route, the
                                  entry-link count, the published page set, every one of the

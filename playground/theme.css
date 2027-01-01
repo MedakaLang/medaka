@@ -1,0 +1,77 @@
+/* theme.css — the site's colours, light and dark, as custom properties.
+ *
+ * One table for every page: the rendered docs (docs.css), 404.html, and any page
+ * that links this file. Each colour is `light-dark(<light>, <dark>)`, which the
+ * browser resolves from `color-scheme`: the system setting by default, or the
+ * reader's choice when <html> carries data-theme="light" or "dark"
+ * (THEME_INIT in site_shell.mjs sets that before the first paint, docs.js when
+ * the reader uses the control).
+ *
+ * playground/guide_render_test.mjs reads this file and computes the contrast of
+ * every text colour and syntax colour on every background it can appear on, in
+ * both themes. Keep each colour a plain `light-dark(#rrggbb, #rrggbb)`.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces: behind the page, the page, raised panels, quieter raised panels. */
+  --page-edge: light-dark(#e9edf3, #0c1019);
+  --bg: light-dark(#fcfdfe, #121826);
+  --panel: light-dark(#f2f5f9, #181f30);
+  --panel-2: light-dark(#e8edf4, #1e2638);
+  --code-bg: light-dark(#f4f6fa, #0e1320);
+  --code-active: light-dark(#e6f0eb, #131f27);   /* the editor's current line */
+  --selection: light-dark(#cbdcf7, #1e2c46);
+
+  /* --line is decoration. --control-line outlines something to operate, so it
+     keeps 3:1 against every surface. */
+  --line: light-dark(#cfd7e3, #2b3550);
+  --control-line: light-dark(#76839a, #6b7891);
+
+  --ink: light-dark(#1a2233, #e4e9f2);
+  --muted: light-dark(#4a566b, #9ba6ba);
+  --faint: light-dark(#535f75, #8a95ab);
+  --accent: light-dark(#0b6b3a, #5fd38f);
+  --accent-bright: light-dark(#08552e, #8ee8b3);
+  --ok: light-dark(#0f6b3c, #6fcf97);
+  --err: light-dark(#a82219, #f47067);
+
+  /* A filled button: --on-accent is the text colour for --accent-deep. */
+  --accent-deep: light-dark(#0b6b3a, #2fae68);
+  --on-accent: light-dark(#ffffff, #08130c);
+
+  --mono: "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Syntax colours, one per class medaka_tokenizer.js returns. The dark column
+     is medakaHighlightStyle in medaka_lang.js, so a block in the guide and the
+     same code in the editor look alike. */
+  --tok-keyword: light-dark(#0b6b3a, #5fd38f);
+  --tok-comment: light-dark(#525c72, #8a94a6);
+  --tok-string: light-dark(#7a4a00, #f0c674);
+  --tok-character: light-dark(#7a4a00, #f0c674);
+  --tok-interpolation: light-dark(#9a3f00, #ffb86c);
+  --tok-escape: light-dark(#9a3f00, #ffb86c);
+  --tok-number: light-dark(#0b57a8, #79c0ff);
+  --tok-bool: light-dark(#2450b2, #8ab4ff);
+  --tok-typeName: light-dark(#2450b2, #8ab4ff);
+  --tok-constructor: light-dark(#7a34b0, #d29cf5);
+  --tok-variableName: light-dark(#232c3d, #d6dde8);
+  --tok-operator: light-dark(#4b5567, #a9b1ba);
+  --tok-punctuation: light-dark(#536070, #8b949e);
+  --tok-typeVar: light-dark(#0a6478, #6fc7d9);
+  --tok-effectLabel: light-dark(#a8195a, #f58fb0);
+  --tok-effectVar: light-dark(#566200, #b8c97a);
+  --tok-declKeyword: light-dark(#00685a, #3fc1a5);
+  --tok-interface: light-dark(#5a45c0, #a8a4ff);
+  --tok-moduleName: light-dark(#3f5a75, #9fb3c8);
+  --tok-field: light-dark(#8a4a2a, #e3b9a0);
+  --tok-attribute: light-dark(#a8361a, #ff9e80);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Paper is white whatever the screen was. */
+@media print {
+  :root, :root[data-theme] { color-scheme: light; }
+}
