@@ -11,8 +11,7 @@
 // Usage: node tests/playground.spec.mjs <base-url> <screenshots-dir>
 //
 // 2026-07 layout redesign: the page is now a single centered "quiet column" —
-// slim header, dismissible funnel strip (#funnel-strip / #funnel-dismiss),
-// toolbar (examples picker #example-select, #share-btn, #run-btn), the CM6
+// slim header, introduction (.intro), toolbar (examples picker #example-select, #share-btn, #run-btn), the CM6
 // editor (#editor, unchanged), and ONE unified console (#console) that
 // replaces the old three-pane stdout/stderr/problems layout — stdout renders
 // plain, stderr/problems render inline in that same pane (see main.js).
@@ -42,8 +41,7 @@ function check(name, cond, detail) {
 
 // Phone-width header: the page must not scroll sideways, the link row must be
 // replaced by a hamburger, and opening it must reveal the links. `menu` is the
-// <details> selector for that header (.b-menu on the apex, .site-nav-menu on a
-// rendered doc page); `row` is the wide-viewport link row it replaces.
+// <details> selector of the header; `row` is the wide-viewport link row it replaces.
 async function checkPhoneHeader(browser, url, label, { menu, row }) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const p = await ctx.newPage();
@@ -80,10 +78,10 @@ const batterySource = (name) =>
 // Runs `name` through the page and returns the console text once Run re-enables.
 async function runBattery(page, name, timeout = 30000) {
   await setSource(page, batterySource(name));
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
   await page.click('#run-btn');
   await page.waitForFunction(
-    () => !document.querySelector('#run-btn').disabled
+    () => document.querySelector('#run-btn').ariaDisabled !== 'true'
       && /runtime error|stack overflow|not available|native-only|stopped after|error\]|\n/.test(document.querySelector('#console').textContent),
     null, { timeout });
   await page.waitForTimeout(300);
@@ -95,6 +93,8 @@ async function main() {
   const page = await (await browser.newContext()).newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  // Picking an example over an edited program asks first; these tests agree.
+  page.on('dialog', (d) => d.accept());
 
   try {
     console.log(`Loading ${BASE_URL} ...`);
@@ -108,21 +108,20 @@ async function main() {
     check('CM6 .cm-editor present, legacy textarea gone', noTextarea && hasCmEditor);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/01_loaded.png` });
 
-    // ── Test 1b: funnel strip renders + dismisses (persists via localStorage)
-    console.log('Test: funnel strip renders + dismisses');
-    const funnelVisible = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display !== 'none');
-    check('funnel strip visible on first load', funnelVisible);
-    await page.click('#funnel-dismiss');
-    const funnelHiddenAfterClick = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display === 'none');
-    check('funnel strip hidden after dismiss click', funnelHiddenAfterClick);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
-    const funnelStillHidden = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display === 'none');
-    check('funnel strip stays hidden across reload (localStorage)', funnelStillHidden);
+    // ── Test 1b: the introduction, at both widths ───────────────────────────
+    console.log('Test: introduction');
+    for (const width of [1300, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      check(`introduction and its Install link visible at ${width}px`,
+        await page.isVisible('.intro p') && await page.isVisible('.intro a[href="/guide/install"]'));
+      const editorTop = await page.$eval('#editor', (el) => el.getBoundingClientRect().top);
+      check(`the editor is on the first screen at ${width}px (top ${Math.round(editorTop)})`, editorTop < (width > 1000 ? 400 : 700));
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     // ── Test 1c: phone-width header (apex) ──────────────────────────────────
     console.log('Test: phone-width header on the apex');
-    await checkPhoneHeader(browser, BASE_URL, 'apex', { menu: '.b-menu', row: '.b-head .links' });
+    await checkPhoneHeader(browser, BASE_URL, 'apex', { menu: '.site-nav-menu', row: '.site-nav-links' });
 
     // ── Test 2: syntax highlighting active ─────────────────────────────────
     console.log('Test: syntax highlighting');
@@ -138,7 +137,7 @@ async function main() {
     // ── Test 3: default sample runs, console shows expected output ─────────
     console.log('Test: default sample runs');
     await setSource(page, DEFAULT_SAMPLE);
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
     await page.click('#run-btn');
     // Tolerate a timeout here so a flaky Run does not abort the independent
     // hover/completion tests below (Run compiles in a Web Worker whose stack can
@@ -154,7 +153,7 @@ async function main() {
     const consoleText = (await page.$eval('#console', (el) => el.textContent)).trim();
     check('console contains "hello from Medaka!"', consoleText.includes('hello from Medaka!'), consoleText);
     check('console contains sum result "15"', consoleText.includes('15'), consoleText);
-    check('console shows a compiled&ran meta line', consoleText.includes('compiled & ran in'), consoleText);
+    check('console shows the finish line', consoleText.includes('Compiled and ran in'), consoleText);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03_run_output.png` });
 
     // ── Test 4: type error -> inline squiggle + gutter marker + console problem
@@ -183,6 +182,13 @@ async function main() {
       consoleProblemsText.includes('no impl of Num for String'),
       consoleProblemsText.slice(0, 200),
     );
+    await setSource(page, 'main = printn "hi"\n');
+    await page.click('#run-btn');
+    await page.waitForFunction(
+      () => document.getElementById('console').textContent.includes('unbound variable'), null, { timeout: 15000 },
+    ).catch(() => { /* the check below records it */ });
+    const helpText = await page.$eval('#console', (el) => el.textContent);
+    check('console shows the compiler\'s help line', helpText.includes('help: did you mean `print`?'), helpText.slice(0, 200));
     await page.screenshot({ path: `${SCREENSHOT_DIR}/04_squiggle.png` });
 
     // ── Test 5: hover an identifier → its inferred type ──────────────────────
@@ -254,7 +260,7 @@ async function main() {
     await page.selectOption('#example-select', 'hello');
     const helloSrc = await page.evaluate(() => window.__mdkView.state.doc.toString());
     check('picking "hello" example loads its source', helloSrc.includes('hello from Medaka!'), helloSrc.slice(0, 60));
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
     await page.click('#run-btn');
     try {
       await page.waitForFunction(
@@ -316,7 +322,7 @@ async function main() {
       // ── Test 9: the apex links into the guide, and the guide links back ────
       console.log('Test: guide route');
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const guideHref = await page.getAttribute('.links a[href*="guide/"]', 'href');
+      const guideHref = await page.getAttribute('.site-nav-links a[href*="guide/"]', 'href');
       check('apex header links into the guide', !!guideHref, String(guideHref));
 
       const entryStatus = (await page.goto(base + GUIDE_ENTRY, { waitUntil: 'domcontentloaded' })).status();
@@ -335,10 +341,9 @@ async function main() {
       // the same shape: an apex link, a landing page, a bare route, and a
       // cross-link INTO the guide that must resolve on this origin (the
       // renderer's --sibling rewrite) rather than leaving for GitHub.
-      // The `.links` header exists only on the apex page; the guide chapter the
-      // previous check left us on has the doc-set nav instead, so go back first.
+      // The previous check left us on a guide chapter, and this is about the apex.
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const advHref = await page.evaluate(() => document.querySelector('.links a[href*="advanced/"]')?.getAttribute('href') ?? null);
+      const advHref = await page.evaluate(() => document.querySelector('.site-nav-links a[href*="advanced/"]')?.getAttribute('href') ?? null);
       check('apex header links into the advanced topics', !!advHref, String(advHref));
       const advStatus = (await page.goto(base + '/advanced/00-about.html', { waitUntil: 'domcontentloaded' })).status();
       check('/advanced/00-about.html loads (200)', advStatus === 200, `status ${advStatus}`);
@@ -424,7 +429,7 @@ async function main() {
         const loaded = await page.evaluate(() => window.__mdkView.state.doc.toString());
         check(`guide sample ${i + 1} loads its own source into the editor`,
           loaded.trim() === s.source.trim(), JSON.stringify(loaded.slice(0, 80)));
-        await page.waitForSelector('#run-btn:not([disabled])', { timeout: 20000 });
+        await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 20000 });
         await page.click('#run-btn');
         const want = s.expect.trim();
         try {
@@ -470,7 +475,7 @@ async function main() {
       // The apex nav must actually offer the reference — an unlinked page that
       // happens to be deployed is not a published reference.
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const stdlibHref = await page.getAttribute('.links a[href*="stdlib/"]', 'href');
+      const stdlibHref = await page.getAttribute('.site-nav-links a[href*="stdlib/"]', 'href');
       check('apex header links into the stdlib reference', !!stdlibHref, String(stdlibHref));
 
       // The bare /stdlib/ route — what a reader types rather than clicks. Same
@@ -542,7 +547,7 @@ async function main() {
           && !stdin.includes('compiler trap'), JSON.stringify(stdin));
       const asy = await runBattery(page, '64_async_defer');
       check('64 import async: the deferred program runs and prints 3',
-        /(^|\n)3\n/.test(asy) && asy.includes('compiled & ran')
+        /(^|\n)3\n/.test(asy) && asy.includes('Compiled and ran')
           && !asy.includes('native-only'), JSON.stringify(asy));
       const inf = await runBattery(page, '51_infinite_loop', 40000);
       check('51 infinite loop: states the time limit',
@@ -558,11 +563,11 @@ async function main() {
       await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
       await setSource(page, batterySource('43_large_output'));
-      await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+      await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
       const t0 = Date.now();
       await page.click('#run-btn');
       await page.waitForFunction(
-        () => document.querySelector('#console').textContent.includes('compiled & ran'),
+        () => document.querySelector('#console').textContent.includes('Compiled and ran'),
         null, { timeout: 60000 });
       const ms = Date.now() - t0;
       check(`5,000 lines rendered in ${ms} ms (ceiling 8000 ms)`, ms < 8000);

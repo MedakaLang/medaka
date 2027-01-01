@@ -6,7 +6,7 @@
 // the no-isolation case is skipped.
 //
 // (a) two 200 ms sleeps under `concurrent`: every line shows, in order, with the
-//     "compiled & ran" footer.
+//     "Compiled and ran" footer.
 // (b) a 15 s sleep hits the 10 s limit; the pre-sleep output survives and the page
 //     stays responsive while the worker waits (Atomics.wait, or suspended under JSPI).
 // (b2) 300 lines printed before a 15 s sleep all show after the stop.
@@ -86,7 +86,7 @@ async function startRun(page, src) {
     const v = window.__mdkView;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } });
   }, src);
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
   await page.click('#run-btn');
   await sleep(300);
 }
@@ -100,11 +100,11 @@ async function main() {
     console.log('Test: two concurrent 200 ms sleeps run to the end');
     check('page is cross-origin isolated', await page.evaluate(() => window.crossOriginIsolated));
     await startRun(page, prog([0, 1], 200));
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 30000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 30000 });
     await sleep(300);
     const a = await consoleText(page);
     check('before/after in order with the footer',
-      /before\nafter\n/.test(a) && a.includes('compiled & ran'), JSON.stringify(a.slice(-200)));
+      /before\nafter\n/.test(a) && a.includes('Compiled and ran'), JSON.stringify(a.slice(-200)));
 
     console.log('Test: a 15 s sleep stops at the limit with earlier output intact');
     await startRun(page, prog([0], 15000));
@@ -119,7 +119,7 @@ async function main() {
     }
     check('page answered every probe while the worker slept', probes.length > 0 && probes.every((p) => p === 'ok'), probes.join(','));
     check('stop message shown with "before" intact', b.includes(STOP_MSG) && b.includes('before\n'), JSON.stringify(b.slice(0, 200)));
-    check('Run is re-enabled', await page.evaluate(() => !document.querySelector('#run-btn').disabled));
+    check('Run is re-enabled', await page.evaluate(() => document.querySelector('#run-btn').ariaDisabled !== 'true'));
 
     console.log('Test: 300 lines printed before a 15 s sleep all survive the stop');
     await startRun(page, burstProg(300, 15000));
@@ -152,7 +152,7 @@ async function main() {
       const p2 = await open(browser, NOISO_URL);
       check('page is NOT cross-origin isolated', !(await p2.evaluate(() => window.crossOriginIsolated)));
       await startRun(p2, prog([0], 200));
-      await p2.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+      await p2.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
       await sleep(300);
       const c = await consoleText(p2);
       const jspi = await p2.evaluate(() => typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function');

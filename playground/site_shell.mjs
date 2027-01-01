@@ -1,6 +1,7 @@
 // site_shell.mjs — the parts every page of medaka-lang.dev shares: the site
 // navigation, the theme start-up script, the theme control and the footer.
-// render_docs.mjs builds the documentation pages and 404.html from them.
+// render_docs.mjs builds the documentation pages from them, and fills in the
+// hand-written ones, index.html and 404.html. site.css is their stylesheet.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -37,14 +38,16 @@ export const THEME_INIT =
   + `if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}`;
 
 // `root` is the href of the site's root from the page: '../' for a page of a doc
-// set, '/' for 404.html, which is served at any address.
-export function headLinks(root, stylesheet) {
+// set, '/' for 404.html, which is served at any address. `stylesheet` is the
+// page's own, if it has one.
+export function headLinks(root, stylesheet = null) {
   return `<link rel="icon" href="${root}favicon.svg" type="image/svg+xml">\n`
     + `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f5f9">\n`
     + `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181f30">\n`
     + `<script>${THEME_INIT}</script>\n`
     + `<link rel="stylesheet" href="${root}theme.css">\n`
-    + `<link rel="stylesheet" href="${escapeHtml(stylesheet)}">\n`
+    + `<link rel="stylesheet" href="${root}site.css">\n`
+    + (stylesheet === null ? '' : `<link rel="stylesheet" href="${escapeHtml(stylesheet)}">\n`)
     + `<script type="module" src="${root}docs.js"></script>`;
 }
 
@@ -108,13 +111,13 @@ export function buildStamp(repoRoot) {
   } catch { return null; }
 }
 
-export function siteFooter({ stamp, sourceUrl, markdownHref }) {
+export function siteFooter({ stamp, sourceUrl, markdownHref, about = 'Medaka is experimental. This page describes' }) {
   const links = [
     sourceUrl && `<a href="${escapeHtml(sourceUrl)}">View source on GitHub</a>`,
     markdownHref && `<a href="${escapeHtml(markdownHref)}">Read as Markdown</a>`,
   ].filter(Boolean);
   const built = !stamp ? '' :
-    `<p>Medaka is experimental. This page describes version ${escapeHtml(stamp.version)} at commit `
+    `<p>${about} version ${escapeHtml(stamp.version)} at commit `
     + `<a href="${REPO}/commit/${stamp.commit}"><code>${stamp.commit.slice(0, 10)}</code></a>, `
     + `<time datetime="${stamp.date}">${longDate(stamp.date)}</time>.</p>\n`;
   return `<footer class="site-footer">\n<div>\n${built}`

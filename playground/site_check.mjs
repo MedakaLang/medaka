@@ -80,13 +80,32 @@ export function pageFaults(html, navLabels) {
   const email = open.match(/[\w.+-]+@[\w-]+\.[\w.]+/);
   expect(!email, `has "${email?.[0]}" where Cloudflare would rewrite it as an email address`);
 
+  return [...faults, ...navFaults(html, navLabels)];
+}
+
+function navFaults(html, navLabels) {
   const navs = [...html.matchAll(/<nav[^>]*aria-label="Site">([\s\S]*?)<\/nav>/g)];
-  expect(navs.length === 2, `has ${navs.length} copies of the site navigation, not 2`);
-  for (const [, nav] of navs) {
-    const labels = [...nav.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
-    expect(labels.join() === navLabels.join(), `has the site navigation ${labels.join(', ')}`);
-  }
-  return faults;
+  const wrong = navs.map(([, nav]) => [...nav.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]))
+    .filter((labels) => labels.join() !== navLabels.join()).map((labels) => `has the site navigation ${labels.join(', ')}`);
+  return navs.length === 2 ? wrong : [`has ${navs.length} copies of the site navigation, not 2`, ...wrong];
+}
+
+// The faults of the front page, index.html with its site comments filled in.
+export function frontPageFaults(html, navLabels) {
+  const faults = [];
+  const expect = (ok, what) => { if (!ok) faults.push(what); };
+  const head = html.slice(0, html.indexOf('</head>'));
+  expect(!/<!-- site-/.test(html), 'was not filled in');
+  expect(head.indexOf('localStorage') !== -1 && head.indexOf('localStorage') < head.indexOf('rel="stylesheet"'),
+    'does not set the theme before its stylesheets');
+  expect(head.indexOf('type="importmap"') < head.indexOf('type="module"'), 'has a module script before its import map');
+  expect((html.match(/<h1\b/g) ?? []).length === 1, 'does not have exactly one h1');
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  expect(new Set(ids).size === ids.length, 'repeats an id');
+  const skip = html.match(/<body>[\s\S]*?<a [^>]*href="([^"]*)"/)?.[1];
+  expect(skip?.startsWith('#') && ids.includes(skip.slice(1)), 'does not open on a skip link that lands somewhere');
+  expect(/<footer class="site-footer">[\s\S]*\/commit\/[0-9a-f]{40}"/.test(html), 'does not name the commit it was built from');
+  return [...faults, ...navFaults(html, navLabels)];
 }
 
 // Every page of the tree, and the links between them.
@@ -152,6 +171,12 @@ export function siteFaults(site, { complete = false } = {}) {
   }
 
   if (complete) {
+    const front = readFileSync(join(site, 'index.html'), 'utf8');
+    for (const f of frontPageFaults(front, navLabels)) report('/', f);
+    for (const [, href] of front.matchAll(/<(?:a|link|img|script)\b[^>]*?\s(?:href|src)="([^"#]*)"/g)) {
+      const url = target('/', href);
+      if (url && !pages.has(url.pathname) && !existsSync(join(site, url.pathname))) report('/', `links to ${url.pathname}, which is not in the site`);
+    }
     const notFound = readFileSync(join(site, '404.html'), 'utf8');
     const title = notFound.match(/<title>([^<]*)<\/title>/)?.[1] ?? '';
     if (!/not found/i.test(title) || titles.has(title)) report('/404.html', `is titled "${title}"`);
