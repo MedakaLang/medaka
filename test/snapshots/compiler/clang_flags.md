@@ -1,5 +1,5 @@
 # META
-source_lines=209
+source_lines=235
 stages=DESUGAR,MARK
 # SOURCE
 -- The C compiler of a native build and the flags its version and the platform call for.
@@ -8,12 +8,20 @@ import fs.{findProgram}
 import support.util.{envOr}
 import string.{contains, startsWith, trimAscii}
 import driver.cc_version.{ccVersionText, installedDir}
+import driver.install_root.{installedRoot}
 import support.path.{joinPath}
 
--- The C compiler a native build and its library probes run: `CC`, or clang.
+-- The C compiler a native build and its library probes run: `CC`, else the clang this install
+-- carries, else the one on `PATH`.
 export
 buildCc : Unit -> <IO> String
-buildCc () = envOr "CC" "clang"
+buildCc () = envOr "CC" (optionOr "clang" (carriedClang (installedRoot ())))
+
+-- The clang a release package holds at `toolchain/bin` under its root (scripts/make_dist.sh),
+-- with the `ld.lld` of its version beside it.  A checkout and a macOS package hold none.
+carriedClang : String -> <IO> Option String
+carriedClang root =
+  findProgram (joinPath (joinPath root "toolchain/bin") "clang")
 
 -- Whether the host is Darwin.  A probe that cannot run answers no, so every caller takes the
 -- GNU default.
@@ -173,6 +181,24 @@ clangMissingError cc =
   else
     "error: \{cc} not found; install it with `apt install clang`"
 
+-- What to install, when a failed compile or link says that the system has no C development
+-- files (libc's headers, the C start files, libgcc); "" for any other failure.
+export
+cDevFilesHint : String -> String
+cDevFilesHint message =
+  if any (sign => contains sign message) missingCDevFiles then
+    "\nthis system has no C development files; install them with `apt install build-essential` (Debian, Ubuntu), `dnf install gcc` (Fedora, RHEL) or `xcode-select --install` (macOS)"
+  else
+    ""
+
+-- clang's words for an absent libc header, then lld's and GNU ld's for the files gcc's package
+-- holds.  <setjmp.h> is the first header the runtime includes.
+missingCDevFiles : List String
+missingCDevFiles = [
+  "'setjmp.h' file not found", "cannot open crt", "cannot find crt",
+  "library -lgcc", "cannot find -lgcc"
+]
+
 -- Optimization level is overridable via MEDAKA_CLANG_OPT (default -O2). The
 -- oracle build (test/build_oracles.sh) sets a lower level: those are throwaway
 -- test binaries where clang -O2 (~half the per-build wall time) buys little
@@ -217,9 +243,12 @@ resolveProfile profile =
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "startsWith" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false) (mem "installedDir" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DTypeSig true "buildCc" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (ELit (LString "clang"))))
+(DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (EApp (EApp (EVar "optionOr") (ELit (LString "clang"))) (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))))))
+(DTypeSig false "carriedClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedClang" ((PVar "root")) (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "toolchain/bin")))) (ELit (LString "clang")))))
 (DTypeSig true "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
@@ -256,6 +285,10 @@ resolveProfile profile =
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig true "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
+(DTypeSig true "cDevFilesHint" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "cDevFilesHint" ((PVar "message")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "sign")) (EApp (EApp (EVar "contains") (EVar "sign")) (EVar "message")))) (EVar "missingCDevFiles")) (ELit (LString "\nthis system has no C development files; install them with `apt install build-essential` (Debian, Ubuntu), `dnf install gcc` (Fedora, RHEL) or `xcode-select --install` (macOS)")) (ELit (LString ""))))
+(DTypeSig false "missingCDevFiles" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "missingCDevFiles" () (EListLit (ELit (LString "'setjmp.h' file not found")) (ELit (LString "cannot open crt")) (ELit (LString "cannot find crt")) (ELit (LString "library -lgcc")) (ELit (LString "cannot find -lgcc"))))
 (DTypeSig true "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangOptFlag" ((PLit LUnit)) (EBlock (DoLet false false (PVar "optFlagRaw") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CLANG_OPT"))) (ELit (LString "-O2")))) (DoExpr (EIf (EBinOp "==" (EVar "optFlagRaw") (ELit (LString ""))) (ELit (LString "-O2")) (EVar "optFlagRaw")))))
 (DData Public "BuildProfile" () ((variant "BuildNormal" (ConPos)) (variant "BuildProbe" (ConPos))) ())
@@ -270,9 +303,12 @@ resolveProfile profile =
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "startsWith" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false) (mem "installedDir" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DTypeSig true "buildCc" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (ELit (LString "clang"))))
+(DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (EApp (EApp (EVar "optionOr") (ELit (LString "clang"))) (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))))))
+(DTypeSig false "carriedClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedClang" ((PVar "root")) (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "toolchain/bin")))) (ELit (LString "clang")))))
 (DTypeSig true "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
@@ -309,6 +345,10 @@ resolveProfile profile =
 (DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig true "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
+(DTypeSig true "cDevFilesHint" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "cDevFilesHint" ((PVar "message")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "sign")) (EApp (EApp (EVar "contains") (EVar "sign")) (EVar "message")))) (EVar "missingCDevFiles")) (ELit (LString "\nthis system has no C development files; install them with `apt install build-essential` (Debian, Ubuntu), `dnf install gcc` (Fedora, RHEL) or `xcode-select --install` (macOS)")) (ELit (LString ""))))
+(DTypeSig false "missingCDevFiles" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "missingCDevFiles" () (EListLit (ELit (LString "'setjmp.h' file not found")) (ELit (LString "cannot open crt")) (ELit (LString "cannot find crt")) (ELit (LString "library -lgcc")) (ELit (LString "cannot find -lgcc"))))
 (DTypeSig true "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangOptFlag" ((PLit LUnit)) (EBlock (DoLet false false (PVar "optFlagRaw") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CLANG_OPT"))) (ELit (LString "-O2")))) (DoExpr (EIf (EBinOp "==" (EVar "optFlagRaw") (ELit (LString ""))) (ELit (LString "-O2")) (EVar "optFlagRaw")))))
 (DData Public "BuildProfile" () ((variant "BuildNormal" (ConPos)) (variant "BuildProbe" (ConPos))) ())

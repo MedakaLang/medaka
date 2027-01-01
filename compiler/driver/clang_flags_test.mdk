@@ -1,8 +1,10 @@
-import test.{expectAll, expectEqual, expectNone, fail}
+import test.{expectAll, expectEqual, expectNone, expectTrue, fail}
+import string.{contains}
 import driver.clang_flags.{
   profileClang, lldBeside, plainLinkFlags, LinkerChoice(..), BuildProfile(..),
-  ltoCacheFlags
+  ltoCacheFlags, carriedClang, cDevFilesHint
 }
+import fs.{makeDirAll}
 import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import driver.cc_version.{installedDir}
 
@@ -28,6 +30,45 @@ test "a probe override takes that level with LTO detection on" = expectAll [
   expectEqual ("-O2", True) (profileClang BuildProbe "-O2" "-O2"),
   expectEqual ("-O1", True) (profileClang BuildProbe "-O3" "-O1"),
 ]
+
+test "the clang a package carries is found only as a program at toolchain/bin" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let absent = carriedClang dir
+      let made = makeDirAll "\{dir}/toolchain/bin"
+      let staged = writeFile "\{dir}/toolchain/bin/clang" "#!/bin/sh\n"
+      let unrunnable = carriedClang dir
+      let mode = runCommand "chmod" ["755", "\{dir}/toolchain/bin/clang"]
+      let present = carriedClang dir
+      cleanupTempDir dir
+      match (made, staged, mode)
+        (Ok _, Ok _, Ok (0, _, _)) =>
+          expectEqual
+            [None, None, Some "\{dir}/toolchain/bin/clang"]
+            [absent, unrunnable, present]
+        _ => fail "could not stage the clang"
+
+test "a link that lacks the system's C development files says what to install" = expectAll
+  [
+    expectTrue
+      (contains
+        "build-essential"
+        (cDevFilesHint
+          "medaka_runtime.h:5:10: fatal error: 'setjmp.h' file not found")),
+    expectTrue
+      (contains
+        "build-essential"
+        (cDevFilesHint
+          "ld.lld: error: cannot open crtbeginS.o: No such file or directory")),
+    expectTrue
+      (contains
+        "build-essential"
+        (cDevFilesHint "/usr/bin/ld: cannot find -lgcc: No such file")),
+    expectEqual
+      ""
+      (cDevFilesHint "ld.lld: error: undefined symbol: mdk_missing"),
+  ]
 
 clangText : String -> String
 clangText dir =

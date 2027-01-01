@@ -94,7 +94,7 @@ nightly-playground-e2e:
       google-chrome-stable --version || google-chrome --version
     - cd playground/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps firefox webkit && cd ../..
     - bash playground/build_playground_wasm.sh
-    - bash playground/build_site.sh
+    - bash playground/build_site.sh --preview
     # Wall-clock latency ceiling: nightly-only because it is flappy.
     - bash test/wasm/diff_visitor_analyze_latency.sh
     - SITE=1 bash playground/e2e/run.sh

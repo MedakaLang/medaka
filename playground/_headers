@@ -15,6 +15,19 @@
 /dist/compiler_fingerprint.txt
   Content-Type: text/plain; charset=utf-8
 
+# The Markdown copy beside each documentation page. None of these patterns sends
+# COEP: see below.
+/guide/*.md
+  Content-Type: text/markdown; charset=utf-8
+/advanced/*.md
+  Content-Type: text/markdown; charset=utf-8
+/stdlib/*.md
+  Content-Type: text/markdown; charset=utf-8
+/reference/*.md
+  Content-Type: text/markdown; charset=utf-8
+/blog/*.md
+  Content-Type: text/markdown; charset=utf-8
+
 # Cross-origin isolation for the playground page and its dedicated workers, so
 # `sleep` can block a worker on Atomics.wait (SharedArrayBuffer needs isolation).
 # Rules stack by URL pattern, so each path is listed exactly: no splat, so /blog/*
