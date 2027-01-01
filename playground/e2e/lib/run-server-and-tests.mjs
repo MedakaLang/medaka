@@ -37,6 +37,8 @@ try {
     || (await runSpec(join(HERE, '..', 'runaway.spec.mjs')))
     || (await runSpec(join(HERE, '..', 'async.spec.mjs'), noIsoServer.url))
     || (await runSpec(join(HERE, '..', 'animation.spec.mjs')));
+  // The documentation pages and /search exist in the assembled site alone.
+  if (process.env.E2E_EXPECT_GUIDE) status = (await runSpec(join(HERE, '..', 'tests', 'docs.spec.mjs'))) || status;
   // The cross-engine smoke runs on every engine even after a failure, so a red
   // run names each engine that broke rather than only the first.
   for (const engine of ['chromium', 'firefox', 'webkit']) {

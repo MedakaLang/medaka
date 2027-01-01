@@ -34,6 +34,18 @@ instead of relying only on headless-logic tests
    that document their output with a `medaka-expect` fence actually print it
    when Run in the browser.
 
+### Documentation pages and search (`tests/docs.spec.mjs`, site mode only)
+
+One page of each template, at 1300, 800, 390 and 320 px in both themes: axe finds
+nothing, the page does not scroll sideways, a block is a tab stop when it scrolls and
+only then, and no request goes to another host. Then the tab order of a library page, and
+search: the header field, results and address while typing, Back, a symbol, a narrow
+window, no script, and an index that does not load.
+
+`docs_quick.mjs` runs part of it (seven pages, the light theme, 1300 and 320 px, and the
+tab order) over sets rendered without a wasm build. `test/diff_compiler_guide_render.sh`
+runs that on pull requests.
+
 ### Accessibility (`accessibility.spec.mjs`)
 
 Keyboard, zoom and announcements, in system Chrome: a visible focus ring on every
