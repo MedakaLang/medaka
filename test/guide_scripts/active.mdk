@@ -1,0 +1,30 @@
+import io.{eprintln}
+import json.{Json, asArray, asBool, asString, get, parse}
+import list.{sort}
+
+-- The name of a user object whose "active" is true.
+activeName : Json -> Option String
+activeName user = do
+  active <- flatMap asBool (get "active" user)
+  name <- flatMap asString (get "name" user)
+  if active then Some name else None
+
+namesIn : String -> Result String (List String)
+namesIn text = do
+  doc <- parse text
+  users <- okOr "no \"users\" array" (flatMap asArray (get "users" doc))
+  pure (sort (filterMap activeName (toList users)))
+
+run : String -> <FileRead, Stdout, Stderr> Unit
+run path = match flatMap namesIn (readFile path)
+  Ok names => each println names
+  Err why =>
+    eprintln "active: \{path}: \{why}"
+    exit 1
+
+main : <FileRead, Stdout, Stderr> Unit
+main = match args ()
+  [path] => run path
+  _ =>
+    eprintln "usage: active <users.json>"
+    exit 2
