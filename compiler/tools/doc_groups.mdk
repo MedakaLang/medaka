@@ -1,0 +1,258 @@
+-- The standard library's modules grouped by purpose, for the reference that
+-- `medaka doc --out` writes (`tools/doc.mdk`): the groups of its index, in the
+-- order a newcomer meets them, and the import lines at the top of each page.
+--
+-- A module with no row here is listed under `ungroupedTitle`, and
+-- `doc_groups_test.mdk` fails until it has one.
+
+import frontend.import_qualifier.{moduleQualifier}
+import list.{last}
+import string.{join, padRight, stripSuffix}
+
+{- | A group of the index: its heading, a sentence about all of its modules or
+   "", and a row for each module.
+
+   A row is a module's id and the members its page shows an import of, as they
+   are written between the braces. A module a program does not import has none. -}
+public export data ModuleGroup = ModuleGroup {
+  title : String,
+  note : String,
+  modules : List (String, List String),
+}
+
+-- The heading of the modules the library has for its own use.
+supportTitle : String
+supportTitle = "Support modules"
+
+{- | The heading a module with no row in `moduleGroups` is listed under. -}
+export
+ungroupedTitle : String
+ungroupedTitle = "Other modules"
+
+export
+moduleGroups : List ModuleGroup
+moduleGroups = [
+  ModuleGroup {
+    title = "Always in scope",
+    note = "Every file can use these names without an import.",
+    modules = [("core", []), ("runtime", [])],
+  },
+  ModuleGroup {
+    title = "Text",
+    note = "",
+    modules = [
+      ("string", ["split"]),
+      ("char", ["isDigit"]),
+      ("regex", ["compile", "isMatch"]),
+      ("parser", ["Parser", "run"]),
+      ("grapheme", ["boundaries"]),
+      ("diff", ["unified"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Collections",
+    note = "",
+    modules = [
+      ("list", ["unique"]),
+      ("map", ["Map", "insert"]),
+      ("set", ["Set", "insert"]),
+      ("array", ["sort"]),
+      ("vector", ["Vector", "pushInPlace"]),
+      ("hash_map", ["HashMap", "insertInPlace"]),
+      ("hash_set", ["HashSet", "insertInPlace"]),
+      ("deque", ["Deque", "pushBack"]),
+      ("heap", ["Heap", "push"]),
+      ("keyed_heap", ["KeyedHeap", "insert"]),
+      ("non_empty", ["NonEmpty", "singleton"]),
+      ("seq", ["Seq", "unfold"]),
+      ("graph", ["topologicalSort"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Files and directories",
+    note = "",
+    modules = [
+      ("fs", ["walkFiles"]),
+      ("path", ["extname"]),
+      ("temp", ["withFileIn"]),
+      ("file", ["withReader"]),
+      ("file_mode", ["isPrivateMode"]),
+      ("io_error", ["Kind(..)", "IoError"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Command-line programs and processes",
+    note = "",
+    modules = [
+      ("args", ["spec", "parse"]),
+      ("env", ["getOr"]),
+      ("io", ["eprintln"]),
+      ("log", ["Logger", "info"]),
+      ("term", ["colorEnabled"]),
+      ("term.style", ["paint"]),
+      ("process", ["run"]),
+      ("signal", ["withCancel"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Data formats",
+    note = "",
+    modules = [
+      ("json", ["Json(..)", "parse"]),
+      ("json.decoder", ["Decoder", "field"]),
+      ("json.encoder", ["object"]),
+      ("csv", ["parse"]),
+      ("toml", ["parse"]),
+      ("validation", ["Validation(..)", "toResult"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Numbers",
+    note = "",
+    modules = [
+      ("int", ["gcd"]),
+      ("float", ["toFixed"]),
+      ("math", ["median"]),
+      ("random", ["shuffle"]),
+      ("random.generator", ["fromSeed"]),
+      ("u8", ["truncate"]),
+      ("u16", ["truncate"]),
+      ("u32", ["truncate"]),
+      ("u64", ["truncate"]),
+      ("i32", ["truncate"]),
+      ("i64", ["toBits"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Dates and times",
+    note = "",
+    modules = [
+      ("time", ["now"]),
+      ("time.date", ["Date", "parseIso"]),
+      ("time.time_of_day", ["TimeOfDay", "fromHms"]),
+      ("time.date_time", ["DateTime", "parseIso"]),
+      ("time.offset", ["Offset", "fromMinutes"]),
+      ("time.duration", ["Duration", "seconds"]),
+      ("time.instant", ["elapsed"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Concurrency",
+    note = "",
+    modules = [
+      ("async", ["Async", "concurrent"]),
+      ("async.scope", ["scope", "spawn"]),
+      ("async.channel", ["Channel", "send"]),
+      ("async.task", ["join"]),
+      ("async.cancel_token", ["CancelToken", "cancel"]),
+      ("async.deadline", ["Deadline", "after"]),
+      ("process_async", ["startUntil"]),
+      ("stdio_async", ["readUntil"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Network",
+    note = "",
+    modules = [
+      ("http", ["Request", "parseRequest"]),
+      ("net", ["connect"]),
+      ("net_async", ["serve"]),
+      ("net.ip_addr", ["IpAddr", "isPrivate"]),
+      ("net.ip_prefix", ["IpPrefix", "contains"]),
+      ("net.socket_addr", ["SocketAddr", "parse"]),
+    ],
+  },
+  ModuleGroup {
+    title = "Testing",
+    note = "",
+    modules = [("test", ["expectEqual"]), ("benchmark", ["run"])],
+  },
+  ModuleGroup {
+    title = "Bytes, encodings and hashes",
+    note = "",
+    modules = [
+      ("bytes", ["Bytes", "encodeUtf8"]),
+      ("mut_bytes", ["MutBytes", "setInPlace"]),
+      ("byte_builder", ["Builder", "buildBytes"]),
+      ("byte_parser", ["ByteParser", "run"]),
+      ("hex", ["encode"]),
+      ("base64", ["encode"]),
+      ("base32", ["encode"]),
+      ("percent", ["encodeString"]),
+      ("crypto.sha256", ["digest"]),
+      ("crypto.sha256_fast", ["digest"]),
+      ("crypto.hmac", ["sha256"]),
+      ("crypto.sha1", ["digest"]),
+      ("checksum.crc32", ["digest"]),
+      ("checksum.crc32c", ["digest"]),
+    ],
+  },
+  ModuleGroup {
+    title = supportTitle,
+    note = supportNote,
+    modules = [
+      ("fs_host", []),
+      ("env_host", []),
+      ("grapheme_data", []),
+      ("checksum.crc_table", ["CrcTable", "fromPolynomial"]),
+      ("test_process", ["expectSpawnOk"]),
+    ],
+  },
+]
+
+supportNote : String
+supportNote =
+  "These were written for the library itself and its tests. Programs rarely import one."
+
+{- | The members an import of [name] is shown with, when it is a module of the
+   standard library that has a row. -}
+export
+membersShown : String -> Option (List String)
+membersShown name =
+  moduleGroups
+    |> flatMap (g => g.modules)
+    |> find ((m, _) => m == name)
+    |> map snd
+
+isSupport : String -> Bool
+isSupport name =
+  moduleGroups
+    |> filter (g => g.title == supportTitle)
+    |> any (g => any ((m, _) => m == name) g.modules)
+
+{- | What the page of a library module says about importing it, as Markdown
+   blocks: for a module with a row, the two forms of import and how each writes
+   a name. -}
+export
+importNotes : String -> List String
+importNotes name =
+  let support =
+    "This is a support module, written for the library itself and its tests."
+  match membersShown name
+    Some (shown@(_ :: _)) =>
+      (if isSupport name then ["\{support} Programs rarely import it."] else [])
+        ++ ["Import it in either form:", importForms name shown]
+    _ => if isSupport name then [support] else []
+
+-- Each form on a line of its own, with a comment saying how the last member shown
+-- is written after it.  The fence has no label, as a signature's has none: an
+-- import alone is not a program to run.
+importForms : String -> List String -> String
+importForms name shown =
+  let whole = "import \{name}"
+  let picked = "import \{name}.{\{join ", " shown}}"
+  let member = optionOr "" (last shown |> map withoutConstructors)
+  let width = max (stringLength whole) (stringLength picked)
+  let row (written, use) = "\{padRight width ' ' written}  -- \{use}"
+  join
+    "\n"
+    (["```"]
+      ++ map row [
+        (whole, "\{moduleQualifier name}.\{member}"),
+        (picked, member),
+      ]
+      ++ ["```"])
+
+-- `Json(..)` is written `Json` once it is imported.
+withoutConstructors : String -> String
+withoutConstructors member = optionOr member (stripSuffix "(..)" member)

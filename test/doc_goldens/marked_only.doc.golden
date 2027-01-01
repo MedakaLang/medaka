@@ -50,6 +50,8 @@ Instances: `Eq`, `Debug`, [`Ord`](#ord-wrap), `Display`
 impl Ord Wrap
 ```
 
+Types: [`Wrap`](#wrap)
+
 Wraps compare by the wrapped number. This documented instance keeps its
 own entry and is linked from the type's instance line.
 

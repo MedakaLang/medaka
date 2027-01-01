@@ -2,6 +2,13 @@
 
 A command-line argument parser.
 
+Import it in either form:
+
+```
+import args                -- Args.parse
+import args.{spec, parse}  -- parse
+```
+
 Describe a command's flags as a value, an `ArgSpec` built with `spec`
 and the flag constructors (`switch`, `value`, `oneOf`, `intValue`), then
 `parse` turns an argument list into an `Args` or a finished error
@@ -43,6 +50,8 @@ split by the caller.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Arity`](../../stdlib/args.mdk#L56)
+
 ### `Visibility`
 
 ```
@@ -55,6 +64,8 @@ Whether a flag appears in `helpBlockOf`. Both kinds appear in
 `rosterOf` and are parsed.
 
 Instances: `Eq`, `Debug`
+
+[Source of `Visibility`](../../stdlib/args.mdk#L67)
 
 ### `Unknown`
 
@@ -71,6 +82,8 @@ What happens to a flag-shaped token no `FlagSpec` claims.
 are not known in advance.
 
 Instances: `Eq`, `Debug`
+
+[Source of `Unknown`](../../stdlib/args.mdk#L74)
 
 ### `Trailing`
 
@@ -91,12 +104,16 @@ after it in `rest`.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Trailing`](../../stdlib/args.mdk#L83)
+
 ### `FlagSpec`
 
 ```
 data FlagSpec
   = FlagSpec { names : List String, arity : Arity, summary : String, visibility : Visibility }
 ```
+
+Types: [`Arity`](#arity), [`Visibility`](#visibility)
 
 One flag and every spelling it answers to.
 
@@ -107,12 +124,16 @@ spelling was typed.
 
 Instances: `Eq`, `Debug`
 
+[Source of `FlagSpec`](../../stdlib/args.mdk#L95)
+
 ### `ArgSpec`
 
 ```
 data ArgSpec
   = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool, operands : String, takesOperands : Bool }
 ```
+
+Types: [`FlagSpec`](#flagspec), [`Trailing`](#trailing), [`Unknown`](#unknown)
 
 A command's whole argument vocabulary.
 
@@ -133,12 +154,16 @@ positional either way.
 
 Instances: `Eq`, `Debug`
 
+[Source of `ArgSpec`](../../stdlib/args.mdk#L118)
+
 ### `Args`
 
 ```
 data Args
   = Args { given : List (String, Option String), positionals : List String, rest : List String, aliases : List (String, String) }
 ```
+
+Types: [`Option`](core.md#option)
 
 The result of a successful parse.
 
@@ -151,6 +176,8 @@ answers for the flag.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Args`](../../stdlib/args.mdk#L137)
+
 ## Building a specification
 
 ### `switch`
@@ -160,12 +187,16 @@ switch : List String -> String -> FlagSpec
 switch ns s
 ```
 
+Types: [`FlagSpec`](#flagspec)
+
 A flag that takes no value.
 
 ```medaka
 > canonical (switch ["--write", "-w"] "rewrite in place")
 "--write"
 ```
+
+[Source of `switch`](../../stdlib/args.mdk#L150)
 
 ### `value`
 
@@ -174,6 +205,8 @@ value : List String -> String -> String -> FlagSpec
 value ns m s
 ```
 
+Types: [`FlagSpec`](#flagspec)
+
 A flag that takes one value, shown in help under the given name.
 
 ```medaka
@@ -181,12 +214,16 @@ A flag that takes one value, shown in help under the given name.
 "--out, -o <PATH>"
 ```
 
+[Source of `value`](../../stdlib/args.mdk#L159)
+
 ### `valueList`
 
 ```
 valueList : List String -> String -> String -> FlagSpec
 valueList ns m s
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 A flag whose value is a comma-separated list.
 
@@ -197,12 +234,16 @@ The parser does not split the list; the caller does.
 "--stages=<STAGES>"
 ```
 
+[Source of `valueList`](../../stdlib/args.mdk#L170)
+
 ### `oneOf`
 
 ```
 oneOf : List String -> List String -> String -> FlagSpec
 oneOf ns ms s
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 A flag whose value must be one of a fixed set.
 
@@ -213,12 +254,16 @@ Help and the error for a bad value both list the set.
 "--engine <eval|native>"
 ```
 
+[Source of `oneOf`](../../stdlib/args.mdk#L185)
+
 ### `intValue`
 
 ```
 intValue : List String -> String -> String -> FlagSpec
 intValue ns m s
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 A flag whose value must be an integer.
 
@@ -227,12 +272,16 @@ A flag whose value must be an integer.
 "--jobs <N>"
 ```
 
+[Source of `intValue`](../../stdlib/args.mdk#L198)
+
 ### `floatValue`
 
 ```
 floatValue : List String -> String -> String -> FlagSpec
 floatValue ns m s
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 A flag whose value must be a finite number, such as `0.5` or `2`.
 
@@ -243,12 +292,16 @@ The values "nan" and "inf", and a number too large for a `Float`, are refused.
 "--factor <F>"
 ```
 
+[Source of `floatValue`](../../stdlib/args.mdk#L209)
+
 ### `internal`
 
 ```
 internal : FlagSpec -> FlagSpec
 internal f
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 The flag hidden from help.
 
@@ -259,12 +312,16 @@ It is still parsed and still listed in `rosterOf`.
 ""
 ```
 
+[Source of `internal`](../../stdlib/args.mdk#L224)
+
 ### `spec`
 
 ```
 spec : String -> List FlagSpec -> ArgSpec
 spec v fs
 ```
+
+Types: [`FlagSpec`](#flagspec), [`ArgSpec`](#argspec)
 
 A specification for the command `v` with the given flags, no trailing
 section, and unknown flags rejected.
@@ -274,12 +331,16 @@ section, and unknown flags rejected.
 ["--write", "-w"]
 ```
 
+[Source of `spec`](../../stdlib/args.mdk#L233)
+
 ### `script`
 
 ```
 script : String -> List FlagSpec -> ArgSpec
 script name fs
 ```
+
+Types: [`FlagSpec`](#flagspec), [`ArgSpec`](#argspec)
 
 A specification for a script called `name`, with the given flags, no
 trailing section, and unknown flags rejected. Its error sentences and
@@ -290,6 +351,8 @@ its usage text start with `name` alone.
 "census: unrecognized flag '--zzz' (known: --all)"
 ```
 
+[Source of `script`](../../stdlib/args.mdk#L252)
+
 ### `withTrailing`
 
 ```
@@ -297,7 +360,11 @@ withTrailing : Trailing -> ArgSpec -> ArgSpec
 withTrailing t sp
 ```
 
+Types: [`Trailing`](#trailing), [`ArgSpec`](#argspec)
+
 The specification with a trailing-section policy.
+
+[Source of `withTrailing`](../../stdlib/args.mdk#L259)
 
 ### `withUnknown`
 
@@ -306,7 +373,11 @@ withUnknown : Unknown -> ArgSpec -> ArgSpec
 withUnknown u sp
 ```
 
+Types: [`Unknown`](#unknown), [`ArgSpec`](#argspec)
+
 The specification with an unknown-flag policy.
+
+[Source of `withUnknown`](../../stdlib/args.mdk#L264)
 
 ### `withStrictDash`
 
@@ -314,6 +385,8 @@ The specification with an unknown-flag policy.
 withStrictDash : ArgSpec -> ArgSpec
 withStrictDash sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The specification with undeclared single-dash tokens treated as flags.
 
@@ -324,12 +397,16 @@ See `ArgSpec`.
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
+[Source of `withStrictDash`](../../stdlib/args.mdk#L274)
+
 ### `withOperands`
 
 ```
 withOperands : String -> ArgSpec -> ArgSpec
 withOperands text sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The specification with `text` as what its usage line says the command
 takes, in place of `[arguments]`.
@@ -339,12 +416,16 @@ takes, in place of `[arguments]`.
 "usage: census <directory>..."
 ```
 
+[Source of `withOperands`](../../stdlib/args.mdk#L283)
+
 ### `withNoOperands`
 
 ```
 withNoOperands : ArgSpec -> ArgSpec
 withNoOperands sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The specification of a command that takes nothing but its flags. Its
 usage line names no operands, and an argument no flag claims is refused.
@@ -356,6 +437,8 @@ usage line names no operands, and an argument no flag claims is refused.
 Err "census: unexpected argument 'src' (census takes no arguments)"
 ```
 
+[Source of `withNoOperands`](../../stdlib/args.mdk#L294)
+
 ## Renderings of a specification
 
 ### `canonical`
@@ -365,6 +448,8 @@ canonical : FlagSpec -> String
 canonical f
 ```
 
+Types: [`FlagSpec`](#flagspec)
+
 A flag's canonical name, the first in its `names`.
 
 ```medaka
@@ -372,12 +457,16 @@ A flag's canonical name, the first in its `names`.
 "-w"
 ```
 
+[Source of `canonical`](../../stdlib/args.mdk#L304)
+
 ### `rosterOf`
 
 ```
 rosterOf : ArgSpec -> List String
 rosterOf sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 Every name of every flag, in declaration order.
 
@@ -388,12 +477,16 @@ This is the `(known: ...)` list in an unknown-flag error.
 ["--json", "--release", "-r"]
 ```
 
+[Source of `rosterOf`](../../stdlib/args.mdk#L316)
+
 ### `commandOf`
 
 ```
 commandOf : ArgSpec -> String
 commandOf sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The name a specification's messages start with.
 
@@ -404,12 +497,16 @@ The name a specification's messages start with.
 "census"
 ```
 
+[Source of `commandOf`](../../stdlib/args.mdk#L326)
+
 ### `unknownFlagMessage`
 
 ```
 unknownFlagMessage : ArgSpec -> String -> String
 unknownFlagMessage sp tok
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The error for a flag the specification does not know.
 
@@ -418,12 +515,16 @@ The error for a flag the specification does not know.
 "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
 
+[Source of `unknownFlagMessage`](../../stdlib/args.mdk#L340)
+
 ### `unexpectedOperandMessage`
 
 ```
 unexpectedOperandMessage : ArgSpec -> String -> String
 unexpectedOperandMessage sp tok
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The error for an argument no flag claims, given to a command that
 takes none.
@@ -433,12 +534,16 @@ takes none.
 "census: unexpected argument 'src' (census takes no arguments)"
 ```
 
+[Source of `unexpectedOperandMessage`](../../stdlib/args.mdk#L353)
+
 ### `missingValueMessage`
 
 ```
 missingValueMessage : ArgSpec -> String -> String
 missingValueMessage sp flg
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The error for a flag given without its value. `flg` is the flag as
 typed.
@@ -448,12 +553,16 @@ typed.
 "medaka build: -o requires a value"
 ```
 
+[Source of `missingValueMessage`](../../stdlib/args.mdk#L363)
+
 ### `invalidValueMessage`
 
 ```
 invalidValueMessage : ArgSpec -> String -> String -> String
 invalidValueMessage sp flg v
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept.
 
@@ -466,12 +575,16 @@ The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept
 "medaka gate: --jobs: integer out of range, got '99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903"
 ```
 
+[Source of `invalidValueMessage`](../../stdlib/args.mdk#L375)
+
 ### `helpBlockOf`
 
 ```
 helpBlockOf : ArgSpec -> String
 helpBlockOf sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The flag table of a help message: one row per public flag, in two
 columns, with no trailing newline.
@@ -483,12 +596,16 @@ columns, with no trailing newline.
 "  --write, -w    rewrite in place\n  --out <PATH>   where to write"
 ```
 
+[Source of `helpBlockOf`](../../stdlib/args.mdk#L399)
+
 ### `flagLabel`
 
 ```
 flagLabel : FlagSpec -> String
 flagLabel f
 ```
+
+Types: [`FlagSpec`](#flagspec)
 
 The left column of a flag's help row: every spelling, then its value
 name.
@@ -498,12 +615,16 @@ name.
 "--check"
 ```
 
+[Source of `flagLabel`](../../stdlib/args.mdk#L410)
+
 ### `usageOf`
 
 ```
 usageOf : ArgSpec -> String
 usageOf sp
 ```
+
+Types: [`ArgSpec`](#argspec)
 
 The usage text of a command: its name and what it takes, then the flag
 table of `helpBlockOf` when it has a public flag. No trailing newline.
@@ -514,6 +635,8 @@ table of `helpBlockOf` when it has a public flag. No trailing newline.
 > usageOf (script "census" [])
 "usage: census [arguments]"
 ```
+
+[Source of `usageOf`](../../stdlib/args.mdk#L447)
 
 ### `usageExitCode`
 
@@ -528,6 +651,8 @@ The exit code for a usage error.
 1
 ```
 
+[Source of `usageExitCode`](../../stdlib/args.mdk#L464)
+
 ## Parsing
 
 ### `parse`
@@ -536,6 +661,8 @@ The exit code for a usage error.
 parse : ArgSpec -> List String -> Result String Args
 parse sp argv
 ```
+
+Types: [`ArgSpec`](#argspec), [`Result`](core.md#result)
 
 The arguments parsed against a specification, or `Err` with an error
 sentence ready to print. A caller that prints it exits with
@@ -549,6 +676,8 @@ Ok ["a.mdk", "b.mdk"]
 > map (_ => "ok") (parse (spec "fmt" [switch ["--write", "-w"] "w"]) ["--zzz"])
 Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
+
+[Source of `parse`](../../stdlib/args.mdk#L480)
 
 ## A script's own arguments
 
@@ -566,12 +695,16 @@ arguments, print the usage text, or stop on an error sentence.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Outcome`](../../stdlib/args.mdk#L741)
+
 ### `outcomeOf`
 
 ```
 outcomeOf : ArgSpec -> List String -> Outcome
 outcomeOf sp argv
 ```
+
+Types: [`ArgSpec`](#argspec), [`Outcome`](#outcome)
 
 The outcome of an argument list against a specification.
 
@@ -584,6 +717,8 @@ HelpAsked
 > outcomeOf (script "census" [switch ["--all"] "a"]) ["--zzz"]
 Refused "census: unrecognized flag '--zzz' (known: --all)"
 ```
+
+[Source of `outcomeOf`](../../stdlib/args.mdk#L756)
 
 ### `scriptUsageExitCode`
 
@@ -598,6 +733,8 @@ The exit code of a script whose arguments were refused.
 2
 ```
 
+[Source of `scriptUsageExitCode`](../../stdlib/args.mdk#L806)
+
 ### `parseOrExit`
 
 ```
@@ -605,11 +742,15 @@ parseOrExit : ArgSpec -> <Stdout, Stderr> Args
 parseOrExit sp
 ```
 
+Types: [`ArgSpec`](#argspec)
+
 The program's own arguments parsed against a specification.
 
 On `--help` or `-h` it prints `usageOf` on standard output and exits
 with status 0. On an argument the specification refuses it prints the
 error sentence on standard error and exits with `scriptUsageExitCode`.
+
+[Source of `parseOrExit`](../../stdlib/args.mdk#L815)
 
 ## Querying a parse
 
@@ -627,12 +768,16 @@ Whether the flag was given.
 Ok False
 ```
 
+[Source of `flag`](../../stdlib/args.mdk#L852)
+
 ### `flagValue`
 
 ```
 flagValue : String -> Args -> Option String
 flagValue nm a
 ```
+
+Types: [`Option`](core.md#option)
 
 The value of the flag's first occurrence, or `None`.
 
@@ -641,12 +786,16 @@ The value of the flag's first occurrence, or `None`.
 Ok (Some "a")
 ```
 
+[Source of `flagValue`](../../stdlib/args.mdk#L862)
+
 ### `lastValue`
 
 ```
 lastValue : String -> Args -> Option String
 lastValue nm a
 ```
+
+Types: [`Option`](core.md#option)
 
 The value of the flag's last occurrence, or `None`.
 
@@ -655,12 +804,16 @@ The value of the flag's last occurrence, or `None`.
 Ok (Some "b")
 ```
 
+[Source of `lastValue`](../../stdlib/args.mdk#L876)
+
 ### `flagInt`
 
 ```
 flagInt : String -> Args -> Option Int
 flagInt nm a
 ```
+
+Types: [`Option`](core.md#option)
 
 The value of the flag's first occurrence as an `Int`, or `None`.
 
@@ -674,12 +827,16 @@ Ok (Some 4)
 Ok None
 ```
 
+[Source of `flagInt`](../../stdlib/args.mdk#L898)
+
 ### `flagFloat`
 
 ```
 flagFloat : String -> Args -> Option Float
 flagFloat nm a
 ```
+
+Types: [`Option`](core.md#option)
 
 The value of the flag's first occurrence as a `Float`, or `None`.
 
@@ -690,6 +847,8 @@ checked, so `None` means the flag was not given.
 > map (a => flagFloat "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
 Ok (Some 1.5)
 ```
+
+[Source of `flagFloat`](../../stdlib/args.mdk#L909)
 
 ### `flagValues`
 
@@ -707,4 +866,6 @@ Ok ["a", "b"]
 > map (a => flagValues "-o" a) (parse (spec "fmt" [value ["--out", "-o"] "P" "o"]) ["--out", "a", "-o", "b"])
 Ok ["a", "b"]
 ```
+
+[Source of `flagValues`](../../stdlib/args.mdk#L920)
 

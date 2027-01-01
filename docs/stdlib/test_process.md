@@ -2,10 +2,20 @@
 
 Assertions for a test that runs a program.
 
+This is a support module, written for the library itself and its tests. Programs rarely import it.
+
+Import it in either form:
+
+```
+import test_process                  -- TestProcess.expectSpawnOk
+import test_process.{expectSpawnOk}  -- expectSpawnOk
+```
+
 A test whose subject is a whole program (a compiler verb, a script, any
 binary) spawns it and grades what came back. `expectSpawnOk`,
 `expectSpawnFails` and `expectSpawnOkLine` grade a spawn. `medakaRoot ()`,
-`underRoot` and `medakaBin ()` locate the tree and the binary under test.
+`underRoot` and `medakaBin ()` locate a checkout of Medaka and its compiler,
+for the tests of Medaka itself.
 `boundedVerb` puts a time limit on one spawn, and `withScratchDir` runs a
 test body in a directory of its own and removes it afterwards.
 
@@ -36,6 +46,8 @@ it is unset.
 Files are located through this rather than through the working
 directory, which a test does not control.
 
+[Source of `medakaRoot`](../../stdlib/test_process.mdk#L52)
+
 ### `underRoot`
 
 ```
@@ -44,6 +56,8 @@ underRoot rel
 ```
 
 The path `rel`, relative to the tree root, resolved under `medakaRoot`.
+
+[Source of `underRoot`](../../stdlib/test_process.mdk#L57)
 
 ### `medakaBin`
 
@@ -56,6 +70,8 @@ The Medaka binary to spawn: `MEDAKA`, or the binary named medaka in
 
 The default is a path, so an unset `MEDAKA` never resolves to another
 build on `PATH`.
+
+[Source of `medakaBin`](../../stdlib/test_process.mdk#L66)
 
 ## Spawning
 
@@ -70,12 +86,16 @@ The time limit `boundedVerb` puts on one spawn, in seconds.
 With a limit on each spawn, a subject that hangs fails its own row
 instead of the whole job.
 
+[Source of `spawnTimeoutSeconds`](../../stdlib/test_process.mdk#L76)
+
 ### `boundedVerb`
 
 ```
 boundedVerb : String -> List String -> <Exec> Result String (Int, String, String)
 boundedVerb cmd args
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs `cmd` with `args` as `io.runVerb` does, killing it after
 `spawnTimeoutSeconds`.
@@ -87,12 +107,16 @@ A killed spawn is an ordinary nonzero exit, not an `Err`.
 Ok (3, "hi", "")
 ```
 
+[Source of `boundedVerb`](../../stdlib/test_process.mdk#L87)
+
 ### `boundedVerbSeconds`
 
 ```
 boundedVerbSeconds : Int -> String -> List String -> <Exec> Result String (Int, String, String)
 boundedVerbSeconds secs cmd args
 ```
+
+Types: [`Result`](core.md#result)
 
 `boundedVerb` with the time limit given as `secs`, for a spawn that
 needs longer than `spawnTimeoutSeconds`.
@@ -109,12 +133,16 @@ Ok (3, "hi", "")
 Ok (127, "", True)
 ```
 
+[Source of `boundedVerbSeconds`](../../stdlib/test_process.mdk#L105)
+
 ### `buildWithGc`
 
 ```
 buildWithGc : Int -> String -> List String -> <Exec> Result String (Int, String, String)
 buildWithGc secs label args
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs clang on `args`, linking Boehm GC and libm, killing it after `secs`
 seconds, with `label` as the script's `$0`.
@@ -129,11 +157,15 @@ sources and `-o` as they would to clang itself.
 Ok 0
 ```
 
+[Source of `buildWithGc`](../../stdlib/test_process.mdk#L131)
+
 ### `scratchDir`
 
 ```
 scratchDir : Unit -> <FileWrite> Result String String
 ```
+
+Types: [`Result`](core.md#result)
 
 A fresh, empty directory for a test that has to write files.
 
@@ -147,12 +179,16 @@ directory and removes it. Prefer `withScratchDir`, which removes it.
 Ok True
 ```
 
+[Source of `scratchDir`](../../stdlib/test_process.mdk#L165)
+
 ### `withScratchDir`
 
 ```
 withScratchDir : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
 withScratchDir body
 ```
+
+Types: [`Expectation`](test.md#expectation)
 
 Runs `body` with a fresh, empty directory of its own, then removes it.
 
@@ -174,6 +210,8 @@ Pass "" ""
 Fail "boom" "1" "2"
 ```
 
+[Source of `withScratchDir`](../../stdlib/test_process.mdk#L186)
+
 ## Staging a tree
 
 ### `makeSymlink`
@@ -182,6 +220,8 @@ Fail "boom" "1" "2"
 makeSymlink : String -> String -> <FileWrite, FileLink> Result String Unit
 makeSymlink target at
 ```
+
+Types: [`Result`](core.md#result)
 
 Makes `at` a symbolic link to `target`.
 
@@ -206,6 +246,8 @@ Pass "" ""
 Pass "" ""
 ```
 
+[Source of `makeSymlink`](../../stdlib/test_process.mdk#L221)
+
 ## Grading a spawn
 
 ### `expectSpawnOk`
@@ -214,6 +256,8 @@ Pass "" ""
 expectSpawnOk : (cmd : String) -> List String -> <Exec cmd> Expectation
 expectSpawnOk cmd args
 ```
+
+Types: [`Expectation`](test.md#expectation)
 
 Passes when running `cmd` with `args` exits 0.
 
@@ -227,12 +271,16 @@ Pass "exit 0" "exit 0"
 Fail "`false` exited 1: \"\"" "exit 0" "exit 1"
 ```
 
+[Source of `expectSpawnOk`](../../stdlib/test_process.mdk#L236)
+
 ### `expectSpawnFails`
 
 ```
 expectSpawnFails : (cmd : String) -> List String -> String -> <Exec cmd> Expectation
 expectSpawnFails cmd args needle
 ```
+
+Types: [`Expectation`](test.md#expectation)
 
 Passes when running `cmd` with `args` exits nonzero and its output
 contains `needle`.
@@ -248,12 +296,16 @@ Pass "nonzero exit, output containing \"\"" "exit 3, output \"\""
 Fail "`true` exited 0, expected it to fail" "nonzero exit, output containing \"boom\"" "exit 0, output \"\""
 ```
 
+[Source of `expectSpawnFails`](../../stdlib/test_process.mdk#L263)
+
 ### `expectSpawnFailsAll`
 
 ```
 expectSpawnFailsAll : (cmd : String) -> List String -> List String -> <Exec cmd> Expectation
 expectSpawnFailsAll cmd args needles
 ```
+
+Types: [`Expectation`](test.md#expectation)
 
 Passes when running `cmd` with `args` exits nonzero and its output
 contains every string in `needles`.
@@ -272,12 +324,16 @@ Fail "`sh -c printf alpha; exit 3` exited 3 but its output does not contain \"be
 Fail "`true` exited 0, expected it to fail" "nonzero exit, output containing [\"alpha\"]" "exit 0, output \"\""
 ```
 
+[Source of `expectSpawnFailsAll`](../../stdlib/test_process.mdk#L300)
+
 ### `expectSpawnOkLine`
 
 ```
 expectSpawnOkLine : (cmd : String) -> List String -> String -> <Exec cmd> Expectation
 expectSpawnOkLine cmd args wantLine
 ```
+
+Types: [`Expectation`](test.md#expectation)
 
 Passes when running `cmd` with `args` exits 0 and one whole line of its
 output equals `wantLine`.
@@ -293,6 +349,8 @@ Pass "exit 0, output with a line \"hi\"" "exit 0, output \"hi\\n\""
 Fail "`echo said hi` exited 0 but no output line equals \"hi\": \"said hi\\n\"" "exit 0, output with a line \"hi\"" "exit 0, output \"said hi\\n\""
 ```
 
+[Source of `expectSpawnOkLine`](../../stdlib/test_process.mdk#L334)
+
 ## Grading a directory of suites
 
 ### `testFileStem`
@@ -301,6 +359,8 @@ Fail "`echo said hi` exited 0 but no output line equals \"hi\": \"said hi\\n\"" 
 testFileStem : String -> Option String
 testFileStem name
 ```
+
+Types: [`Option`](core.md#option)
 
 The stem of a `*_test.mdk` file name, or `None` when `name` is not one.
 
@@ -311,12 +371,16 @@ Some "expr_test"
 None
 ```
 
+[Source of `testFileStem`](../../stdlib/test_process.mdk#L368)
+
 ### `mdkModuleStem`
 
 ```
 mdkModuleStem : String -> Option String
 mdkModuleStem name
 ```
+
+Types: [`Option`](core.md#option)
 
 The module name of a `.mdk` file name, or `None` when `name` is not one.
 
@@ -332,12 +396,16 @@ Some "set_test"
 None
 ```
 
+[Source of `mdkModuleStem`](../../stdlib/test_process.mdk#L384)
+
 ### `expectFloor`
 
 ```
 expectFloor : String -> Int -> Result String Int -> Expectation
 expectFloor label floor counted
 ```
+
+Types: [`Result`](core.md#result), [`Expectation`](test.md#expectation)
 
 Passes when `counted`, the result of `testAssertionCount` for the suite
 `label`, is `Ok` of at least `floor`.
@@ -357,12 +425,16 @@ Fail "boom" ">= 3 assertions" "spawn/run/parse error"
 Fail "s/a.mdk — only 2 assertions ran, expected >= 3 (vacuous-green guard: discovery may have silently stopped finding tests)" ">= 3 assertions" "2 assertions"
 ```
 
+[Source of `expectFloor`](../../stdlib/test_process.mdk#L403)
+
 ### `testAssertionCount`
 
 ```
 testAssertionCount : String -> List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Int
 testAssertionCount path extraArgs
 ```
+
+Types: [`Result`](core.md#result)
 
 The number of assertions `medaka test --json` reports as passed for the
 suite at `path`, or `Err` naming what went wrong.
@@ -372,12 +444,16 @@ needs the compiled engine is spawned with `["--native"]`. A suite that
 exits nonzero is an `Err`, never a smaller count. The `Err` for a
 failing run carries the tail of its output.
 
+[Source of `testAssertionCount`](../../stdlib/test_process.mdk#L452)
+
 ### `testAssertionCounts`
 
 ```
 testAssertionCounts : List (String, List String) -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA", Env "MEDAKA_TEST_JOBS"> List (Result String Int)
 testAssertionCounts rows
 ```
+
+Types: [`Result`](core.md#result)
 
 `testAssertionCount` for every `(path, extraArgs)` row, with the suites
 run side by side.
@@ -391,6 +467,8 @@ of available processors, or 4 when that cannot be read.
 > testAssertionCounts [("no-such-suite.mdk", [])] == [testAssertionCount "no-such-suite.mdk" []]
 True
 ```
+
+[Source of `testAssertionCounts`](../../stdlib/test_process.mdk#L471)
 
 ### `testJobs`
 
@@ -410,12 +488,16 @@ that cannot be read.
 True
 ```
 
+[Source of `testJobs`](../../stdlib/test_process.mdk#L494)
+
 ### `unrosteredUnits`
 
 ```
 unrosteredUnits : (String -> Option String) -> List String -> List String -> List String
 unrosteredUnits namer known entries
 ```
+
+Types: [`Option`](core.md#option)
 
 The units `namer` finds among `entries` that are absent from `known`.
 
@@ -427,12 +509,16 @@ for an entry that is not a unit, which is skipped.
 ["b_test"]
 ```
 
+[Source of `unrosteredUnits`](../../stdlib/test_process.mdk#L552)
+
 ### `missingUnits`
 
 ```
 missingUnits : (String -> Option String) -> List String -> List String -> List String
 missingUnits namer wanted entries
 ```
+
+Types: [`Option`](core.md#option)
 
 The names in `wanted` for which `namer` finds no entry in `entries`.
 
@@ -445,6 +531,8 @@ the entries.
 ["b_test"]
 ```
 
+[Source of `missingUnits`](../../stdlib/test_process.mdk#L568)
+
 ### `unrosteredTestFiles`
 
 ```
@@ -452,10 +540,14 @@ unrosteredTestFiles : String -> List String -> <FileRead> Result String (List St
 unrosteredTestFiles dir known
 ```
 
+Types: [`Result`](core.md#result)
+
 The `*_test.mdk` stems in `dir` that are absent from `known`.
 
 `known` is the roster plus any exemptions, so an empty result means every
 test file in `dir` is accounted for.
+
+[Source of `unrosteredTestFiles`](../../stdlib/test_process.mdk#L581)
 
 ### `missingTestFiles`
 
@@ -464,9 +556,13 @@ missingTestFiles : String -> List String -> <FileRead> Result String (List Strin
 missingTestFiles dir wanted
 ```
 
+Types: [`Result`](core.md#result)
+
 The stems in `wanted` that name no `*_test.mdk` file in `dir`.
 
 Reports a roster row whose file is no longer present.
+
+[Source of `missingTestFiles`](../../stdlib/test_process.mdk#L592)
 
 ## Grading a floor roster against its own `test` blocks
 
@@ -493,6 +589,8 @@ roster comes before the scanned lines, as in `unrosteredUnits`.
 ["b"]
 ```
 
+[Source of `ungradedRosterRows`](../../stdlib/test_process.mdk#L674)
+
 ### `disagreeingFloorBlocks`
 
 ```
@@ -510,4 +608,6 @@ A block that grades nothing renders as `<titled> -> grades nothing`.
 > disagreeingFloorBlocks "s/" "grade \"" ["test \"s/a.mdk executed >= 1 assertions\" = grade \"b\""]
 ["a -> b"]
 ```
+
+[Source of `disagreeingFloorBlocks`](../../stdlib/test_process.mdk#L699)
 

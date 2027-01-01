@@ -1,8 +1,9 @@
-{- | Manipulation of `/`-separated paths as text.
+{- | File paths as text: joining them, taking them apart and simplifying them.
 
-   Nothing here touches the filesystem. A path is split, joined, and
-   simplified by its text alone, so `normalize` cannot tell a directory
-   from a symbolic link. `fs` is the module that reads the filesystem.
+   A path is a string whose parts are separated by `/`. Nothing here touches
+   the filesystem, so a path need not exist, and `normalize` cannot tell a
+   directory from a symbolic link. `fs` is the module that reads the
+   filesystem.
 
    An extension includes its leading dot: `extname "a.txt"` is `".txt"`.
    A name that starts with a dot and has no other dot, such as `.bashrc`,

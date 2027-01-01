@@ -3,6 +3,13 @@
 Reading and writing delimiter-separated text: CSV, and TSV by choosing a
 tab as the delimiter.
 
+Import it in either form:
+
+```
+import csv          -- Csv.parse
+import csv.{parse}  -- parse
+```
+
 A table is a `List (List String)`: one inner list per row, one `String`
 per field. `parse` and `parseWith` read RFC 4180 quoting: a field may be
 wrapped in double quotes, a doubled quote inside it stands for one quote,
@@ -31,6 +38,8 @@ closes.
 parse : String -> Result String (List (List String))
 ```
 
+Types: [`Result`](core.md#result)
+
 Reads comma-separated text into rows of fields.
 
 ```medaka
@@ -42,12 +51,16 @@ Ok [["name", "note"], ["ann", "hello, world"]]
 Err "line 1: unterminated quoted field"
 ```
 
+[Source of `parse`](../../stdlib/csv.mdk#L38)
+
 ### `parseWith`
 
 ```
 parseWith : Char -> String -> Result String (List (List String))
 parseWith d text
 ```
+
+Types: [`Result`](core.md#result)
 
 Reads delimiter-separated text with the given delimiter, with the same
 quoting rules as `parse`. A tab reads TSV.
@@ -61,12 +74,16 @@ where `N` is the 1-based line holding that field's opening quote.
 Ok [["a", "b"], ["x\ty", "z"]]
 ```
 
+[Source of `parseWith`](../../stdlib/csv.mdk#L51)
+
 ### `parseWithLines`
 
 ```
 parseWithLines : Char -> String -> Result String (List (Int, List String))
 parseWithLines d text
 ```
+
+Types: [`Result`](core.md#result)
 
 Reads delimiter-separated text as `parseWith` does, pairing each row with
 the 1-based line it starts on, so a later check can name where a row is.
@@ -77,6 +94,8 @@ down, and an empty line keeps its number.
 > parseWithLines ',' "a,b\n\"x\ny\",z\n\nc\n"
 Ok [(1, ["a", "b"]), (2, ["x\ny", "z"]), (4, []), (5, ["c"])]
 ```
+
+[Source of `parseWithLines`](../../stdlib/csv.mdk#L62)
 
 ## Writing
 
@@ -100,6 +119,8 @@ written as `""`, because an empty line reads back as the empty row.
 "\"\"\n\n"
 ```
 
+[Source of `render`](../../stdlib/csv.mdk#L194)
+
 ### `renderWith`
 
 ```
@@ -116,4 +137,6 @@ back; this is unspecified.
 > renderWith '\t' [["a", "b c"], ["x\ty", "z"]]
 "a\tb c\n\"x\ty\"\tz\n"
 ```
+
+[Source of `renderWith`](../../stdlib/csv.mdk#L205)
 

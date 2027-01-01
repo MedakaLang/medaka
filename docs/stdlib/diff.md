@@ -3,6 +3,13 @@
 Differences between two sequences, and between two texts in the unified
 format that `diff -u` prints.
 
+Import it in either form:
+
+```
+import diff            -- Diff.unified
+import diff.{unified}  -- unified
+```
+
 `editScript` compares any two lists and answers with the steps that turn
 the first into the second: `Keep` an element, `Delete` one of the first
 list, `Insert` one of the second. The script is a shortest one, so it has
@@ -35,12 +42,16 @@ Keep 1
 
 Instances: `Eq`, `Debug`
 
+[Source of `Edit`](../../stdlib/diff.mdk#L27)
+
 ### `editScript`
 
 ```
 editScript : Eq a => List a -> List a -> List (Edit a)
 editScript a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Edit`](#edit)
 
 A shortest edit script turning the first list into the second.
 
@@ -57,6 +68,8 @@ different the lists are.
 > editScript [1, 2] ([] : List Int)
 [Delete 1, Delete 2]
 ```
+
+[Source of `editScript`](../../stdlib/diff.mdk#L42)
 
 ## Unified format
 
@@ -82,4 +95,6 @@ so the headers are the label alone.
 > unified 0 ("old", "") ("new", "x\n")
 "--- old\n+++ new\n@@ -0,0 +1 @@\n+x\n"
 ```
+
+[Source of `unified`](../../stdlib/diff.mdk#L370)
 

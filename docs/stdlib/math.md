@@ -2,6 +2,13 @@
 
 Floating-point math: angles, interpolation, logarithms and statistics.
 
+Import it in either form:
+
+```
+import math           -- Math.median
+import math.{median}  -- median
+```
+
 The libm functions (`sqrt`, `exp`, `log`, `sin`, `pow`, `floor`, and the
 rest) and the constants `pi` and `e` are primitives, in scope everywhere
 without an import; see the `runtime` page. This module adds the
@@ -28,6 +35,8 @@ An angle in degrees converted to radians.
 0.0
 ```
 
+[Source of `toRadians`](../../stdlib/math.mdk#L22)
+
 ### `toDegrees`
 
 ```
@@ -41,6 +50,8 @@ An angle in radians converted to degrees.
 > toDegrees 0.0
 0.0
 ```
+
+[Source of `toDegrees`](../../stdlib/math.mdk#L30)
 
 ## Interpolation
 
@@ -63,6 +74,8 @@ The point a fraction `t` of the way from `a` to `b`: `a + (b - a) * t`.
 20.0
 ```
 
+[Source of `lerp`](../../stdlib/math.mdk#L45)
+
 ### `approxEq`
 
 ```
@@ -83,6 +96,8 @@ True
 False
 ```
 
+[Source of `approxEq`](../../stdlib/math.mdk#L66)
+
 ## Statistics
 
 ### `mean`
@@ -91,6 +106,8 @@ False
 mean : List Float -> Option Float
 mean xs
 ```
+
+Types: [`Option`](core.md#option)
 
 The arithmetic mean of a list, or `None` for an empty list.
 
@@ -104,12 +121,16 @@ Some 3.0
 None
 ```
 
+[Source of `mean`](../../stdlib/math.mdk#L84)
+
 ### `median`
 
 ```
 median : List Float -> Option Float
 median xs
 ```
+
+Types: [`Option`](core.md#option)
 
 The median of a list, or `None` for an empty list.
 
@@ -128,12 +149,16 @@ Some 2.5
 Some 2.0
 ```
 
+[Source of `median`](../../stdlib/math.mdk#L107)
+
 ### `stdev`
 
 ```
 stdev : List Float -> Option Float
 stdev xs
 ```
+
+Types: [`Option`](core.md#option)
 
 The sample standard deviation, dividing by `n - 1` as Python's
 statistics module does, or `None` for fewer than two values.
@@ -149,12 +174,16 @@ Some 1.4142135623730951
 None
 ```
 
+[Source of `stdev`](../../stdlib/math.mdk#L131)
+
 ### `percentile`
 
 ```
 percentile : Float -> List Float -> Option Float
 percentile p xs
 ```
+
+Types: [`Option`](core.md#option)
 
 The `p`th percentile of a list, for `p` from 0 to 100, or `None` for an
 empty list or a `p` outside that range.
@@ -179,6 +208,8 @@ Some inf
 None
 ```
 
+[Source of `percentile`](../../stdlib/math.mdk#L160)
+
 ## Logarithms
 
 ### `logBase`
@@ -197,4 +228,6 @@ exactly `3.0`.
 > logBase 2.0 8.0
 3.0
 ```
+
+[Source of `logBase`](../../stdlib/math.mdk#L195)
 

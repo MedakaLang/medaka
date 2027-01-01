@@ -2,6 +2,13 @@
 
 Operations on `Int`: its text forms, exact division, and integer powers.
 
+Import it in either form:
+
+```
+import int        -- Int.gcd
+import int.{gcd}  -- gcd
+```
+
 An `Int` is a signed 63-bit integer. Arithmetic, comparison, `abs`, `min`,
 `max` and the bit operations (`bitAnd`, `shiftLeft` and the rest) are in
 scope without an import, and `minBound` and `maxBound` give its range.
@@ -33,12 +40,16 @@ toString n
 "-7"
 ```
 
+[Source of `toString`](../../stdlib/int.mdk#L24)
+
 ### `parse`
 
 ```
 parse : String -> Option Int
 parse s
 ```
+
+Types: [`Option`](core.md#option)
 
 The integer written in decimal in `s`, with an optional leading `-` or
 `+`.
@@ -53,12 +64,16 @@ Some 42
 None
 ```
 
+[Source of `parse`](../../stdlib/int.mdk#L38)
+
 ### `toStringRadix`
 
 ```
 toStringRadix : Int -> Int -> Option String
 toStringRadix radix n
 ```
+
+Types: [`Option`](core.md#option)
 
 `n` written in `radix`, the radix first.
 
@@ -73,12 +88,16 @@ Some "ff"
 Some "-101"
 ```
 
+[Source of `toStringRadix`](../../stdlib/int.mdk#L65)
+
 ### `parseRadix`
 
 ```
 parseRadix : Int -> String -> Option Int
 parseRadix radix s
 ```
+
+Types: [`Option`](core.md#option)
 
 The integer written in `s` in `radix`, the radix first.
 
@@ -94,6 +113,8 @@ Some 255
 > parseRadix 2 "12"
 None
 ```
+
+[Source of `parseRadix`](../../stdlib/int.mdk#L103)
 
 ### `groupThousands`
 
@@ -115,6 +136,8 @@ works on the written digits, so the most negative `Int` groups correctly.
 "-1,234"
 ```
 
+[Source of `groupThousands`](../../stdlib/int.mdk#L180)
+
 ## Conversion
 
 ### `toFloat`
@@ -133,6 +156,8 @@ and gives the nearest one.
 > toFloat 3
 3.0
 ```
+
+[Source of `toFloat`](../../stdlib/int.mdk#L222)
 
 ## Division
 
@@ -155,6 +180,8 @@ operands. This is the form that calendar and index arithmetic want.
 -3
 ```
 
+[Source of `floorDiv`](../../stdlib/int.mdk#L237)
+
 ### `floorMod`
 
 ```
@@ -175,6 +202,8 @@ the sign of the dividend instead.
 2
 ```
 
+[Source of `floorMod`](../../stdlib/int.mdk#L261)
+
 ### `gcd`
 
 ```
@@ -191,6 +220,8 @@ The greatest common divisor, never negative.
 6
 ```
 
+[Source of `gcd`](../../stdlib/int.mdk#L280)
+
 ### `lcm`
 
 ```
@@ -206,6 +237,8 @@ The least common multiple, never negative.
 > lcm 4 6
 12
 ```
+
+[Source of `lcm`](../../stdlib/int.mdk#L305)
 
 ## Powers
 
@@ -225,6 +258,8 @@ pow b n
 1024
 ```
 
+[Source of `pow`](../../stdlib/int.mdk#L322)
+
 ## Instances
 
 - `Int`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Num`, [`Bounded`](#bounded-int), [`Arbitrary`](#arbitrary-int), `Generic`
@@ -235,6 +270,8 @@ pow b n
 impl Bounded Int
 ```
 
+Types: [`Bounded`](core.md#bounded)
+
 The platform's 63-bit integer limits.
 
 ```medaka
@@ -242,11 +279,17 @@ The platform's 63-bit integer limits.
 True
 ```
 
+[Source of `Bounded Int`](../../stdlib/core.mdk#L1133)
+
 ### `Arbitrary Int`
 
 ```
 impl Arbitrary Int
 ```
 
+Types: [`Arbitrary`](core.md#arbitrary)
+
 Draws from `-1000` to `1000`. Shrinks towards `0`.
+
+[Source of `Arbitrary Int`](../../stdlib/core.mdk#L2348)
 

@@ -19,6 +19,23 @@ carriedClang : String -> <IO> Option String
 carriedClang root =
   findProgram (joinPath (joinPath root "toolchain/bin") "clang")
 
+-- The link flag with which the carried clang finds the gcc of Amazon Linux on arm64: LLVM's
+-- clang looks for gcc's start files under a list of target names that holds Amazon's for
+-- x86-64 alone.  Another clang is not given it, since clang 17 and older refuse it.
+export
+gccLookupFlags : String -> <IO> List String
+gccLookupFlags cc =
+  if carriedClang (installedRoot ()) == Some cc then
+    gccLookupFlagsIn "/usr/lib/gcc"
+  else
+    []
+
+-- `gccLookupFlags`, given the directory that holds one directory for each gcc target.
+gccLookupFlagsIn : String -> <IO> List String
+gccLookupFlagsIn gccDir =
+  let triple = "aarch64-amazon-linux"
+  if fileExists (joinPath gccDir triple) then ["--gcc-triple=\{triple}"] else []
+
 -- Whether the host is Darwin.  A probe that cannot run answers no, so every caller takes the
 -- GNU default.
 export

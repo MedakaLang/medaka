@@ -22,7 +22,7 @@ import tools.docs_search.{
   Hit(..), Matched(..), Page(..), Query(..), askedWords, namesOf, newIndex,
   search, slipsWithin
 }
-import tools.docs_text.{entryText, importLine}
+import tools.docs_text.{entryText}
 
 export
 docsHelpText : String
@@ -328,7 +328,6 @@ moduleText catalog m =
     [] => ""
   Str.join "\n\n" [
     "# \{m.name}",
-    optionOr "" (importLine m),
     m.body,
     "## In this module",
     Str.join "\n" (map (e => "- \{described e}") members),

@@ -1,14 +1,21 @@
 # term
 
-What the program's three standard streams are connected to: a terminal
-or something else, how big the terminal is, and whether to color text
-written there.
+Whether input and output are connected to a terminal, how big the terminal
+is, and whether to use color.
 
-A terminal is a text screen with a person in front of it. The same stream
-may instead be a file or a pipe to another program, where the escapes that
-color text are only noise. `connected` tells the two apart, `size` gives
-the terminal's width and height, and `colorEnabled` gives the usual default
-for color, which a user can override with environment variables.
+Import it in either form:
+
+```
+import term                 -- Term.colorEnabled
+import term.{colorEnabled}  -- colorEnabled
+```
+
+A terminal is a text screen with a person in front of it. A program's
+standard input, output or error may instead be a file or a pipe to another
+program, where the escapes that color text are only noise. `connected`
+tells the two apart, `size` gives the terminal's width and height, and
+`colorEnabled` gives the usual default for color, which a user can override
+with environment variables.
 
 The module `term.style` makes the colored text. `term.style.paint` takes a
 `Bool` that turns color off, so a program asks once and passes the answer
@@ -40,13 +47,19 @@ One of the program's three standard streams.
 The parameter is the effect of using the stream, which is also the effect
 of asking about it. The only values are `stdin`, `stdout` and `stderr`.
 
+[Source of `Stream`](../../stdlib/term.mdk#L34)
+
 ### `stdin`
 
 ```
 stdin : Stream <Stdin>
 ```
 
+Types: [`Stream`](#stream)
+
 Standard input.
+
+[Source of `stdin`](../../stdlib/term.mdk#L37)
 
 ### `stdout`
 
@@ -54,7 +67,11 @@ Standard input.
 stdout : Stream <Stdout>
 ```
 
+Types: [`Stream`](#stream)
+
 Standard output.
+
+[Source of `stdout`](../../stdlib/term.mdk#L42)
 
 ### `stderr`
 
@@ -62,7 +79,11 @@ Standard output.
 stderr : Stream <Stderr>
 ```
 
+Types: [`Stream`](#stream)
+
 Standard error.
+
+[Source of `stderr`](../../stdlib/term.mdk#L47)
 
 ## Terminals
 
@@ -72,11 +93,15 @@ Standard error.
 connected : Stream e -> <e> Bool
 ```
 
+Types: [`Stream`](#stream)
+
 Whether the stream is connected to a terminal, rather than to a file, a
 pipe or nothing.
 
 A program compiled to WebAssembly hands its output to its host and has no
 terminal, so there the answer is always `False`.
+
+[Source of `connected`](../../stdlib/term.mdk#L58)
 
 ### `Size`
 
@@ -89,11 +114,15 @@ The visible area of a terminal, in character cells.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Size`](../../stdlib/term.mdk#L63)
+
 ### `size`
 
 ```
 size : Stream e -> <e> Option Size
 ```
+
+Types: [`Stream`](#stream), [`Option`](core.md#option), [`Size`](#size)
 
 The size of the terminal the stream is connected to.
 
@@ -105,6 +134,8 @@ program runs, so each call asks again.
 let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
 ```
 
+[Source of `size`](../../stdlib/term.mdk#L78)
+
 ## Color
 
 ### `colorEnabled`
@@ -113,6 +144,8 @@ let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
 colorEnabled : Stream e -> <Env "NO_COLOR", Env "FORCE_COLOR", Env "TERM" | e> Bool
 colorEnabled stream
 ```
+
+Types: [`Stream`](#stream)
 
 Whether to color text written to the stream, by the usual conventions.
 
@@ -126,4 +159,6 @@ color, even when the stream is a file or a pipe.
 
 A program with an option of its own for color uses that in place of this
 answer when the option is given.
+
+[Source of `colorEnabled`](../../stdlib/term.mdk#L102)
 

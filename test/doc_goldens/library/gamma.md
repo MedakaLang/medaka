@@ -28,5 +28,7 @@ Anything with a size.
 impl Sizeish Widget
 ```
 
+Types: [`Sizeish`](#sizeish), [`Widget`](#widget)
+
 Stays on `gamma`: gamma declares `Widget`.
 
