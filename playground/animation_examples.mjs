@@ -2,8 +2,9 @@
 // opens with. squiggle_test.mjs compiles each text example and makes the edit that
 // the first one's comment proposes.
 export const TEXT_EXAMPLES = {
-  effects: `-- Rows are inferred: put the cursor on a name and press F2 for its type.
+  effects: `-- Effects are inferred. To see the type of a name, put the cursor on it and press F2.
 
+-- \`e\` stands for the effects of \`f\`, and \`traced\` adds <Stdout> to them.
 traced : String -> (a -> <e> b) -> a -> <Stdout | e> b
 traced name f x =
   println "calling \\{name}"
@@ -12,14 +13,13 @@ traced name f x =
 -- Inferred: String -> <FileRead "config/*"> Result String String
 loadConfig name = readFile ("config/" ++ name ++ ".toml")
 
--- The row is empty, so deleting the \`--\` below is a type error.
+-- This type has no effects, so deleting the \`--\` below is a type error.
 total : List Int -> Int
 total xs =
   --println "adding \\{xs}"
   sum xs
 
--- Here \`e\` is empty, then <FileRead "config/*">.
--- The second call returns an \`Err\`: \`..\` leaves config/.
+-- The second call returns an \`Err\`, because \`..\` leads out of config/.
 main =
   println (traced "total" total [4, 32, 11])
   println (traced "loadConfig" loadConfig "../secret")
