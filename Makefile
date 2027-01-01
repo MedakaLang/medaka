@@ -727,6 +727,10 @@ inlang-compiler-module-roster-test:
 ## rules are tested only from here. Nothing in them calls `git` or `gh`.
 inlang-lint-expiry-census-test:
 	./medaka test --native test/lint_expiry_census_test.mdk
+
+## The release-notes assembler is a script no entry imports.
+inlang-release-notes-test:
+	./medaka test scripts/release_notes_test.mdk
 # inlang-steps: end
 
 ## gates   — the FULL differential gate suite (all 82 test/diff_compiler_*.sh, in
