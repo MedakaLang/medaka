@@ -1,0 +1,37 @@
+{- | An entry of the documentation as Markdown, as `medaka docs` and the agent
+   service both print it. -}
+
+import string as Str
+import tools.docs_catalog.{DocEntry(..), DocKind(..)}
+
+{- | The whole of an entry. `place` says where it was read from. -}
+export
+entryText : String -> DocEntry -> String
+entryText place e =
+  [
+      "# \{e.name}",
+      option "" (s => "```\n\{s}\n```") e.signature,
+      option "" asProse (importLine e),
+      e.body,
+      place,
+    ]
+    |> filter (/= "")
+    |> Str.join "\n\n"
+
+asProse : String -> String
+asProse line
+  | Str.startsWith "import " line = "`\{line}`"
+  | otherwise = "In the prelude: no import needed."
+
+{- | What a program writes to use an entry of the standard library. -}
+export
+importLine : DocEntry -> Option String
+importLine e = match e.module_
+  None => None
+  Some "core" | Some "runtime" => Some "in the prelude: no import needed"
+  Some m => match e.kind
+    StdlibModule => Some "import \{m}"
+    StdlibInstance => Some "import \{m}"
+    StdlibType if any (Str.contains "\n  = ") e.signature =>
+      Some "import \{m}.{\{e.name}(..)}"
+    _ => Some "import \{m}.{\{e.name}}"

@@ -231,6 +231,7 @@ test "fmt write safety: <sub> --help and -h exit 0 and name the subcommand (chec
     ("run", helpCheck "run"),
     ("test", helpCheck "test"),
     ("doc", helpCheck "doc"),
+    ("docs", helpCheck "docs"),
     ("lint", helpCheck "lint"),
     ("codemod", helpCheck "codemod"),
     ("snapshot", helpCheck "snapshot"),

@@ -1,5 +1,5 @@
 # META
-source_lines=142
+source_lines=220
 stages=DESUGAR,MARK
 # SOURCE
 -- Implementation of `medaka new <name>`.
@@ -47,8 +47,85 @@ mainTemplate = "main : <IO> Unit\nmain = println \"Hello, Medaka\"\n"
 gitignoreTemplate : String
 gitignoreTemplate = "_build/\n.medaka/\n"
 
+-- The commands both of the project's documents start from.
+commandLines : String
+commandLines =
+  """
+  ```sh
+  medaka check             # report every error in the project
+  medaka run main.mdk      # check the program, then run it
+  medaka test              # run the tests, and the examples in comments
+  medaka fmt --write .     # format every file
+  ```
+  """
+
 readmeTemplate : String -> String
-readmeTemplate name = stringConcat ["# ", name, "\n\nA new Medaka project.\n"]
+readmeTemplate name =
+  """
+  # \{name}
+
+  A program in [Medaka](https://medaka-lang.dev).
+
+  \{commandLines}
+  [AGENTS.md](AGENTS.md) has notes for anyone new to the language: where its
+  documentation is, and what trips people up.
+  """
+
+-- What someone new to the language, or an agent, needs before the first edit.
+-- `new_cmd_test.mdk` checks every command and piece of code in it.
+agentsTemplate : String -> String
+agentsTemplate name =
+  """
+  # Working on \{name}
+
+  \{name} is written in [Medaka](https://medaka-lang.dev), a typed functional
+  language. The program starts at `main` in `main.mdk`.
+
+  \{commandLines}
+  Run `medaka check` after every edit. The `help:` line under an error often has
+  the corrected code.
+
+  ## Looking things up
+
+  The documentation is installed with the compiler, so it describes the version
+  you have.
+
+  ```sh
+  medaka docs one-page               # the language in one page; read it first
+  medaka docs json                   # a library module and what is in it
+  medaka docs list.sortOn            # one function, with examples
+  medaka docs remove duplicates      # a search
+  ```
+
+  ## What trips people up
+
+  - Arguments follow the function with spaces: `max 3 4`. `max(3, 4)` passes one
+    tuple, which is a type error.
+  - A lambda is `x => x + 1`, without a `\\` or `fun`.
+  - Join strings with `++` or write `"total: \\{n}"`. `+` only adds numbers.
+  - Not equal is `a /= b`, and the opposite of `ok` is `not ok`.
+  - `import json` gives you `Json.parse`, with a capital. `json.parse` is an error.
+  - An arm of a `match` is `Some x => x`, with no `|` before it.
+  - Lines of a block run in order, and `let` names a result. `do` and `<-` are for
+    steps that return an `Option` or a `Result`.
+
+  ## Effects
+
+  A signature says what a function may do outside the program. `double` can only
+  compute, and `save` can also write files:
+
+  ```medaka
+  double : Int -> Int
+  double n = n * 2
+
+  save : String -> <FileWrite> Result String Unit
+  save text = writeFile "out.txt" text
+  ```
+
+  A `println` inside `double` would be an error. `<IO>`, on `main`, allows nearly
+  everything. For a function with no signature, `medaka check main.mdk` prints
+  one you can paste in.
+  """
 
 -- The files of the project [name], in the directory of that name.
 projectFiles : String -> List (String, String)
@@ -57,6 +134,7 @@ projectFiles name = [
   ("\{name}/main.mdk", mainTemplate),
   ("\{name}/.gitignore", gitignoreTemplate),
   ("\{name}/README.md", readmeTemplate name),
+  ("\{name}/AGENTS.md", agentsTemplate name),
 ]
 
 -- Writes [files] into the directory [dir], which this command just made.  A
@@ -160,10 +238,14 @@ runNewCmd args = match filterList (startsWith "-") args
 (DFunDef false "mainTemplate" () (ELit (LString "main : <IO> Unit\nmain = println \"Hello, Medaka\"\n")))
 (DTypeSig false "gitignoreTemplate" (TyCon "String"))
 (DFunDef false "gitignoreTemplate" () (ELit (LString "_build/\n.medaka/\n")))
+(DTypeSig false "commandLines" (TyCon "String"))
+(DFunDef false "commandLines" () (ELit (LString "```sh\nmedaka check             # report every error in the project\nmedaka run main.mdk      # check the program, then run it\nmedaka test              # run the tests, and the examples in comments\nmedaka fmt --write .     # format every file\n```\n")))
 (DTypeSig false "readmeTemplate" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "readmeTemplate" ((PVar "name")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "# ")) (EVar "name") (ELit (LString "\n\nA new Medaka project.\n")))))
+(DFunDef false "readmeTemplate" ((PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n\nA program in [Medaka](https://medaka-lang.dev).\n\n"))) (EApp (EVar "$core.display") (EVar "commandLines"))) (ELit (LString "\n[AGENTS.md](AGENTS.md) has notes for anyone new to the language: where its\ndocumentation is, and what trips people up.\n"))))
+(DTypeSig false "agentsTemplate" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "agentsTemplate" ((PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "# Working on ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " is written in [Medaka](https://medaka-lang.dev), a typed functional\nlanguage. The program starts at `main` in `main.mdk`.\n\n"))) (EApp (EVar "$core.display") (EVar "commandLines"))) (ELit (LString "\nRun `medaka check` after every edit. The `help:` line under an error often has\nthe corrected code.\n\n## Looking things up\n\nThe documentation is installed with the compiler, so it describes the version\nyou have.\n\n```sh\nmedaka docs one-page               # the language in one page; read it first\nmedaka docs json                   # a library module and what is in it\nmedaka docs list.sortOn            # one function, with examples\nmedaka docs remove duplicates      # a search\n```\n\n## What trips people up\n\n- Arguments follow the function with spaces: `max 3 4`. `max(3, 4)` passes one\n  tuple, which is a type error.\n- A lambda is `x => x + 1`, without a `\\` or `fun`.\n- Join strings with `++` or write `\"total: \\{n}\"`. `+` only adds numbers.\n- Not equal is `a /= b`, and the opposite of `ok` is `not ok`.\n- `import json` gives you `Json.parse`, with a capital. `json.parse` is an error.\n- An arm of a `match` is `Some x => x`, with no `|` before it.\n- Lines of a block run in order, and `let` names a result. `do` and `<-` are for\n  steps that return an `Option` or a `Result`.\n\n## Effects\n\nA signature says what a function may do outside the program. `double` can only\ncompute, and `save` can also write files:\n\n```medaka\ndouble : Int -> Int\ndouble n = n * 2\n\nsave : String -> <FileWrite> Result String Unit\nsave text = writeFile \"out.txt\" text\n```\n\nA `println` inside `double` would be an error. `<IO>`, on `main`, allows nearly\neverything. For a function with no signature, `medaka check main.mdk` prints\none you can paste in.\n"))))
 (DTypeSig false "projectFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name")))))
+(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/AGENTS.md"))) (EApp (EVar "agentsTemplate") (EVar "name")))))
 (DTypeSig false "fillProject" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "fillProject" ((PVar "dir") (PVar "files")) (EBlock (DoLet false false (PVar "filled") (EApp (EApp (EVar "traverse") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "why")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))) (EVar "files"))) (DoExpr (EMatch (EVar "filled") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "bestEffort") (ELit (LString "the files after the one that failed were never made"))) (EApp (EVar "removeFile") (EVar "path"))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a file another program put there keeps the directory"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))
@@ -191,10 +273,14 @@ runNewCmd args = match filterList (startsWith "-") args
 (DFunDef false "mainTemplate" () (ELit (LString "main : <IO> Unit\nmain = println \"Hello, Medaka\"\n")))
 (DTypeSig false "gitignoreTemplate" (TyCon "String"))
 (DFunDef false "gitignoreTemplate" () (ELit (LString "_build/\n.medaka/\n")))
+(DTypeSig false "commandLines" (TyCon "String"))
+(DFunDef false "commandLines" () (ELit (LString "```sh\nmedaka check             # report every error in the project\nmedaka run main.mdk      # check the program, then run it\nmedaka test              # run the tests, and the examples in comments\nmedaka fmt --write .     # format every file\n```\n")))
 (DTypeSig false "readmeTemplate" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "readmeTemplate" ((PVar "name")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "# ")) (EVar "name") (ELit (LString "\n\nA new Medaka project.\n")))))
+(DFunDef false "readmeTemplate" ((PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n\nA program in [Medaka](https://medaka-lang.dev).\n\n"))) (EApp (EVar "$core.display") (EVar "commandLines"))) (ELit (LString "\n[AGENTS.md](AGENTS.md) has notes for anyone new to the language: where its\ndocumentation is, and what trips people up.\n"))))
+(DTypeSig false "agentsTemplate" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "agentsTemplate" ((PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "# Working on ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " is written in [Medaka](https://medaka-lang.dev), a typed functional\nlanguage. The program starts at `main` in `main.mdk`.\n\n"))) (EApp (EVar "$core.display") (EVar "commandLines"))) (ELit (LString "\nRun `medaka check` after every edit. The `help:` line under an error often has\nthe corrected code.\n\n## Looking things up\n\nThe documentation is installed with the compiler, so it describes the version\nyou have.\n\n```sh\nmedaka docs one-page               # the language in one page; read it first\nmedaka docs json                   # a library module and what is in it\nmedaka docs list.sortOn            # one function, with examples\nmedaka docs remove duplicates      # a search\n```\n\n## What trips people up\n\n- Arguments follow the function with spaces: `max 3 4`. `max(3, 4)` passes one\n  tuple, which is a type error.\n- A lambda is `x => x + 1`, without a `\\` or `fun`.\n- Join strings with `++` or write `\"total: \\{n}\"`. `+` only adds numbers.\n- Not equal is `a /= b`, and the opposite of `ok` is `not ok`.\n- `import json` gives you `Json.parse`, with a capital. `json.parse` is an error.\n- An arm of a `match` is `Some x => x`, with no `|` before it.\n- Lines of a block run in order, and `let` names a result. `do` and `<-` are for\n  steps that return an `Option` or a `Result`.\n\n## Effects\n\nA signature says what a function may do outside the program. `double` can only\ncompute, and `save` can also write files:\n\n```medaka\ndouble : Int -> Int\ndouble n = n * 2\n\nsave : String -> <FileWrite> Result String Unit\nsave text = writeFile \"out.txt\" text\n```\n\nA `println` inside `double` would be an error. `<IO>`, on `main`, allows nearly\neverything. For a function with no signature, `medaka check main.mdk` prints\none you can paste in.\n"))))
 (DTypeSig false "projectFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name")))))
+(DFunDef false "projectFiles" ((PVar "name")) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/medaka.toml"))) (EApp (EVar "tomlTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/main.mdk"))) (EVar "mainTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/.gitignore"))) (EVar "gitignoreTemplate")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/README.md"))) (EApp (EVar "readmeTemplate") (EVar "name"))) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "/AGENTS.md"))) (EApp (EVar "agentsTemplate") (EVar "name")))))
 (DTypeSig false "fillProject" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "fillProject" ((PVar "dir") (PVar "files")) (EBlock (DoLet false false (PVar "filled") (EApp (EApp (EMethodRef "traverse") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "why")))) (ELit (LString ""))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))) (EVar "files"))) (DoExpr (EMatch (EVar "filled") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "bestEffort") (ELit (LString "the files after the one that failed were never made"))) (EApp (EVar "removeFile") (EVar "path"))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a file another program put there keeps the directory"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))))))
 (DTypeSig true "newProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int"))))

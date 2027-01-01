@@ -11,8 +11,8 @@
 -- declaration can outrank an answer, so the floors sit below what is measured: a
 -- fault in the ranker costs many places, a new module one or two.
 
-import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
-import docs_search.{Hit(..), Page(..), Query(..), newIndex, search}
+import tools.docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
+import tools.docs_search.{Hit(..), Page(..), Query(..), newIndex, search}
 import list.{findIndex}
 import test.{Expectation, expectAll, expectAtLeast, fail}
 import test_process.{underRoot}

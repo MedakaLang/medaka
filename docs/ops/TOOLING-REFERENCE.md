@@ -397,7 +397,8 @@ reason of its own (its deadline passed, say) does not count as kept waiting.
 ## Projects and `medaka.toml`
 
 `medaka new myproj` creates `myproj/` containing `medaka.toml`, `main.mdk`,
-`.gitignore`, and `README.md`. The manifest is minimal:
+`.gitignore`, `README.md` and `AGENTS.md`, which has the commands and the points
+that trip up someone new to the language. The manifest is minimal:
 
 ```toml
 [package]
@@ -438,6 +439,12 @@ AST. Line comments (`--`) and block comments (`{- … -}`, nesting) are preserve
 `medaka doc path/to/file.mdk` writes one `## name` section per public
 declaration with the inferred type signature and any `--` doc comments directly
 above it; inside a project the file argument may be omitted.
+
+`medaka docs <topic>` prints Medaka's own documentation from the files installed
+with the compiler: a library name (`list.sortOn`, `sortOn`), a module (`json`), a
+guide page (`effects-and-io`), a diagnostic code (`R-UNBOUND`), or words, which it
+searches for. Several matches are listed with the topic that selects each. No match
+exits 1 with the nearest names. With no topic it lists the pages and the modules.
 
 ```sh
 medaka lint path/to/file.mdk       # lint one file

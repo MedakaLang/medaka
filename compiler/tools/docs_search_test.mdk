@@ -1,5 +1,7 @@
-import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
-import docs_search.{
+import tools.docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), Edition(..), loadCheckout
+}
+import tools.docs_search.{
   Hit(..), Index, Matched(..), Page(..), Query(..), SearchError(..), newIndex,
   search
 }
@@ -10,7 +12,6 @@ import test.{
   fail
 }
 import test_process.{underRoot}
-import workspace.{Toolchain(..)}
 
 entry : DocKind -> String -> String -> String -> String -> DocEntry
 entry kind module_ name summary body = DocEntry {
@@ -33,7 +34,7 @@ value module_ name summary = entry StdlibValue module_ name summary ""
 
 catalogOf : List DocEntry -> Catalog
 catalogOf entries = Catalog {
-  source = Installed,
+  edition = Release,
   root = "/docs",
   version = "1",
   build = None,

@@ -8,7 +8,7 @@
 
 import array.{eachWithIndex}
 import char.{isDigit, isLowerAscii, isUpperAscii}
-import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), kindName}
+import tools.docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), kindLabel}
 import hash_map.{HashMap}
 import hash_map as H
 import int as Int
@@ -36,10 +36,12 @@ public export data Matched =
   | InText
   deriving (Eq, Ord, Debug)
 
-{- | An entry that was found. -}
+{- | An entry that was found. `words` is how many of the query's words, as
+   `termsOf` counts them, it has anywhere. -}
 public export data Hit = Hit {
   entry : DocEntry,
   matched : Matched,
+  words : Int,
 } deriving (Eq, Debug)
 
 {- | Part of what a query finds. `total` counts all of it, and `next` asks for
@@ -239,7 +241,7 @@ search index query =
 queryMark : Query -> Int
 queryMark query =
   bitAnd
-    (hash (query.text, (map kindName query.kinds, query.module_)))
+    (hash (query.text, (map kindLabel query.kinds, query.module_)))
     intMaxBound
 
 -- The position a continuation holds. [mark] is what this query's begin with,
@@ -270,7 +272,11 @@ nothingFound = Tally { score = 0.0, words = 0, inName = 0, inHead = 0 }
 data Found = Found { place : Int, matched : Matched, tally : Tally }
 
 hitOf : Index -> Found -> Hit
-hitOf index f = Hit { entry = index.entries[f.place], matched = f.matched }
+hitOf index f = Hit {
+  entry = index.entries[f.place],
+  matched = f.matched,
+  words = f.tally.words,
+}
 
 -- Everything that matches, in no order.
 matches : Index -> String -> List Found
@@ -375,7 +381,9 @@ spelled index text =
         None)
     (toList (Array.indexed index.entries))
 
--- What a query may call the entry, in its own names or another language's.
+{- | What a query may call the entry, in its own names or another
+   language's. -}
+export
 namesOf : DocEntry -> List (String, Matched)
 namesOf e =
   map (name => (name, Exact)) (e.id :: e.name :: qualified e e.name)

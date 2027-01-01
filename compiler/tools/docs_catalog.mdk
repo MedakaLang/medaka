@@ -8,7 +8,7 @@
 import crypto.sha256_fast as Sha256
 import bytes.{encodeUtf8}
 import char as Char
-import fs.{listDir, readFile, stat}
+import fs.{isFile, listDir, readFile, stat}
 import hex as Hex
 import json.{Json, asArray, asString, get, parse}
 import list.{drop, dropWhile, head, indexed, sort, span, takeWhile}
@@ -19,7 +19,6 @@ import regex.{Regex, compileOrPanic}
 import regex as Regex
 import set as S
 import string as Str
-import workspace.{Toolchain(..)}
 
 {- | What an entry documents. -}
 public export data DocKind =
@@ -38,18 +37,18 @@ public export data DocKind =
 
 {- | The word a client reads for a kind. -}
 export
-kindName : DocKind -> String
-kindName StdlibValue = "value"
-kindName StdlibMethod = "method"
-kindName StdlibType = "type"
-kindName StdlibInterface = "interface"
-kindName StdlibInstance = "instance"
-kindName StdlibModule = "module"
-kindName SyntaxSection = "syntax"
-kindName RemovedSyntax = "removed-syntax"
-kindName DiagnosticCode = "diagnostic-code"
-kindName Idiom = "idiom"
-kindName GuideSection = "guide"
+kindLabel : DocKind -> String
+kindLabel StdlibValue = "value"
+kindLabel StdlibMethod = "method"
+kindLabel StdlibType = "type"
+kindLabel StdlibInterface = "interface"
+kindLabel StdlibInstance = "instance"
+kindLabel StdlibModule = "module"
+kindLabel SyntaxSection = "syntax"
+kindLabel RemovedSyntax = "removed-syntax"
+kindLabel DiagnosticCode = "diagnostic-code"
+kindLabel Idiom = "idiom"
+kindLabel GuideSection = "guide"
 
 {- | One documented thing.
 
@@ -71,12 +70,15 @@ public export data DocEntry = DocEntry {
   line : Int,
 } deriving (Eq, Debug)
 
-{- | A toolchain's documentation. `source` says whether it is the installed
-   release's or a checkout's, `version` is the release it documents, `build` the
-   compiler that generated it when that was recorded, and `digest` tells one
+{- | Whose documents a catalog holds: those generated with a release, or those
+   committed in a checkout of the compiler. -}
+public export data Edition = Release | Checkout deriving (Eq, Debug)
+
+{- | A toolchain's documentation. `version` is the release it documents, `build`
+   the compiler that generated it when that was recorded, and `digest` tells one
    content from another. -}
 public export data Catalog = Catalog {
-  source : Toolchain,
+  edition : Edition,
   root : String,
   version : String,
   build : Option String,
@@ -89,7 +91,7 @@ public export data Catalog = Catalog {
 -- [docs] is the documents' directory and [codes] the file holding the registry
 -- of diagnostic codes, both relative to [root].
 data Layout = Layout {
-  source : Toolchain,
+  edition : Edition,
   root : String,
   docs : String,
   codes : String,
@@ -99,7 +101,7 @@ data Layout = Layout {
 -- A documents directory made for an installation has only what is searched.
 installedLayout : String -> Layout
 installedLayout root = Layout {
-  source = Installed,
+  edition = Release,
   root = root,
   docs = "",
   codes = "diagnostic-codes.md",
@@ -108,7 +110,7 @@ installedLayout root = Layout {
 
 checkoutLayout : String -> Layout
 checkoutLayout root = Layout {
-  source = Own,
+  edition = Checkout,
   root = root,
   docs = "docs/",
   codes = "compiler/DIAGNOSTIC-CODES-DESIGN.md",
@@ -135,15 +137,15 @@ public export data Stamp =
 
 {- | The stamp of the documents `loadInstalled` or `loadCheckout` would read. -}
 export
-stampOf : Toolchain -> String -> <FileRead> Stamp
-stampOf source root =
-  let at = match source
-    Installed => installedLayout root
-    Own => checkoutLayout root
+stampOf : Edition -> String -> <FileRead> Stamp
+stampOf edition root =
+  let at = match edition
+    Release => installedLayout root
+    Checkout => checkoutLayout root
   Stamp
     (map
       (file => (file, fileStamp (join root file)))
-      ([at.codes, at.release, syntaxFile at, inventoryFile at]
+      ([at.codes, at.release, syntaxFile at, inventoryFile at, errorsFile at]
         ++ flatMap (resultOr [] << markdownIn at) [
           "stdlib", "guide", "advanced"
         ]))
@@ -156,6 +158,10 @@ syntaxFile at = "\{at.docs}spec/SYNTAX.md"
 
 inventoryFile : Layout -> String
 inventoryFile at = "\{at.docs}stdlib/inventory.json"
+
+-- What each diagnostic code means at length. Not every set of documents has it.
+errorsFile : Layout -> String
+errorsFile at = "\{at.docs}reference/errors.md"
 
 -- The documents of one directory, in name order. `OUTLINE.md` is a plan of the
 -- guide, not a chapter of it.
@@ -180,6 +186,7 @@ load at = do
   pages <- texts at (map (m => "\{at.docs}stdlib/\{m}.md") (modulesOf rows))
   syntax <- text at (syntaxFile at)
   codes <- text at at.codes
+  explanations <- textIfThere at (errorsFile at)
   guides <- markdownIn at "guide"
   advanced <- markdownIn at "advanced"
   chapters <- texts at (guides ++ advanced)
@@ -190,18 +197,19 @@ load at = do
     (syntaxEntries (syntaxFile at) syntax)
   registry <- mapErr (inFile at at.codes) (codeEntries at.codes codes)
   Ok Catalog {
-    source = at.source,
+    edition = at.edition,
     root = at.root,
     version = version,
     build = build,
     digest =
       digestOf
-        ([release, inventory, syntax, codes] ++ map snd (pages ++ chapters)),
+        ([release, inventory, syntax, codes, explanations]
+          ++ map snd (pages ++ chapters)),
     entries =
       uniqueIds
         (library
           ++ reference
-          ++ registry
+          ++ explained (errorsFile at) explanations registry
           ++ flatMap ((file, chapter) => guideEntries file chapter) chapters),
   }
 
@@ -210,6 +218,11 @@ text at file =
   mapErr
     (why => inFile at file "it cannot be read (\{display why})")
     (readFile (join at.root file))
+
+-- The text of a document that may be absent, and then is empty.
+textIfThere : Layout -> String -> <FileRead> Result String String
+textIfThere at file =
+  if isFile (join at.root file) == Ok True then text at file else Ok ""
 
 texts : Layout ->
   List String ->
@@ -234,11 +247,11 @@ digestOf parts =
 -- A checkout states its version in the compiler's source, and an installation
 -- in the file written when it was assembled.
 releaseOf : Layout -> String -> Result String (String, Option String)
-releaseOf at content = match at.source
-  Own => match map (m => m.groups) (Regex.find versionRe content)
+releaseOf at content = match at.edition
+  Checkout => match map (m => m.groups) (Regex.find versionRe content)
     Some [Some version] => Ok (version.text, None)
     _ => unversioned
-  Installed => match parse content
+  Release => match parse content
     Err why => Err (inFile at at.release why)
     Ok release => match andThen (get "version" release) asString
       Some version => Ok (version, andThen (get "build" release) asString)
@@ -325,7 +338,7 @@ stdlibKind word =
   ]
   okOr
     "`\{word}` is not a kind of library entry"
-    (find (k => kindName k == word) kinds)
+    (find (k => kindLabel k == word) kinds)
 
 modulesOf : List Row -> List String
 modulesOf rows = toList (S.fromList (map (r => r.module_) rows))
@@ -427,7 +440,6 @@ public export data Section = Section {
 } deriving (Eq, Debug)
 
 {- | The sections of a document. A `#` inside a fenced block is no heading. -}
-export
 sectionsOf : String -> List Section
 sectionsOf content =
   let numbered = map ((i, line) => (i + 1, line)) (indexed (Str.lines content))
@@ -541,7 +553,6 @@ cutEnds row =
 
 {- | The first sentence of the prose of a Markdown text, its examples and
    tables passed over. -}
-export
 firstSentence : String -> String
 firstSentence body =
   let prose =
@@ -610,7 +621,6 @@ rowEntry kind id file s line name body = DocEntry {
 
 {- | The entries of the syntax reference: one for each section, and one for each
    row of the table of removed forms, which it has to have. -}
-export
 syntaxEntries : String -> String -> Result String (List DocEntry)
 syntaxEntries file content =
   let entries = flatMap syntaxSection (drop 1 (sectionsOf content))
@@ -648,7 +658,6 @@ syntaxEntries file content =
 
 {- | The entries of a guide chapter: one for each section, and one for each row
    of its table of idioms. -}
-export
 guideEntries : String -> String -> List DocEntry
 guideEntries file content =
   let sections = sectionsOf content
@@ -687,7 +696,6 @@ guideSection file chapter s =
 
 {- | The entries of the registry of diagnostic codes in `content`, or what is
    wrong with it. A code that is no longer reported says so in its summary. -}
-export
 codeEntries : String -> String -> Result String (List DocEntry)
 codeEntries file content = do
   s <- okOr
@@ -702,6 +710,36 @@ codeEntries file content = do
       Err "its registry of diagnostic codes is cut off"
     [] => Err "its registry of diagnostic codes is empty"
     rows => traverse ((n, cells) => codeEntry file s n cells) rows
+
+{- | The entries of diagnostic codes with what `content`, a document that has a
+   second-level heading for each code, says of them. A code it does not have
+   keeps what the registry says. -}
+explained : String -> String -> List DocEntry -> List DocEntry
+explained file content entries =
+  let places = M.fromList (codeSections (sectionsOf content))
+  let explain e = match M.get e.name places
+    None => e
+    Some (anchor, line, body) =>
+      { e | body = body, file = file, anchor = anchor, line = line }
+  map explain entries
+
+-- Each second-level section by its title, with the text down to the next one:
+-- the sections under it keep their headings.
+codeSections : List Section -> List (String, (String, Int, String))
+codeSections sections = match dropWhile (s => s.level /= 2) sections
+  [] => []
+  s :: rest =>
+    let (under, others) = span (t => t.level > 2) rest
+    let parts = textOf s.lines :: map sectionText under
+    (
+        s.title,
+        (s.anchor, s.line, Str.join "\n\n" (filter (/= "") parts)),
+      )
+      :: codeSections others
+
+sectionText : Section -> String
+sectionText s =
+  Str.trim "\{Str.repeat s.level "#"} \{s.title}\n\n\{textOf s.lines}"
 
 isMark : String -> (Int, String) -> Bool
 isMark word (_, line) = Str.trim line == "<!-- registry:\{word} -->"

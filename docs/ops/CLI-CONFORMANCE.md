@@ -385,6 +385,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `test` | `medaka test: unrecognized flag '--zzz…' (known: --native, --json, --engines, --filter, --seed, --cases)` | 1 | stderr | ✅ **reference** | 1 | ✅ |
 | `snapshot` | `medaka snapshot: unrecognized flag '--zzz…' (known: --check, --new, --bless, --isolate, --worker, --out, --root, --stages)` | 1 | stderr | ✅ | 1 | ✅ |
 | `doc` | `medaka doc: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 | ✅ |
+| `docs` | `medaka docs: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 0 (lists the topics) | — |
 | `lint` | `medaka lint: unrecognized flag '--zzz…' (known: --fix, --json, --cache, --disable, --only, …)` | 1 | stderr | ✅ | 1 | ✅ |
 | `codemod` | `medaka codemod: unknown codemod '--zzz…'` | 1 | stderr | ✅ (names the token; the sub-name arm doesn't have a flag set to name, same shape as `gate`) | 1 | ✅ |
 | `check-policy` | `medaka check-policy: unrecognized flag '--zzz…' (known: --allow, --policy, --fn, --target)` | 1 | stderr | ✅ | 1 | ✅ |
@@ -461,6 +462,7 @@ Pinned by `test/check_json_fixtures/order_errors_before_warnings.mdk`.
 | `test` | stdout | 1 | ✅ |
 | `run` | stderr | 1 | ✅ envelope on STDERR — a stdout consumer sees nothing; deliberate that stdout is the program's own (§4), and §4(a)'s routing (perf/staleness INTO the envelope) applies here too |
 | `doc` | none | 1 | ✅ honestly rejected (`medaka doc: unrecognized flag '--json' (known: none)`) — was accepted-and-ignored |
+| `docs` | none | 1 | ✅ honestly rejected (`medaka docs: unrecognized flag '--json' (known: none)`); its output is Markdown |
 | `check-policy` | none | 1 | ✅ honestly rejected (`medaka check-policy: unrecognized flag '--json' (known: --allow, --policy, --fn, --target)`) — was read as the FILENAME |
 | `manifest` | none | 1 | ✅ honestly rejected (`medaka manifest: unrecognized flag '--json' (known: --fn, --tests, --target)`) — was read as the FILENAME |
 | `snapshot` | none | 1 | ✅ honestly rejected (`medaka snapshot: unrecognized flag '--json' (known: …)`) — was accepted and silently ignored |
@@ -586,8 +588,8 @@ documents it under `--types`.
 
 ### 5d. `--help` (C4) — probe `medaka <verb> --help`
 
-**Every one of the twenty verbs answers `--help` on stdout with exit 0.** This column is
-fully conforming and is the CLI's best-behaved dimension. `dispatchSub` covers fifteen verbs
+**Every one of the twenty-one verbs answers `--help` on stdout with exit 0.** This column is
+fully conforming and is the CLI's best-behaved dimension. `dispatchSub` covers sixteen verbs
 centrally; `build`, `new`, `repl`, `lsp`, `mcp` special-case it internally (#1348).
 
 ### 5e. Help/parse-arm agreement — derived

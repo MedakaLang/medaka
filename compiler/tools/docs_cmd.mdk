@@ -1,0 +1,356 @@
+{- | `medaka docs [<topic>]`: the documentation this compiler was installed
+   with, printed as Markdown, with no network.
+
+   A topic is looked for as a name first: a page of the guide, then a library
+   name, a module, a diagnostic code or a heading, then another language's name
+   for one. One match is printed whole and several are listed, each with the
+   topic that selects it. A topic that names nothing is searched for. -}
+
+import char.{isDigit, isLowerAscii}
+import args.{ArgSpec, Args(..), spec}
+import driver.cli_args.{requireArgs}
+import driver.install_root.{installedRoot}
+import list.{partition, sortOn, take, unique}
+import path.{basename, join, stem}
+import string as Str
+import support.path.{joinPath}
+import support.stage_count.{stageExit}
+import support.util.{typoWithin}
+import tools.docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), kindLabel, loadCheckout, loadInstalled
+}
+import tools.docs_search.{
+  Hit(..), Matched(..), Page(..), Query(..), namesOf, newIndex, search, termsOf
+}
+import tools.docs_text.{entryText, importLine}
+
+export
+docsHelpText : String
+docsHelpText =
+  """
+  medaka docs — Look something up in the documentation
+
+  Usage:
+    medaka docs              List the pages and the library modules
+    medaka docs <topic>      Print what the documentation says about a topic
+
+  A topic is one of:
+    a library name           list.sortOn, sortOn, or another language's: nub
+    a library module         json
+    a page, by its name      one-page
+    a diagnostic code        R-UNBOUND
+    a few words to look for  remove duplicates
+
+  The text is Markdown, read from the files installed with this compiler, so
+  it describes this version and needs no network. When several things match,
+  they are listed with the topic that selects each. When nothing does, the
+  nearest names go to standard error and the exit code is 1.
+  """
+
+docsArgSpec : ArgSpec
+docsArgSpec = spec "docs" []
+
+export
+runDocsCmd : List String -> <IO> Unit
+runDocsCmd argv =
+  let a = requireArgs docsArgSpec argv
+  let topic = Str.unwords a.positionals
+  match andThen (catalogAt (installedRoot ())) (answer topic)
+    Ok text => putStrLn text
+    Err why =>
+      ePutStrLn "medaka docs: \{why}"
+      stageExit 1
+
+-- # The files
+
+website : String
+website = "https://medaka-lang.dev"
+
+{- | The catalog of the compiler installed at `root`, or why there is none. A
+   checkout has its documents in `docs/` and in the compiler's own directory. A
+   release has them beside the agent service, and `agent-service/install.sh`
+   moves them beside the toolchain. -}
+catalogAt : String -> <IO> Result String Catalog
+catalogAt root =
+  let isRelease dir = fileExists (join dir "release.json")
+  if fileExists (join root "compiler/medaka.toml") then
+    mapErr damaged (loadCheckout root)
+  else match find isRelease (releasePlaces root)
+    Some dir => mapErr damaged (loadInstalled dir)
+    None =>
+      Err
+        "this installation has no documentation: \{join root "agent-service/docs"} is missing. Read it at \{website}"
+
+releasePlaces : String -> List String
+releasePlaces root =
+  [joinPath root "agent-service/docs", joinPath root "../docs"]
+
+damaged : String -> String
+damaged why =
+  "the installed documentation cannot be read: \{why}. Read it at \{website}"
+
+-- # What a topic selects
+
+-- A document that is read from its first line to its last.
+data DocPage = DocPage { short : String, title : String, file : String }
+
+-- What a topic selects. Neither case is a failure, so this is no `Result`.
+-- lint-disable-next-line rule-clone-type
+data Found = Whole DocPage | Entry DocEntry
+
+{- | What the documentation says about `topic`, or why it says nothing. -}
+answer : String -> Catalog -> <IO> Result String String
+answer topic catalog =
+  let asked = Str.trim (Str.replaceAll "`" "" topic)
+  let pages = pagesOf catalog
+  if asked == "" then
+    Ok (overview catalog pages)
+  else match named catalog pages asked
+    [] => searched catalog pages asked
+    [Whole page] => readPage catalog page
+    [Entry e] => Ok (shown catalog e)
+    several => Ok (severalNamed catalog asked several)
+
+-- A module goes before the functions that share its name, which are named after
+-- it: `json` is the module, though `benchmark` has a function `json`.
+severalNamed : Catalog -> String -> List Found -> String
+severalNamed catalog asked found =
+  let isModule f = match f
+    Entry e => e.kind == StdlibModule && e.name == asked
+    Whole _ => False
+  match partition isModule found
+    ([Entry m], others) =>
+      let also = Str.join ", " (map (f => "`\{topicOf f}`") others)
+      "\{shown catalog m}\n\nAlso called `\{asked}`: \{also}."
+    _ => listed asked found
+
+-- The chapters, in the order of the guide and then of the advanced topics.
+pagesOf : Catalog -> List DocPage
+pagesOf catalog = go "" catalog.entries
+  where
+    go _ [] = []
+    go file (e :: rest)
+      | e.kind == GuideSection && e.file /= file =
+        DocPage { short = shortName e.file, title = e.name, file = e.file }
+          :: go e.file rest
+      | otherwise = go file rest
+
+-- `effects-and-io` for `docs/guide/07-effects-and-io.md`: the number only orders
+-- the chapters.
+shortName : String -> String
+shortName file = match Str.splitOnce "-" (stem file)
+  Some (number, name) if number /= "" && Str.all isDigit number => name
+  _ => stem file
+
+-- What has the name [asked], from the surest reading of it to the loosest. An
+-- id or a page's name selects one thing, whatever else is called that, so that
+-- a listed topic always leads somewhere.
+named : Catalog -> List DocPage -> String -> List Found
+named catalog pages asked =
+  let entries = catalog.entries
+  let lower = Str.toLower asked
+  let isPage p = elem asked [p.short, stem p.file, basename p.file]
+  let calls matched e =
+    any ((name, how) => name == asked && matched how) (namesOf e)
+  let loosely e =
+    any
+      ((name, how) =>
+        how == Exact
+          && Str.toLower name == lower
+          && (isLower asked || not (isLower name)))
+      (namesOf e)
+  firstFilled [
+    () => map Whole (take 1 (filter isPage pages)),
+    () => map Entry (take 1 (filter (e => e.id == asked) entries)),
+    () => map Entry (filter (calls (== Exact)) entries),
+    () => map Entry (filter (elem asked << constructorsOf) entries),
+    () =>
+      map Whole (filter (hasWords lower) pages)
+        ++ map Entry (filter loosely entries),
+    () => map Entry (filter (calls (/= Exact)) entries),
+  ]
+
+-- A name that starts with a small letter is a value's or a module's, so
+-- `stdout` is not what someone who writes `Stdout` means.
+isLower : String -> Bool
+isLower name = Str.any isLowerAscii (Str.take 1 name)
+
+-- The constructors a data type's declaration shows. They have no entries of
+-- their own.
+constructorsOf : DocEntry -> List String
+constructorsOf e = match (e.kind, e.signature)
+  (StdlibType, Some signature) => afterMarks (Str.words signature)
+  _ => []
+
+-- The word after each `=` or `|`.
+afterMarks : List String -> List String
+afterMarks (mark :: name :: rest)
+  | mark == "=" || mark == "|" = name :: afterMarks rest
+  | otherwise = afterMarks (name :: rest)
+afterMarks _ = []
+
+firstFilled : List (Unit -> List a) -> List a
+firstFilled [] = []
+firstFilled (next :: rest) = match next ()
+  [] => firstFilled rest
+  found => found
+
+-- Whether the words of [asked] stand together in the name of a page, as
+-- `effects` does in `effects-and-io`.
+hasWords : String -> DocPage -> Bool
+hasWords asked page =
+  Str.contains "-\{Str.replaceAll " " "-" asked}-" "-\{page.short}-"
+
+-- # Searching
+
+-- The most matches that are listed.
+mostListed : Int
+mostListed = 10
+
+-- An entry answers a query when it has more than half of its words. One with
+-- fewer shares a common word with it, and is only offered as near.
+searched : Catalog -> List DocPage -> String -> Result String String
+searched catalog pages asked = match search (newIndex catalog) Query {
+  text = asked,
+  kinds = [],
+  module_ = None,
+  limit = 50,
+  after = None,
+}
+  Err why => Err (display why)
+  Ok page =>
+    let wanted = length (unique (termsOf asked))
+    let answers hit = wanted == 0 || hit.words * 2 > wanted
+    match filter answers page.hits
+      [] => Err (nothing catalog pages asked page.hits)
+      [hit] => Ok (shown catalog hit.entry)
+      hits => Ok (listed asked (map (hit => Entry hit.entry) hits))
+
+nothing : Catalog -> List DocPage -> String -> List Hit -> String
+nothing catalog pages asked hits =
+  let near = match nearest catalog pages asked
+    [] => map (hit => topicOf (Entry hit.entry)) (take 3 hits)
+    close => close
+  let advice =
+    if isEmpty near then
+      "`medaka docs` lists what there is"
+    else
+      "near it: \{Str.join ", " (map (t => "`medaka docs \{t}`") near)}"
+  "nothing in the documentation matches `\{asked}`; \{advice}"
+
+-- The topics a slip or two away from [asked], nearest first.
+nearest : Catalog -> List DocPage -> String -> List String
+nearest catalog pages asked =
+  let limit = min 2 (max 1 (Str.length asked / 3))
+  let lower = Str.toLower asked
+  let slips name = typoWithin limit lower (Str.toLower name)
+  let ofPage p = map (n => (n, topicOf (Whole p))) (slips p.short)
+  let ofEntry e =
+    map
+      (n => (n, topicOf (Entry e)))
+      (minimum (filterMap ((name, _) => slips name) (namesOf e)))
+  let found = filterMap ofPage pages ++ filterMap ofEntry catalog.entries
+  take 5 (unique (map snd (sortOn identity found)))
+
+-- # What is printed
+
+-- The topic that selects one thing and nothing else, as it is typed in a
+-- shell.
+topicOf : Found -> String
+topicOf (Whole page) = page.short
+topicOf (Entry e) =
+  if Str.any (c => elem c (Str.chars " ()<>|&;*?$\"\\")) e.id then
+    "'\{e.id}'"
+  else
+    e.id
+
+listed : String -> List Found -> String
+listed asked found =
+  let shownFirst = take mostListed found
+  let more = length found - length shownFirst
+  let heading = match found
+    first :: _ =>
+      "`\{asked}` matches \{intToString (length found)} topics. Print one with `medaka docs <topic>`, such as `medaka docs \{topicOf first}`."
+    [] => ""
+  Str.join
+    "\n"
+    ([heading, ""]
+      ++ map line shownFirst
+      ++ (if more > 0 then
+        ["", "\{intToString more} more are not listed."]
+      else
+        []))
+  where
+    line (Whole page) = "- `\{page.short}` (page): \{page.title}"
+    line (Entry e) =
+      let text = described e
+      "- `\{topicOf (Entry e)}` (\{kindLabel e.kind})\{if text == "" then "" else ": \{text}"}"
+
+-- The type and the first sentence of an entry, on one line.
+described : DocEntry -> String
+described e =
+  [
+      option "" (s => "`\{oneLine s}`") e.signature,
+      Str.replaceAll "\n" " " e.summary,
+    ]
+    |> filter (/= "")
+    |> Str.join ". "
+
+-- A signature on one line. A type or an interface is shown by its head.
+oneLine : String -> String
+oneLine signature
+  | any (word => Str.startsWith word signature) ["data ", "interface "] =
+    Str.trim (fold before signature ["\n", "  --"])
+  | otherwise = Str.unwords (Str.words signature)
+
+-- The part of a text in front of a mark, all of it when it has none.
+before : String -> String -> String
+before text mark = option text fst (Str.splitOnce mark text)
+
+shown : Catalog -> DocEntry -> String
+shown catalog e =
+  if e.kind == StdlibModule then
+    moduleText catalog e
+  else
+    entryText "\{join catalog.root e.file}:\{intToString e.line}" e
+
+-- A module's introduction and one line for each thing in it. The page itself
+-- can be thirty thousand characters.
+moduleText : Catalog -> DocEntry -> String
+moduleText catalog m =
+  let isIn e =
+    e.module_ == Some m.name && not (elem e.kind [StdlibModule, StdlibInstance])
+  let members = filter isIn catalog.entries
+  let example = match members
+    e :: _ =>
+      "Print one of these with its examples: `medaka docs \{topicOf (Entry e)}`. "
+    [] => ""
+  Str.join "\n\n" [
+    "# \{m.name}",
+    optionOr "" (importLine m),
+    m.body,
+    "## In this module",
+    Str.join "\n" (map (e => "- \{described e}") members),
+    "\{example}The whole page is `\{join catalog.root m.file}`.",
+  ]
+
+readPage : Catalog -> DocPage -> <IO> Result String String
+readPage catalog page =
+  mapErr damaged (map Str.trimRight (readFile (join catalog.root page.file)))
+
+overview : Catalog -> List DocPage -> String
+overview catalog pages =
+  let isAdvanced p = Str.contains "advanced/" p.file
+  let (advanced, guide) = partition isAdvanced pages
+  let modules = filter (e => e.kind == StdlibModule) catalog.entries
+  let line p = "- `\{p.short}`: \{p.title}"
+  Str.join "\n\n" [
+    "# Medaka \{catalog.version}",
+    "Print a topic with `medaka docs <topic>`. It is one of the pages or library modules below, a library name such as `list.sortOn`, a diagnostic code such as `R-UNBOUND`, or a few words to look for.",
+    "## Guide",
+    Str.join "\n" (map line guide),
+    "## Advanced topics",
+    Str.join "\n" (map line advanced),
+    "## Library modules",
+    Str.join ", " (map (e => "`\{e.name}`") modules),
+  ]

@@ -94,14 +94,18 @@ mkdir -p "$AGENT/docs/spec" "$AGENT/docs/guide" "$AGENT/docs/advanced"
 env -u MEDAKA_ROOT MEDAKA_STRICT=1 "$REPO_ROOT/medaka" build "$REPO_ROOT/agent-service/main.mdk" -o "$AGENT/supervisor" >&2
 cp "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$AGENT/"
 
-# The documents the supervisor searches, laid out as agent-service/docs_catalog.mdk
-# reads them. The library's pages are made here by the packed compiler from the
+# The documents `medaka docs` and the supervisor read, laid out as
+# compiler/tools/docs_catalog.mdk reads them. The library's pages are made here by the packed compiler from the
 # packed library, so they cannot be of another version.
 env -u MEDAKA_ROOT "$TREE/medaka" doc --out "$AGENT/docs/stdlib" "$TREE"/stdlib/*.mdk "$TREE"/stdlib/*/*.mdk >&2
 cp "$REPO_ROOT/docs/spec/SYNTAX.md" "$AGENT/docs/spec/"
 cp "$REPO_ROOT"/docs/guide/*.md "$AGENT/docs/guide/"
 cp "$REPO_ROOT"/docs/advanced/*.md "$AGENT/docs/advanced/"
 rm -f "$AGENT/docs/guide/OUTLINE.md"
+if [ -f "$REPO_ROOT/docs/reference/errors.md" ]; then
+  mkdir -p "$AGENT/docs/reference"
+  cp "$REPO_ROOT/docs/reference/errors.md" "$AGENT/docs/reference/"
+fi
 {
   printf '# Diagnostic codes\n\n'
   sed -n '/<!-- registry:begin -->/,/<!-- registry:end -->/p' "$REPO_ROOT/compiler/DIAGNOSTIC-CODES-DESIGN.md"

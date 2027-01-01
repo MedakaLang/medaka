@@ -269,6 +269,7 @@ Created expenses/
 ```
 expenses/
 ├── .gitignore
+├── AGENTS.md
 ├── README.md
 ├── main.mdk
 └── medaka.toml
@@ -281,7 +282,9 @@ version = "0.1.0"
 entry = "main.mdk"
 ```
 
-The generated `main.mdk` runs as is:
+`README.md` and `AGENTS.md` list the commands you will use most, and `AGENTS.md` adds
+notes for someone new to the language, or for a coding agent. The generated
+`main.mdk` runs as is:
 
 ```medaka
 main : <IO> Unit
