@@ -1206,8 +1206,8 @@ only existential a constructor binds is an authority (`EFFECTS-SEMANTICS.md`). A
 
 ## Declared parameter kinds (`(p : Kind)` on a head)
 
-A type parameter's kind is written on the declaration head; `Kind ::= Type | Effect
-| Authority Label | Authority Label* | Kind -> Kind | ( Kind )`, arrow
+A type parameter's kind is written on the declaration head; `Kind ::= Type | Effect |
+Authority Label | Authority Label* | Kind -> Kind | ( Kind )`, arrow
 right-associative; the `*` makes the parameter range over the label's patterns. `Type`, `Effect`
 and `Authority` are ordinary identifiers recognised only in kind position (not
 keywords). Partial annotation is the common case. An UNANNOTATED parameter is never

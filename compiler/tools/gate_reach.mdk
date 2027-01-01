@@ -46,7 +46,9 @@ import support.util.{
 --   2. A selected project selects every project that declares it as a dependency, transitively.
 --      The edges are read from the manifests with the loader's `readDeps`, not from imports: an
 --      imported name may be a module of the stdlib.  Two manifests may name one directory by
---      different paths, so directories are compared canonically.
+--      different paths, so directories are compared canonically.  A dependency on `compiler`
+--      itself is no edge: a compiler change runs no library project's gates, and a project that
+--      imports one of its modules names that module in its gate's `sources`.
 --   3. A gate whose `corpus` names a project reads that project's tree, so a selected project
 --      selects the project that owns such a gate.
 --
@@ -203,6 +205,14 @@ closeGo fuel0 deps ces sel0 = go fuel0 sel0
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [("sqlite", ["parsec"])] [] ["stdlib/list.mdk", "parsec/src/x.mdk"]
    ["compiler", "parsec", "sqlite"]
 
+   A project that depends on `compiler` is not reached by a compiler change:
+
+   > reachProjects ["agent-service", "compiler", "gzip"] [("agent-service", ["compiler", "gzip"])] [] ["compiler/frontend/lexer.mdk"]
+   ["compiler"]
+
+   > reachProjects ["agent-service", "compiler", "gzip"] [("agent-service", ["compiler", "gzip"])] [] ["gzip/src/x.mdk"]
+   ["agent-service", "gzip"]
+
    Fail-open: an empty list, malformed input and a path that decides the
    scoping all select the whole universe rather than erroring or selecting
    nothing.
@@ -227,7 +237,7 @@ reachProjects univ deps ces paths =
   else
     closeGo
       (listLen all + 1)
-      deps
+      (map ((p, ds) => (p, filterList (/= compilerProject) ds)) deps)
       ces
       (sortUniqS (flatMap (selectedBy all) paths))
 

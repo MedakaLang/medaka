@@ -4,17 +4,18 @@
    They answer from the documents of a compiler checkout or of the installed
    release, and say which on every result. Neither runs a compiler. -}
 
-import docs_catalog.{
-  Catalog(..), DocEntry(..), DocKind(..), Stamp, kindName, loadCheckout,
-  loadInstalled, stampOf
+import compiler.tools.docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), Edition(..), Stamp, kindLabel,
+  loadCheckout, loadInstalled, stampOf
 }
-import docs_search.{
-  Hit(..), Index, Matched(..), Page(..), Query(..), largestPage, newIndex,
-  qualifierOf, search
+import compiler.tools.docs_text.{entryText, importLine}
+import compiler.tools.docs_search.{
+  Hit(..), Index, Matched(..), Page(..), Query(..), editDistance, largestPage,
+  newIndex, qualifierOf, search
 }
 import int as Int
 import json.{Json(..), jArray, jObject, asArray, asInt, asString, get, render}
-import list.{last, reverse, sortOn, take}
+import list.{sortOn, take}
 import string as Str
 import supervisor.{
   Route(..), Supervisor, documented, route, structured, textArgument
@@ -32,7 +33,7 @@ export data Library = Library {
 
 -- A catalog in memory, with the stamp of the files it was read from.
 data Shelf = Shelf {
-  source : Toolchain,
+  edition : Edition,
   root : String,
   stamp : Stamp,
   catalog : Catalog,
@@ -50,22 +51,22 @@ shelves : Int
 shelves = 3
 
 -- The documents of a toolchain, read again when a file of theirs has changed.
-shelfFor : Library -> Toolchain -> String -> <FileRead> Result String Shelf
-shelfFor library source root =
-  let stamp = stampOf source root
-  let isIts shelf = shelf.source == source && shelf.root == root
+shelfFor : Library -> Edition -> String -> <FileRead> Result String Shelf
+shelfFor library edition root =
+  let stamp = stampOf edition root
+  let isIts shelf = shelf.edition == edition && shelf.root == root
   let others = filter (not << isIts) !library.loaded
   match find (s => isIts s && s.stamp == stamp) !library.loaded
     Some shelf =>
       library.loaded := shelf :: others
       Ok shelf
     None => do
-      let load = match source
-        Installed => loadInstalled
-        Own => loadCheckout
+      let load = match edition
+        Release => loadInstalled
+        Checkout => loadCheckout
       catalog <- load root
       let shelf = Shelf {
-        source = source,
+        edition = edition,
         root = root,
         stamp = stamp,
         catalog = catalog,
@@ -84,12 +85,12 @@ consulted library arguments = do
       mapErr
         (why =>
           "the installed documentation is not available: \{why}. Reinstall the supervisor, or in a compiler checkout pass `toolchain: \"own\"`.")
-        (shelfFor library Installed library.installed)
+        (shelfFor library Release library.installed)
     (Own, CompilerCheckout) =>
       mapErr
         (why =>
           "the documentation of \{r.root} is not available: \{why}. Pass `toolchain: \"installed\"` to ask the installed release's instead.")
-        (shelfFor library Own r.root)
+        (shelfFor library Checkout r.root)
     (Own, Application) =>
       Err
         "\{r.root} is not a checkout of the Medaka compiler, so it has no Medaka documentation of its own; leave `toolchain` out"
@@ -167,30 +168,30 @@ textContent text = (
 
 provenance : Catalog -> Json
 provenance c = jObject [
-  ("source", JString (sourceName c.source)),
+  ("source", JString (sourceName c.edition)),
   ("root", JString c.root),
   ("version", JString c.version),
   ("build", optionOr JNull (map JString c.build)),
   ("catalog", JString c.digest),
-  ("stdlibPages", JString (pagesFrom c.source)),
+  ("stdlibPages", JString (pagesFrom c.edition)),
 ]
 
-sourceName : Toolchain -> String
-sourceName Installed = "installed"
-sourceName Own = "checkout"
+sourceName : Edition -> String
+sourceName Release = "installed"
+sourceName Checkout = "checkout"
 
 -- A release's pages are generated with its own compiler. A checkout's are
 -- committed files, which an edit of `stdlib/` leaves behind until they are
 -- generated again.
-pagesFrom : Toolchain -> String
-pagesFrom Installed = "generated-with-toolchain"
-pagesFrom Own = "committed"
+pagesFrom : Edition -> String
+pagesFrom Release = "generated-with-toolchain"
+pagesFrom Checkout = "committed"
 
 provenanceLine : Catalog -> String
-provenanceLine c = match c.source
-  Installed =>
+provenanceLine c = match c.edition
+  Release =>
     "[docs of the installed release \{c.version}; files are in \{c.root}]"
-  Own =>
+  Checkout =>
     "[docs of the checkout \{c.root}, version \{c.version}; its library pages are as committed and may be behind an edit of stdlib/]"
 
 -- # medaka_search
@@ -252,7 +253,7 @@ hitText hit =
     _ => []
   let lines =
     [
-        "\{e.id} [\{kindName e.kind}]\{Str.concat note}",
+        "\{e.id} [\{kindLabel e.kind}]\{Str.concat note}",
         option "" shortSignature e.signature,
         optionOr "" (importLine e),
         shortened summaryLimit e.summary,
@@ -270,7 +271,7 @@ hitJson hit =
   jObject
     ([
         ("id", JString e.id),
-        ("kind", JString (kindName e.kind)),
+        ("kind", JString (kindLabel e.kind)),
         ("name", JString e.name),
       ]
       ++ some "module" e.module_
@@ -293,6 +294,7 @@ citation e = jObject [
 matchedName : Matched -> String
 matchedName Exact = "exact"
 matchedName (ForeignName name) = "foreign name `\{name}`"
+matchedName NearName = "near spelling"
 matchedName InName = "name"
 matchedName InSummary = "summary"
 matchedName InText = "text"
@@ -310,19 +312,6 @@ shortSignature signature = shortened signatureLimit signature
 shortened : Int -> String -> String
 shortened limit text =
   if Str.length text <= limit then text else "\{Str.take limit text}…"
-
-{- | What a program writes to use an entry of the standard library. -}
-export
-importLine : DocEntry -> Option String
-importLine e = match e.module_
-  None => None
-  Some "core" | Some "runtime" => Some "in the prelude: no import needed"
-  Some m => match e.kind
-    StdlibModule => Some "import \{m}"
-    StdlibInstance => Some "import \{m}"
-    StdlibType if any (Str.contains "\n  = ") e.signature =>
-      Some "import \{m}.{\{e.name}(..)}"
-    _ => Some "import \{m}.{\{e.name}}"
 
 -- # medaka_docs
 
@@ -345,7 +334,7 @@ partLimit = 12000
 -- One part of an entry's text, from the character [from].
 partOf : Catalog -> DocEntry -> Int -> (String, List (String, Json))
 partOf catalog e from =
-  let whole = entryText e
+  let whole = wholeText e
   let part = Str.take partLimit (Str.drop from whole)
   let stop = from + partLimit
   let next =
@@ -356,24 +345,15 @@ partOf catalog e from =
     "\{part}\{end}",
     [
       ("id", JString e.id),
-      ("kind", JString (kindName e.kind)),
+      ("kind", JString (kindLabel e.kind)),
       ("text", JString part),
       ("cite", citation e),
       ("next", optionOr JNull (map JString next)),
     ],
   )
 
-entryText : DocEntry -> String
-entryText e =
-  [
-      "# \{e.name}",
-      option "" (s => "```\n\{s}\n```") e.signature,
-      optionOr "" (importLine e),
-      e.body,
-      "\{e.file}:\{intToString e.line}",
-    ]
-    |> filter (/= "")
-    |> Str.join "\n\n"
+wholeText : DocEntry -> String
+wholeText e = entryText "\{e.file}:\{intToString e.line}" e
 
 -- What asks for the part of an entry's text from the character [from].
 continuation : Catalog -> DocEntry -> Int -> String
@@ -384,7 +364,7 @@ continuation catalog e from =
 -- Where the parts after the first begin.
 laterParts : DocEntry -> List Int
 laterParts e =
-  let size = Str.length (entryText e)
+  let size = Str.length (wholeText e)
   map (* partLimit) [1..=(size - 1) / partLimit]
 
 partArgument : Catalog -> DocEntry -> Json -> Result String Int
@@ -409,7 +389,7 @@ overview catalog =
     filter
       ((_, n) => n > 0)
       (map
-        (k => (kindName k, count (e => e.kind == k) catalog.entries))
+        (k => (kindLabel k, count (e => e.kind == k) catalog.entries))
         everyKind)
   (
     "Documentation of Medaka \{catalog.version}. Find an entry with `medaka_search`, then pass its `id` here.\n\{Str.join "\n" (map ((k, n) => "\{k}: \{intToString n}") counts)}",
@@ -464,23 +444,6 @@ distanceTo name module_ =
 -- A name without what tells `HashMap` from `hash_map`.
 plain : String -> String
 plain name = Str.toLower (Str.replaceAll "_" "" name)
-
--- How many letters have to be added, dropped or changed to make one of the
--- other.
-editDistance : String -> String -> Int
-editDistance a b =
-  let letters = Str.chars b
-  let nextRow above c = match above
-    [] => []
-    corner :: rest =>
-      reverse (snd (fold (step c) ((corner, rest), [corner + 1]) letters))
-  optionOr 0 (last (fold nextRow [0..=length letters] (Str.chars a)))
-  where
-    step c ((corner, above), row) d = match (above, row)
-      (up :: rest, left :: _) =>
-        let same = if c == d then corner else corner + 1
-        ((up, rest), min same (1 + min up left) :: row)
-      _ => ((corner, above), row)
 
 limitArgument : Json -> Result String Int
 limitArgument arguments = match get "limit" arguments

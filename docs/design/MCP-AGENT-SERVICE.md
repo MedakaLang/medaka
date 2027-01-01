@@ -45,8 +45,10 @@ installation operation. Normal startup requires neither network access nor a
 package-manager download. Offline startup with an absent optional toolchain
 still offers status and documentation search.
 
-Documentation search is the supervisor's own (`docs_catalog.mdk`, `docs_search.mdk`,
-`docs_tools.mdk` in `agent-service/`) and runs no compiler. An installation carries
+Documentation search is the code `medaka docs` uses (`docs_catalog.mdk`,
+`docs_search.mdk` and `docs_text.mdk` in `compiler/tools/`), linked into the supervisor
+through a path dependency on `compiler`; `agent-service/docs_tools.mdk` makes the tools
+of it. It starts no compiler process. An installation carries
 library pages its own `medaka doc` generated when it was packed; a checkout answers
 from its committed `docs/`. The library's entries come from
 `docs/stdlib/inventory.json`, and nothing is indexed ahead of the first question.
