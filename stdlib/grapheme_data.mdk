@@ -1,7 +1,7 @@
 {- | Unicode 17.0.0 grapheme break property tables.
 
-   This module stores the Unicode Character Database data used by
-   grapheme segmentation. The terms for the data are in
+   `grapheme` reads these tables to split text into the characters a person
+   sees, and is the module a program imports. The terms for the data are in
    stdlib/UNICODE-LICENSE.txt. -}
 
 -- Unicode Character Database, Copyright © 2025 Unicode, Inc.

@@ -3,7 +3,8 @@
    A test whose subject is a whole program (a compiler verb, a script, any
    binary) spawns it and grades what came back. `expectSpawnOk`,
    `expectSpawnFails` and `expectSpawnOkLine` grade a spawn. `medakaRoot ()`,
-   `underRoot` and `medakaBin ()` locate the tree and the binary under test.
+   `underRoot` and `medakaBin ()` locate a checkout of Medaka and its compiler,
+   for the tests of Medaka itself.
    `boundedVerb` puts a time limit on one spawn, and `withScratchDir` runs a
    test body in a directory of its own and removes it afterwards.
 

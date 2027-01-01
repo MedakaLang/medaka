@@ -2,6 +2,13 @@
 
 An IP address and a port number.
 
+Import it in either form:
+
+```
+import net.socket_addr                      -- SocketAddr.parse
+import net.socket_addr.{SocketAddr, parse}  -- parse
+```
+
 A `SocketAddr` names one end of a connection: a `net.ip_addr.IpAddr`
 and a port from `0` to `65535`. Its text form is `1.2.3.4:80` for IPv4
 and `[2001:db8::1]:80` for IPv6, the brackets keeping the address's
@@ -20,9 +27,13 @@ data SocketAddr
   = SocketAddr { ip : IpAddr, port : U16 }
 ```
 
+Types: [`IpAddr`](net.ip_addr.md#ipaddr)
+
 An address and a port. Socket addresses compare by address, then port.
 
 Instances: `Eq`, `Ord`, `Hashable`, `Display`, `Debug`
+
+[Source of `SocketAddr`](../../stdlib/net/socket_addr.mdk#L20)
 
 ## `parse`
 
@@ -30,6 +41,8 @@ Instances: `Eq`, `Ord`, `Hashable`, `Display`, `Debug`
 parse : String -> Option SocketAddr
 parse s
 ```
+
+Types: [`Option`](core.md#option)
 
 The socket address written in `s`, or `None`.
 
@@ -45,4 +58,6 @@ Some "[::1]:8080"
 > parse "::1:8080"
 None
 ```
+
+[Source of `parse`](../../stdlib/net/socket_addr.mdk#L37)
 

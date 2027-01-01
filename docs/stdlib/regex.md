@@ -2,6 +2,13 @@
 
 Regular expressions, matched in linear time.
 
+Import it in either form:
+
+```
+import regex                     -- Regex.isMatch
+import regex.{compile, isMatch}  -- isMatch
+```
+
 Patterns use the RE2 dialect: Perl syntax without backreferences or
 lookaround. A match costs `O(n * m)` in subject length and pattern size,
 whatever the subject. When more than one match is possible the leftmost
@@ -68,6 +75,8 @@ pattern. There is no `Eq` or `Ord` instance.
 
 Instances: `Debug`
 
+[Source of `Regex`](../../stdlib/regex.mdk#L86)
+
 ### `RegexError`
 
 ```
@@ -81,6 +90,8 @@ Why a pattern would not compile, and where.
 gave up.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-regexerror)
+
+[Source of `RegexError`](../../stdlib/regex.mdk#L100)
 
 ### `Group`
 
@@ -96,6 +107,8 @@ exclusive.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Group`](../../stdlib/regex.mdk#L117)
+
 ### `Match`
 
 ```
@@ -103,12 +116,16 @@ data Match
   = Match { start : Int, end : Int, text : String, groups : List (Option Group) }
 ```
 
+Types: [`Option`](core.md#option), [`Group`](#group)
+
 One match: its span, its text, and its capture groups.
 
 `groups` holds group 1 onwards in pattern order, with `None` for a group
 that did not take part in the match.
 
 Instances: `Eq`, `Debug`
+
+[Source of `Match`](../../stdlib/regex.mdk#L127)
 
 ## Compiling a pattern
 
@@ -119,6 +136,8 @@ compile : String -> Result RegexError Regex
 compile pattern
 ```
 
+Types: [`Result`](core.md#result), [`RegexError`](#regexerror)
+
 The pattern compiled, or an `Err` naming what is wrong and where.
 
 ```medaka
@@ -127,6 +146,8 @@ Ok "a+b"
 > compile "a("
 Err (RegexError { message = "pattern is missing a closing )", position = 2 })
 ```
+
+[Source of `compile`](../../stdlib/regex.mdk#L1482)
 
 ### `compileOrPanic`
 
@@ -146,6 +167,8 @@ once, so the pattern compiles one time.
 "[0-9]+"
 ```
 
+[Source of `compileOrPanic`](../../stdlib/regex.mdk#L1571)
+
 ### `source`
 
 ```
@@ -159,6 +182,8 @@ The pattern the regex was compiled from.
 > source (compileOrPanic "^\\d+$")
 "^\\d+$"
 ```
+
+[Source of `source`](../../stdlib/regex.mdk#L1583)
 
 ### `escape`
 
@@ -180,6 +205,8 @@ glob, in a larger pattern.
 True
 ```
 
+[Source of `escape`](../../stdlib/regex.mdk#L1597)
+
 ## Matching
 
 ### `isMatch`
@@ -197,6 +224,8 @@ True
 > isMatch (compileOrPanic "\\d") "abc"
 False
 ```
+
+[Source of `isMatch`](../../stdlib/regex.mdk#L1637)
 
 ### `isFullMatch`
 
@@ -217,12 +246,16 @@ True
 False
 ```
 
+[Source of `isFullMatch`](../../stdlib/regex.mdk#L1652)
+
 ### `find`
 
 ```
 find : Regex -> String -> Option Match
 find re s
 ```
+
+Types: [`Option`](core.md#option), [`Match`](#match)
 
 The leftmost match, or `None` when the pattern does not match.
 
@@ -233,12 +266,16 @@ Some (Match { start = 2, end = 5, text = "123", groups = [] })
 None
 ```
 
+[Source of `find`](../../stdlib/regex.mdk#L1663)
+
 ### `findFrom`
 
 ```
 findFrom : Int -> Regex -> String -> Option Match
 findFrom from re s
 ```
+
+Types: [`Option`](core.md#option), [`Match`](#match)
 
 The leftmost match that starts at or after `from`.
 
@@ -252,12 +289,16 @@ Some 3
 None
 ```
 
+[Source of `findFrom`](../../stdlib/regex.mdk#L1690)
+
 ### `fullMatch`
 
 ```
 fullMatch : Regex -> String -> Option Match
 fullMatch re s
 ```
+
+Types: [`Option`](core.md#option), [`Match`](#match)
 
 The match covering the whole subject, or `None`.
 
@@ -268,12 +309,16 @@ Some "ab"
 None
 ```
 
+[Source of `fullMatch`](../../stdlib/regex.mdk#L1730)
+
 ### `findAll`
 
 ```
 findAll : Regex -> String -> List Match
 findAll re s
 ```
+
+Types: [`Match`](#match)
 
 Every match, left to right, none of them overlapping.
 
@@ -288,6 +333,8 @@ empty match at the end.
 ["", "1", ""]
 ```
 
+[Source of `findAll`](../../stdlib/regex.mdk#L1744)
+
 ## Byte subjects
 
 ### `isFullMatchBytes`
@@ -296,6 +343,8 @@ empty match at the end.
 isFullMatchBytes : Int -> Int -> Regex -> Bytes -> Bool
 isFullMatchBytes start end re bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 Whether the pattern matches the whole of `bytes[start..end)`, read as
 UTF-8.
@@ -315,12 +364,16 @@ True
 False
 ```
 
+[Source of `isFullMatchBytes`](../../stdlib/regex.mdk#L1807)
+
 ### `findBytes`
 
 ```
 findBytes : Int -> Int -> Regex -> Bytes -> Option Match
 findBytes start end re bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1), [`Option`](core.md#option), [`Match`](#match)
 
 The leftmost match in `bytes[start..end)`, or `None`.
 
@@ -338,12 +391,16 @@ Some 1
 None
 ```
 
+[Source of `findBytes`](../../stdlib/regex.mdk#L1859)
+
 ### `findBytesFrom`
 
 ```
 findBytesFrom : Int -> Int -> Int -> Regex -> Bytes -> Option Match
 findBytesFrom from start end re bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1), [`Option`](core.md#option), [`Match`](#match)
 
 The leftmost match in `bytes[start..end)` that starts at or after
 `from`.
@@ -363,12 +420,16 @@ None
 Some 3
 ```
 
+[Source of `findBytesFrom`](../../stdlib/regex.mdk#L1910)
+
 ### `findAllBytes`
 
 ```
 findAllBytes : Int -> Int -> Regex -> Bytes -> List Match
 findAllBytes start end re bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1), [`Match`](#match)
 
 Every match in `bytes[start..end)`, left to right, none of them
 overlapping.
@@ -383,6 +444,8 @@ whole buffer, and `^`, `$` and `\b` mean the ends of the window.
 > map (m => (m : Match).text) (findAllBytes 0 7 (compileOrPanic "é+") (B.encodeUtf8 "éaéé"))
 ["é", "éé"]
 ```
+
+[Source of `findAllBytes`](../../stdlib/regex.mdk#L1933)
 
 ## Replacing and splitting
 
@@ -408,6 +471,8 @@ literal text, and the group is spelled `$1`.
 "host/user"
 ```
 
+[Source of `replaceFirst`](../../stdlib/regex.mdk#L2000)
+
 ### `replaceAll`
 
 ```
@@ -431,12 +496,16 @@ as `\1`, stays literal text and the group is spelled `$1`.
 "xbay"
 ```
 
+[Source of `replaceAll`](../../stdlib/regex.mdk#L2022)
+
 ### `replaceAllWith`
 
 ```
 replaceAllWith : Regex -> (Match -> <e> String) -> String -> <e> String
 replaceAllWith re f s
 ```
+
+Types: [`Match`](#match)
 
 The subject with every match replaced by `f` applied to it.
 
@@ -447,6 +516,8 @@ pattern is left alone.
 > replaceAllWith (compileOrPanic "\\d") (m => "[" ++ (m : Match).text ++ "]") "a1b2"
 "a[1]b[2]"
 ```
+
+[Source of `replaceAllWith`](../../stdlib/regex.mdk#L2037)
 
 ### `split`
 
@@ -469,6 +540,8 @@ between every two characters, so it gives no piece for an empty subject.
 ["", "a", ""]
 ```
 
+[Source of `split`](../../stdlib/regex.mdk#L2096)
+
 ## Instances
 
 ### `Display RegexError`
@@ -477,6 +550,10 @@ between every two characters, so it gives no piece for an empty subject.
 impl Display RegexError
 ```
 
+Types: [`Display`](core.md#display), [`RegexError`](#regexerror)
+
 `display` renders the message and the position, as `compileOrPanic` words
 them.
+
+[Source of `Display RegexError`](../../stdlib/regex.mdk#L107)
 

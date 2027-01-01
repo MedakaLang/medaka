@@ -2,11 +2,11 @@
 --
 -- A doc-comment extractor and Markdown renderer, in two modes:
 --   • SINGLE-FILE (`runDoc`) — one module in, one Markdown page on stdout.
---   • LIBRARY (`computeModuleDoc` + `renderModulePage`/`renderIndex`/
---     `renderInventory`, driven by `medaka doc --out DIR`) — many modules
---     in, one page each plus an index and a machine-readable inventory, with
---     library-wide corrections (`rebucketLibraryImpls`) no single-file run can
---     make.
+--   • LIBRARY (`computeModuleDoc` + `renderLibrary`, driven by
+--     `medaka doc --out DIR`) — many modules in, one page each plus an index
+--     and a machine-readable inventory, with what no single-file run can do:
+--     `rebucketLibraryImpls`, links from a signature's types to their pages and
+--     links from an entry to its source.
 --
 -- Both modes share one pipeline: harvest comments from the lexer's
 -- side-channel (`collectComments`), match them to top-level declarations by
@@ -73,7 +73,11 @@ import driver.module_mint.{canonicalPathId}
 import driver.loader.{loadProgramFilesLocatedE}
 import driver.source_read.{readSource}
 import driver.module_trust.{stdlibHolds}
+import tools.doc_groups.{
+  ModuleGroup(..), importNotes, membersShown, moduleGroups, ungroupedTitle
+}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
+import frontend.import_qualifier.{moduleQualifier}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{findMap, last, lookup, unique, zip}
@@ -1191,8 +1195,8 @@ collectHeaderLines tbl line = match M.get line tbl
   None => []
   Some (t, b) => (line, t, b) :: collectHeaderLines tbl (line + 1)
 
--- A page: title, the header's lead paragraph, the entries, then a closing
--- "Instances" section.  A `KSection` renders as a `##` section heading (and
+-- A page: title, the header's lead paragraph, how to import the module, the rest
+-- of the header, the entries, then a closing "Instances" section.  A `KSection` renders as a `##` section heading (and
 -- demotes every entry heading after it to `###`; an entry above the page's
 -- first section stays at `##`).  An `impl` on a type (`Eq Int`,
 -- `Debug (List a)`) never gets a heading in the main run of the page: it is
@@ -1200,27 +1204,55 @@ collectHeaderLines tbl line = match M.get line tbl
 -- that type, and otherwise in the closing section's list,
 -- grouped by type.  An impl WITH prose of its own is also rendered as an
 -- entry inside the closing section, and the listings link to it.
-renderMarkdown : PageKind -> String -> String -> List DocEntry -> String
-renderMarkdown kind moduleName header entries =
+renderMarkdown : Links ->
+  PageKind ->
+  String ->
+  String ->
+  List DocEntry ->
+  String
+renderMarkdown links kind moduleName header entries =
   let titleBlock = "# " ++ moduleName ++ "\n\n"
-  let headerProse = renderDocProse header
-  let headerBlock = if headerProse == "" then "" else headerProse ++ "\n\n"
+  let (lead, others) = leadParagraph (renderDocProse header)
+  let headerBlock =
+    stringConcat
+      (map
+        (++ "\n\n")
+        (filter (/= "") ([lead] ++ scopeNotes kind moduleName ++ [others])))
   let main = mainRun entries
   let tbl = pageAnchors moduleName entries
   stringConcat
     (titleBlock
       :: primitiveLayerBanner kind
       :: headerBlock
-      :: renderRun tbl entries main ++ [renderInstancesSection tbl entries])
+      :: renderRun links tbl entries main
+        ++ [renderInstancesSection links tbl entries])
+
+-- The first paragraph of a header, which says what the module is, and the rest.
+leadParagraph : String -> (String, String)
+leadParagraph prose = match stringIndexOf "\n\n" prose
+  Some at => (stringSlice 0 at prose, stringSlice (at + 2) (dlen prose) prose)
+  None => (prose, "")
+
+-- How a program reaches the page's names.  `primitiveLayerBanner` says it for the
+-- primitives, and where a project's module is imported from is not known here.
+scopeNotes : PageKind -> String -> List String
+scopeNotes LibraryPage moduleName = importNotes moduleName
+scopeNotes PreludePage _ =
+  ["Every file can use the names on this page without an import."]
+scopeNotes _ _ = []
 
 -- Renders the main run in order; the flag is whether a section heading has
 -- been rendered ahead of the entry, which sets the entry's heading level.
-renderRun : AnchorTable -> List DocEntry -> List DocEntry -> List String
-renderRun tbl entries run = go False run
+renderRun : Links ->
+  AnchorTable ->
+  List DocEntry ->
+  List DocEntry ->
+  List String
+renderRun links tbl entries run = go False run
   where
     go _ [] = []
     go underSection (e :: rest) =
-      renderEntry underSection tbl entries e
+      renderEntry underSection links tbl entries e
         :: go (underSection || isSection e) rest
 
 -- The prelude-only page publishes host externs whose `<type><Op>` names sit
@@ -1285,9 +1317,14 @@ instanceKey : DocEntry -> String
 instanceKey (DocEntry _ _ _ _ (KImplOn (Some hd)) _) = hd
 instanceKey (DocEntry name _ _ _ _ _) = instanceHead name
 
-renderEntry : Bool -> AnchorTable -> List DocEntry -> DocEntry -> String
-renderEntry _ _ _ (DocEntry title _ _ _ KSection _) = "## " ++ title ++ "\n\n"
-renderEntry underSection tbl entries (DocEntry name sig head doc kind _) =
+renderEntry : Bool ->
+  Links ->
+  AnchorTable ->
+  List DocEntry ->
+  DocEntry ->
+  String
+renderEntry _ _ _ _ (DocEntry title _ _ _ KSection _) = "## \{title}\n\n"
+renderEntry underSection links tbl entries (e@(DocEntry name sig head doc kind _)) =
   let level = if underSection then "### " else "## "
   let header = "\{level}`\{name}`\n\n"
   let headLine = if head == "" then "" else "\n" ++ head
@@ -1297,7 +1334,158 @@ renderEntry underSection tbl entries (DocEntry name sig head doc kind _) =
     _ => ""
   let rendered = renderDocProse doc
   let docBlock = if rendered == "" then "" else "\n" ++ rendered ++ "\n"
-  "\{header}\{sigBlock}\{docBlock}\{instances}\n"
+  let types = typesLine links.typeAt name sig
+  let source = sourceLine name (links.sourceOf e)
+  "\{header}\{sigBlock}\{types}\{docBlock}\{instances}\{source}\n"
+
+-- ── links out of an entry ────────────────────────────────────────────────
+-- What an entry links to: the heading of a type or an interface its signature
+-- names, and the line of the source that declares it.  `None` is no link.
+data Links = Links {
+  typeAt : String -> Option String,
+  sourceOf : DocEntry -> Option String,
+}
+
+-- A page alone links to its own types, and does not know where its source is.
+ownLinks : String -> List DocEntry -> Links
+ownLinks moduleName entries = Links {
+  typeAt = typeTargets moduleName entries M.empty,
+  sourceOf = _ => None,
+}
+
+-- What a page links each type to: its own heading for it, else what [elsewhere]
+-- has.  The type a module is named for, `Map` on the page of `map`, is what the
+-- whole page is about and gets no link.
+typeTargets : String ->
+  List DocEntry ->
+  M.Map String String ->
+  String ->
+  Option String
+typeTargets moduleName entries elsewhere =
+  let own = M.mapWithKey (_ a => "#" ++ a) (typeAnchors moduleName entries)
+  let all = M.delete (moduleQualifier moduleName) (M.union own elsewhere)
+  name => M.get name all
+
+-- The anchor of each type and interface with a heading on a page.
+typeAnchors : String -> List DocEntry -> M.Map String String
+typeAnchors moduleName entries =
+  let tbl = pageAnchors moduleName entries
+  entries
+    |> filter isTypeEntry
+    |> map (e => (entryName e, anchorOf tbl e))
+    |> M.fromList
+
+isTypeEntry : DocEntry -> Bool
+isTypeEntry e =
+  not (isSection e)
+    && (inventoryKind e == InvType || inventoryKind e == InvInterface)
+
+entryName : DocEntry -> String
+entryName (DocEntry name _ _ _ _ _) = name
+
+-- Links between the pages of a library.  The page's own types come first, then the
+-- one page that declares a type: a type two modules declare, neither of them this
+-- one, is named without a link.
+libraryLinks : M.Map String String ->
+  M.Map (String, Int) String ->
+  ModuleDoc ->
+  Links
+libraryLinks types homes (ModuleDoc kind moduleName _ entries _) =
+  let sourceOf (e@(DocEntry name _ _ _ _ line)) =
+    if kind == ProjectPage then
+      None
+    else
+      let home =
+        if isImpl e then M.getOr moduleName (name, line) homes else moduleName
+      Some (sourceHref home line)
+  Links {
+    typeAt = typeTargets moduleName entries types,
+    sourceOf = sourceOf,
+  }
+
+-- From `docs/stdlib/`, where the library's pages are committed.  The line is the
+-- one the pages were generated from, and the committed pages have to match a
+-- fresh run, so in any one commit the two agree.
+sourceHref : String -> Int -> String
+sourceHref moduleName line =
+  "../../stdlib/\{Str.replaceAll "." "/" moduleName}.mdk#L\{intToString line}"
+
+-- Where each type of the library is described.  A name on several pages is
+-- re-exported by all but one, which the prelude's page or a `data` declaration
+-- tells.
+libraryTypes : List ModuleDoc -> M.Map String String
+libraryTypes mds =
+  filterMap
+    (found => describedAt (map snd found))
+    (M.groupOn fst (flatMap typePages mds))
+
+-- The target of the page that declares a type, or of the only page with it.
+describedAt : List (String, Bool) -> Option String
+describedAt found = match (filter snd found, found)
+  ([(target, _)], _) | ([], [(target, _)]) => Some target
+  _ => None
+
+-- A page's types, each with its target and whether the page declares it.
+typePages : ModuleDoc -> List (String, (String, Bool))
+typePages (ModuleDoc kind moduleName _ entries _) =
+  let declared =
+    S.fromList
+      (map
+        entryName
+        (filter (e => kind == PreludePage || isTypeDecl e) entries))
+  map
+    ((name, anchor) =>
+      (name, ("\{moduleName}.md#\{anchor}", S.has name declared)))
+    (M.entries (typeAnchors moduleName entries))
+
+isTypeDecl : DocEntry -> Bool
+isTypeDecl (DocEntry _ _ _ _ KTypeDecl _) = True
+isTypeDecl _ = False
+
+-- The module each `impl` is written in, which is not always the one whose page
+-- shows it.
+implHomes : List ModuleDoc -> M.Map (String, Int) String
+implHomes mds = M.fromList (flatMap homesOf mds)
+  where
+    homesOf (ModuleDoc _ moduleName _ entries _) =
+      map
+        ((DocEntry name _ _ _ _ line) => ((name, line), moduleName))
+        (filter isImpl entries)
+
+-- `Types: [`Option`](core.md#option)`, for the types a signature names that have
+-- an entry to link to.  `Int`, `List` and the other built-in types have none, so a
+-- signature of those alone gets no line.
+typesLine : (String -> Option String) -> String -> String -> String
+typesLine typeAt name sig =
+  let linked n = map (target => "[`\{n}`](\{target})") (typeAt n)
+  match filterMap linked (filter (/= name) (typeNames sig))
+    [] => ""
+    links => "\nTypes: \{joinWith ", " links}\n"
+
+-- The capitalized names of a rendered declaration that stand for types: not its
+-- constructors, its effect labels or the text of a bound.
+typeNames : String -> List String
+typeNames sig =
+  let constructors = S.fromList (constructorNames sig)
+  let bare =
+    if isEmpty constructors then
+      sig
+    else
+      replaceAll newtypeCtorRe "" (replaceAll constructorRe "" sig)
+  findAll typeNameRe (replaceAll notTypesRe "" bare)
+    |> map (m => m.text)
+    |> unique
+
+typeNameRe : Regex
+typeNameRe = compileOrPanic "\\b[A-Z][A-Za-z0-9_']*"
+
+-- A quoted bound, an effect row, and the authority after an `@`.
+notTypesRe : Regex
+notTypesRe = compileOrPanic "\"[^\"]*\"|<[^<>]*>|@[A-Za-z]+"
+
+sourceLine : String -> Option String -> String
+sourceLine _ None = ""
+sourceLine name (Some href) = "\n[Source of `\{name}`](\{href})\n"
 
 -- Every impl entry on the page whose head type constructor is `tyName`.
 instancesOf : String -> List DocEntry -> List DocEntry
@@ -1323,8 +1511,8 @@ instanceRef tbl e = match e
 -- The closing section: one list line per type the page does not declare
 -- (`Eq Int` on `core`, `Debug (a, b)`), in first-seen order, followed by the
 -- documented impls as entries.  Empty when the page lists no impl at all.
-renderInstancesSection : AnchorTable -> List DocEntry -> String
-renderInstancesSection tbl entries =
+renderInstancesSection : Links -> AnchorTable -> List DocEntry -> String
+renderInstancesSection links tbl entries =
   let listed = filter isListedImpl entries
   let orphans = filter (e => not (hasTypeEntry entries e)) listed
   let keys = unique (map instanceKey orphans)
@@ -1334,7 +1522,7 @@ renderInstancesSection tbl entries =
   let documented =
     stringConcat
       (map
-        (renderEntry True tbl entries)
+        (renderEntry True links tbl entries)
         (filter (e => entryDoc e /= "") listed))
   if bullets == "" && documented == "" then
     ""
@@ -1372,8 +1560,7 @@ export
 runDoc : String -> String -> String -> String -> List String -> <IO> String
 runDoc runtimeSrc coreSrc src filename roots =
   match computeModuleDoc runtimeSrc coreSrc src filename roots
-    ModuleDoc kind name header entries _ =>
-      renderMarkdown kind name header entries
+    md => renderModulePage md
 
 -- ── library mode (S-doc-library-mode) ───────────────────────────────────────
 -- A module's full extracted doc: which module it is, name (page/index title, page filename minus
@@ -1382,8 +1569,8 @@ runDoc runtimeSrc coreSrc src filename roots =
 -- decls, which is the ownership evidence `rebucketLibraryImpls` reads (S2-1;
 -- the entries alone cannot answer it, see `declaredTypeName`).
 -- Constructors are public (with `DocEntry`/`DocKind`) so `doc_test.mdk` can
--- build pages; `medaka_cli.mdk`'s library-mode driver still reads it only
--- through `mdName` + `renderModulePage`/`renderIndex`/`renderInventory`.
+-- build pages; `medaka doc --out` reads it only through `mdName` and
+-- `renderLibrary`.
 public export data ModuleDoc =
   ModuleDoc PageKind String String (List DocEntry) (List String)
 
@@ -1490,10 +1677,29 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
     (insertSections (sectionsFrom tbl) entries)
     (flatMap declaredTypeName rawDecls)
 
+-- One module's page with no library around it.
 export
 renderModulePage : ModuleDoc -> String
-renderModulePage (ModuleDoc kind name header entries _) =
-  renderMarkdown kind name header entries
+renderModulePage (md@(ModuleDoc _ name _ entries _)) =
+  renderPageWith (ownLinks name entries) md
+
+renderPageWith : Links -> ModuleDoc -> String
+renderPageWith links (ModuleDoc kind name header entries _) =
+  renderMarkdown links kind name header entries
+
+-- The files of a library's reference, as (name, text): a page for each module, the
+-- index and the inventory.  All of them read the entries where
+-- `rebucketLibraryImpls` files them, so an impl is indexed on the page it is on.
+export
+renderLibrary : List ModuleDoc -> List (String, String)
+renderLibrary written =
+  let mds = rebucketLibraryImpls written
+  let types = libraryTypes mds
+  let homes = implHomes written
+  let page =
+    md => ("\{mdName md}.md", renderPageWith (libraryLinks types homes md) md)
+  map page mds
+    ++ [("index.md", renderIndex mds), ("inventory.json", renderInventory mds)]
 
 -- ── which page an impl is on ────────────────────────────────────────────────
 --
@@ -1909,19 +2115,57 @@ foreignNames held row =
     _ => [row.name]
   unique (map fst (filter ((_, answer) => elem answer own) held))
 
--- Index page: one heading per module (linked to its page) with the module's
--- one-line summary, then a link to every function and type on the page, each
--- followed by its type or the first line of its declaration.  An interface's
--- methods follow it, one row each.
+-- Index page: the standard library's modules by purpose, when there are any, then
+-- one heading per module (linked to its page) with the module's one-line summary
+-- and a link to every function and type on the page, each
+-- followed by its type or its declaration.  An interface's methods follow it, one
+-- row each.
 -- Instances are not listed: a reader looks a type up, not `Eq Int`.
 export
 renderIndex : List ModuleDoc -> String
-renderIndex mds =
-  stringConcat ("# Library Index\n\n" :: map renderIndexModule mds)
+renderIndex mds = match indexGroups mds
+  [] => stringConcat ("# Library Index\n\n" :: map (renderIndexModule 2) mds)
+  groups =>
+    stringConcat
+      (["# Library Index\n\n", indexLead, "## Modules by purpose\n\n"]
+        ++ map renderIndexGroup groups
+        ++ ["## Names by module\n\n"]
+        ++ map (renderIndexModule 3) mds)
 
-renderIndexModule : ModuleDoc -> String
-renderIndexModule (ModuleDoc _ name header entries _) =
-  let head = "## [`\{name}`](\{name}.md)\n\n"
+indexLead : String
+indexLead =
+  "Each module has a page, which begins with the line that imports it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
+
+-- The groups of `moduleGroups` with the modules of [mds] that are in each.  A
+-- module of the standard library that is in none is in a group of its own.
+indexGroups : List ModuleDoc -> List (String, String, List ModuleDoc)
+indexGroups mds =
+  let library = filter isLibraryModule mds
+  let byName = M.fromList (map (md => (mdName md, md)) library)
+  let grouped =
+    map
+      (g => (g.title, g.note, filterMap ((m, _) => M.get m byName) g.modules))
+      moduleGroups
+  let others = filter (md => isNone (membersShown (mdName md))) library
+  filter
+    ((_, _, members) => not (isEmpty members))
+    (grouped ++ [(ungroupedTitle, "", others)])
+
+isLibraryModule : ModuleDoc -> Bool
+isLibraryModule (ModuleDoc kind _ _ _ _) = kind /= ProjectPage
+
+-- The rows are marked `*`: a line of this page that starts with `- [` is a name's,
+-- and the checks of the published index count those.
+renderIndexGroup : (String, String, List ModuleDoc) -> String
+renderIndexGroup (title, note, members) =
+  let noteBlock = if note == "" then "" else note ++ "\n\n"
+  let row (ModuleDoc _ name header _ _) =
+    "* [`\{name}`](\{name}.md): \{firstSentence (renderDocProse header)}"
+  "### \{title}\n\n\{noteBlock}\{joinWith "\n" (map row members)}\n\n"
+
+renderIndexModule : Int -> ModuleDoc -> String
+renderIndexModule level (ModuleDoc _ name header entries _) =
+  let head = "\{Str.repeat level "#"} [`\{name}`](\{name}.md)\n\n"
   let summary = firstSentence (renderDocProse header)
   let summaryBlock = if summary == "" then "" else summary ++ "\n\n"
   let listed = filter (e => not (isImpl e) && not (isSection e)) entries
@@ -2015,8 +2259,8 @@ goalWords depth (word :: rest) =
   else
     word :: goalWords after rest
 
--- What the index says of an entry after its link: a value's type, or the first
--- line of a type's declaration with its constructors.  A search of the index for a
+-- What the index says of an entry after its link: a value's type, or a type's
+-- declaration on one line.  A search of the index for a
 -- name is then answered with what the name is, with no page to open.
 indexSignature : String -> String -> String
 indexSignature name sig = match splitNl sig
@@ -2030,25 +2274,13 @@ indexSignature name sig = match splitNl sig
     else
       ": `\{first}\{indexConstructors sig}`"
 
--- The constructors of a type's declaration on one line: with their fields when that
--- line stays short, and else by name, a `…` after each that takes any.
+-- The constructors of a type's declaration, with their fields, on one line.
 indexConstructors : String -> String
 indexConstructors sig =
-  let cases =
-    filter
-      (line => startsWith "  = " line || startsWith "  | " line)
-      (splitNl sig)
-  let whole = stringConcat (map (stringSlice 1 1000) cases)
-  if not (startsWith "data " sig) || dlen whole <= 80 then
-    whole
-  else
-    stringConcat (map shortCase cases)
-
-shortCase : String -> String
-shortCase line = match split " " (stringSlice 2 (dlen line) line)
-  bar :: name :: [] => " \{bar} \{name}"
-  bar :: name :: _ => " \{bar} \{name} …"
-  _ => ""
+  splitNl sig
+    |> filter (line => startsWith "  = " line || startsWith "  | " line)
+    |> map (Str.drop 1)
+    |> stringConcat
 
 -- The first sentence of a prose block: up to and including the first `.`
 -- that ends a word, or the first line when there is none.  Newlines inside

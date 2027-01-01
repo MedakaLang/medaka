@@ -2,7 +2,7 @@
 source_lines=1988
 stages=DESUGAR,MARK
 # SOURCE
-{- | Operations on `String`.
+{- | Operations on text: splitting, joining, searching, replacing and trimming.
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not

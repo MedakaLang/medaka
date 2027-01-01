@@ -2,13 +2,13 @@
 source_lines=2456
 stages=DESUGAR,MARK
 # SOURCE
-{- | HTTP/1.1 message framing: request parsing, response building, and
-   response parsing, over bytes the caller supplies.
+{- | HTTP/1.1 messages as bytes: parsing requests and responses, and building
+   responses.
 
-   Nothing here touches a socket or a file. `net` is the socket layer; this
-   module turns the bytes it read into a `Request`, and a `Response` into
-   the bytes to write. There is no client: the module opens no connection
-   and speaks no TLS.
+   Use it with `net` or `net_async`, which move the bytes. `parseRequest` turns
+   what a server has read into a `Request`, and `serializeResponse` turns a
+   `Response` into what it writes back. Nothing here opens a connection, sends
+   a request or speaks TLS.
 
    A request must be a complete HTTP/1.1 message with an origin-form
    target. Header fields keep their received order and duplicates, bodies

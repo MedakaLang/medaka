@@ -2,7 +2,7 @@
 source_lines=1941
 stages=DESUGAR,MARK
 # SOURCE
-{- | Operations on `List a`.
+{- | Operations on lists: sorting, searching, splitting, grouping and zipping.
 
    A list is an immutable singly linked sequence. Every operation here returns
    a new list and leaves its argument unchanged. Functions that could fail on

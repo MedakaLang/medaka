@@ -2,6 +2,13 @@
 
 The host clock: the time now, intervals, and waiting.
 
+Import it in either form:
+
+```
+import time        -- Time.now
+import time.{now}  -- now
+```
+
 `now`, `nowEpochSeconds` and `nowEpochMillis` read the wall clock, and
 `sleep` waits for a `Duration`. Durations are in `time.duration`, the
 calendar is in `time.date_time`, and `time.instant` measures an interval
@@ -23,6 +30,8 @@ now u
 
 The current wall-clock time in seconds since the Unix epoch.
 
+[Source of `now`](../../stdlib/time.mdk#L21)
+
 ## `nowEpochSeconds`
 
 ```
@@ -31,6 +40,8 @@ nowEpochSeconds u
 ```
 
 The current wall-clock time in whole seconds since the Unix epoch.
+
+[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L26)
 
 ## `nowEpochMillis`
 
@@ -41,6 +52,8 @@ nowEpochMillis u
 
 The current wall-clock time in whole milliseconds since the Unix epoch.
 
+[Source of `nowEpochMillis`](../../stdlib/time.mdk#L31)
+
 ## `sleep`
 
 ```
@@ -48,8 +61,12 @@ sleep : Duration -> <Clock> Unit
 sleep d
 ```
 
+Types: [`Duration`](time.duration.md#duration)
+
 Pauses the program for a duration.
 
 `sleep (seconds 5)` and `sleep (millis 5)` say their unit. The wait is in
 whole milliseconds: a finer part of the duration is dropped.
+
+[Source of `sleep`](../../stdlib/time.mdk#L39)
 

@@ -1,9 +1,8 @@
 {- | The file primitives under a second name, for `fs` to call.
 
-   `fs` defines `readFile`, `writeFile` and the rest with a typed error, so
-   inside `fs` those names are its own and the primitives cannot be written.
-   Each function here is the primitive, with its `Result String`. A program
-   calls `fs`, or the primitive by its own name. -}
+   A program has no use for this module. `fs` has the same operations with a
+   typed error, and the primitives themselves are in scope without an import:
+   `readFileRaw` here is the primitive `readFile`. -}
 
 {- | The primitive `readFile`. -}
 export

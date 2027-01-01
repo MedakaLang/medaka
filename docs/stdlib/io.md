@@ -1,20 +1,24 @@
 # io
 
-Output to standard error, debug printing, and running programs.
+Printing to standard error, printing values for debugging, and running a
+command.
 
-The primitive operations are in scope without an import: `readFile`,
-`writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
-`getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
-`ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
-This module adds the convenience layer on top of them: `eprint`,
-`eprintln`, `inspect`, `runCommandOk` and `runVerb`, and it re-exports
-`ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file operations
-with a typed error, `fs.readLines` and `fs.writeFilePrivate` among them,
-are in `fs`, and the environment, `env.getOr` among it, is in `env`.
+Import it in either form:
 
-The file primitives return `Result String a`, with the host's error
-message in `Err`. An action runs where it is written, so `match readFile
-path` works directly.
+```
+import io             -- Io.eprintln
+import io.{eprintln}  -- eprintln
+```
+
+`eprintln` writes a line to standard error, `inspect` prints a value as
+Medaka source, and `runCommandOk` runs a program and gives back what it
+wrote. Ordinary output and input need no import: `print`, `println`,
+`readLine`, `readAll` and `exit` are in scope in every file.
+
+Files are in `fs`, the program's arguments and environment variables in
+`env`, and programs that run with a time limit or alongside this one in
+`process`. `ownerOnlyMode` and `isPrivateMode` are also exported here from
+`file_mode`.
 
 ## File permissions
 
@@ -26,6 +30,8 @@ ownerOnlyMode : Int
 
 See [file modes and private writes](file_mode.md).
 
+[Source of `ownerOnlyMode`](../../stdlib/io.mdk#L19)
+
 ### `isPrivateMode`
 
 ```
@@ -33,6 +39,8 @@ isPrivateMode : Int -> Bool
 ```
 
 See [file modes and private writes](file_mode.md).
+
+[Source of `isPrivateMode`](../../stdlib/io.mdk#L19)
 
 ## Standard error
 
@@ -43,9 +51,13 @@ eprint : Display a => a -> <Stderr> Unit
 eprint x
 ```
 
+Types: [`Display`](core.md#display)
+
 Writes a value to standard error with no trailing newline.
 
 The value is rendered with `display`, like `print`.
+
+[Source of `eprint`](../../stdlib/io.mdk#L28)
 
 ### `eprintln`
 
@@ -54,10 +66,14 @@ eprintln : Display a => a -> <Stderr> Unit
 eprintln x
 ```
 
+Types: [`Display`](core.md#display)
+
 Writes a value to standard error, followed by a newline.
 
 The value is rendered with `display`, like `println`. Use it for
 diagnostics and errors so they do not mix with standard output.
+
+[Source of `eprintln`](../../stdlib/io.mdk#L39)
 
 ## Debug output
 
@@ -68,12 +84,16 @@ inspect : Debug a => a -> <Stdout> Unit
 inspect x
 ```
 
+Types: [`Debug`](core.md#debug)
+
 Writes a value to standard output in its `debug` rendering, followed by
 a newline.
 
 Unlike `println`, strings and characters are quoted and constructors are
 shown by name, so the output reads as Medaka source. Use it to trace
 values without writing a `Display` instance.
+
+[Source of `inspect`](../../stdlib/io.mdk#L52)
 
 ## Commands
 
@@ -83,6 +103,8 @@ values without writing a `Display` instance.
 runCommandOk : (cmd : String) -> List String -> <Exec cmd> Result String (String, String)
 runCommandOk cmd args
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs a program with arguments and waits for it, folding a spawn
 failure and a nonzero exit into one `Err`.
@@ -96,12 +118,16 @@ exit code and captured stderr on a nonzero exit.
 Ok ("", "")
 ```
 
+[Source of `runCommandOk`](../../stdlib/io.mdk#L67)
+
 ### `runVerb`
 
 ```
 runVerb : (cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)
 runVerb cmd args
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs a program with arguments and waits for it, returning the exit
 code, stdout, and stderr.
@@ -117,4 +143,6 @@ Ok (0, "", "")
 > runVerb "sh" ["-c", "printf err >&2; exit 3"]
 Ok (3, "", "err")
 ```
+
+[Source of `runVerb`](../../stdlib/io.mdk#L103)
 

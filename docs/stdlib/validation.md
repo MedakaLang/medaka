@@ -3,6 +3,13 @@
 A result type that collects every error instead of stopping at the
 first.
 
+Import it in either form:
+
+```
+import validation                             -- Validation.toResult
+import validation.{Validation(..), toResult}  -- toResult
+```
+
 `Validation e a` has the same shape as `Result e a`, with `Failure` and
 `Success` in place of `Err` and `Ok`. Its `Applicative` instance
 combines the errors of two failures with `++`, so validating several
@@ -36,11 +43,15 @@ Err "bad"
 
 Instances: `Mappable`, [`Applicative`](#applicative-validation-e), `Foldable`, `Traversable`, `Eq`, `Debug`, [`Semigroup`](#semigroup-validation-e-a), [`Display`](#display-validation-e-a)
 
+[Source of `Validation`](../../stdlib/validation.mdk#L36)
+
 ## `toResult`
 
 ```
 toResult : Validation e a -> Result e a
 ```
+
+Types: [`Result`](core.md#result)
 
 The validation as a `Result`, for sequencing with `andThen`.
 
@@ -49,11 +60,15 @@ The validation as a `Result`, for sequencing with `andThen`.
 Ok 1
 ```
 
+[Source of `toResult`](../../stdlib/validation.mdk#L116)
+
 ## `fromResult`
 
 ```
 fromResult : Result e a -> Validation e a
 ```
+
+Types: [`Result`](core.md#result)
 
 A `Result` as a validation, for combining with others.
 
@@ -64,6 +79,8 @@ Success 1
 Failure "bad"
 ```
 
+[Source of `fromResult`](../../stdlib/validation.mdk#L127)
+
 ## Instances
 
 ### `Applicative (Validation e)`
@@ -71,6 +88,8 @@ Failure "bad"
 ```
 impl Applicative (Validation e) requires Semigroup e
 ```
+
+Types: [`Applicative`](core.md#applicative), [`Semigroup`](core.md#semigroup)
 
 `ap` combines the errors of two failures with `++`, so a chain of
 validations collects every error.
@@ -80,11 +99,15 @@ validations collects every error.
 Err ["bad name", "bad age"]
 ```
 
+[Source of `Applicative (Validation e)`](../../stdlib/validation.mdk#L47)
+
 ### `Semigroup (Validation e a)`
 
 ```
 impl Semigroup (Validation e a) requires Semigroup e, Semigroup a
 ```
+
+Types: [`Semigroup`](core.md#semigroup)
 
 `++` combines two failures' errors, combines two successes' values,
 and keeps the failure when there is one of each.
@@ -99,11 +122,15 @@ sides.
 "Success [1, 2]"
 ```
 
+[Source of `Semigroup (Validation e a)`](../../stdlib/validation.mdk#L93)
+
 ### `Display (Validation e a)`
 
 ```
 impl Display (Validation e a) requires Display e, Display a
 ```
+
+Types: [`Display`](core.md#display)
 
 `display` renders a value as `Success x` or `Failure e`.
 
@@ -113,4 +140,6 @@ impl Display (Validation e a) requires Display e, Display a
 > display (Failure "bad" : Validation String Int)
 "Failure bad"
 ```
+
+[Source of `Display (Validation e a)`](../../stdlib/validation.mdk#L108)
 

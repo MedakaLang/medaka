@@ -1,22 +1,19 @@
 # META
-source_lines=112
+source_lines=109
 stages=DESUGAR,MARK
 # SOURCE
-{- | Output to standard error, debug printing, and running programs.
+{- | Printing to standard error, printing values for debugging, and running a
+   command.
 
-   The primitive operations are in scope without an import: `readFile`,
-   `writeFile`, `appendFile`, `readLine`, `readLineOpt`, `readAll`, `args`,
-   `getEnv`, `fileExists`, `listDir`, `exit`, `putStr`, `putStrLn`,
-   `ePutStr`, and `ePutStrLn`, plus `print` and `println` from the prelude.
-   This module adds the convenience layer on top of them: `eprint`,
-   `eprintln`, `inspect`, `runCommandOk` and `runVerb`, and it re-exports
-   `ownerOnlyMode` and `isPrivateMode` from `file_mode`. The file operations
-   with a typed error, `fs.readLines` and `fs.writeFilePrivate` among them,
-   are in `fs`, and the environment, `env.getOr` among it, is in `env`.
+   `eprintln` writes a line to standard error, `inspect` prints a value as
+   Medaka source, and `runCommandOk` runs a program and gives back what it
+   wrote. Ordinary output and input need no import: `print`, `println`,
+   `readLine`, `readAll` and `exit` are in scope in every file.
 
-   The file primitives return `Result String a`, with the host's error
-   message in `Err`. An action runs where it is written, so `match readFile
-   path` works directly. -}
+   Files are in `fs`, the program's arguments and environment variables in
+   `env`, and programs that run with a time limit or alongside this one in
+   `process`. `ownerOnlyMode` and `isPrivateMode` are also exported here from
+   `file_mode`. -}
 
 import core.{Debug, Display, Result}
 

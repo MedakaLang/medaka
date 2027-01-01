@@ -25,7 +25,12 @@ read.
   output, and a note after the block, past a blank line, becomes the
   declaration's only comment, which hides the doc.
 - **A module header is a `{- | ... -}` block at the top of the file.** Its
-  first sentence is the module's one-line summary in the library index.
+  first sentence is the module's one-line summary in the library index, so it
+  says what a program uses the module for.
+- **How to import the module is generated**, under the header's first
+  paragraph. The names it shows, and the group the index lists the module in,
+  are the module's row in `compiler/tools/doc_groups.mdk`; a new module needs
+  one (`compiler/tools/doc_groups_test.mdk` fails without it).
 - **A section heading is a standalone `-- # Title` comment** between
   declarations. Sections group a page and appear in its table of contents.
   Use them on any module with more than a screenful of entries.
@@ -42,7 +47,8 @@ read.
 
 ### What a doc comment contains
 
-The signature is printed above the prose, so the prose never restates the
+The signature is printed above the prose, with links to the types it names,
+and a link to the source below, so the prose never restates the
 type. It says what the signature cannot. Under a function's signature the
 page also prints its head, `take n _`: the parameter names the defining
 clauses bind, position by position, with `_` for a position every clause

@@ -1,13 +1,28 @@
 # file
 
-Scoped binary file access with explicit read and write failures.
+Open files, read or written a piece at a time.
 
-A reader or writer stays open until closed. `withReader` and `withWriter`
-close it after the callback returns, including when the callback returns an
-error. Every read, write and seek checks the current authority for its path.
-Each handle has one logical owner. Callers sharing a handle across threads
-must serialize its operations, including close.
-These examples read the first block, read the first line, or count the lines.
+Import it in either form:
+
+```
+import file               -- File.withReader
+import file.{withReader}  -- withReader
+```
+
+Use it for a file too large to hold in memory, to read from the middle of
+one with `seekReader`, or to write many small pieces without opening the
+file for each. For a whole file at once, `fs.readFile` and `fs.writeFile`
+are shorter.
+
+`withReader`, `withWriter` and `withAppender` open a file, hand it to a
+callback, and close it when the callback returns, with an error or without.
+A reader or writer opened with `openReader`, `openWriter` or `openAppender`
+stays open until it is closed. Every read, write and seek checks the current
+authority for its path. Callers that share a handle across threads must
+serialize its operations, including close.
+
+These functions read the first block of a file, read its first line, and
+count its lines:
 
 ```medaka
 import file as F
@@ -46,6 +61,8 @@ data Reader (path : Authority FileRead)  -- abstract: the constructors are not e
 
 An open byte reader, with the authority of its path.
 
+[Source of `Reader`](../../stdlib/file.mdk#L78)
+
 ## `Writer`
 
 ```
@@ -54,6 +71,8 @@ data Writer (path : Authority FileWrite)  -- abstract: the constructors are not 
 
 An open byte writer, with the authority of its path.
 
+[Source of `Writer`](../../stdlib/file.mdk#L82)
+
 ## `openReader`
 
 ```
@@ -61,7 +80,11 @@ openReader : (path : String) -> <FileRead path> Result IoError (Reader path)
 openReader path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Reader`](#reader)
+
 Opens a file for reading.
+
+[Source of `openReader`](../../stdlib/file.mdk#L86)
 
 ## `openWriter`
 
@@ -70,7 +93,11 @@ openWriter : (path : String) -> <FileWrite path> Result IoError (Writer path)
 openWriter path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Writer`](#writer)
+
 Opens a file for writing, creating it if needed and truncating its contents.
+
+[Source of `openWriter`](../../stdlib/file.mdk#L96)
 
 ## `openAppender`
 
@@ -79,10 +106,14 @@ openAppender : (path : String) -> <FileWrite path> Result IoError (Writer path)
 openAppender path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Writer`](#writer)
+
 Opens a file for appending, creating it if needed.
 
 Every write goes to the end of the file, whatever offset `seekWriter` last
 set.
+
+[Source of `openAppender`](../../stdlib/file.mdk#L107)
 
 ## `read`
 
@@ -91,9 +122,13 @@ read : Reader p -> Int -> <FileRead p> Result IoError Bytes
 read _ count
 ```
 
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Bytes`](bytes.md#bytes-1)
+
 Reads up to `count` bytes. A read may return fewer bytes than requested.
 An empty result means end of file when `count` is positive. A zero count
 returns empty bytes, and a negative count is an error.
+
+[Source of `read`](../../stdlib/file.mdk#L117)
 
 ## `readUntil`
 
@@ -101,6 +136,8 @@ returns empty bytes, and a negative count is an error.
 readUntil : Reader p -> U8 -> <FileRead p> Result IoError (Option Bytes)
 readUntil _ delimiter
 ```
+
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Option`](core.md#option), [`Bytes`](bytes.md#bytes-1)
 
 Reads through the next occurrence of a byte, including the delimiter.
 
@@ -110,12 +147,16 @@ the next operation, so this can be mixed with `read` and `seekReader`.
 Memory usage grows with the record being read. On an I/O failure, bytes
 already consumed from the reader are not restored.
 
+[Source of `readUntil`](../../stdlib/file.mdk#L164)
+
 ## `readLine`
 
 ```
 readLine : Reader p -> <FileRead p> Result IoError (Option String)
 readLine reader
 ```
+
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Option`](core.md#option)
 
 Reads one UTF-8 line from a reader.
 
@@ -125,12 +166,16 @@ has no lines and a trailing LF does not add an extra line. Malformed UTF-8
 returns `io_error.InvalidData` after consuming the line, so reading may continue.
 The line and the reader's buffer occupy memory while the line is read.
 
+[Source of `readLine`](../../stdlib/file.mdk#L221)
+
 ## `foldLines`
 
 ```
 foldLines : Reader p -> (a -> String -> <FileRead p | e> Result IoError a) -> a -> <FileRead p | e> Result IoError a
 foldLines reader f initial
 ```
+
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Folds UTF-8 lines from left to right, stopping at the first failure.
 
@@ -141,12 +186,16 @@ is returned immediately, leaving the reader positioned after that line.
 Each line is read and released before the next one is requested, apart from
 values retained by the callback in its accumulator.
 
+[Source of `foldLines`](../../stdlib/file.mdk#L246)
+
 ## `write`
 
 ```
 write : Writer p -> Bytes -> <FileWrite p> Result IoError Unit
 write writer bytes
 ```
+
+Types: [`Writer`](#writer), [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Buffers bytes to write, flushing when the buffer fills.
 Call `flush` or `closeWriter` to report a deferred write failure. A failure
@@ -158,13 +207,19 @@ write, together with whatever was buffered before them or on their own. So
 on a writer from `openAppender`, the bytes of one call land at the end of
 the file in one piece even while another process appends to it.
 
+[Source of `write`](../../stdlib/file.mdk#L318)
+
 ## `flush`
 
 ```
 flush : Writer p -> <FileWrite p> Result IoError Unit
 ```
 
+Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
+
+[Source of `flush`](../../stdlib/file.mdk#L347)
 
 ## `seekReader`
 
@@ -173,7 +228,11 @@ seekReader : Reader p -> Int -> <FileRead p> Result IoError Unit
 seekReader _ offset
 ```
 
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Moves the reader to an absolute byte offset from the start of the file.
+
+[Source of `seekReader`](../../stdlib/file.mdk#L356)
 
 ## `seekWriter`
 
@@ -182,8 +241,12 @@ seekWriter : Writer p -> Int -> <FileWrite p> Result IoError Unit
 seekWriter writer offset
 ```
 
+Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Flushes pending bytes, then moves the writer to an absolute byte offset
 from the start of the file.
+
+[Source of `seekWriter`](../../stdlib/file.mdk#L367)
 
 ## `closeReader`
 
@@ -191,7 +254,11 @@ from the start of the file.
 closeReader : Reader p -> <FileRead p> Result IoError Unit
 ```
 
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Closes the reader, reporting a close failure.
+
+[Source of `closeReader`](../../stdlib/file.mdk#L374)
 
 ## `closeWriter`
 
@@ -200,7 +267,11 @@ closeWriter : Writer p -> <FileWrite p> Result IoError Unit
 closeWriter writer
 ```
 
+Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Closes the writer, reporting a close failure.
+
+[Source of `closeWriter`](../../stdlib/file.mdk#L380)
 
 ## `withReader`
 
@@ -209,8 +280,12 @@ withReader : (path : String) -> (Reader path -> <FileRead path | e> Result IoErr
 withReader path body
 ```
 
+Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Opens a reader, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
+
+[Source of `withReader`](../../stdlib/file.mdk#L391)
 
 ## `withWriter`
 
@@ -219,8 +294,12 @@ withWriter : (path : String) -> (Writer path -> <FileWrite path | e> Result IoEr
 withWriter path body
 ```
 
+Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
+
+[Source of `withWriter`](../../stdlib/file.mdk#L404)
 
 ## `withAppender`
 
@@ -229,8 +308,12 @@ withAppender : (path : String) -> (Writer path -> <FileWrite path | e> Result Io
 withAppender path body
 ```
 
+Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Opens an appender, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
+
+[Source of `withAppender`](../../stdlib/file.mdk#L417)
 
 ## `sameContent`
 
@@ -238,6 +321,8 @@ A callback error takes precedence over a close error.
 sameContent : (a : String) -> (b : String) -> <FileRead a, FileRead b> Result IoError Bool
 sameContent a b
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Whether two regular files hold the same bytes, links followed.
 
@@ -249,4 +334,6 @@ An `Err`'s subject names the file it is about. A directory is an `Err` of
 kind `io_error.IsADirectory`, any other path that is not a regular file is
 one of kind `io_error.InvalidInput`, and a missing path is one of kind
 `io_error.NotFound`. Both files are closed on every path.
+
+[Source of `sameContent`](../../stdlib/file.mdk#L438)
 

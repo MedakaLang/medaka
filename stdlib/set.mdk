@@ -7,9 +7,9 @@
 
    `toList` and the `Foldable` methods visit elements in ascending order,
    except `foldRight`, which combines from the largest down.
-   The `Set { x, ... }` literal builds a set; the empty set is `Set.empty`. For
-   elements that are `Hashable` but not `Ord`, or when order does not
-   matter, see `hash_set`. -}
+   The literal `Set { x, ... }` builds a set in a file that imports the type, as
+   `import set.{Set}` does; the empty set is `Set.empty`. For elements that are
+   `Hashable` but not `Ord`, or whose order does not matter, see `hash_set`. -}
 
 -- `Set a` is a weight-balanced binary search tree, the same Adams / Haskell
 -- `Data.Set` scheme as `map.mdk`, but storing only an element per node (no

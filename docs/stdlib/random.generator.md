@@ -2,6 +2,13 @@
 
 Random values from a generator that is a value.
 
+Import it in either form:
+
+```
+import random.generator             -- Generator.fromSeed
+import random.generator.{fromSeed}  -- fromSeed
+```
+
 A `Generator` is the state of a random stream. `fromSeed` makes one, and
 each drawing function takes a generator and answers the value it drew
 together with the generator to draw from next. Nothing here has an
@@ -30,6 +37,8 @@ Two generators are equal when they will draw the same values.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Generator`](../../stdlib/random/generator.mdk#L31)
+
 ## `fromSeed`
 
 ```
@@ -43,6 +52,8 @@ The generator for a seed.
 > fst (intBetween 1 6 (fromSeed 42))
 6
 ```
+
+[Source of `fromSeed`](../../stdlib/random/generator.mdk#L37)
 
 ## `split`
 
@@ -60,6 +71,8 @@ and the second carries on from the one given.
 > (pair => fst pair == snd pair) (split (fromSeed 1))
 False
 ```
+
+[Source of `split`](../../stdlib/random/generator.mdk#L56)
 
 ## `intBetween`
 
@@ -79,6 +92,8 @@ was given.
 6
 ```
 
+[Source of `intBetween`](../../stdlib/random/generator.mdk#L106)
+
 ## `float`
 
 ```
@@ -92,6 +107,8 @@ A random `Float` in `[0, 1)`: a uniform multiple of `2^-53`.
 > fst (float (fromSeed 42))
 0.7248717246943267
 ```
+
+[Source of `float`](../../stdlib/random/generator.mdk#L125)
 
 ## `floatBetween`
 
@@ -111,6 +128,8 @@ was given.
 1.7248717246943266
 ```
 
+[Source of `floatBetween`](../../stdlib/random/generator.mdk#L139)
+
 ## `bool`
 
 ```
@@ -125,12 +144,16 @@ A fair coin.
 True
 ```
 
+[Source of `bool`](../../stdlib/random/generator.mdk#L155)
+
 ## `choice`
 
 ```
 choice : List a -> Generator -> (Option a, Generator)
 choice xs g
 ```
+
+Types: [`Option`](core.md#option)
 
 A uniformly chosen element of the list, or `None` for the empty list,
 which draws nothing.
@@ -141,6 +164,8 @@ None
 > fst (choice [7] (fromSeed 0))
 Some 7
 ```
+
+[Source of `choice`](../../stdlib/random/generator.mdk#L168)
 
 ## `shuffle`
 
@@ -157,6 +182,8 @@ The list in a uniformly random order.
 > fst (shuffle [7] (fromSeed 0))
 [7]
 ```
+
+[Source of `shuffle`](../../stdlib/random/generator.mdk#L224)
 
 ## `sample`
 
@@ -177,12 +204,16 @@ shuffled.
 [7]
 ```
 
+[Source of `sample`](../../stdlib/random/generator.mdk#L237)
+
 ## `bytes`
 
 ```
 bytes : Int -> Generator -> (Bytes, Generator)
 bytes n g
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 `n` bytes drawn uniformly. `n <= 0` gives empty `Bytes` and the
 generator it was given.
@@ -191,4 +222,6 @@ generator it was given.
 > fst (bytes 4 (fromSeed 7))
 Bytes "d71c02cb"
 ```
+
+[Source of `bytes`](../../stdlib/random/generator.mdk#L253)
 

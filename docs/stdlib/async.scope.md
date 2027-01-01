@@ -2,6 +2,13 @@
 
 Tasks that belong to the code that started them.
 
+Import it in either form:
+
+```
+import async.scope                 -- Scope.spawn
+import async.scope.{scope, spawn}  -- spawn
+```
+
 `scope` runs a body with a `Scope`, through which the body starts tasks
 with `Scope.spawn` and `Scope.spawnTask`. The scope ends only when its
 body has finished and every one of those tasks has ended, so a task
@@ -27,11 +34,17 @@ deferPure (a, b))
 data Scope  -- abstract: the constructors are not exported
 ```
 
+[Source of `Scope`](../../stdlib/async/scope.mdk#L23)
+
 ## `scope`
 
 ```
 scope : (Scope -> Async e a) -> Async e a
 ```
+
+Types: [`Async`](async.md#async-1)
+
+[Source of `scope`](../../stdlib/async/scope.mdk#L23)
 
 ## `spawn`
 
@@ -39,6 +52,8 @@ scope : (Scope -> Async e a) -> Async e a
 spawn : Scope -> Async e Unit -> Async e Unit
 spawn owner child
 ```
+
+Types: [`Async`](async.md#async-1)
 
 Starts `child` as a task of the scope and continues at once.
 
@@ -58,12 +73,16 @@ protected opens a scope of its own inside the `async.shield`.
 ["child"]
 ```
 
+[Source of `spawn`](../../stdlib/async/scope.mdk#L40)
+
 ## `spawnTask`
 
 ```
 spawnTask : Scope -> Async e a -> Async e (Task a)
 spawnTask owner act
 ```
+
+Types: [`Async`](async.md#async-1), [`Task`](async.md#task)
 
 Starts `act` as a task of the scope and returns a handle to its value.
 
@@ -76,12 +95,16 @@ with `spawn` does.
 7
 ```
 
+[Source of `spawnTask`](../../stdlib/async/scope.mdk#L52)
+
 ## `cancel`
 
 ```
 cancel : Scope -> Async e Unit
 cancel owner
 ```
+
+Types: [`Async`](async.md#async-1)
 
 Cancels the tasks of the scope.
 
@@ -97,12 +120,16 @@ its start.
 "ended"
 ```
 
+[Source of `cancel`](../../stdlib/async/scope.mdk#L67)
+
 ## `join`
 
 ```
 join : Scope -> Async e Unit
 join owner
 ```
+
+Types: [`Async`](async.md#async-1)
 
 Waits until no task of the scope is running.
 
@@ -113,4 +140,6 @@ task of the scope that calls it waits for itself, which never ends.
 > let log = Ref [] in let note = (s => Async.liftIO (_ => log := s :: !log)) in let _ = Async.run (scope (owner => deferThen (spawn owner (note "child")) (_ => deferThen (join owner) (_ => note "after")))) in !log
 ["after", "child"]
 ```
+
+[Source of `join`](../../stdlib/async/scope.mdk#L78)
 

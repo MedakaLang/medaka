@@ -3,6 +3,13 @@
 The program's own standard input and output as a byte channel, for
 the async scheduler.
 
+Import it in either form:
+
+```
+import stdio_async              -- StdioAsync.readUntil
+import stdio_async.{readUntil}  -- readUntil
+```
+
 Use it for a program that speaks a byte protocol with whatever started
 it, such as a server driven over its standard streams. `open` takes the
 two streams, `readUntil` and `writeUntil` move bytes with a `Deadline`
@@ -37,6 +44,8 @@ data Stdio  -- abstract: the constructors are not exported
 An open channel over the program's standard input and output, from
 `open`. A program holds at most one at a time.
 
+[Source of `Stdio`](../../stdlib/stdio_async.mdk#L42)
+
 ## `StdioError`
 
 ```
@@ -59,11 +68,15 @@ when standard error is the same file as standard input or output.
 - `StdioFailed`: the host reported an error, carried as its number and
 message.
 
+[Source of `StdioError`](../../stdlib/stdio_async.mdk#L54)
+
 ## `open`
 
 ```
 open : Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio
 ```
+
+Types: [`Result`](core.md#result), [`StdioError`](#stdioerror), [`Stdio`](#stdio)
 
 Opens the channel, taking over the program's standard input and
 output until `release`.
@@ -77,17 +90,23 @@ Output printed before the call is not part of the protocol, and may
 arrive on standard output or on standard error. Call `flushStdout` first
 when the other side has to receive it.
 
+[Source of `open`](../../stdlib/stdio_async.mdk#L94)
+
 ## `release`
 
 ```
 release : Stdio -> <Stdin, Stdout> Result StdioError Unit
 ```
 
+Types: [`Stdio`](#stdio), [`Result`](core.md#result), [`StdioError`](#stdioerror)
+
 Closes the channel and gives the program its standard input and
 output back. `open` can then be called again.
 
 On `Err (StdioFailed _ _)` the channel is still open, and `release` can
 be called again.
+
+[Source of `release`](../../stdlib/stdio_async.mdk#L111)
 
 ## `readUntil`
 
@@ -96,12 +115,16 @@ readUntil : Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> 
 readUntil stdio limit deadline cancelToken
 ```
 
+Types: [`Stdio`](#stdio), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`StdioError`](#stdioerror), [`ReadResult`](process_async.md#readresult)
+
 Reads one chunk of at most `limit` bytes, parking until some arrive.
 
 The result is whatever one read delivers, not a whole message: call it
 again for more. `limit` must be from 1 to 4096. When the token is
 cancelled, the deadline has passed and bytes are ready all at once,
 cancellation is reported first, then the deadline.
+
+[Source of `readUntil`](../../stdlib/stdio_async.mdk#L123)
 
 ## `writeUntil`
 
@@ -110,6 +133,8 @@ writeUntil : Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout |
 writeUntil stdio bytes deadline cancelToken
 ```
 
+Types: [`Stdio`](#stdio), [`Bytes`](bytes.md#bytes-1), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`StdioError`](#stdioerror), [`WriteResult`](process_async.md#writeresult)
+
 Writes all of `bytes`, parking whenever standard output is full.
 
 Every result carries the number of bytes written so far, and so does a
@@ -117,4 +142,6 @@ failure, in the second half of its `Err`. To resume after a write that
 stopped early, write the rest of `bytes`, from that count on. A write
 that has put every byte out answers that it finished, whatever has become
 of its deadline and its token by then.
+
+[Source of `writeUntil`](../../stdlib/stdio_async.mdk#L155)
 

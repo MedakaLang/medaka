@@ -1,11 +1,19 @@
-{- | Scoped binary file access with explicit read and write failures.
+{- | Open files, read or written a piece at a time.
 
-   A reader or writer stays open until closed. `withReader` and `withWriter`
-   close it after the callback returns, including when the callback returns an
-   error. Every read, write and seek checks the current authority for its path.
-   Each handle has one logical owner. Callers sharing a handle across threads
-   must serialize its operations, including close.
-   These examples read the first block, read the first line, or count the lines.
+   Use it for a file too large to hold in memory, to read from the middle of
+   one with `seekReader`, or to write many small pieces without opening the
+   file for each. For a whole file at once, `fs.readFile` and `fs.writeFile`
+   are shorter.
+
+   `withReader`, `withWriter` and `withAppender` open a file, hand it to a
+   callback, and close it when the callback returns, with an error or without.
+   A reader or writer opened with `openReader`, `openWriter` or `openAppender`
+   stays open until it is closed. Every read, write and seek checks the current
+   authority for its path. Callers that share a handle across threads must
+   serialize its operations, including close.
+
+   These functions read the first block of a file, read its first line, and
+   count its lines:
 
    ```medaka
    import file as F

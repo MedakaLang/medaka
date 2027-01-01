@@ -2,6 +2,13 @@
 
 A list with at least one element.
 
+Import it in either form:
+
+```
+import non_empty                        -- NonEmpty.singleton
+import non_empty.{NonEmpty, singleton}  -- singleton
+```
+
 `NonEmpty a` is a first element and a tail, so it cannot be empty. That
 makes `head`, `maximum`, and `minimum` total: they return the element
 itself rather than an `Option`. Build one with `singleton`, `fromList`,
@@ -21,6 +28,8 @@ A first element and the rest of the list.
 
 Instances: [`Mappable`](#mappable-nonempty), [`Foldable`](#foldable-nonempty), `Traversable`, [`Semigroup`](#semigroup-nonempty-a), `Eq`, `Debug`, [`Display`](#display-nonempty-a)
 
+[Source of `NonEmpty`](../../stdlib/non_empty.mdk#L26)
+
 ## Construction
 
 ### `singleton`
@@ -37,6 +46,8 @@ A list holding one element.
 [9]
 ```
 
+[Source of `singleton`](../../stdlib/non_empty.mdk#L34)
+
 ### `cons`
 
 ```
@@ -51,11 +62,15 @@ The list with `x` added at the front.
 [0, 1, 2]
 ```
 
+[Source of `cons`](../../stdlib/non_empty.mdk#L45)
+
 ### `fromList`
 
 ```
 fromList : List a -> Option (NonEmpty a)
 ```
+
+Types: [`Option`](core.md#option)
 
 A non-empty list holding the elements of a list, or `None` when the
 list is empty.
@@ -68,6 +83,8 @@ Some (NonEmpty [1, 2, 3])
 > fromList ([] : List Int)
 None
 ```
+
+[Source of `fromList`](../../stdlib/non_empty.mdk#L61)
 
 ## Accessing elements
 
@@ -84,6 +101,8 @@ The first element.
 7
 ```
 
+[Source of `head`](../../stdlib/non_empty.mdk#L72)
+
 ### `last`
 
 ```
@@ -98,6 +117,8 @@ The last element.
 9
 ```
 
+[Source of `last`](../../stdlib/non_empty.mdk#L80)
+
 ### `tail`
 
 ```
@@ -110,6 +131,8 @@ The elements after the first.
 > tail (NonEmpty 7 [8, 9])
 [8, 9]
 ```
+
+[Source of `tail`](../../stdlib/non_empty.mdk#L88)
 
 ### `reduce`
 
@@ -126,11 +149,15 @@ is `f (f x1 x2) x3`.
 7
 ```
 
+[Source of `reduce`](../../stdlib/non_empty.mdk#L97)
+
 ### `maximum`
 
 ```
 maximum : Ord a => NonEmpty a -> a
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The largest element.
 
@@ -139,11 +166,15 @@ The largest element.
 5
 ```
 
+[Source of `maximum`](../../stdlib/non_empty.mdk#L117)
+
 ### `minimum`
 
 ```
 minimum : Ord a => NonEmpty a -> a
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The smallest element.
 
@@ -151,6 +182,8 @@ The smallest element.
 > minimum (NonEmpty 3 [1, 4, 1, 5])
 1
 ```
+
+[Source of `minimum`](../../stdlib/non_empty.mdk#L125)
 
 ## Transformation
 
@@ -168,12 +201,16 @@ The elements in reverse order.
 [3, 2, 1]
 ```
 
+[Source of `reverse`](../../stdlib/non_empty.mdk#L135)
+
 ### `sort`
 
 ```
 sort : Ord a => NonEmpty a -> NonEmpty a
 sort ne
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The elements sorted in ascending order.
 
@@ -184,12 +221,16 @@ The sort is stable.
 [1, 1, 2, 3]
 ```
 
+[Source of `sort`](../../stdlib/non_empty.mdk#L155)
+
 ### `sortBy`
 
 ```
 sortBy : (a -> a -> <e> Ordering) -> NonEmpty a -> <e> NonEmpty a
 sortBy cmp ne
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 The elements sorted by `cmp`.
 
@@ -200,12 +241,16 @@ The sort is stable: elements that compare equal keep their original order.
 [3, 2, 1]
 ```
 
+[Source of `sortBy`](../../stdlib/non_empty.mdk#L168)
+
 ### `sortOn`
 
 ```
 sortOn : Ord b => (a -> <e> b) -> NonEmpty a -> <e> NonEmpty a
 sortOn key ne
 ```
+
+Types: [`Ord`](core.md#ord)
 
 The elements sorted in ascending order of `key`.
 
@@ -216,6 +261,8 @@ stable.
 > toList (sortOn (x => 0 - x) (NonEmpty 1 [3, 2]))
 [3, 2, 1]
 ```
+
+[Source of `sortOn`](../../stdlib/non_empty.mdk#L179)
 
 ### `zip`
 
@@ -231,6 +278,8 @@ The result is as long as the shorter input.
 > toList (zip (NonEmpty 1 [2, 3]) (NonEmpty "a" ["b"]))
 [(1, "a"), (2, "b")]
 ```
+
+[Source of `zip`](../../stdlib/non_empty.mdk#L189)
 
 ## Grouping
 
@@ -252,12 +301,16 @@ an empty list.
 [[1, 1], [2], [3, 3, 3]]
 ```
 
+[Source of `groupBy`](../../stdlib/non_empty.mdk#L206)
+
 ### `group`
 
 ```
 group : Eq a => List a -> List (NonEmpty a)
 group xs
 ```
+
+Types: [`Eq`](core.md#eq)
 
 The list split into runs of adjacent equal elements, each run known to be
 non-empty.
@@ -267,6 +320,8 @@ non-empty.
 [[1, 1], [2], [3, 3]]
 ```
 
+[Source of `group`](../../stdlib/non_empty.mdk#L221)
+
 ## Instances
 
 ### `Mappable NonEmpty`
@@ -275,6 +330,8 @@ non-empty.
 impl Mappable NonEmpty
 ```
 
+Types: [`Mappable`](core.md#mappable)
+
 `map` applies a function to every element.
 
 ```medaka
@@ -282,11 +339,15 @@ impl Mappable NonEmpty
 [2, 4, 6]
 ```
 
+[Source of `Mappable NonEmpty`](../../stdlib/non_empty.mdk#L231)
+
 ### `Foldable NonEmpty`
 
 ```
 impl Foldable NonEmpty
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 The `Foldable` methods visit the elements in order, first element
 first, except `foldRight`, which combines from the last element back.
@@ -297,11 +358,15 @@ first, except `foldRight`, which combines from the last element back.
 [1, 2, 3]
 ```
 
+[Source of `Foldable NonEmpty`](../../stdlib/non_empty.mdk#L240)
+
 ### `Semigroup (NonEmpty a)`
 
 ```
 impl Semigroup (NonEmpty a)
 ```
+
+Types: [`Semigroup`](core.md#semigroup)
 
 `++` concatenates two non-empty lists.
 
@@ -310,11 +375,15 @@ impl Semigroup (NonEmpty a)
 [1, 2, 3, 4]
 ```
 
+[Source of `Semigroup (NonEmpty a)`](../../stdlib/non_empty.mdk#L258)
+
 ### `Display (NonEmpty a)`
 
 ```
 impl Display (NonEmpty a) requires Display a
 ```
+
+Types: [`Display`](core.md#display)
 
 `display` renders a non-empty list as `NonEmpty [x, ...]`.
 
@@ -322,4 +391,6 @@ impl Display (NonEmpty a) requires Display a
 > display (NonEmpty 1 [2, 3])
 "NonEmpty [1, 2, 3]"
 ```
+
+[Source of `Display (NonEmpty a)`](../../stdlib/non_empty.mdk#L271)
 

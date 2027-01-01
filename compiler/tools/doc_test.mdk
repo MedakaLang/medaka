@@ -2,15 +2,19 @@
 --
 -- Covers heading-anchor disambiguation (#3402): a type and a function whose
 -- names slugify identically get GitHub's `-1` suffix on the later heading, and
--- every link (index, Instances line) names the anchor of the heading it means.
+-- every link (index, Instances line) names the anchor of the heading it means;
+-- and what a library's pages and index say of imports, types and sources.
 
 import frontend.ast.{Decl(..)}
 import frontend.parser.{parseWithPositions}
-import string.{countOccurrences, lines}
-import test.{expectAll, expectEqual, expectNone, expectTextContainsAll}
+import string.{countOccurrences, indexOf, lines}
+import test.{
+  expectAll, expectEqual, expectNone, expectTextContainsAll, expectTrue
+}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
-  expandBlockLines, ppTyP, renderIndex, renderInventory, renderModulePage
+  expandBlockLines, ppTyP, renderIndex, renderInventory, renderLibrary,
+  renderModulePage
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -345,7 +349,7 @@ test "a method the page re-exports by name is listed once" =
     expectEqual 1 (countOccurrences "\"name\":\"size\"" inventory),
   ]
 
-test "the index gives a type's constructors, by name where they are long" =
+test "the index gives a type's constructors with their fields" =
   let declared name sig = DocEntry name sig "" "" KTypeDecl 3
   let page =
     ModuleDoc
@@ -362,9 +366,155 @@ test "the index gives a type's constructors, by name where they are long" =
   expectTextContainsAll
     [
       ": `data Os = Linux | Other String`\n",
-      ": `data Shape = Point | Polygon … | Circle …`\n",
+      ": `data Shape = Point | Polygon (List (Float, Float)) | Circle { centre : (Float, Float), radius : Float, filled : Bool }`\n",
     ]
     (renderIndex [page])
+
+-- # The pages of a library
+
+-- `core`, `fs` and `json` of the standard library, and a module that is in no
+-- group.  `json` re-exports `core`'s `Walk` and holds the `impl` of `core` for its
+-- type; `fs` and `stray` both declare a `Kind`.
+libraryDocs : List ModuleDoc
+libraryDocs =
+  let value name ty = DocEntry name "\{name} : \{ty}" "" "" KPlain 20
+  [
+    ModuleDoc
+      PreludePage
+      "core"
+      "The prelude."
+      [
+        DocEntry
+          "Option"
+          "data Option a\n  = Some a\n  | None"
+          ""
+          ""
+          KTypeDecl
+          4,
+        DocEntry "Walk" "interface Walk t\n  walk : t a -> Int" "" "" KPlain 9,
+        DocEntry
+          "Walk Json"
+          "impl Walk Json"
+          ""
+          "Walks."
+          (KImplOn (Some "Json"))
+          30,
+      ]
+      ["Option"],
+    ModuleDoc
+      LibraryPage
+      "fs"
+      "Files and directories.\n\nMore of them."
+      [
+        DocEntry "Kind" "data Kind\n  = Json Int\n  | Link" "" "" KTypeDecl 7,
+        value "readFile" "(path : String) -> <FileRead path> Option Kind",
+        value "size" "String -> Int",
+        value "toJson" "Walk t => t Kind -> <Option | e> Json",
+      ]
+      ["Kind"],
+    ModuleDoc
+      LibraryPage
+      "json"
+      "JSON."
+      [
+        DocEntry
+          "Json"
+          "data Json\n  = JArray (Array Json)\n  | JNull"
+          ""
+          ""
+          KTypeDecl
+          3,
+        DocEntry "Walk" "interface Walk t\n  walk : t a -> Int" "" "" KPlain 5,
+        value "parse" "String -> Option Json",
+        value "kinds" "Json -> Kind",
+      ]
+      ["Json"],
+    ModuleDoc
+      LibraryPage
+      "stray"
+      "Strays."
+      [DocEntry "Kind" "data Kind\n  = Stray" "" "" KTypeDecl 2]
+      ["Kind"],
+  ]
+
+libraryFile : String -> String
+libraryFile name =
+  optionOr
+    "no file \{name}"
+    (map snd (find ((file, _) => file == name) (renderLibrary libraryDocs)))
+
+test "a library page says how to import the module after the first paragraph" = expectAll
+  [
+    expectTextContainsAll
+      [
+        "# fs\n\nFiles and directories.\n\nImport it in either form:\n\n```\nimport fs  ",
+        "-- Fs.walkFiles\n",
+        "```\n\nMore of them.\n\n## `Kind`",
+      ]
+      (libraryFile "fs.md"),
+    expectTextContainsAll
+      [
+        "The prelude.\n\nEvery file can use the names on this page without an import.\n",
+      ]
+      (libraryFile "core.md"),
+    expectNone (indexOf "Import it" (renderModulePage collidingPage)),
+  ]
+
+test "an entry links the types of its signature that have an entry" = expectAll
+  [
+    expectTextContainsAll
+      [
+        -- A constructor, an effect label and a built-in type are no types to link.
+        "  | Link\n```\n\n[Source of",
+        "```\n\nTypes: [`Option`](core.md#option), [`Kind`](#kind)\n\n[Source of `readFile`]",
+        "size : String -> Int\n```\n\n[Source of",
+        "Types: [`Walk`](core.md#walk), [`Kind`](#kind), [`Json`](json.md#json-1)\n",
+      ]
+      (libraryFile "fs.md"),
+    -- Two modules declare `Kind`, and `json` is the page of `Json`.
+    expectTextContainsAll
+      [
+        "Types: [`Option`](core.md#option)\n\n[Source of `parse`]",
+        "kinds : Json -> Kind\n```\n\n[Source of",
+      ]
+      (libraryFile "json.md"),
+  ]
+
+test "an entry links the line that declares it, in the module it is written in" = expectAll
+  [
+    expectTextContainsAll
+      [
+        "[Source of `readFile`](../../stdlib/fs.mdk#L20)\n",
+        "[Source of `Kind`](../../stdlib/fs.mdk#L7)\n",
+      ]
+      (libraryFile "fs.md"),
+    expectTextContainsAll
+      ["[Source of `Walk Json`](../../stdlib/core.mdk#L30)\n"]
+      (libraryFile "json.md"),
+    -- Where a project keeps its source is not known.
+    expectNone (indexOf "Source of" (renderModulePage collidingPage)),
+  ]
+
+test "the index lists the library's modules by group, then every name" =
+  let index = libraryFile "index.md"
+  let at text = optionOr (0 - 1) (indexOf text index)
+  expectAll
+    [
+      expectTextContainsAll
+        [
+          "### Files and directories\n\n* [`fs`](fs.md): Files and directories.\n\n",
+          "### Other modules\n\n* [`stray`](stray.md): Strays.\n\n",
+          "### [`json`](json.md)\n\nJSON.\n\n- [`Json`](json.md#json-1): `data Json = JArray (Array Json) | JNull`\n",
+        ]
+        index,
+      expectTrue
+        (at "## Modules by purpose" < at "### Always in scope"
+          && at "### Files and directories" < at "### Data formats"
+          && at "### Other modules" < at "## Names by module"
+          && at "## Names by module" < at "### [`core`]"),
+      -- A project's modules are in no group.
+      expectNone (indexOf "## Modules" (renderIndex [collidingPage])),
+    ]
 
 -- The type of the one signature `src` declares, as a page prints it.
 signatureText : String -> String

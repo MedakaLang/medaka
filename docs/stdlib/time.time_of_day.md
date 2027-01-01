@@ -2,6 +2,13 @@
 
 A time of day, to the millisecond, with no date.
 
+Import it in either form:
+
+```
+import time.time_of_day                       -- TimeOfDay.fromHms
+import time.time_of_day.{TimeOfDay, fromHms}  -- fromHms
+```
+
 A `TimeOfDay` is always a time a clock shows, from 00:00:00.000 to
 23:59:59.999. `fromHms` and `fromHmsMilli` build one and answer `None`
 for a field out of range; `hour`, `minute`, `second` and `millisecond`
@@ -24,12 +31,16 @@ is not a `TimeOfDay`.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-timeofday)
 
+[Source of `TimeOfDay`](../../stdlib/time/time_of_day.mdk#L21)
+
 ## `fromHms`
 
 ```
 fromHms : Int -> Int -> Int -> Option TimeOfDay
 fromHms h m s
 ```
+
+Types: [`Option`](core.md#option)
 
 The time of day at this hour, minute and second, or `None` when a field
 is out of range.
@@ -43,12 +54,16 @@ Some "07:08:09"
 None
 ```
 
+[Source of `fromHms`](../../stdlib/time/time_of_day.mdk#L37)
+
 ## `fromHmsMilli`
 
 ```
 fromHmsMilli : Int -> Int -> Int -> Int -> Option TimeOfDay
 fromHmsMilli h m s ms
 ```
+
+Types: [`Option`](core.md#option)
 
 The time of day at this hour, minute, second and millisecond, or `None`
 when a field is out of range.
@@ -63,6 +78,8 @@ Some "07:08:09.050"
 None
 ```
 
+[Source of `fromHmsMilli`](../../stdlib/time/time_of_day.mdk#L51)
+
 ## `midnight`
 
 ```
@@ -75,6 +92,8 @@ The first time of the day, 00:00:00.
 > formatIso midnight
 "00:00:00"
 ```
+
+[Source of `midnight`](../../stdlib/time/time_of_day.mdk#L66)
 
 ## `hour`
 
@@ -90,6 +109,8 @@ The hour of the day, from 0 to 23.
 Some 7
 ```
 
+[Source of `hour`](../../stdlib/time/time_of_day.mdk#L74)
+
 ## `minute`
 
 ```
@@ -103,6 +124,8 @@ The minute of the hour, from 0 to 59.
 > map minute (fromHms 7 8 9)
 Some 8
 ```
+
+[Source of `minute`](../../stdlib/time/time_of_day.mdk#L82)
 
 ## `second`
 
@@ -118,6 +141,8 @@ The second of the minute, from 0 to 59.
 Some 9
 ```
 
+[Source of `second`](../../stdlib/time/time_of_day.mdk#L90)
+
 ## `millisecond`
 
 ```
@@ -132,6 +157,8 @@ The millisecond of the second, from 0 to 999.
 Some 50
 ```
 
+[Source of `millisecond`](../../stdlib/time/time_of_day.mdk#L98)
+
 ## `sinceMidnight`
 
 ```
@@ -139,12 +166,16 @@ sinceMidnight : TimeOfDay -> Duration
 sinceMidnight t
 ```
 
+Types: [`Duration`](time.duration.md#duration)
+
 The time elapsed since midnight.
 
 ```medaka
 > map (t => toMillis (sinceMidnight t)) (fromHmsMilli 0 1 30 500)
 Some 90500
 ```
+
+[Source of `sinceMidnight`](../../stdlib/time/time_of_day.mdk#L106)
 
 ## `formatIso`
 
@@ -165,12 +196,16 @@ Some "23:59:59"
 Some "00:00:00.001"
 ```
 
+[Source of `formatIso`](../../stdlib/time/time_of_day.mdk#L123)
+
 ## `parseIso`
 
 ```
 parseIso : String -> Option TimeOfDay
 parseIso s
 ```
+
+Types: [`Option`](core.md#option)
 
 The time of day written in ISO 8601 form, `hh:mm:ss` or `hh:mm:ss.mmm`,
 or `None`.
@@ -191,6 +226,8 @@ None
 None
 ```
 
+[Source of `parseIso`](../../stdlib/time/time_of_day.mdk#L152)
+
 ## Instances
 
 ### `Display TimeOfDay`
@@ -199,5 +236,9 @@ None
 impl Display TimeOfDay
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders a time of day in ISO 8601 form, like `formatIso`.
+
+[Source of `Display TimeOfDay`](../../stdlib/time/time_of_day.mdk#L169)
 

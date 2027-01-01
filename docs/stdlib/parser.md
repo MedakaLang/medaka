@@ -2,6 +2,13 @@
 
 Parsers for structured text, written as ordinary values.
 
+Import it in either form:
+
+```
+import parser                -- Parser.run
+import parser.{Parser, run}  -- run
+```
+
 A `Parser a` reads characters from a string and produces a value. Small
 parsers that read one character, a fixed word or a run of characters are
 combined into larger ones: a `defer` block runs parsers one after another,
@@ -56,6 +63,8 @@ data ParseError
   = ParseError { offset : Int, line : Int, column : Int, found : Option Char, expected : List String, messages : List String }
 ```
 
+Types: [`Option`](core.md#option)
+
 Where a parse failed and why.
 
 `offset` counts characters from the start of the input, as
@@ -66,6 +75,8 @@ grammar would have accepted there, in the order first met and without
 repeats. `messages` holds the `failWith` messages raised there.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-parseerror)
+
+[Source of `ParseError`](../../stdlib/parser.mdk#L71)
 
 ## Parsers
 
@@ -83,14 +94,20 @@ sequence.
 
 Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
 
+[Source of `ParserE`](../../stdlib/parser.mdk#L155)
+
 ### `Parser`
 
 ```
 type Parser a = ParserE <> a
 ```
 
+Types: [`ParserE`](#parsere)
+
 A parser that reads a string and produces a value. Every parser this
 module exports has this type.
+
+[Source of `Parser`](../../stdlib/parser.mdk#L165)
 
 ## Running
 
@@ -100,6 +117,8 @@ module exports has this type.
 run : Parser a -> String -> Result ParseError a
 run p text
 ```
+
+Types: [`Result`](core.md#result), [`ParseError`](#parseerror)
 
 The value `p` produces from the whole of `text`, or where and why it
 failed.
@@ -113,6 +132,8 @@ Ok ["1", "22", "333"]
 > mapErr display (run digit "x")
 Err "line 1, column 1: unexpected 'x', expected digit"
 ```
+
+[Source of `run`](../../stdlib/parser.mdk#L203)
 
 ## Reading characters
 
@@ -132,6 +153,8 @@ It names nothing as expected: wrap it in `label` to say what it reads.
 Ok 'Q'
 ```
 
+[Source of `satisfy`](../../stdlib/parser.mdk#L261)
+
 ### `char`
 
 ```
@@ -148,6 +171,8 @@ It expects `c`, written in single quotes.
 Err "line 1, column 1: unexpected 'b', expected 'a'"
 ```
 
+[Source of `char`](../../stdlib/parser.mdk#L276)
+
 ### `anyChar`
 
 ```
@@ -161,6 +186,8 @@ Any one character. Fails only at the end of the input.
 Ok ['h', 'é', 'l', 'l', 'o']
 ```
 
+[Source of `anyChar`](../../stdlib/parser.mdk#L284)
+
 ### `digit`
 
 ```
@@ -173,6 +200,8 @@ One ASCII digit, `0` to `9`, expecting a digit.
 > run (some digit) "2026"
 Ok ['2', '0', '2', '6']
 ```
+
+[Source of `digit`](../../stdlib/parser.mdk#L292)
 
 ### `string`
 
@@ -193,6 +222,8 @@ Ok "let"
 Err "line 1, column 1: unexpected 'l', expected \"let\""
 ```
 
+[Source of `string`](../../stdlib/parser.mdk#L305)
+
 ### `takeWhile`
 
 ```
@@ -206,6 +237,8 @@ The longest run of characters for which `pred` holds, possibly empty.
 > run (takeWhile Char.isDigit) "123"
 Ok "123"
 ```
+
+[Source of `takeWhile`](../../stdlib/parser.mdk#L331)
 
 ### `takeWhile1`
 
@@ -223,6 +256,8 @@ Like `satisfy`, it names nothing as expected.
 Ok "abc"
 ```
 
+[Source of `takeWhile1`](../../stdlib/parser.mdk#L343)
+
 ### `spaces`
 
 ```
@@ -236,6 +271,8 @@ them. Never fails.
 > run (deferThen spaces (_ => digit)) " \n 7"
 Ok '7'
 ```
+
+[Source of `spaces`](../../stdlib/parser.mdk#L369)
 
 ### `eof`
 
@@ -254,6 +291,8 @@ end of the input. `run` already requires the whole input to be read.
 Ok ()
 ```
 
+[Source of `eof`](../../stdlib/parser.mdk#L382)
+
 ### `failWith`
 
 ```
@@ -269,6 +308,8 @@ A message replaces the expectations when the error is displayed.
 > mapErr display (run (failWith "no input allowed" : Parser Unit) "")
 Err "line 1, column 1: no input allowed"
 ```
+
+[Source of `failWith`](../../stdlib/parser.mdk#L399)
 
 ## Combining parsers
 
@@ -289,6 +330,8 @@ Ok "no"
 Err "line 1, column 1: unexpected 'z', expected 'a' or digit"
 ```
 
+[Source of `orElse`](../../stdlib/parser.mdk#L413)
+
 ### `choice`
 
 ```
@@ -304,12 +347,16 @@ the same position. Fails when `ps` is empty or every parser fails.
 Ok "green"
 ```
 
+[Source of `choice`](../../stdlib/parser.mdk#L424)
+
 ### `optional`
 
 ```
 optional : Parser a -> Parser (Option a)
 optional p
 ```
+
+Types: [`Option`](core.md#option)
 
 `Some` the result of `p`, or `None`, reading nothing, when `p` fails.
 
@@ -319,6 +366,8 @@ Ok (Some '-')
 > run (optional (char '-')) ""
 Ok None
 ```
+
+[Source of `optional`](../../stdlib/parser.mdk#L443)
 
 ### `many`
 
@@ -339,6 +388,8 @@ Ok ['4', '2']
 Ok []
 ```
 
+[Source of `many`](../../stdlib/parser.mdk#L458)
+
 ### `some`
 
 ```
@@ -352,6 +403,8 @@ One or more results of `p`.
 > run (some (char 'a')) "aaa"
 Ok ['a', 'a', 'a']
 ```
+
+[Source of `some`](../../stdlib/parser.mdk#L477)
 
 ### `sepBy`
 
@@ -370,6 +423,8 @@ separator is left unread.
 Ok ['1', '2', '3']
 ```
 
+[Source of `sepBy`](../../stdlib/parser.mdk#L493)
+
 ### `sepBy1`
 
 ```
@@ -384,6 +439,8 @@ One or more results of `p`, separated by `sep`.
 Err "line 1, column 3: unexpected end of input, expected digit"
 ```
 
+[Source of `sepBy1`](../../stdlib/parser.mdk#L503)
+
 ### `between`
 
 ```
@@ -397,6 +454,8 @@ The result of `p`, read between `open` and `close`.
 > run (between (char '(') (char ')') (takeWhile Char.isAlphaAscii)) "(abc)"
 Ok "abc"
 ```
+
+[Source of `between`](../../stdlib/parser.mdk#L518)
 
 ### `chain`
 
@@ -418,6 +477,8 @@ operators it reads.
 Ok 4
 ```
 
+[Source of `chain`](../../stdlib/parser.mdk#L538)
+
 ### `lookAhead`
 
 ```
@@ -433,6 +494,8 @@ When `p` fails, its failure is reported as it is.
 > run (deferThen (lookAhead (char 'a')) (_ => anyChar)) "a"
 Ok 'a'
 ```
+
+[Source of `lookAhead`](../../stdlib/parser.mdk#L571)
 
 ### `notFollowedBy`
 
@@ -450,6 +513,8 @@ It ends a keyword that must not run on into a longer word.
 Ok ()
 ```
 
+[Source of `notFollowedBy`](../../stdlib/parser.mdk#L583)
+
 ### `capture`
 
 ```
@@ -463,6 +528,8 @@ The text `p` read, instead of its result.
 > run (capture (some digit)) "123"
 Ok "123"
 ```
+
+[Source of `capture`](../../stdlib/parser.mdk#L593)
 
 ### `label`
 
@@ -482,6 +549,8 @@ left as it is.
 Err "line 1, column 1: unexpected 'x', expected number"
 ```
 
+[Source of `label`](../../stdlib/parser.mdk#L607)
+
 ### `attempt`
 
 ```
@@ -500,6 +569,8 @@ expected and the messages it raised move with the failure. Wrap it in
 > mapErr display (run (attempt (deferThen (char '<') (_ => char '='))) "<x")
 Err "line 1, column 1: unexpected '<', expected '='"
 ```
+
+[Source of `attempt`](../../stdlib/parser.mdk#L626)
 
 ### `recursive`
 
@@ -540,6 +611,8 @@ grammar item = choice [leaf, items]
 main = println (debug (run count "[x[xx]]"))
 ```
 
+[Source of `recursive`](../../stdlib/parser.mdk#L661)
+
 ## Instances
 
 ### `Display ParseError`
@@ -547,6 +620,8 @@ main = println (debug (run count "[x[xx]]"))
 ```
 impl Display ParseError
 ```
+
+Types: [`Display`](core.md#display), [`ParseError`](#parseerror)
 
 `display` renders the error on one line: its line and column, then
 the character found and what was expected there.
@@ -559,4 +634,6 @@ character found and the expectations.
 > display (ParseError { offset = 3, line = 1, column = 4, found = Some 'x', expected = ["digit", "']'"], messages = [] })
 "line 1, column 4: unexpected 'x', expected digit or ']'"
 ```
+
+[Source of `Display ParseError`](../../stdlib/parser.mdk#L89)
 
