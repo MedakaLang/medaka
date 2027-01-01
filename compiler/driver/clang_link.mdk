@@ -3,7 +3,8 @@
 import driver.build_report.{BuildReport(..), buildErr}
 import driver.clang_flags.{
   gcSectionsCflags, gcSectionsLinkFlag, detectLto, plainLinker, ltoCflags,
-  ltoLinkFlags, ltoCacheFlags, BuildProfile(..), resolveProfile, cDevFilesHint
+  ltoLinkFlags, ltoCacheFlags, BuildProfile(..), resolveProfile, cDevFilesHint,
+  gccLookupFlags
 }
 import driver.find_libgc.{detectGC, gcSharedLibs, libgcMissingError}
 import driver.build_output.{finishedAt}
@@ -172,11 +173,13 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- given; `-pthread` is for that thread, and `-lm` for the math externs.
       let sectionsLink = gcSectionsLinkFlag ()
       let plainLd = plainLinker lto cc
+      let gccLookup = gccLookupFlags cc
       let argsWith =
         made process libs =>
           [optFlag, "-pthread"]
             ++ ltoLinkFlags lto
             ++ plainLd
+            ++ gccLookup
             ++ ltoCacheFlags lto cacheDir
             ++ gcSectionsCflags
             ++ gcCflags

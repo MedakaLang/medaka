@@ -33,13 +33,16 @@ the release itself.
 6. Tag the merged commit on `main` and push the tag:
    `git tag -a v0.1.0-preview.N <sha> -m "medaka 0.1.0-preview.N"`, then
    `git push origin v0.1.0-preview.N`.
-7. The tag starts `.github/workflows/release.yml`. It builds and smoke-tests a
-   tarball on Linux (x86_64) and macOS (arm64), refuses the tag if the binary
-   reports another version, and publishes both tarballs with `SHA256SUMS` as a
-   GitHub release.
-8. Check the release: `gh release view v0.1.0-preview.N` lists both tarballs
-   and `SHA256SUMS`. Download one, check its sum, unpack it and run
-   `medaka --version` from the unpacked directory.
+7. The tag starts `.github/workflows/release.yml`. It builds a package for Linux
+   x86_64, Linux arm64 and macOS arm64, and refuses the tag if the binary reports
+   another version or `CHANGELOG.md` has no section for it. It installs each
+   package on clean systems and uses it there (`scripts/try_package.sh`), and
+   when every one of those passes it publishes the packages with `SHA256SUMS` as
+   a GitHub pre-release, whose notes are the changelog's section.
+8. Check the release: `gh release view v0.1.0-preview.N` lists the three packages
+   and `SHA256SUMS`. Install it with
+   `sh scripts/install.sh --version 0.1.0-preview.N --prefix <empty directory>`
+   and run `bin/medaka --version` there.
 
 A project outside this repository names the release it is built with in its
 `medaka.toml`, as `[package] medaka = "0.1.0-preview.N"`, and every verb refuses

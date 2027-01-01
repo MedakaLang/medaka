@@ -367,6 +367,8 @@ scripts/fetch_toolchain        downloads and trims the clang and lld a Linux rel
 scripts/check_release_tag      release.yml's refusal of a tag that is not the version the binary reports
 scripts/install                installs a release package for one user (the `curl | sh` script).
                                Tested by test/dist_install_smoke_test.mdk.
+scripts/release_section        prints a release's section of CHANGELOG.md, for release.yml.
+                               Tested by scripts/release_notes_test.mdk.
 scripts/try_package            tries a release package on a clean system. It installs software, so
                                release.yml runs it in containers; it is not for a gate shard.
 scripts/make_dist              packages a relocatable install tree into a dist tarball
