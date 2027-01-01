@@ -72,7 +72,7 @@ rule =
       summary =
         "a function, method or `prop` parameter that nothing in its clause uses",
       doc =
-        "A parameter that the function does not use. Delete it if the function never needed it. If it has to stay, for instance because a callback must take two arguments, put an underscore in front of its name: `_height`. Names that start with `_` are not reported.\n\nParameters of functions, methods, `where` definitions and properties are checked. Those of lambdas are not, and neither are names in `match` arms. In `all@(x :: xs)` with `all` unused, the fix removes `all@`. Where the new name would clash with another, or the name is also the name of a record field, the rule gives its suggestion and changes nothing.\n\nBefore:\n  price : Int -> Int -> Int\n  price amount discount = amount * 3\n\n  main = println (price 4 1)\nAfter:\n  price : Int -> Int -> Int\n  price amount _discount = amount * 3\n\n  main = println (price 4 1)",
+        "A parameter that the function does not use. Delete it if the function never needed it. If it has to stay, for instance because a callback must take two arguments, put an underscore in front of its name, as in `_height`.\n\nThe parameters of lambdas and the names in `match` arms are not checked. In `all@(x :: xs)` with `all` unused, the fix removes `all@`. Where the new name would clash with another, or the name is also the name of a record field, the rule gives its suggestion and changes nothing.\n\nBefore:\n  price : Int -> Int -> Int\n  price amount discount = amount * 3\n\n  main = println (price 4 1)\nAfter:\n  price : Int -> Int -> Int\n  price amount _discount = amount * 3\n\n  main = println (price 4 1)",
       category = Style,
       scope = Universal,
       ratchet = Gated,

@@ -41,7 +41,7 @@ rule =
       summary =
         "`if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`",
       doc =
-        "An `if` with `pure ()` in one branch. `when` runs its second argument if the condition holds, and `unless` if it does not. Both are ordinary functions, so the argument is computed before the condition is looked at. A call there would then always run, and the rule offers a fix only where the argument is a name or a literal.\n\nBefore:\n  verify : Bool -> Result String Unit -> Result String Unit\n  verify strict verdict = if strict then verdict else pure ()\n\n  main = println (debug (verify False (Err \"no signature\")))\nAfter:\n  verify : Bool -> Result String Unit -> Result String Unit\n  verify strict verdict = when strict verdict\n\n  main = println (debug (verify False (Err \"no signature\")))",
+        "An `if` with `pure ()` in one branch. `when ok step` returns `step` if `ok` is true and `pure ()` if it is not; `unless` is the opposite. Both are ordinary functions, so a call written as the second argument runs either way. The rule therefore offers a fix only where that argument is a name or a literal.\n\nBefore:\n  verify : Bool -> Result String Unit -> Result String Unit\n  verify strict verdict = if strict then verdict else pure ()\n\n  main = println (debug (verify False (Err \"no signature\")))\nAfter:\n  verify : Bool -> Result String Unit -> Result String Unit\n  verify strict verdict = when strict verdict\n\n  main = println (debug (verify False (Err \"no signature\")))",
       category = Style,
       scope = Universal,
       ratchet = Gated,

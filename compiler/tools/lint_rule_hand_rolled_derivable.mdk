@@ -39,7 +39,7 @@ rule =
       summary =
         "hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)",
       doc =
-        "A hand-written `impl` of `Eq`, `Ord` or `Debug` that does what `deriving` would generate. It has to be edited each time the type changes, and a forgotten case gives wrong answers. Derive the interface. An `impl` that does something else, such as sorting in an order of its own, is not reported.\n\nBefore:\n  data Color = Red | Green\n\n  impl Eq Color where\n    eq Red Red = True\n    eq Green Green = True\n    eq _ _ = False\n\n  main = println (Red == Green)\nAfter:\n  data Color = Red | Green deriving (Eq)\n\n  main = println (Red == Green)",
+        "A hand-written `impl` of `Eq`, `Ord` or `Debug` that does what `deriving` would generate. It has to be edited each time the type changes, and a forgotten case gives wrong answers. Derive the interface. Keep an `impl` that does something else, such as sorting in an order of its own.\n\nBefore:\n  data Color = Red | Green\n\n  impl Eq Color where\n    eq Red Red = True\n    eq Green Green = True\n    eq _ _ = False\n\n  main = println (Red == Green)\nAfter:\n  data Color = Red | Green deriving (Eq)\n\n  main = println (Red == Green)",
       category = Style,
       scope = Universal,
       ratchet = Gated,

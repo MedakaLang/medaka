@@ -36,7 +36,7 @@ rule =
       summary =
         "`let _ = e` on a call that returns a Result or an Option, in a plain block. Propagate it, handle it or name the discard",
       doc =
-        "`let _ =` in front of a call that returns a `Result` or an `Option`. If the call fails, nobody finds out. Handle the failure with a `match`, or return it to the caller. When an error really does not matter, say why with `bestEffort`, which takes the reason and the `Result`.\n\nThe rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `Fs.writeFile`, are left alone, and so is a call inside a `do` block.\n\nBefore:\n  import fs.{writeFile}\n\n  main =\n    let _ = writeFile \"cache.txt\" \"42\"\n    println \"done\"\nAfter:\n  import fs.{writeFile}\n\n  main =\n    bestEffort \"a missing cache is rebuilt\" (writeFile \"cache.txt\" \"42\")\n    println \"done\"",
+        "`let _ =` in front of a call that returns a `Result` or an `Option`. If the call fails, nobody finds out. Handle the failure with a `match`, or return it to the caller. When an error really does not matter, say why with `bestEffort`, which takes the reason and the `Result`.\n\nThis rule checks the same calls as `rule-let-underscore-unit`, so it can miss a dropped error.\n\nBefore:\n  import fs.{writeFile}\n\n  main =\n    let _ = writeFile \"cache.txt\" \"42\"\n    println \"done\"\nAfter:\n  import fs.{writeFile}\n\n  main =\n    bestEffort \"a missing cache is rebuilt\" (writeFile \"cache.txt\" \"42\")\n    println \"done\"",
       category = Style,
       scope = Universal,
       ratchet = Gated,

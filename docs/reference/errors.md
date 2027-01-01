@@ -1341,9 +1341,12 @@ main = println (Counter (Ref 1))
 
 ### `T-CONFLICTING-IMPL`
 
-The same interface is implemented twice for one type, or for two types that can be the
-same, such as `List a` and `List Int`. Delete one `impl`. If both behaviors are
+The same interface is implemented twice for one type. `List a` and `List b` count as
+one type, because both mean every list. Delete one `impl`. If both behaviors are
 needed, wrap the type in a `newtype` and give that the second one.
+
+An `impl` for `List a` and one for `List Int` can stand together. The more specific one
+is used for a list of integers.
 
 ### `T-PHANTOM-METHOD`
 
@@ -1812,8 +1815,23 @@ If the value itself has to be returned, return it as an `AnySetting`.
 
 ### `T-AUTHORITY-EXISTENTIAL-SCOPE`
 
-The type hides an authority, which reading a field does not reveal. Take the value
-apart with a pattern: `match job` with an arm `Job { run } => ...`.
+This type hides which path or host its value is for. A field whose function takes that
+value cannot be read with `job.run`, and a `let` cannot take the value apart. Use a
+`match` with a pattern, and call the function in its arm:
+
+```medaka
+data Job =
+  Job (p : Authority Env) { name : String @p, run : String @p -> String }
+
+start : Job -> String
+start job = match job
+  Job { name, run } => run name
+
+main = println (start Job { name = "HOME", run = n => "reading \{n}" })
+```
+
+An update such as `{ job | name = "PATH" }` is refused for the same reason. Give new
+values to all the fields that mention the hidden one.
 
 ### `T-AUTHORITY-PHANTOM-EXPORT`
 
@@ -1889,9 +1907,10 @@ the result: `extern cabs : Int -> <FFI "c"> Int`.
 
 ### `T-FFI-UNBOUND-HOST`
 
-The type says the function is written in C or JavaScript, and nothing says what it is
-called there. Add an indented line under the declaration: `bind c "the_symbol"`, or
-`bind js "theName"`.
+The type names a language that has no `bind` line. An `extern` with no `bind` lines
+calls the C function of its own name. For JavaScript, or once you write any `bind`
+line, each language in the type needs its own: an indented `bind c "the_symbol"` or
+`bind js "theName"` under the declaration.
 
 ### `T-FFI-UNNAMED-HOST`
 
