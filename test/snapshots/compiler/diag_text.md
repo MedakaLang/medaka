@@ -1,5 +1,5 @@
 # META
-source_lines=270
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_text.mdk — a diagnostic as the command line prints it: the header
@@ -240,7 +240,10 @@ ppDiagOrBare render d = render d
 
 isLoadFault : DiagId -> Bool
 isLoadFault (Coded c) =
-  c == RModuleLoad || c == RPackageManifest || c == RTestModuleImport
+  c == RModuleLoad
+    || c == RPackageManifest
+    || c == RTestModuleImport
+    || c == RFileNotUtf8
 isLoadFault (LintRule _) = False
 
 -- The errors [ds] of one file as the command line prints them.
@@ -339,7 +342,7 @@ reportErrorMessages report =
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PAs "d" (PCon "Diag" PWild (PVar "id") (PVar "msg") (PCon "None") PWild PWild PWild))) (EIf (EApp (EVar "isLoadFault") (EVar "id")) (EApp (EApp (EVar "withCode") (EVar "id")) (EVar "msg")) (EIf (EVar "otherwise") (EApp (EVar "render") (EVar "d")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig false "isLoadFault" (TyFun (TyCon "DiagId") (TyCon "Bool")))
-(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))))
+(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))) (EBinOp "==" (EVar "c") (EVar "RFileNotUtf8"))))
 (DFunDef false "isLoadFault" ((PCon "LintRule" PWild)) (EVar "False"))
 (DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
 (DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))
@@ -416,7 +419,7 @@ reportErrorMessages report =
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PAs "d" (PCon "Diag" PWild (PVar "id") (PVar "msg") (PCon "None") PWild PWild PWild))) (EIf (EApp (EVar "isLoadFault") (EVar "id")) (EApp (EApp (EVar "withCode") (EVar "id")) (EVar "msg")) (EIf (EVar "otherwise") (EApp (EVar "render") (EVar "d")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig false "isLoadFault" (TyFun (TyCon "DiagId") (TyCon "Bool")))
-(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))))
+(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))) (EBinOp "==" (EVar "c") (EVar "RFileNotUtf8"))))
 (DFunDef false "isLoadFault" ((PCon "LintRule" PWild)) (EVar "False"))
 (DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
 (DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))

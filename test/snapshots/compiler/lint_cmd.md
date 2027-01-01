@@ -1,5 +1,5 @@
 # META
-source_lines=1340
+source_lines=1368
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cmd.mdk — the `medaka lint` engine.
@@ -255,6 +255,7 @@ categoryText Style = "style"
 
 fixabilityText : Fixability -> String
 fixabilityText Fixable = "fixable"
+fixabilityText FixableSometimesUnsafe = "fixable-sometimes-unsafe"
 fixabilityText FixableUnsafe = "fixable-unsafe"
 fixabilityText SuggestOnly = "suggest-only"
 fixabilityText NotFixable = "not-fixable"
@@ -445,7 +446,14 @@ rulesReferenceMarkdown =
           "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'",
           "```",
           "",
-          "`medaka lint --fix` rewrites what it can. The rules marked *yes* below are fixed by that command. Those marked *unsafe* also need `--unsafe-fixes`, because the new code can behave differently or need a type annotation; read the result before you keep it. To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.",
+          "To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.",
+          "",
+          "`medaka lint --fix` rewrites what it can. The last column of the table says what it does for each rule:",
+          "",
+          "- *yes*: the command makes the change.",
+          "- *unsafe*: the change can make the program behave differently, so the command makes it only with `--unsafe-fixes`. Read the result before you keep it.",
+          "- *yes, sometimes unsafe*: in some places the old code was the only thing that told the compiler a type. `if x then True else False` says that `x` is a `Bool`, and `x` alone does not. There the change needs `--unsafe-fixes` too. Giving the function a type signature makes it safe.",
+          "- *no*: you make the change yourself.",
           "",
           "| Rule | Kind | Fix |",
           "|---|---|---|",
@@ -461,7 +469,7 @@ referenceTableRow row =
 
 referenceSection : RuleRow -> List String
 referenceSection row =
-  ["", "## `\{row.rrMeta.name}`", ""] ++ docBody row.rrMeta.doc
+  ["", "## `\{row.rrMeta.name}`", ""] ++ referenceBody row.rrMeta.doc
 
 referenceKind : Category -> String
 referenceKind Perf = "performance"
@@ -469,9 +477,29 @@ referenceKind other = categoryText other
 
 referenceFix : Fixability -> String
 referenceFix Fixable = "yes"
+referenceFix FixableSometimesUnsafe = "yes, sometimes unsafe"
 referenceFix FixableUnsafe = "unsafe"
 referenceFix SuggestOnly = "no"
 referenceFix NotFixable = "no"
+
+-- The prose of a universal rule, then its two programs as `medaka` blocks, without the
+-- indent they have in `--explain`.
+referenceBody : String -> List String
+referenceBody doc = match Str.splitOnce "\n\nBefore:\n" doc
+  None => [doc]
+  Some (prose, example) =>
+    let (before, after) =
+      optionOr (example, "") (Str.splitOnce "\nAfter:\n" example)
+    [prose, "", "Before:", ""]
+      ++ programBlock before
+      ++ ["", "After:", ""]
+      ++ programBlock after
+
+programBlock : String -> List String
+programBlock program =
+  ["```medaka"]
+    ++ map (l => optionOr l (Str.stripPrefix "  " l)) (Str.lines program)
+    ++ ["```"]
 
 -- Prose before the first `Before:` stays prose; the example goes in a fence.
 docBody : String -> List String
@@ -1407,6 +1435,7 @@ writeFixedSource target src newSrc n =
 (DFunDef false "categoryText" ((PCon "Style")) (ELit (LString "style")))
 (DTypeSig false "fixabilityText" (TyFun (TyCon "Fixability") (TyCon "String")))
 (DFunDef false "fixabilityText" ((PCon "Fixable")) (ELit (LString "fixable")))
+(DFunDef false "fixabilityText" ((PCon "FixableSometimesUnsafe")) (ELit (LString "fixable-sometimes-unsafe")))
 (DFunDef false "fixabilityText" ((PCon "FixableUnsafe")) (ELit (LString "fixable-unsafe")))
 (DFunDef false "fixabilityText" ((PCon "SuggestOnly")) (ELit (LString "suggest-only")))
 (DFunDef false "fixabilityText" ((PCon "NotFixable")) (ELit (LString "not-fixable")))
@@ -1448,19 +1477,24 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "rulesPageSection" (TyFun (TyCon "RuleRow") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rulesPageSection" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString ""))) (ELit (LString "")) (EFieldAccess (EVar "m") "summary") (ELit (LString ""))) (EApp (EVar "docBody") (EFieldAccess (EVar "m") "doc"))))))
 (DTypeSig true "rulesReferenceMarkdown" (TyCon "String"))
-(DFunDef false "rulesReferenceMarkdown" () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "scope") (EVar "Universal")))) (EVar "allRuleRows"))) (DoExpr (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Lint Rules")) (ELit (LString "")) (ELit (LString "<!-- Generated by `medaka lint --list-rules --scope=universal --markdown`. Do not edit by hand. -->")) (ELit (LString "<!-- description: Every rule `medaka lint` applies to a Medaka program, with an example of what it reports. -->")) (ELit (LString "")) (ELit (LString "`medaka lint` reports code that is correct but could be clearer, shorter or faster, and some code that is probably a mistake. It takes files or directories, and with no argument it reads the whole project:")) (ELit (LString "")) (ELit (LString "```sh")) (ELit (LString "medaka lint")) (ELit (LString "medaka lint src/main.mdk")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "Each finding starts with the name of its rule:")) (ELit (LString "")) (ELit (LString "```text")) (ELit (LString "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "`medaka lint --fix` rewrites what it can. The rules marked *yes* below are fixed by that command. Those marked *unsafe* also need `--unsafe-fixes`, because the new code can behave differently or need a type annotation; read the result before you keep it. To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.")) (ELit (LString "")) (ELit (LString "| Rule | Kind | Fix |")) (ELit (LString "|---|---|---|"))) (EApp (EApp (EVar "map") (EVar "referenceTableRow")) (EVar "rows"))) (EApp (EApp (EVar "flatMap") (EVar "referenceSection")) (EVar "rows")))) (ELit (LString "\n"))))))
+(DFunDef false "rulesReferenceMarkdown" () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "scope") (EVar "Universal")))) (EVar "allRuleRows"))) (DoExpr (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Lint Rules")) (ELit (LString "")) (ELit (LString "<!-- Generated by `medaka lint --list-rules --scope=universal --markdown`. Do not edit by hand. -->")) (ELit (LString "<!-- description: Every rule `medaka lint` applies to a Medaka program, with an example of what it reports. -->")) (ELit (LString "")) (ELit (LString "`medaka lint` reports code that is correct but could be clearer, shorter or faster, and some code that is probably a mistake. It takes files or directories, and with no argument it reads the whole project:")) (ELit (LString "")) (ELit (LString "```sh")) (ELit (LString "medaka lint")) (ELit (LString "medaka lint src/main.mdk")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "Each finding starts with the name of its rule:")) (ELit (LString "")) (ELit (LString "```text")) (ELit (LString "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.")) (ELit (LString "")) (ELit (LString "`medaka lint --fix` rewrites what it can. The last column of the table says what it does for each rule:")) (ELit (LString "")) (ELit (LString "- *yes*: the command makes the change.")) (ELit (LString "- *unsafe*: the change can make the program behave differently, so the command makes it only with `--unsafe-fixes`. Read the result before you keep it.")) (ELit (LString "- *yes, sometimes unsafe*: in some places the old code was the only thing that told the compiler a type. `if x then True else False` says that `x` is a `Bool`, and `x` alone does not. There the change needs `--unsafe-fixes` too. Giving the function a type signature makes it safe.")) (ELit (LString "- *no*: you make the change yourself.")) (ELit (LString "")) (ELit (LString "| Rule | Kind | Fix |")) (ELit (LString "|---|---|---|"))) (EApp (EApp (EVar "map") (EVar "referenceTableRow")) (EVar "rows"))) (EApp (EApp (EVar "flatMap") (EVar "referenceSection")) (EVar "rows")))) (ELit (LString "\n"))))))
 (DTypeSig false "referenceTableRow" (TyFun (TyCon "RuleRow") (TyCon "String")))
 (DFunDef false "referenceTableRow" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "| [`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString "`](#"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString ") | "))) (EApp (EVar "$core.display") (EApp (EVar "referenceKind") (EFieldAccess (EVar "m") "category")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EApp (EVar "referenceFix") (EFieldAccess (EVar "m") "fixability")))) (ELit (LString " |"))))))
 (DTypeSig false "referenceSection" (TyFun (TyCon "RuleRow") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "referenceSection" ((PVar "row")) (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "name"))) (ELit (LString "`"))) (ELit (LString ""))) (EApp (EVar "docBody") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "doc"))))
+(DFunDef false "referenceSection" ((PVar "row")) (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "name"))) (ELit (LString "`"))) (ELit (LString ""))) (EApp (EVar "referenceBody") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "doc"))))
 (DTypeSig false "referenceKind" (TyFun (TyCon "Category") (TyCon "String")))
 (DFunDef false "referenceKind" ((PCon "Perf")) (ELit (LString "performance")))
 (DFunDef false "referenceKind" ((PVar "other")) (EApp (EVar "categoryText") (EVar "other")))
 (DTypeSig false "referenceFix" (TyFun (TyCon "Fixability") (TyCon "String")))
 (DFunDef false "referenceFix" ((PCon "Fixable")) (ELit (LString "yes")))
+(DFunDef false "referenceFix" ((PCon "FixableSometimesUnsafe")) (ELit (LString "yes, sometimes unsafe")))
 (DFunDef false "referenceFix" ((PCon "FixableUnsafe")) (ELit (LString "unsafe")))
 (DFunDef false "referenceFix" ((PCon "SuggestOnly")) (ELit (LString "no")))
 (DFunDef false "referenceFix" ((PCon "NotFixable")) (ELit (LString "no")))
+(DTypeSig false "referenceBody" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "referenceBody" ((PVar "doc")) (EMatch (EApp (EApp (EVar "Str.splitOnce") (ELit (LString "\n\nBefore:\n"))) (EVar "doc")) (arm (PCon "None") () (EListLit (EVar "doc"))) (arm (PCon "Some" (PTuple (PVar "prose") (PVar "example"))) () (EBlock (DoLet false false (PTuple (PVar "before") (PVar "after")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "example") (ELit (LString "")))) (EApp (EApp (EVar "Str.splitOnce") (ELit (LString "\nAfter:\n"))) (EVar "example")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EVar "prose") (ELit (LString "")) (ELit (LString "Before:")) (ELit (LString ""))) (EApp (EVar "programBlock") (EVar "before"))) (EListLit (ELit (LString "")) (ELit (LString "After:")) (ELit (LString "")))) (EApp (EVar "programBlock") (EVar "after"))))))))
+(DTypeSig false "programBlock" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "programBlock" ((PVar "program")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "```medaka"))) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EApp (EVar "optionOr") (EVar "l")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "  "))) (EVar "l"))))) (EApp (EVar "Str.lines") (EVar "program")))) (EListLit (ELit (LString "```")))))
 (DTypeSig false "docBody" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "docBody" ((PVar "doc")) (EMatch (EApp (EApp (EVar "Str.indexOf") (ELit (LString "\n\nBefore:"))) (EVar "doc")) (arm (PCon "None") () (EListLit (EVar "doc"))) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "Str.take") (EVar "i")) (EVar "doc")) (ELit (LString "")) (ELit (LString "```"))) (EApp (EVar "Str.lines") (EApp (EApp (EVar "Str.drop") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "doc")))) (EListLit (ELit (LString "```")))))))
 (DTypeSig true "lintCacheCtx" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -1683,6 +1717,7 @@ writeFixedSource target src newSrc n =
 (DFunDef false "categoryText" ((PCon "Style")) (ELit (LString "style")))
 (DTypeSig false "fixabilityText" (TyFun (TyCon "Fixability") (TyCon "String")))
 (DFunDef false "fixabilityText" ((PCon "Fixable")) (ELit (LString "fixable")))
+(DFunDef false "fixabilityText" ((PCon "FixableSometimesUnsafe")) (ELit (LString "fixable-sometimes-unsafe")))
 (DFunDef false "fixabilityText" ((PCon "FixableUnsafe")) (ELit (LString "fixable-unsafe")))
 (DFunDef false "fixabilityText" ((PCon "SuggestOnly")) (ELit (LString "suggest-only")))
 (DFunDef false "fixabilityText" ((PCon "NotFixable")) (ELit (LString "not-fixable")))
@@ -1724,19 +1759,24 @@ writeFixedSource target src newSrc n =
 (DTypeSig false "rulesPageSection" (TyFun (TyCon "RuleRow") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rulesPageSection" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString ""))) (ELit (LString "")) (EFieldAccess (EVar "m") "summary") (ELit (LString ""))) (EApp (EVar "docBody") (EFieldAccess (EVar "m") "doc"))))))
 (DTypeSig true "rulesReferenceMarkdown" (TyCon "String"))
-(DFunDef false "rulesReferenceMarkdown" () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "scope") (EVar "Universal")))) (EVar "allRuleRows"))) (DoExpr (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Lint Rules")) (ELit (LString "")) (ELit (LString "<!-- Generated by `medaka lint --list-rules --scope=universal --markdown`. Do not edit by hand. -->")) (ELit (LString "<!-- description: Every rule `medaka lint` applies to a Medaka program, with an example of what it reports. -->")) (ELit (LString "")) (ELit (LString "`medaka lint` reports code that is correct but could be clearer, shorter or faster, and some code that is probably a mistake. It takes files or directories, and with no argument it reads the whole project:")) (ELit (LString "")) (ELit (LString "```sh")) (ELit (LString "medaka lint")) (ELit (LString "medaka lint src/main.mdk")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "Each finding starts with the name of its rule:")) (ELit (LString "")) (ELit (LString "```text")) (ELit (LString "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "`medaka lint --fix` rewrites what it can. The rules marked *yes* below are fixed by that command. Those marked *unsafe* also need `--unsafe-fixes`, because the new code can behave differently or need a type annotation; read the result before you keep it. To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.")) (ELit (LString "")) (ELit (LString "| Rule | Kind | Fix |")) (ELit (LString "|---|---|---|"))) (EApp (EApp (EMethodRef "map") (EVar "referenceTableRow")) (EVar "rows"))) (EApp (EApp (EDictApp "flatMap") (EVar "referenceSection")) (EVar "rows")))) (ELit (LString "\n"))))))
+(DFunDef false "rulesReferenceMarkdown" () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "scope") (EVar "Universal")))) (EVar "allRuleRows"))) (DoExpr (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Lint Rules")) (ELit (LString "")) (ELit (LString "<!-- Generated by `medaka lint --list-rules --scope=universal --markdown`. Do not edit by hand. -->")) (ELit (LString "<!-- description: Every rule `medaka lint` applies to a Medaka program, with an example of what it reports. -->")) (ELit (LString "")) (ELit (LString "`medaka lint` reports code that is correct but could be clearer, shorter or faster, and some code that is probably a mistake. It takes files or directories, and with no argument it reads the whole project:")) (ELit (LString "")) (ELit (LString "```sh")) (ELit (LString "medaka lint")) (ELit (LString "medaka lint src/main.mdk")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "Each finding starts with the name of its rule:")) (ELit (LString "")) (ELit (LString "```text")) (ELit (LString "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'")) (ELit (LString "```")) (ELit (LString "")) (ELit (LString "To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.")) (ELit (LString "")) (ELit (LString "`medaka lint --fix` rewrites what it can. The last column of the table says what it does for each rule:")) (ELit (LString "")) (ELit (LString "- *yes*: the command makes the change.")) (ELit (LString "- *unsafe*: the change can make the program behave differently, so the command makes it only with `--unsafe-fixes`. Read the result before you keep it.")) (ELit (LString "- *yes, sometimes unsafe*: in some places the old code was the only thing that told the compiler a type. `if x then True else False` says that `x` is a `Bool`, and `x` alone does not. There the change needs `--unsafe-fixes` too. Giving the function a type signature makes it safe.")) (ELit (LString "- *no*: you make the change yourself.")) (ELit (LString "")) (ELit (LString "| Rule | Kind | Fix |")) (ELit (LString "|---|---|---|"))) (EApp (EApp (EMethodRef "map") (EVar "referenceTableRow")) (EVar "rows"))) (EApp (EApp (EDictApp "flatMap") (EVar "referenceSection")) (EVar "rows")))) (ELit (LString "\n"))))))
 (DTypeSig false "referenceTableRow" (TyFun (TyCon "RuleRow") (TyCon "String")))
 (DFunDef false "referenceTableRow" ((PVar "row")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "row") "rrMeta")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "| [`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString "`](#"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "name"))) (ELit (LString ") | "))) (EApp (EVar "$core.display") (EApp (EVar "referenceKind") (EFieldAccess (EVar "m") "category")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EApp (EVar "referenceFix") (EFieldAccess (EVar "m") "fixability")))) (ELit (LString " |"))))))
 (DTypeSig false "referenceSection" (TyFun (TyCon "RuleRow") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "referenceSection" ((PVar "row")) (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "name"))) (ELit (LString "`"))) (ELit (LString ""))) (EApp (EVar "docBody") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "doc"))))
+(DFunDef false "referenceSection" ((PVar "row")) (EBinOp "++" (EListLit (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "## `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "name"))) (ELit (LString "`"))) (ELit (LString ""))) (EApp (EVar "referenceBody") (EFieldAccess (EFieldAccess (EVar "row") "rrMeta") "doc"))))
 (DTypeSig false "referenceKind" (TyFun (TyCon "Category") (TyCon "String")))
 (DFunDef false "referenceKind" ((PCon "Perf")) (ELit (LString "performance")))
 (DFunDef false "referenceKind" ((PVar "other")) (EApp (EVar "categoryText") (EVar "other")))
 (DTypeSig false "referenceFix" (TyFun (TyCon "Fixability") (TyCon "String")))
 (DFunDef false "referenceFix" ((PCon "Fixable")) (ELit (LString "yes")))
+(DFunDef false "referenceFix" ((PCon "FixableSometimesUnsafe")) (ELit (LString "yes, sometimes unsafe")))
 (DFunDef false "referenceFix" ((PCon "FixableUnsafe")) (ELit (LString "unsafe")))
 (DFunDef false "referenceFix" ((PCon "SuggestOnly")) (ELit (LString "no")))
 (DFunDef false "referenceFix" ((PCon "NotFixable")) (ELit (LString "no")))
+(DTypeSig false "referenceBody" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "referenceBody" ((PVar "doc")) (EMatch (EApp (EApp (EVar "Str.splitOnce") (ELit (LString "\n\nBefore:\n"))) (EVar "doc")) (arm (PCon "None") () (EListLit (EVar "doc"))) (arm (PCon "Some" (PTuple (PVar "prose") (PVar "example"))) () (EBlock (DoLet false false (PTuple (PVar "before") (PVar "after")) (EApp (EApp (EVar "optionOr") (ETuple (EVar "example") (ELit (LString "")))) (EApp (EApp (EVar "Str.splitOnce") (ELit (LString "\nAfter:\n"))) (EVar "example")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EVar "prose") (ELit (LString "")) (ELit (LString "Before:")) (ELit (LString ""))) (EApp (EVar "programBlock") (EVar "before"))) (EListLit (ELit (LString "")) (ELit (LString "After:")) (ELit (LString "")))) (EApp (EVar "programBlock") (EVar "after"))))))))
+(DTypeSig false "programBlock" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "programBlock" ((PVar "program")) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "```medaka"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EApp (EVar "optionOr") (EVar "l")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "  "))) (EVar "l"))))) (EApp (EVar "Str.lines") (EVar "program")))) (EListLit (ELit (LString "```")))))
 (DTypeSig false "docBody" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "docBody" ((PVar "doc")) (EMatch (EApp (EApp (EVar "Str.indexOf") (ELit (LString "\n\nBefore:"))) (EVar "doc")) (arm (PCon "None") () (EListLit (EVar "doc"))) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "Str.take") (EVar "i")) (EVar "doc")) (ELit (LString "")) (ELit (LString "```"))) (EApp (EVar "Str.lines") (EApp (EApp (EVar "Str.drop") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "doc")))) (EListLit (ELit (LString "```")))))))
 (DTypeSig true "lintCacheCtx" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))

@@ -4,6 +4,8 @@ readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readTargetE : String -> <FileRead> Result (Option String) String
 readVerbTarget : String -> String -> <FileRead> Result String String
+sourceNotUtf8Line : String -> String
 sourceNotUtf8Message : String -> String
 stdinPath : String
+unreadableLine : String -> String
 verbRead : String -> String -> Result (Option String) String -> Result String String
