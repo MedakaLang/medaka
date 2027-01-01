@@ -49,7 +49,7 @@ exec node "$SCRIPT_DIR/render_docs.mjs" \
   --description "A tutorial for the Medaka programming language, from running a first program to projects, tests, and scripts." \
   --sidebar-group "Start here=00-introduction,install,01-quick-start,one-page" \
   --sidebar-group "Learn=*" \
-  --sidebar-group "Coming from another language=from-python,haskell-ocaml-delta" \
+  --sidebar-group "Coming from another language=from-python,from-rust,from-typescript,haskell-ocaml-delta" \
   --site-url "https://medaka-lang.dev/guide" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language." \

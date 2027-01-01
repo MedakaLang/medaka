@@ -1,0 +1,30 @@
+import env
+import int
+import list.{lookup}
+import toml
+import toml.{Toml(..)}
+
+data Settings = { host : String, port : Int }
+
+-- The value at `key`, or `fallback` when the file leaves it out. The `get`
+-- functions of `toml` answer `None` for a value of another type too.
+setting : (String -> Toml -> Option a) -> a -> String -> Toml -> Result String a
+setting get fallback key (doc@(Toml entries)) = match get key doc
+  Some value => Ok value
+  None => match lookup key entries
+    None => Ok fallback
+    Some found => Err "\{key}: \{found} has the wrong type"
+
+settingsIn : String -> <Env "SERVER_PORT"> Result String Settings
+settingsIn text = do
+  doc <- Toml.parse text
+  host <- setting Toml.getString "localhost" "server.host" doc
+  written <- setting Toml.getInt 8080 "server.port" doc
+  port <- match Env.get "SERVER_PORT"
+    Some n => okOr "SERVER_PORT: `\{n}` is not a number" (Int.parse n)
+    None => Ok written
+  pure Settings { host, port }
+
+main = match flatMap settingsIn (readFile "settings.toml")
+  Ok s => println "listening on \{s.host}:\{s.port}"
+  Err why => println "cannot start: \{why}"

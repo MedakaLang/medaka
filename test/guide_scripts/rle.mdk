@@ -1,0 +1,14 @@
+import list.{group, head, replicate}
+
+-- Run-length encoding: "aaab" becomes [('a', 3), ('b', 1)].
+encode : Eq a => List a -> List (a, Int)
+encode xs = filterMap (run => map (x => (x, length run)) (head run)) (group xs)
+
+decode : List (a, Int) -> List a
+decode runs = flatMap ((x, n) => replicate n x) runs
+
+prop "decode undoes encode" (xs : List Bool) = decode (encode xs) == xs
+
+prop "encode is never longer" (xs : List Int) = length (encode xs) <= length xs
+
+main = println (debug (encode ['a', 'a', 'a', 'b', 'c', 'c']))
