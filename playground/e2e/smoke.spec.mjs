@@ -13,7 +13,7 @@
 // stays green (#3881). The checks below are the ones that go red when that
 // happens:
 //   1. the page is crossOriginIsolated;
-//   2. the default program runs to its output and the "compiled & ran" footer
+//   2. the default program runs to its output and the "Compiled and ran" footer
 //      (compiler-worker.js, which imports compile.mjs and wat2wasm.js);
 //   3. a type error gets an inline diagnostic (language-worker.js, the other
 //      module worker; Run is not clicked, so nothing else can produce it);
@@ -43,8 +43,8 @@ if (!BASE_URL || !SCREENSHOT_DIR || !ENGINES[ENGINE]) {
 const EXPECTED_FAIL = {};
 
 // stdout of the default program (EXAMPLES.shapes in main.js), as `medaka run` prints it.
-const DEFAULT_OUTPUT = 'areas: [3.14159, 12.0]\n';
-const FOOTER = '✓ compiled & ran in ';
+const DEFAULT_OUTPUT = 'lunch: 11\ntotal: 47\n';
+const FOOTER = 'Compiled and ran in ';
 const TYPE_ERROR_SAMPLE = 'main = println (1 + "hello")\n';
 const OVERLAP = fs.readFileSync(
   new URL('../../test/async_fixtures/overlap_sleeps.mdk', import.meta.url), 'utf8');
@@ -81,9 +81,9 @@ function setSource(page, src) {
 // handler clears the console and disables Run before its first await, so the wait
 // below cannot see the previous run's state.
 async function run(page) {
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 30000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 30000 });
   await page.click('#run-btn');
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 30000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 30000 });
   await page.waitForTimeout(300);
   return page.evaluate(() =>
     document.querySelector('#console').textContent
@@ -101,6 +101,8 @@ async function main() {
     if (COEP_REFUSAL.test(msg.text())) coepRefusals.push(`${where}: ${msg.text()}`);
   };
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  // Picking an example over an edited program asks first.
+  page.on('dialog', (d) => d.accept());
   page.on('console', onConsole('page'));
   page.on('worker', (w) => w.on('console', onConsole(`worker ${w.url()}`)));
 
@@ -141,7 +143,7 @@ async function main() {
       check(`${id}-share`, `${id}: permalink restores the complete source`,
         await page.evaluate(() => window.__mdkView.state.doc.toString()) === expectedSource);
       await page.click('#run-btn');
-      await page.waitForFunction(() => !document.getElementById('run-btn').disabled && document.getElementById('status').textContent === 'running…', null, { timeout: 60000 });
+      await page.waitForFunction(() => document.getElementById('run-btn').ariaDisabled !== 'true' && document.getElementById('status').textContent === 'running…', null, { timeout: 60000 });
       const snapshot = () => page.evaluate(() => document.getElementById('animation-canvas').toDataURL());
       const first = await snapshot();
       await page.waitForFunction(before => document.getElementById('animation-canvas').toDataURL() !== before,
@@ -153,7 +155,7 @@ async function main() {
       check(`${id}-stop`, `${id}: Stop holds the last picture`, await snapshot() === stopped
         && await page.locator('#status').textContent() === 'stopped');
       await page.click('#run-btn');
-      await page.waitForFunction(() => !document.getElementById('run-btn').disabled && document.getElementById('status').textContent === 'running…', null, { timeout: 60000 });
+      await page.waitForFunction(() => document.getElementById('run-btn').ariaDisabled !== 'true' && document.getElementById('status').textContent === 'running…', null, { timeout: 60000 });
       const rerun = await snapshot();
       await page.waitForFunction(before => document.getElementById('animation-canvas').toDataURL() !== before,
         rerun, { timeout: 10000 });

@@ -13,7 +13,8 @@ handoff contract for the slices that build on top of it.
 | `vendor/marked/marked.js` | The committed 43 KB single-ESM bundle. **Do not edit by hand.** |
 | `render_docs.mjs` | The renderer. Doc-set-agnostic: `--src <dir> --out <dir>`. |
 | `site_shell.mjs` | What every page shares: the site navigation, the theme start-up script, the footer. |
-| `theme.css` | The colours, light and dark, as custom properties. Any page of the site may link it. |
+| `theme.css` | The colours, light and dark, as custom properties, for every page and the editor. |
+| `site.css` | The base type, focus ring, skip links, header and footer of every page. |
 | `docs.css`, `docs.js` | The stylesheet and the script of the rendered pages and 404.html. |
 | `build_{guide,advanced_docs,stdlib_docs,reference_docs}.sh` | One entry point per doc set: `docs/guide` → `playground/site-guide/`, and so on. |
 | `guide_render_test.mjs` | Assertions over one doc set's render, the palette, and `docs.js`. |
@@ -74,9 +75,10 @@ out of reach.
 
 **Themes.** The system setting decides unless the reader picks Light or Dark, which
 is kept in `localStorage` under `medaka-theme` and set as `data-theme` on `<html>`
-by a script in `<head>`. To give another page the same themes, link `theme.css` and
-put `THEME_INIT` (`site_shell.mjs`) before it. `guide_render_test.mjs` computes the
-contrast of every text and syntax colour on every background it can appear on.
+by a script in `<head>`. To give another hand-written page the same header and
+themes, add it to `TEMPLATES` in `render_docs.mjs`, as `index.html` and `404.html`
+are. `guide_render_test.mjs` computes the contrast of every text and syntax colour on
+every background it can appear on.
 
 ## Link rewriting
 
@@ -126,8 +128,8 @@ such as a list of diagnostic codes, "On this page" puts them in closed groups.
 ## Where it runs
 
 - The staging dirs (`playground/site-guide/` and its siblings) are gitignored, like
-  `playground/site/`. A staged page links `../theme.css`, `../docs.js` and
-  `../favicon.svg`, which only `build_site.sh` puts in place.
+  `playground/site/`. A staged page links `../theme.css`, `../site.css`, `../docs.js`
+  and `../favicon.svg`, which only `build_site.sh` puts in place.
 - The `build_*.sh` scripts are registered in `test/CI-COVERAGE-TOOLS.txt`. Without
   those entries `_gate_candidates()` in `test/preflight.sh` would treat them as gates
   and **execute** them — for `build_marked.sh` that means a live `npm install`.

@@ -26,7 +26,7 @@ for (const page of ['404.html', 'search.html']) {
 }
 // The front page is the playground, which is not built here; the server wants one.
 copyFileSync(join(site, '404.html'), join(site, 'index.html'));
-for (const file of ['theme.css', 'docs.js', 'search.js', 'search_rank.mjs', 'favicon.svg']) {
+for (const file of ['theme.css', 'site.css', 'docs.js', 'search.js', 'search_rank.mjs', 'favicon.svg']) {
   copyFileSync(join(PLAYGROUND, file), join(site, file));
 }
 node(join(PLAYGROUND, 'build_search_index.mjs'), site);

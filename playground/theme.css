@@ -1,7 +1,7 @@
 /* theme.css — the site's colours, light and dark, as custom properties.
  *
- * One table for every page: the rendered docs (docs.css), 404.html, and any page
- * that links this file. Each colour is `light-dark(<light>, <dark>)`, which the
+ * One table for every page: the front page with its editor (index.html, editor.js,
+ * medaka_lang.js), the rendered docs (docs.css) and 404.html. Each colour is `light-dark(<light>, <dark>)`, which the
  * browser resolves from `color-scheme`: the system setting by default, or the
  * reader's choice when <html> carries data-theme="light" or "dark"
  * (THEME_INIT in site_shell.mjs sets that before the first paint, docs.js when
@@ -21,6 +21,7 @@
   --panel-2: light-dark(#e8edf4, #1e2638);
   --code-bg: light-dark(#f4f6fa, #0e1320);
   --code-active: light-dark(#e6f0eb, #131f27);   /* the editor's current line */
+  --code-match: light-dark(#d3ecd9, #16302a);    /* a matching bracket, a search hit */
   --selection: light-dark(#cbdcf7, #1e2c46);
 
   /* --line is decoration. --control-line outlines something to operate, so it
@@ -34,6 +35,7 @@
   --accent: light-dark(#0b6b3a, #5fd38f);
   --accent-bright: light-dark(#08552e, #8ee8b3);
   --ok: light-dark(#0f6b3c, #6fcf97);
+  --warn: light-dark(#8a4b00, #ffb347);
   --err: light-dark(#a82219, #f47067);
 
   /* A filled button: --on-accent is the text colour for --accent-deep. */
@@ -43,9 +45,8 @@
   --mono: "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
   --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
 
-  /* Syntax colours, one per class medaka_tokenizer.js returns. The dark column
-     is medakaHighlightStyle in medaka_lang.js, so a block in the guide and the
-     same code in the editor look alike. */
+  /* Syntax colours, one per class medaka_tokenizer.js returns. The rendered docs
+     and the editor (medaka_lang.js) both use them. */
   --tok-keyword: light-dark(#0b6b3a, #5fd38f);
   --tok-comment: light-dark(#525c72, #8a94a6);
   --tok-string: light-dark(#7a4a00, #f0c674);

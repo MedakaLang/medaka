@@ -136,7 +136,7 @@ check(pageTitle('a') === 'a — Medaka search' && pageTitle('') === 'Search — 
 const described = (query) => Object.values(describe(rank(index, query).results[0])).join(': ');
 check(described('unique') === 'list.unique: function' && described('println') === 'println: function, no import needed'
   && described('functional update') === 'Functional update: guide, in Data Modeling', `page: a result says what it is (${described('unique')}; ${described('println')}; ${described('functional update')})`);
-const page = fillTemplate(readFileSync(join(HERE, 'search.html'), 'utf8'), resolve(HERE, '..'));
+const page = fillTemplate(readFileSync(join(HERE, 'search.html'), 'utf8'), 'search.html', resolve(HERE, '..'));
 check((page.match(/role="search"/g) ?? []).length === 1 && /<label for="q">/.test(page) && /<input type="search" id="q" name="q"/.test(page)
   && /action="\/search" method="get"/.test(page), 'page: one labelled field, in a form that works without script');
 check(/<p id="search-count" role="status"><\/p>/.test(page), 'page: the count is a status message');

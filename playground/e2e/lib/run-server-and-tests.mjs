@@ -33,6 +33,7 @@ try {
     child.on('exit', (code) => resolve(code ?? 1));
   });
   let status = (await runSpec(join(HERE, '..', 'tests', 'playground.spec.mjs')))
+    || (await runSpec(join(HERE, '..', 'accessibility.spec.mjs')))
     || (await runSpec(join(HERE, '..', 'runaway.spec.mjs')))
     || (await runSpec(join(HERE, '..', 'async.spec.mjs'), noIsoServer.url))
     || (await runSpec(join(HERE, '..', 'animation.spec.mjs')));
