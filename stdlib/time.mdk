@@ -17,7 +17,19 @@
 
 import time.duration.{Duration, toMillis}
 
--- | The current wall-clock time in seconds since the Unix epoch.
+{- | The current wall-clock time in seconds since the Unix epoch.
+
+   The modification time in `fs.FileStat` is on the same scale, so the
+   difference of the two is the age of a file:
+
+   ```medaka
+   import fs.{stat}
+   import time as Time
+
+   main = match stat "backup.tar"
+     Ok found => println "\{(Time.now () - found.mtime) / 3600.0} hours old"
+     Err e => println "no backup: \{e}"
+   ``` -}
 export
 now : Unit -> <Clock> Float
 now u = wallTimeSec u
@@ -35,7 +47,20 @@ nowEpochMillis u = floatToInt (wallTimeSec u * 1000.0)
 {- | Pauses the program for a duration.
 
    `sleep (seconds 5)` and `sleep (millis 5)` say their unit. The wait is in
-   whole milliseconds: a finer part of the duration is dropped. -}
+   whole milliseconds: a finer part of the duration is dropped.
+
+   ```medaka
+   import time.{sleep}
+   import time.duration.{seconds}
+
+   -- Calls `attempt` until it succeeds, with a pause between two calls.
+   retry : Int -> (Unit -> <e> Result err a) -> <Clock | e> Result err a
+   retry tries attempt = match attempt ()
+     Err _ if tries > 1 =>
+       sleep (seconds 1)
+       retry (tries - 1) attempt
+     result => result
+   ``` -}
 export
 sleep : Duration -> <Clock> Unit
 sleep d = sleepMs (toMillis d)

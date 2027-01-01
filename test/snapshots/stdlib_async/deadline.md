@@ -1,5 +1,5 @@
 # META
-source_lines=87
+source_lines=97
 stages=DESUGAR,MARK
 # SOURCE
 {- | Time limits for tasks: a `Deadline` is a moment after which an
@@ -58,7 +58,17 @@ never : Deadline
 never = Never
 
 {- | A wait that is satisfied once the deadline has passed, for
-   `async.awaitAny`. The wait of `never` is not satisfied. -}
+   `async.awaitAny`. The wait of `never` is not satisfied.
+
+   ```medaka
+   import async.{Async, awaitAny, waitRead}
+   import async.deadline as Deadline
+   import async.deadline.{Deadline}
+
+   -- Parks until the descriptor has something to read or the deadline passes.
+   waitForInput : Deadline -> Int -> Async <Clock | e> Unit
+   waitForInput limit fd = awaitAny [waitRead fd, Deadline.wait limit]
+   ``` -}
 export
 wait : Deadline -> Wait <Clock | e>
 wait (At instant) = waitAt instant

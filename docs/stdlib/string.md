@@ -1154,7 +1154,12 @@ margin that mixes the two removes nothing. Lines end at `\n` alone, so a
 A raw block can start on the line after its opening quotes, indented:
 
 ```medaka
-dedent r"""
+import string.{dedent}
+
+settings : String
+settings =
+  dedent
+    r"""
     foo = 1
     bar = 2
     """
@@ -1165,7 +1170,7 @@ dedent r"""
 "foo = 1\nbar = 2\n"
 ```
 
-[Source of `dedent`](../../stdlib/string.mdk#L1268)
+[Source of `dedent`](../../stdlib/string.mdk#L1273)
 
 ### `indent`
 
@@ -1193,7 +1198,7 @@ a last line without one stays without one.
 "> a\r> b"
 ```
 
-[Source of `indent`](../../stdlib/string.mdk#L1291)
+[Source of `indent`](../../stdlib/string.mdk#L1296)
 
 ## Padding
 
@@ -1214,7 +1219,7 @@ codepoints; `grapheme.padLeft` pads to terminal columns instead.
 "...ab"
 ```
 
-[Source of `padLeft`](../../stdlib/string.mdk#L1408)
+[Source of `padLeft`](../../stdlib/string.mdk#L1413)
 
 ### `padRight`
 
@@ -1233,7 +1238,7 @@ codepoints; `grapheme.padRight` pads to terminal columns instead.
 "ab..."
 ```
 
-[Source of `padRight`](../../stdlib/string.mdk#L1423)
+[Source of `padRight`](../../stdlib/string.mdk#L1428)
 
 ### `center`
 
@@ -1252,7 +1257,7 @@ Unchanged when the string is already at least `n` long.
 ".ab.."
 ```
 
-[Source of `center`](../../stdlib/string.mdk#L1438)
+[Source of `center`](../../stdlib/string.mdk#L1443)
 
 ## Characters by predicate
 
@@ -1272,7 +1277,7 @@ The longest prefix of `s` whose characters all satisfy `p`.
 ""
 ```
 
-[Source of `takeWhile`](../../stdlib/string.mdk#L1459)
+[Source of `takeWhile`](../../stdlib/string.mdk#L1464)
 
 ### `dropWhile`
 
@@ -1290,7 +1295,7 @@ What is left of `s` after `takeWhile p s`.
 ""
 ```
 
-[Source of `dropWhile`](../../stdlib/string.mdk#L1469)
+[Source of `dropWhile`](../../stdlib/string.mdk#L1474)
 
 ### `span`
 
@@ -1306,7 +1311,7 @@ span p s
 ("123", "abc")
 ```
 
-[Source of `span`](../../stdlib/string.mdk#L1477)
+[Source of `span`](../../stdlib/string.mdk#L1482)
 
 ### `takeWhileEnd`
 
@@ -1324,7 +1329,7 @@ The longest suffix of `s` whose characters all satisfy `p`.
 ""
 ```
 
-[Source of `takeWhileEnd`](../../stdlib/string.mdk#L1489)
+[Source of `takeWhileEnd`](../../stdlib/string.mdk#L1494)
 
 ### `dropWhileEnd`
 
@@ -1340,7 +1345,7 @@ What is left of `s` after `takeWhileEnd p s`.
 "hi"
 ```
 
-[Source of `dropWhileEnd`](../../stdlib/string.mdk#L1497)
+[Source of `dropWhileEnd`](../../stdlib/string.mdk#L1502)
 
 ### `all`
 
@@ -1360,7 +1365,7 @@ True
 False
 ```
 
-[Source of `all`](../../stdlib/string.mdk#L1509)
+[Source of `all`](../../stdlib/string.mdk#L1514)
 
 ### `any`
 
@@ -1380,7 +1385,7 @@ True
 False
 ```
 
-[Source of `any`](../../stdlib/string.mdk#L1521)
+[Source of `any`](../../stdlib/string.mdk#L1526)
 
 ### `find`
 
@@ -1400,7 +1405,7 @@ Some 'C'
 None
 ```
 
-[Source of `find`](../../stdlib/string.mdk#L1531)
+[Source of `find`](../../stdlib/string.mdk#L1536)
 
 ### `findIndex`
 
@@ -1423,7 +1428,7 @@ Some 2
 None
 ```
 
-[Source of `findIndex`](../../stdlib/string.mdk#L1552)
+[Source of `findIndex`](../../stdlib/string.mdk#L1557)
 
 ### `countWhere`
 
@@ -1439,7 +1444,7 @@ The number of characters of `s` that satisfy `p`.
 3
 ```
 
-[Source of `countWhere`](../../stdlib/string.mdk#L1570)
+[Source of `countWhere`](../../stdlib/string.mdk#L1575)
 
 ### `chars`
 
@@ -1457,7 +1462,7 @@ The characters of `s` in order.
 []
 ```
 
-[Source of `chars`](../../stdlib/string.mdk#L1587)
+[Source of `chars`](../../stdlib/string.mdk#L1592)
 
 ## Cursors
 
@@ -1474,7 +1479,7 @@ The position is a UTF-8 byte offset, so a step costs the width of one
 character however long the string is. A cursor can only come from
 `startCursor` and `nextChar`, never from a number.
 
-[Source of `StrCursor`](../../stdlib/string.mdk#L1643)
+[Source of `StrCursor`](../../stdlib/string.mdk#L1648)
 
 ### `startCursor`
 
@@ -1487,7 +1492,7 @@ Types: [`StrCursor`](#strcursor)
 
 A cursor at the start of the string.
 
-[Source of `startCursor`](../../stdlib/string.mdk#L1646)
+[Source of `startCursor`](../../stdlib/string.mdk#L1651)
 
 ### `nextChar`
 
@@ -1505,7 +1510,7 @@ end of the string.
 True
 ```
 
-[Source of `nextChar`](../../stdlib/string.mdk#L1655)
+[Source of `nextChar`](../../stdlib/string.mdk#L1660)
 
 ### `toSeq`
 
@@ -1523,7 +1528,7 @@ The code points of a string in order, produced on demand.
 ['h', 'é', 'l', 'l', 'o']
 ```
 
-[Source of `toSeq`](../../stdlib/string.mdk#L1668)
+[Source of `toSeq`](../../stdlib/string.mdk#L1673)
 
 ### `sliceBetween`
 
@@ -1544,7 +1549,7 @@ otherwise this panics, and the result is never an invalid string.
 ""
 ```
 
-[Source of `sliceBetween`](../../stdlib/string.mdk#L1690)
+[Source of `sliceBetween`](../../stdlib/string.mdk#L1695)
 
 ## Instances
 
@@ -1563,7 +1568,7 @@ The character at a codepoint position: `s[i]`.
 Panics with an index error when the position is out of range. Positions
 count codepoints, matching `string.toChars`.
 
-[Source of `Index String Int Char`](../../stdlib/core.mdk#L1656)
+[Source of `Index String Int Char`](../../stdlib/core.mdk#L1687)
 
 ### `Slice String`
 
@@ -1583,5 +1588,5 @@ Panics with a slice error when the range runs outside the string;
 "ell"
 ```
 
-[Source of `Slice String`](../../stdlib/core.mdk#L1698)
+[Source of `Slice String`](../../stdlib/core.mdk#L1729)
 

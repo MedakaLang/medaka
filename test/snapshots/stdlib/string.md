@@ -1,5 +1,5 @@
 # META
-source_lines=1988
+source_lines=1993
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on text: splitting, joining, searching, replacing and trimming.
@@ -1261,7 +1261,12 @@ unwords parts = join " " parts
    A raw block can start on the line after its opening quotes, indented:
 
    ```medaka
-   dedent r"""
+   import string.{dedent}
+
+   settings : String
+   settings =
+     dedent
+       r"""
        foo = 1
        bar = 2
        """

@@ -733,7 +733,13 @@ now u
 
 The current UTC date and time, to the second: `millisecond` is 0.
 
-[Source of `now`](../../stdlib/time/date_time.mdk#L726)
+```medaka
+import time.date_time.{formatIso, now}
+
+main = println "started at \{formatIso (now ())}"
+```
+
+[Source of `now`](../../stdlib/time/date_time.mdk#L732)
 
 ## Instances
 

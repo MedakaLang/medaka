@@ -99,7 +99,17 @@ Types: [`Wait`](async.md#wait)
 A wait that is satisfied once the deadline has passed, for
 `async.awaitAny`. The wait of `never` is not satisfied.
 
-[Source of `wait`](../../stdlib/async/deadline.mdk#L58)
+```medaka
+import async.{Async, awaitAny, waitRead}
+import async.deadline as Deadline
+import async.deadline.{Deadline}
+
+-- Parks until the descriptor has something to read or the deadline passes.
+waitForInput : Deadline -> Int -> Async <Clock | e> Unit
+waitForInput limit fd = awaitAny [waitRead fd, Deadline.wait limit]
+```
+
+[Source of `wait`](../../stdlib/async/deadline.mdk#L68)
 
 ## `expired`
 
@@ -112,7 +122,7 @@ Types: [`Async`](async.md#async-1)
 
 Whether the deadline has passed, read as a step of a task.
 
-[Source of `expired`](../../stdlib/async/deadline.mdk#L64)
+[Source of `expired`](../../stdlib/async/deadline.mdk#L74)
 
 ## `expiredNow`
 
@@ -128,7 +138,7 @@ a task.
 False
 ```
 
-[Source of `expiredNow`](../../stdlib/async/deadline.mdk#L73)
+[Source of `expiredNow`](../../stdlib/async/deadline.mdk#L83)
 
 ## `remaining`
 
@@ -146,5 +156,5 @@ duration once the deadline has passed.
 None
 ```
 
-[Source of `remaining`](../../stdlib/async/deadline.mdk#L83)
+[Source of `remaining`](../../stdlib/async/deadline.mdk#L93)
 

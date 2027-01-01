@@ -722,7 +722,13 @@ parseHttp s =
 export impl Display DateTime where
   display dt = formatIso dt
 
--- | The current UTC date and time, to the second: `millisecond` is 0.
+{- | The current UTC date and time, to the second: `millisecond` is 0.
+
+   ```medaka
+   import time.date_time.{formatIso, now}
+
+   main = println "started at \{formatIso (now ())}"
+   ``` -}
 export
 now : Unit -> <Clock> DateTime
 now u = fromEpochSeconds (floatToInt (wallTimeSec u))

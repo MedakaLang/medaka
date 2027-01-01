@@ -1,5 +1,5 @@
 # META
-source_lines=1169
+source_lines=1179
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -1068,7 +1068,17 @@ propBytes x n
    a sequence that a `String` path would reject or alter is written exactly
    as it is. The exception is `medaka test`'s interpreter, which captures a
    program's output as a string, so there bytes that are not UTF-8 are
-   captured as U+FFFD. -}
+   captured as U+FFFD.
+
+   ```medaka
+   import bytes.{writeStdout}
+   import fs.{readFileBytes}
+
+   -- Copies an image to standard output, as it is.
+   main = match readFileBytes "logo.png"
+     Ok image => writeStdout image
+     Err e => println e
+   ``` -}
 export
 writeStdout : Bytes -> <Stdout> Unit
 writeStdout (Bytes bb) = byteBlockWriteStdout bb

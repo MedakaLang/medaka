@@ -217,7 +217,12 @@ Stores `val` at `key`, replacing any existing value.
 
 The table is changed in place and grows as needed.
 
-[Source of `insertInPlace`](../../stdlib/hash_map.mdk#L217)
+```medaka
+> let m = singleton "a" 1 in let _ = insertInPlace "a" 2 m in get "a" m
+Some 2
+```
+
+[Source of `insertInPlace`](../../stdlib/hash_map.mdk#L220)
 
 ### `insertWithInPlace`
 
@@ -236,7 +241,20 @@ changed in place. With `m` holding `1 => 10`, after
 `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
 answers `Some 710`.
 
-[Source of `insertWithInPlace`](../../stdlib/hash_map.mdk#L271)
+It keeps a running total for each key:
+
+```medaka
+import hash_map as HashMap
+import hash_map.{HashMap}
+
+totals : List (String, Int) -> HashMap String Int
+totals sales =
+  let found = HashMap.new ()
+  each ((name, amount) => HashMap.insertWithInPlace (+) name amount found) sales
+  found
+```
+
+[Source of `insertWithInPlace`](../../stdlib/hash_map.mdk#L287)
 
 ### `adjustInPlace`
 
@@ -252,7 +270,7 @@ Replaces the value at `key` with `f` of it, in place.
 Nothing happens when the key is absent. With `m` holding `1 => 10`, after
 `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`.
 
-[Source of `adjustInPlace`](../../stdlib/hash_map.mdk#L288)
+[Source of `adjustInPlace`](../../stdlib/hash_map.mdk#L304)
 
 ### `alterInPlace`
 
@@ -270,7 +288,7 @@ A result of `Some v` stores `v` at `key` and a result of `None` removes the
 entry, or leaves the key absent. With `m` holding `1 => 10`, after
 `alterInPlace (_ => None) 1 m` the call `get 1 m` answers `None`.
 
-[Source of `alterInPlace`](../../stdlib/hash_map.mdk#L306)
+[Source of `alterInPlace`](../../stdlib/hash_map.mdk#L322)
 
 ### `getOrInsertWithInPlace`
 
@@ -288,7 +306,25 @@ in place. `f` may itself write to the table; a value it stores at `key` is
 replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
 answers `40`, and afterwards `get 4 m` answers `Some 40`.
 
-[Source of `getOrInsertWithInPlace`](../../stdlib/hash_map.mdk#L324)
+It can keep results that are slow to compute:
+
+```medaka
+import hash_map as HashMap
+import hash_map.{HashMap}
+
+fib : HashMap Int Int -> Int -> Int
+fib seen n
+  | n < 2 = n
+  | otherwise =
+    HashMap.getOrInsertWithInPlace
+      (k => fib seen (k - 1) + fib seen (k - 2))
+      n
+      seen
+
+main = println (fib (HashMap.new ()) 80)
+```
+
+[Source of `getOrInsertWithInPlace`](../../stdlib/hash_map.mdk#L358)
 
 ## Deletion
 
@@ -305,7 +341,12 @@ Removes the entry at `key` from the table, in place.
 
 Nothing happens when the key is absent.
 
-[Source of `deleteInPlace`](../../stdlib/hash_map.mdk#L344)
+```medaka
+> let m = fromList [(1, 10), (2, 20)] in let _ = deleteInPlace 1 m in entries m
+[(2, 20)]
+```
+
+[Source of `deleteInPlace`](../../stdlib/hash_map.mdk#L381)
 
 ### `clearInPlace`
 
@@ -318,7 +359,7 @@ Removes every entry from the table, in place.
 The table keeps working afterwards: a later `insertInPlace` adds to an empty
 table.
 
-[Source of `clearInPlace`](../../stdlib/hash_map.mdk#L361)
+[Source of `clearInPlace`](../../stdlib/hash_map.mdk#L398)
 
 ## Combining
 
@@ -342,7 +383,7 @@ Some 10
 2
 ```
 
-[Source of `union`](../../stdlib/hash_map.mdk#L377)
+[Source of `union`](../../stdlib/hash_map.mdk#L414)
 
 ### `unionWith`
 
@@ -363,7 +404,7 @@ The result shares nothing mutable with either argument.
 Some 7
 ```
 
-[Source of `unionWith`](../../stdlib/hash_map.mdk#L388)
+[Source of `unionWith`](../../stdlib/hash_map.mdk#L425)
 
 ### `difference`
 
@@ -384,7 +425,7 @@ either argument.
 [(1, 10)]
 ```
 
-[Source of `difference`](../../stdlib/hash_map.mdk#L418)
+[Source of `difference`](../../stdlib/hash_map.mdk#L455)
 
 ### `intersectionWith`
 
@@ -405,7 +446,7 @@ The result shares nothing mutable with either argument.
 [(1, 7)]
 ```
 
-[Source of `intersectionWith`](../../stdlib/hash_map.mdk#L429)
+[Source of `intersectionWith`](../../stdlib/hash_map.mdk#L466)
 
 ## Transformation
 
@@ -430,7 +471,7 @@ argument only.
 [(2, 20)]
 ```
 
-[Source of `filterWithKey`](../../stdlib/hash_map.mdk#L456)
+[Source of `filterWithKey`](../../stdlib/hash_map.mdk#L493)
 
 ### `mapWithKey`
 
@@ -453,7 +494,7 @@ argument only.
 [(1, 11)]
 ```
 
-[Source of `mapWithKey`](../../stdlib/hash_map.mdk#L481)
+[Source of `mapWithKey`](../../stdlib/hash_map.mdk#L518)
 
 ## Iteration
 
@@ -470,7 +511,7 @@ The entries as pairs, in unspecified order.
 [(5, 50)]
 ```
 
-[Source of `entries`](../../stdlib/hash_map.mdk#L519)
+[Source of `entries`](../../stdlib/hash_map.mdk#L556)
 
 ### `keys`
 
@@ -486,7 +527,7 @@ The keys, in unspecified order.
 [5]
 ```
 
-[Source of `keys`](../../stdlib/hash_map.mdk#L528)
+[Source of `keys`](../../stdlib/hash_map.mdk#L565)
 
 ### `values`
 
@@ -502,7 +543,7 @@ The values, in unspecified order.
 [50]
 ```
 
-[Source of `values`](../../stdlib/hash_map.mdk#L536)
+[Source of `values`](../../stdlib/hash_map.mdk#L573)
 
 ### `foldWithKey`
 
@@ -522,7 +563,7 @@ change which entries it is given.
 50
 ```
 
-[Source of `foldWithKey`](../../stdlib/hash_map.mdk#L548)
+[Source of `foldWithKey`](../../stdlib/hash_map.mdk#L585)
 
 ## Instances
 
@@ -553,7 +594,7 @@ True
 30
 ```
 
-[Source of `Foldable (HashMap k)`](../../stdlib/hash_map.mdk#L614)
+[Source of `Foldable (HashMap k)`](../../stdlib/hash_map.mdk#L651)
 
 ### `Eq (HashMap k v)`
 
@@ -571,7 +612,7 @@ internal layout.
 True
 ```
 
-[Source of `Eq (HashMap k v)`](../../stdlib/hash_map.mdk#L635)
+[Source of `Eq (HashMap k v)`](../../stdlib/hash_map.mdk#L672)
 
 ### `Debug (HashMap k v)`
 
@@ -585,7 +626,7 @@ Types: [`Debug`](core.md#debug)
 so the text depends on the table's layout. Compare tables with `eq`, not
 by their rendering.
 
-[Source of `Debug (HashMap k v)`](../../stdlib/hash_map.mdk#L641)
+[Source of `Debug (HashMap k v)`](../../stdlib/hash_map.mdk#L678)
 
 ### `Display (HashMap k v)`
 
@@ -605,7 +646,7 @@ in ascending key order, so the text depends only on the entries.
 "HashMap {}"
 ```
 
-[Source of `Display (HashMap k v)`](../../stdlib/hash_map.mdk#L663)
+[Source of `Display (HashMap k v)`](../../stdlib/hash_map.mdk#L700)
 
 ### `Index (HashMap k v) k v`
 
@@ -625,5 +666,5 @@ Panics with an index error when the key is absent; `get` is the
 20
 ```
 
-[Source of `Index (HashMap k v) k v`](../../stdlib/hash_map.mdk#L675)
+[Source of `Index (HashMap k v) k v`](../../stdlib/hash_map.mdk#L712)
 

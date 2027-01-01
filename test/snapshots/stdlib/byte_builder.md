@@ -1,5 +1,5 @@
 # META
-source_lines=546
+source_lines=558
 stages=DESUGAR,MARK
 # SOURCE
 {- | Writing binary formats: integers and bytes, in either byte order.
@@ -147,8 +147,11 @@ export
 partsUnsafe : Builder -> (MutBytes, Int)
 partsUnsafe (Builder backing len) = (MB.adoptByteBlockUnsafe !backing, !len)
 
--- | Appends a `U16` as two bytes, most significant byte first. The inverse
--- of `byte_parser.beU16`.
+{- | Appends a `U16` as two bytes, most significant byte first. The inverse
+   of `byte_parser.beU16`.
+
+   > let buf = new () in let _ = emitU16BE 258 buf in debug (buildBytes buf)
+   "Bytes \"0102\"" -}
 export
 emitU16BE : U16 -> Builder -> Unit
 emitU16BE v buf =
@@ -219,8 +222,11 @@ emitU24LE v buf =
   emitLowByte (shiftRight v 8) buf
   emitLowByte (shiftRight v 16) buf
 
--- | Appends a `U32` as four bytes, least significant byte first. The inverse
--- of `byte_parser.leU32`.
+{- | Appends a `U32` as four bytes, least significant byte first. The inverse
+   of `byte_parser.leU32`.
+
+   > let buf = new () in let _ = emitU32LE 1 buf in debug (buildBytes buf)
+   "Bytes \"01000000\"" -}
 export
 emitU32LE : U32 -> Builder -> Unit
 emitU32LE v buf =
@@ -243,8 +249,11 @@ emitU64LE v buf =
 -- emit as unsigned; for v < 0, emit (v + 2^(8*nbytes)) as unsigned.  This is
 -- the standard two's-complement encoding.
 
--- | Appends a signed integer as `nbytes` bytes in two's complement, most
--- significant byte first. The inverse of `beSint nbytes`.
+{- | Appends a signed integer as `nbytes` bytes in two's complement, most
+   significant byte first. The inverse of `beSint nbytes`.
+
+   > let buf = new () in let _ = emitBeSint 2 (-2) buf in debug (buildBytes buf)
+   "Bytes \"fffe\"" -}
 export
 emitBeSint : Int -> Int -> Builder -> Unit
 emitBeSint nbytes v buf
@@ -268,8 +277,11 @@ emitSignFill n0 v buf = go n0
         emitLowByte (if v < 0 then 255 else 0) buf
         go (n - 1)
 
--- | Appends a non-negative integer as `nbytes` bytes, most significant
--- byte first. The inverse of `beUint nbytes`.
+{- | Appends a non-negative integer as `nbytes` bytes, most significant
+   byte first. The inverse of `beUint nbytes`.
+
+   > let buf = new () in let _ = emitBeUint 3 66051 buf in debug (buildBytes buf)
+   "Bytes \"010203\"" -}
 export
 emitBeUint : Int -> Int -> Builder -> Unit
 emitBeUint n v buf

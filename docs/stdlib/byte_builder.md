@@ -147,7 +147,12 @@ Types: [`Builder`](#builder)
 Appends a `U16` as two bytes, most significant byte first. The inverse
 of `byte_parser.beU16`.
 
-[Source of `emitU16BE`](../../stdlib/byte_builder.mdk#L148)
+```medaka
+> let buf = new () in let _ = emitU16BE 258 buf in debug (buildBytes buf)
+"Bytes \"0102\""
+```
+
+[Source of `emitU16BE`](../../stdlib/byte_builder.mdk#L151)
 
 ### `emitU24BE`
 
@@ -161,7 +166,7 @@ Types: [`Builder`](#builder)
 Appends a three-byte unsigned integer, most significant byte first.
 The inverse of `beUint 3`.
 
-[Source of `emitU24BE`](../../stdlib/byte_builder.mdk#L157)
+[Source of `emitU24BE`](../../stdlib/byte_builder.mdk#L160)
 
 ### `emitU32BE`
 
@@ -175,7 +180,7 @@ Types: [`Builder`](#builder)
 Appends a `U32` as four bytes, most significant byte first. The inverse
 of `byte_parser.beU32`.
 
-[Source of `emitU32BE`](../../stdlib/byte_builder.mdk#L166)
+[Source of `emitU32BE`](../../stdlib/byte_builder.mdk#L169)
 
 ### `emitU64BE`
 
@@ -189,7 +194,7 @@ Types: [`Builder`](#builder)
 Appends a `U64` as eight bytes, most significant byte first. The inverse
 of `byte_parser.beU64`.
 
-[Source of `emitU64BE`](../../stdlib/byte_builder.mdk#L177)
+[Source of `emitU64BE`](../../stdlib/byte_builder.mdk#L180)
 
 ### `emitUvarint`
 
@@ -212,7 +217,7 @@ The inverse of `byte_parser.uvarint`.
 "Bytes \"00\""
 ```
 
-[Source of `emitUvarint`](../../stdlib/byte_builder.mdk#L192)
+[Source of `emitUvarint`](../../stdlib/byte_builder.mdk#L195)
 
 ### `emitU16LE`
 
@@ -226,7 +231,7 @@ Types: [`Builder`](#builder)
 Appends a `U16` as two bytes, least significant byte first. The inverse
 of `byte_parser.leU16`.
 
-[Source of `emitU16LE`](../../stdlib/byte_builder.mdk#L202)
+[Source of `emitU16LE`](../../stdlib/byte_builder.mdk#L205)
 
 ### `emitU24LE`
 
@@ -240,7 +245,7 @@ Types: [`Builder`](#builder)
 Appends a three-byte unsigned integer, least significant byte first.
 The inverse of `leUint 3`.
 
-[Source of `emitU24LE`](../../stdlib/byte_builder.mdk#L211)
+[Source of `emitU24LE`](../../stdlib/byte_builder.mdk#L214)
 
 ### `emitU32LE`
 
@@ -254,7 +259,12 @@ Types: [`Builder`](#builder)
 Appends a `U32` as four bytes, least significant byte first. The inverse
 of `byte_parser.leU32`.
 
-[Source of `emitU32LE`](../../stdlib/byte_builder.mdk#L220)
+```medaka
+> let buf = new () in let _ = emitU32LE 1 buf in debug (buildBytes buf)
+"Bytes \"01000000\""
+```
+
+[Source of `emitU32LE`](../../stdlib/byte_builder.mdk#L226)
 
 ### `emitU64LE`
 
@@ -268,7 +278,7 @@ Types: [`Builder`](#builder)
 Appends a `U64` as eight bytes, least significant byte first. The inverse
 of `byte_parser.leU64`.
 
-[Source of `emitU64LE`](../../stdlib/byte_builder.mdk#L231)
+[Source of `emitU64LE`](../../stdlib/byte_builder.mdk#L237)
 
 ### `emitBeSint`
 
@@ -282,7 +292,12 @@ Types: [`Builder`](#builder)
 Appends a signed integer as `nbytes` bytes in two's complement, most
 significant byte first. The inverse of `beSint nbytes`.
 
-[Source of `emitBeSint`](../../stdlib/byte_builder.mdk#L244)
+```medaka
+> let buf = new () in let _ = emitBeSint 2 (-2) buf in debug (buildBytes buf)
+"Bytes \"fffe\""
+```
+
+[Source of `emitBeSint`](../../stdlib/byte_builder.mdk#L253)
 
 ### `emitBeUint`
 
@@ -296,7 +311,12 @@ Types: [`Builder`](#builder)
 Appends a non-negative integer as `nbytes` bytes, most significant
 byte first. The inverse of `beUint nbytes`.
 
-[Source of `emitBeUint`](../../stdlib/byte_builder.mdk#L269)
+```medaka
+> let buf = new () in let _ = emitBeUint 3 66051 buf in debug (buildBytes buf)
+"Bytes \"010203\""
+```
+
+[Source of `emitBeUint`](../../stdlib/byte_builder.mdk#L281)
 
 ### `emitLeSint`
 
@@ -310,7 +330,7 @@ Types: [`Builder`](#builder)
 Appends a signed integer as `nbytes` bytes in two's complement, least
 significant byte first. The inverse of `leSint nbytes`.
 
-[Source of `emitLeSint`](../../stdlib/byte_builder.mdk#L279)
+[Source of `emitLeSint`](../../stdlib/byte_builder.mdk#L291)
 
 ### `emitLeUint`
 
@@ -324,5 +344,5 @@ Types: [`Builder`](#builder)
 Appends a non-negative integer as `nbytes` bytes, least significant
 byte first. The inverse of `leUint nbytes`.
 
-[Source of `emitLeUint`](../../stdlib/byte_builder.mdk#L291)
+[Source of `emitLeUint`](../../stdlib/byte_builder.mdk#L303)
 

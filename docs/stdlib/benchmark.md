@@ -109,7 +109,16 @@ Times `f` under the default `options`.
 
 See `runWith` for how the runs are chosen.
 
-[Source of `run`](../../stdlib/benchmark.mdk#L80)
+```medaka
+import benchmark as Benchmark
+import list.{reverse, sort}
+
+main =
+  let input = reverse [1..=10000]
+  println (Benchmark.run "sort" (_ => sort input))
+```
+
+[Source of `run`](../../stdlib/benchmark.mdk#L89)
 
 ### `runWith`
 
@@ -128,7 +137,16 @@ per sample, for the given number of samples. Sampling stops early, after
 at least one sample, once it has taken twice the budget. When a single
 run already takes the whole budget, that run is the only sample.
 
-[Source of `runWith`](../../stdlib/benchmark.mdk#L93)
+```medaka
+import benchmark as Benchmark
+import time.duration.{millis}
+
+main =
+  let quick = { Benchmark.options | budget = millis 200, samples = 5 }
+  println (Benchmark.runWith quick "sum" (_ => sum [1..=10000]))
+```
+
+[Source of `runWith`](../../stdlib/benchmark.mdk#L111)
 
 ### `allocated`
 
@@ -144,7 +162,7 @@ The function runs once more before the `n` counted runs, to warm up. An
 kilobytes at least: the counter moves a block at a time, so a small
 allocation can read as `0.0`.
 
-[Source of `allocated`](../../stdlib/benchmark.mdk#L114)
+[Source of `allocated`](../../stdlib/benchmark.mdk#L132)
 
 ## Rendering
 
@@ -169,7 +187,7 @@ newline, with none after the last.
 ["name    runs  time/run  fastest to slowest  B/run", "fib 20   480    565 µs  543 µs to 590 µs        0", "sum     9390   29.8 µs  24.9 µs to 31 µs       64"]
 ```
 
-[Source of `table`](../../stdlib/benchmark.mdk#L229)
+[Source of `table`](../../stdlib/benchmark.mdk#L247)
 
 ### `json`
 
@@ -183,7 +201,19 @@ Types: [`Measurement`](#measurement), [`Json`](json.md#json-1)
 The measurement as a JSON object whose members are the record's fields,
 with `sampleNanos` as an array.
 
-[Source of `json`](../../stdlib/benchmark.mdk#L239)
+```medaka
+import benchmark as Benchmark
+import fs.{writeFile}
+import json.{render}
+
+main =
+  let found = Benchmark.run "sum" (_ => sum [1..=10000])
+  resultOrPanic
+    "sum.json"
+    (writeFile "sum.json" (render (Benchmark.json found)))
+```
+
+[Source of `json`](../../stdlib/benchmark.mdk#L269)
 
 ## Instances
 
@@ -202,5 +232,5 @@ One line with the columns of a `table` row.
 "fib 20   480 runs   565 µs/run (543 µs to 590 µs)   0 B/run"
 ```
 
-[Source of `Display Measurement`](../../stdlib/benchmark.mdk#L253)
+[Source of `Display Measurement`](../../stdlib/benchmark.mdk#L283)
 

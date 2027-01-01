@@ -16,6 +16,8 @@ JSON null. Either still rejects a value of the wrong type.
 A decoder for a record is a `defer` block that reads its fields in turn:
 
 ```medaka
+import json.decoder.{Decoder, field, int, string}
+
 data User = User { name : String, age : Int } deriving (Eq, Debug)
 
 user : Decoder User
@@ -45,7 +47,7 @@ A key or array index on the way from the root to a value.
 
 Instances: `Eq`, `Debug`
 
-[Source of `PathSegment`](../../stdlib/json/decoder.mdk#L35)
+[Source of `PathSegment`](../../stdlib/json/decoder.mdk#L37)
 
 ## `DecodeProblem`
 
@@ -62,7 +64,7 @@ The reason a value could not be decoded.
 
 Instances: `Eq`, `Debug`
 
-[Source of `DecodeProblem`](../../stdlib/json/decoder.mdk#L38)
+[Source of `DecodeProblem`](../../stdlib/json/decoder.mdk#L40)
 
 ## `DecodeError`
 
@@ -77,7 +79,7 @@ A failed decode, with a root-to-leaf path and its reason.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-decodeerror)
 
-[Source of `DecodeError`](../../stdlib/json/decoder.mdk#L47)
+[Source of `DecodeError`](../../stdlib/json/decoder.mdk#L49)
 
 ## `errorMessage`
 
@@ -89,7 +91,12 @@ Types: [`DecodeError`](#decodeerror)
 
 Renders the location and reason for a failed decode.
 
-[Source of `errorMessage`](../../stdlib/json/decoder.mdk#L52)
+```medaka
+> let doc = JObject [|("age", JString "six")|] in mapErr errorMessage (decode (field "age" int) doc)
+Err "$[\"age\"]: expected integer, found string"
+```
+
+[Source of `errorMessage`](../../stdlib/json/decoder.mdk#L57)
 
 ## `DecoderE`
 
@@ -104,7 +111,7 @@ A decoder indexed by the effects performed when it runs.
 
 Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
 
-[Source of `DecoderE`](../../stdlib/json/decoder.mdk#L75)
+[Source of `DecoderE`](../../stdlib/json/decoder.mdk#L80)
 
 ## `Decoder`
 
@@ -116,7 +123,7 @@ Types: [`DecoderE`](#decodere)
 
 A decoder that performs no effects.
 
-[Source of `Decoder`](../../stdlib/json/decoder.mdk#L79)
+[Source of `Decoder`](../../stdlib/json/decoder.mdk#L84)
 
 ## `decode`
 
@@ -134,7 +141,7 @@ Runs a decoder on a JSON value.
 Ok 5
 ```
 
-[Source of `decode`](../../stdlib/json/decoder.mdk#L85)
+[Source of `decode`](../../stdlib/json/decoder.mdk#L90)
 
 ## `value`
 
@@ -146,7 +153,21 @@ Types: [`DecoderE`](#decodere), [`Json`](json.md#json-1)
 
 Decodes any JSON value unchanged.
 
-[Source of `value`](../../stdlib/json/decoder.mdk#L140)
+It keeps a part of a document for later, such as a payload whose shape
+depends on another field:
+
+```medaka
+import json.{Json}
+import json.decoder.{Decoder, field, string, value}
+
+event : Decoder (String, Json)
+event = defer
+  kind <- field "kind" string
+  payload <- field "payload" value
+  deferPure (kind, payload)
+```
+
+[Source of `value`](../../stdlib/json/decoder.mdk#L159)
 
 ## `string`
 
@@ -158,7 +179,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON string.
 
-[Source of `string`](../../stdlib/json/decoder.mdk#L145)
+[Source of `string`](../../stdlib/json/decoder.mdk#L164)
 
 ## `int`
 
@@ -170,7 +191,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON integer.
 
-[Source of `int`](../../stdlib/json/decoder.mdk#L154)
+[Source of `int`](../../stdlib/json/decoder.mdk#L173)
 
 ## `float`
 
@@ -182,7 +203,12 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON float, preserving the JSON integer/float distinction.
 
-[Source of `float`](../../stdlib/json/decoder.mdk#L163)
+```medaka
+> isErr (decode float (JInt 3))
+True
+```
+
+[Source of `float`](../../stdlib/json/decoder.mdk#L185)
 
 ## `number`
 
@@ -194,7 +220,12 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON integer or float as a float.
 
-[Source of `number`](../../stdlib/json/decoder.mdk#L172)
+```medaka
+> decode (list number) (JArray [|JInt 3, JFloat 0.5|])
+Ok [3.0, 0.5]
+```
+
+[Source of `number`](../../stdlib/json/decoder.mdk#L197)
 
 ## `bool`
 
@@ -206,7 +237,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON boolean.
 
-[Source of `bool`](../../stdlib/json/decoder.mdk#L182)
+[Source of `bool`](../../stdlib/json/decoder.mdk#L207)
 
 ## `nullable`
 
@@ -219,7 +250,12 @@ Types: [`DecoderE`](#decodere), [`Option`](core.md#option)
 
 Succeeds on null or decodes a non-null value.
 
-[Source of `nullable`](../../stdlib/json/decoder.mdk#L191)
+```medaka
+> decode (list (nullable int)) (JArray [|JInt 1, JNull|])
+Ok [Some 1, None]
+```
+
+[Source of `nullable`](../../stdlib/json/decoder.mdk#L219)
 
 ## `field`
 
@@ -232,7 +268,12 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a required field of an object.
 
-[Source of `field`](../../stdlib/json/decoder.mdk#L200)
+```medaka
+> decode (field "user" (field "name" string)) (JObject [|("user", JObject [|("name", JString "ada")|])|])
+Ok "ada"
+```
+
+[Source of `field`](../../stdlib/json/decoder.mdk#L231)
 
 ## `optionalField`
 
@@ -245,7 +286,17 @@ Types: [`DecoderE`](#decodere), [`Option`](core.md#option)
 
 Decodes an optional object field. A present null is decoded normally.
 
-[Source of `optionalField`](../../stdlib/json/decoder.mdk#L211)
+```medaka
+> decode (optionalField "nick" string) (JObject [||])
+Ok None
+> isErr (decode (optionalField "nick" string) (JObject [|("nick", JNull)|]))
+True
+```
+
+For a field that may be absent or null, decode `optionalField` with
+`nullable` inside it.
+
+[Source of `optionalField`](../../stdlib/json/decoder.mdk#L250)
 
 ## `index`
 
@@ -258,7 +309,19 @@ Types: [`DecoderE`](#decodere)
 
 Decodes an element at a zero-based array index.
 
-[Source of `index`](../../stdlib/json/decoder.mdk#L225)
+Some documents write a pair as an array, such as `["ada", 36]`:
+
+```medaka
+import json.decoder.{Decoder, index, int, string}
+
+pair : Decoder (String, Int)
+pair = defer
+  name <- index 0 string
+  age <- index 1 int
+  deferPure (name, age)
+```
+
+[Source of `index`](../../stdlib/json/decoder.mdk#L276)
 
 ## `list`
 
@@ -271,7 +334,12 @@ Types: [`DecoderE`](#decodere)
 
 Decodes each element of a JSON array, in order.
 
-[Source of `list`](../../stdlib/json/decoder.mdk#L238)
+```medaka
+> decode (list string) (JArray [|JString "a", JString "b"|])
+Ok ["a", "b"]
+```
+
+[Source of `list`](../../stdlib/json/decoder.mdk#L292)
 
 ## `members`
 
@@ -290,7 +358,7 @@ decoded value.
 Ok [("a", 1), ("b", 2)]
 ```
 
-[Source of `members`](../../stdlib/json/decoder.mdk#L252)
+[Source of `members`](../../stdlib/json/decoder.mdk#L306)
 
 ## `oneOf`
 
@@ -303,7 +371,12 @@ Types: [`DecoderE`](#decodere)
 
 Tries each decoder until one succeeds. If all fail, returns the first error.
 
-[Source of `oneOf`](../../stdlib/json/decoder.mdk#L312)
+```medaka
+> decode (list (oneOf [deferMap intToString int, string])) (JArray [|JInt 7, JString "x"|])
+Ok ["7", "x"]
+```
+
+[Source of `oneOf`](../../stdlib/json/decoder.mdk#L369)
 
 ## `failWith`
 
@@ -316,7 +389,18 @@ Types: [`DecoderE`](#decodere)
 
 Returns a decoder that fails with a custom message at the current path.
 
-[Source of `failWith`](../../stdlib/json/decoder.mdk#L334)
+It rejects a value that has the right type and a wrong content:
+
+```medaka
+import json.decoder.{Decoder, failWith, int}
+
+port : Decoder Int
+port = defer
+  n <- int
+  if n > 0 && n < 65536 then deferPure n else failWith "expected a port"
+```
+
+[Source of `failWith`](../../stdlib/json/decoder.mdk#L402)
 
 ## Instances
 
@@ -330,5 +414,5 @@ Types: [`Display`](core.md#display), [`DecodeError`](#decodeerror)
 
 The location and reason of a failed decode, as `errorMessage` renders them.
 
-[Source of `Display DecodeError`](../../stdlib/json/decoder.mdk#L71)
+[Source of `Display DecodeError`](../../stdlib/json/decoder.mdk#L76)
 

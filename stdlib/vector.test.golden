@@ -39,8 +39,9 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:571: hash (fromList [1, 2, 3]) == hash [1, 2, 3]
   ok   stdlib/vector.mdk:587: debug (fromList [1, 2, 3])
   ok   stdlib/vector.mdk:595: display (fromList ["a", "b"])
+  ok   stdlib/vector.mdk:622: let v = fromList [1, 2] in let _ = pushArrayInPlace [|3, 4|] v in toList v
 
-stdlib/vector.mdk: 40/40 passed
+stdlib/vector.mdk: 41/41 passed
 Testing "sortInPlace agrees with an independent insertion sortInPlace" [eval] ... OK (100 tests passed)
 Testing "sortInPlace is idempotent" [eval] ... OK (100 tests passed)
 Testing "sortInPlaceBy is stable on ties" [eval] ... OK (100 tests passed)
@@ -50,4 +51,4 @@ Testing "Display Vector shows only the live range and agrees with Eq" [eval] ...
 
 stdlib/vector.mdk: properties 6/6 passed
 
-stdlib/vector.mdk: total 46/46 passed
+stdlib/vector.mdk: total 47/47 passed

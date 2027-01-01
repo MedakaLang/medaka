@@ -1,5 +1,5 @@
 # META
-source_lines=336
+source_lines=404
 stages=DESUGAR,MARK
 # SOURCE
 {- | Composable decoders from JSON values to application types.
@@ -11,6 +11,8 @@ stages=DESUGAR,MARK
    A decoder for a record is a `defer` block that reads its fields in turn:
 
    ```medaka
+   import json.decoder.{Decoder, field, int, string}
+
    data User = User { name : String, age : Int } deriving (Eq, Debug)
 
    user : Decoder User
@@ -52,7 +54,10 @@ public export data DecodeError =
   DecodeError (List PathSegment) DecodeProblem
   deriving (Eq, Debug)
 
--- | Renders the location and reason for a failed decode.
+{- | Renders the location and reason for a failed decode.
+
+   > let doc = JObject [|("age", JString "six")|] in mapErr errorMessage (decode (field "age" int) doc)
+   Err "$[\"age\"]: expected integer, found string" -}
 export
 errorMessage : DecodeError -> String
 errorMessage (DecodeError path problem) =
@@ -140,7 +145,21 @@ onDecoded : Result DecodeError a ->
 onDecoded (Err e) _ = Err e
 onDecoded (Ok value) f = f value
 
--- | Decodes any JSON value unchanged.
+{- | Decodes any JSON value unchanged.
+
+   It keeps a part of a document for later, such as a payload whose shape
+   depends on another field:
+
+   ```medaka
+   import json.{Json}
+   import json.decoder.{Decoder, field, string, value}
+
+   event : Decoder (String, Json)
+   event = defer
+     kind <- field "kind" string
+     payload <- field "payload" value
+     deferPure (kind, payload)
+   ``` -}
 export
 value : DecoderE e Json
 value = DecoderE (j => Ok j)
@@ -163,7 +182,10 @@ decodeInt : Json -> Result DecodeError Int
 decodeInt (JInt n) = Ok n
 decodeInt j = expected "integer" j
 
--- | Decodes a JSON float, preserving the JSON integer/float distinction.
+{- | Decodes a JSON float, preserving the JSON integer/float distinction.
+
+   > isErr (decode float (JInt 3))
+   True -}
 export
 float : DecoderE e Float
 float = DecoderE decodeFloat
@@ -172,7 +194,10 @@ decodeFloat : Json -> Result DecodeError Float
 decodeFloat (JFloat n) = Ok n
 decodeFloat j = expected "float" j
 
--- | Decodes a JSON integer or float as a float.
+{- | Decodes a JSON integer or float as a float.
+
+   > decode (list number) (JArray [|JInt 3, JFloat 0.5|])
+   Ok [3.0, 0.5] -}
 export
 number : DecoderE e Float
 number = DecoderE decodeNumber
@@ -191,7 +216,10 @@ decodeBool : Json -> Result DecodeError Bool
 decodeBool (JBool b) = Ok b
 decodeBool j = expected "boolean" j
 
--- | Succeeds on null or decodes a non-null value.
+{- | Succeeds on null or decodes a non-null value.
+
+   > decode (list (nullable int)) (JArray [|JInt 1, JNull|])
+   Ok [Some 1, None] -}
 export
 nullable : DecoderE e a -> DecoderE e (Option a)
 nullable decoder = DecoderE (j => decodeNullable decoder j)
@@ -200,7 +228,10 @@ decodeNullable : DecoderE e a -> Json -> <e> Result DecodeError (Option a)
 decodeNullable _ JNull = Ok None
 decodeNullable decoder j = map Some (decode decoder j)
 
--- | Decodes a required field of an object.
+{- | Decodes a required field of an object.
+
+   > decode (field "user" (field "name" string)) (JObject [|("user", JObject [|("name", JString "ada")|])|])
+   Ok "ada" -}
 export
 field : String -> DecoderE e a -> DecoderE e a
 field key decoder = DecoderE (j => decodeField key decoder j)
@@ -211,7 +242,15 @@ decodeField key decoder (j@(JObject _)) = match get key j
   Some item => prependPath (Field key) (decode decoder item)
 decodeField _ _ j = expected "object" j
 
--- | Decodes an optional object field. A present null is decoded normally.
+{- | Decodes an optional object field. A present null is decoded normally.
+
+   > decode (optionalField "nick" string) (JObject [||])
+   Ok None
+   > isErr (decode (optionalField "nick" string) (JObject [|("nick", JNull)|]))
+   True
+
+   For a field that may be absent or null, decode `optionalField` with
+   `nullable` inside it. -}
 export
 optionalField : String -> DecoderE e a -> DecoderE e (Option a)
 optionalField key decoder = DecoderE (j => decodeOptionalField key decoder j)
@@ -225,7 +264,19 @@ decodeOptionalField key decoder (j@(JObject _)) = match get key j
   Some item => map Some (prependPath (Field key) (decode decoder item))
 decodeOptionalField _ _ j = expected "object" j
 
--- | Decodes an element at a zero-based array index.
+{- | Decodes an element at a zero-based array index.
+
+   Some documents write a pair as an array, such as `["ada", 36]`:
+
+   ```medaka
+   import json.decoder.{Decoder, index, int, string}
+
+   pair : Decoder (String, Int)
+   pair = defer
+     name <- index 0 string
+     age <- index 1 int
+     deferPure (name, age)
+   ``` -}
 export
 index : Int -> DecoderE e a -> DecoderE e a
 index i decoder = DecoderE (j => decodeIndex i decoder j)
@@ -238,7 +289,10 @@ decodeIndex i decoder (JArray items) =
     prependPath (Index i) (decode decoder items[i])
 decodeIndex _ _ j = expected "array" j
 
--- | Decodes each element of a JSON array, in order.
+{- | Decodes each element of a JSON array, in order.
+
+   > decode (list string) (JArray [|JString "a", JString "b"|])
+   Ok ["a", "b"] -}
 export
 list : DecoderE e a -> DecoderE e (List a)
 list decoder = DecoderE (j => decodeList decoder j)
@@ -312,7 +366,10 @@ decodeEach n at = start ()
     buildChunk output i lo tail =
       if i < lo then tail else buildChunk output (i - 1) lo (output[i] :: tail)
 
--- | Tries each decoder until one succeeds. If all fail, returns the first error.
+{- | Tries each decoder until one succeeds. If all fail, returns the first error.
+
+   > decode (list (oneOf [deferMap intToString int, string])) (JArray [|JInt 7, JString "x"|])
+   Ok ["7", "x"] -}
 export
 oneOf : List (DecoderE e a) -> DecoderE e a
 oneOf choices = DecoderE (j => decodeChoices choices j)
@@ -334,7 +391,18 @@ tryChoices choices firstError j = go choices
       Ok a => Ok a
       Err _ => go rest
 
--- | Returns a decoder that fails with a custom message at the current path.
+{- | Returns a decoder that fails with a custom message at the current path.
+
+   It rejects a value that has the right type and a wrong content:
+
+   ```medaka
+   import json.decoder.{Decoder, failWith, int}
+
+   port : Decoder Int
+   port = defer
+     n <- int
+     if n > 0 && n < 65536 then deferPure n else failWith "expected a port"
+   ``` -}
 export
 failWith : String -> DecoderE e a
 failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))

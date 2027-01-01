@@ -1,5 +1,5 @@
 # META
-source_lines=775
+source_lines=787
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for unit tests.
@@ -704,7 +704,19 @@ goTests ((name, thunk) :: rest) passed failed = match thunk ()
 {- | Runs a list of named tests, printing each result and a summary.
 
    Each test is a name and a function from `Unit` to an `Expectation`.
-   Returns `True` when every test passes. -}
+   Returns `True` when every test passes.
+
+   ```medaka
+   import test as Test
+   import test.{expectEqual}
+
+   main =
+     let passed = Test.run [
+       ("adds", _ => expectEqual 5 (2 + 3)),
+       ("joins", _ => expectEqual "ab" ("a" ++ "b")),
+     ]
+     exit (if passed then 0 else 1)
+   ``` -}
 export
 run : List (String, Unit -> Expectation) -> <Stdout> Bool
 run tests = goTests tests 0 0

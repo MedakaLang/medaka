@@ -119,7 +119,22 @@ A send that is cancelled while it is parked, with its task or by an
 `async.timeout` around it, leaves nothing in the channel and does not
 hold up the tasks that wait after it.
 
-[Source of `send`](../../stdlib/async/channel.mdk#L110)
+```medaka
+import async.{Async}
+import async.channel as Channel
+import async.channel.{Channel}
+
+-- Sends every value, and closes the channel to say that there are no more.
+produce : Channel a -> List a -> Async e Unit
+produce ch [] = Channel.close ch
+produce ch (x :: rest) = defer
+  sent <- Channel.send ch x
+  match sent
+    Ok () => produce ch rest
+    Err _ => deferPure ()
+```
+
+[Source of `send`](../../stdlib/async/channel.mdk#L125)
 
 ### `recv`
 
@@ -145,7 +160,7 @@ task that waits after it.
 (Some 7, None)
 ```
 
-[Source of `recv`](../../stdlib/async/channel.mdk#L126)
+[Source of `recv`](../../stdlib/async/channel.mdk#L141)
 
 ### `close`
 
@@ -163,5 +178,5 @@ the full channel wakes with the channel closed, and a receiver parked on
 the empty channel wakes with nothing to receive. Closing a closed channel
 does nothing.
 
-[Source of `close`](../../stdlib/async/channel.mdk#L136)
+[Source of `close`](../../stdlib/async/channel.mdk#L151)
 

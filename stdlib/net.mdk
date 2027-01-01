@@ -80,7 +80,15 @@ joinHostPort host port =
 {- | The addresses a host name resolves to.
 
    `resolve "localhost"` gives the loopback addresses, such as `127.0.0.1`
-   and `::1`, in an order the host's resolver chooses. -}
+   and `::1`, in an order the host's resolver chooses.
+
+   ```medaka
+   import net.{resolve}
+
+   main = match resolve "example.com"
+     Ok addresses => each println addresses
+     Err e => println "no address: \{e}"
+   ``` -}
 export
 resolve : (host : String) -> <Net host> Result IoError (List IpAddr)
 resolve host =
@@ -100,7 +108,17 @@ addressesOf host texts = match traverse IpAddr.parse texts
 {- | A connection to `host` on `port`.
 
    The host name is resolved first. `withConnection` is the form that
-   closes the connection for you. -}
+   closes the connection for you.
+
+   ```medaka
+   import net as Net
+
+   main = match Net.connect "localhost" 5432
+     Err e => println "the database is not reachable: \{e}"
+     Ok conn =>
+       println "the database answers"
+       resultOrPanic "close" (Net.close conn)
+   ``` -}
 export
 connect : (host : String) -> Int -> <Net host> Result IoError (Connection host)
 connect host port =
@@ -116,7 +134,18 @@ listen : (addr : String) -> Int -> <Net addr> Result IoError (Listener addr)
 listen addr port =
   mapErr (fromHostTextAt (joinHostPort addr port)) (netTcpListen addr port)
 
--- | The port a listener is bound to.
+{- | The port a listener is bound to.
+
+   ```medaka
+   import net as Net
+
+   main =
+     Net.withListener "127.0.0.1" 0 (listener =>
+         map
+           (port => println "listening on port \{port}")
+           (Net.listenPort listener))
+       |> resultOrPanic "listen"
+   ``` -}
 export
 listenPort : Listener a -> <Net a> Result IoError Int
 listenPort lis = mapErr fromHostText (netListenPort lis)
@@ -124,7 +153,20 @@ listenPort lis = mapErr fromHostText (netListenPort lis)
 {- | Waits for the next connection to a listener.
 
    The connection is at the listener's authority: it is reached through the
-   address the listener was granted. -}
+   address the listener was granted.
+
+   This answers one client and stops. `serve` goes on to the next:
+
+   ```medaka
+   import net as Net
+
+   main =
+     Net.withListener "127.0.0.1" 7000 (listener => do
+         conn <- Net.accept listener
+         Net.sendLine conn "hello"
+         Net.close conn)
+       |> resultOrPanic "greeter"
+   ``` -}
 export
 accept : Listener a -> <Net a> Result IoError (Connection a)
 accept lis = mapErr fromHostText (netTcpAccept lis)
@@ -146,7 +188,24 @@ send conn bs =
 
    An empty result means the peer has closed the connection, unless `n` is
    zero: that asks for nothing, and the answer is empty at once. A negative
-   `n` is an error. `recvAll` is the form that reads to the end. -}
+   `n` is an error. `recvAll` is the form that reads to the end.
+
+   ```medaka
+   import bytes as B
+   import net as Net
+   import net.{Connection}
+   import io_error.{IoError}
+
+   -- Sends everything back, until the client closes the connection.
+   echo : Connection h -> <Net h> Result IoError Unit
+   echo conn = do
+     piece <- Net.recv conn 4096
+     if B.isEmpty piece then
+       Ok ()
+     else do
+       Net.sendAll conn piece
+       echo conn
+   ``` -}
 export
 recv : Connection h -> Int -> <Net h> Result IoError Bytes
 recv conn n =
@@ -308,14 +367,43 @@ recvLineLoop conn buf = go ()
 
    `None` when the peer has closed the connection and nothing was pending.
    A final line with no newline is still returned. Reads one byte per call,
-   so it suits small line-based messages, not bulk transfer. -}
+   so it suits small line-based messages, not bulk transfer.
+
+   ```medaka
+   import io_error.{IoError}
+   import net as Net
+
+   -- Sends one command to a line-based server and reads one line back.
+   ask : (host : String) ->
+     Int ->
+     String ->
+     <Net host> Result IoError (Option String)
+   ask host port command = Net.withConnection host port (conn => do
+     Net.sendLine conn command
+     Net.recvLine conn)
+   ``` -}
 export
 recvLine : Connection h -> <Net h> Result IoError (Option String)
 recvLine conn = recvLineLoop conn (new ())
 
 -- # Lifecycle
 
--- | Shuts down one or both directions of a connection without closing it.
+{- | Shuts down one or both directions of a connection without closing it.
+
+   Shutting down the sending side tells the peer that the request is complete,
+   and leaves this side able to read the answer:
+
+   ```medaka
+   import io_error.{IoError}
+   import net as Net
+   import net.{Connection, Shutdown(..)}
+
+   request : Connection h -> String -> <Net h> Result IoError String
+   request conn text = do
+     Net.sendString conn text
+     Net.shutdown conn ShutdownWrite
+     Net.recvString conn
+   ``` -}
 export
 shutdown : Connection h -> Shutdown -> <Net h> Result IoError Unit
 shutdown conn how = mapErr fromHostText (netShutdown conn (shutdownCode how))
@@ -345,7 +433,19 @@ closeListener lis = mapErr fromHostText (netCloseListener lis)
    A send or a receive that has waited this long is an error of kind
    `io_error.TimedOut`. A zero duration means no timeout, a negative one is an
    error, and any other is rounded up to a whole millisecond. Set one on any
-   long-lived connection so a stalled peer cannot block forever. -}
+   long-lived connection so a stalled peer cannot block forever.
+
+   ```medaka
+   import io_error.{IoError}
+   import net as Net
+   import time.duration.{seconds}
+
+   -- The first line a server sends, if it sends one within five seconds.
+   banner : (host : String) -> Int -> <Net host> Result IoError (Option String)
+   banner host port = Net.withConnection host port (conn => do
+     Net.setTimeout conn (seconds 5)
+     Net.recvLine conn)
+   ``` -}
 export
 setTimeout : Connection h -> Duration -> <Net h> Result IoError Unit
 setTimeout conn d = mapErr fromHostText (netSetTimeout conn (timeoutMillis d))
@@ -418,7 +518,17 @@ withListener addr port body = do
 
    A failure in `handle` closes that connection and the loop continues. A
    failure in `accept` ends the loop with the error. Pair it with
-   `withListener` to close the listener when the loop ends. -}
+   `withListener` to close the listener when the loop ends.
+
+   ```medaka
+   import net as Net
+
+   main =
+     Net.withListener "127.0.0.1" 7000 (listener => Net.serve listener (conn => do
+         name <- Net.recvLine conn
+         Net.sendLine conn "hello, \{optionOr "stranger" name}"))
+       |> resultOrPanic "greeter"
+   ``` -}
 export
 serve : Listener a ->
   (Connection a -> <Net a | e> Result IoError Unit) ->

@@ -6,25 +6,26 @@ running doctests in stdlib/hash_set.mdk
   ok   stdlib/hash_set.mdk:98: size (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:114: has 2 (fromList [1, 2, 3])
   ok   stdlib/hash_set.mdk:116: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:211: display (union (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:224: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:234: toList (difference (fromList [1, 2]) (fromList [2, 3]))
-  ok   stdlib/hash_set.mdk:248: toList (filter (n => n > 1) (fromList [1, 2]))
-  ok   stdlib/hash_set.mdk:259: display (symmetricDifference (fromList [1, 2, 3]) (fromList [3, 4]))
-  ok   stdlib/hash_set.mdk:270: isDisjoint (fromList [1, 2]) (fromList [3, 4])
-  ok   stdlib/hash_set.mdk:272: isDisjoint (fromList [1, 2]) (fromList [2, 3])
-  ok   stdlib/hash_set.mdk:281: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:283: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:349: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:359: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:381: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:405: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:407: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:200: let s = fromList [1, 2] in let _ = deleteInPlace 1 s in toList s
+  ok   stdlib/hash_set.mdk:229: display (union (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:242: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:252: toList (difference (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:266: toList (filter (n => n > 1) (fromList [1, 2]))
+  ok   stdlib/hash_set.mdk:277: display (symmetricDifference (fromList [1, 2, 3]) (fromList [3, 4]))
+  ok   stdlib/hash_set.mdk:288: isDisjoint (fromList [1, 2]) (fromList [3, 4])
+  ok   stdlib/hash_set.mdk:290: isDisjoint (fromList [1, 2]) (fromList [2, 3])
+  ok   stdlib/hash_set.mdk:299: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:301: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:367: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:377: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:399: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:423: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:425: display (new () : HashSet Int)
 
-stdlib/hash_set.mdk: 21/21 passed
+stdlib/hash_set.mdk: 22/22 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashSet agrees with Eq and lists elements ascending" [eval] ... OK (100 tests passed)
 
 stdlib/hash_set.mdk: properties 2/2 passed
 
-stdlib/hash_set.mdk: total 23/23 passed
+stdlib/hash_set.mdk: total 24/24 passed

@@ -137,7 +137,15 @@ orElse p q = ByteParserE (input pos end => match runFrom p input pos end
 
 -- # Primitives
 
--- | A parser that always fails with `msg`, consuming nothing.
+{- | A parser that always fails with `msg`, consuming nothing.
+
+   ```medaka
+   import byte_parser.{ByteParser, byte, failWith, orElse}
+
+   -- The first byte of a message, with an error that says what was expected.
+   version : ByteParser U8
+   version = orElse (byte 1) (failWith "only version 1 is supported")
+   ``` -}
 export
 failWith : String -> ByteParser a
 failWith msg = ByteParserE (_ pos _ => BErr msg pos)
@@ -192,8 +200,11 @@ eofStep _ pos end
   | pos >= end = BOk () pos
   | otherwise = BErr "expected end of input" pos
 
--- | The byte at the current position, without consuming it. Fails at the
--- end of the input.
+{- | The byte at the current position, without consuming it. Fails at the
+   end of the input.
+
+   > run (deferThen peek (b => deferMap (rest => (b, rest)) (takeBytes 2))) (fromU8Array [|7, 8, 9|])
+   Ok (7, Bytes "0708") -}
 export
 peek : ByteParser U8
 peek = ByteParserE (input pos end =>
@@ -248,7 +259,12 @@ sepBy1 p sep = defer
     p)
   deferPure (x :: xs)
 
--- | Zero or more `p`, separated by `sep`.
+{- | Zero or more `p`, separated by `sep`.
+
+   > run (sepBy (byte 1) (byte 0)) (fromU8Array [|1, 0, 1, 0, 1|])
+   Ok [1, 1, 1]
+   > run (sepBy (byte 1) (byte 0)) (fromU8Array [|9|])
+   Ok [] -}
 export
 sepBy : ByteParser a -> ByteParser b -> ByteParser (List a)
 -- `parser` has the same combinator over its own abstract parser type.
@@ -267,7 +283,10 @@ optional : ByteParser a -> ByteParser (Option a)
 -- lint-disable-next-line rule-duplicate-body
 optional p = orElse (deferMap Some p) (deferPure None)
 
--- | The result of `p` parsed between `open` and `close`.
+{- | The result of `p` parsed between `open` and `close`.
+
+   > run (between (byte 40) (byte 41) (byte 65)) (fromU8Array [|40, 65, 41|])
+   Ok 65 -}
 export
 between : ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a
 -- `parser` has the same combinator over its own abstract parser type.
@@ -278,8 +297,11 @@ between open close p = defer
   _ <- close
   deferPure x
 
--- | The result of the first parser in the list that succeeds. Fails when
--- the list is empty or every parser fails.
+{- | The result of the first parser in the list that succeeds. Fails when
+   the list is empty or every parser fails.
+
+   > run (many (choice [byte 1, byte 2])) (fromU8Array [|2, 1, 3|])
+   Ok [2, 1] -}
 export
 choice : List (ByteParser a) -> ByteParser a
 choice [] = failWith "choice: no alternatives"
@@ -288,7 +310,20 @@ choice (q :: rest) = orElse q (choice rest)
 {- | One or more `p` separated by `op`, combined from the left.
 
    `op` yields a binary function, and each one is applied to the value so
-   far and the next `p`. -}
+   far and the next `p`.
+
+   This reads digits joined by minus signs, so `9-2-3` is `4`:
+
+   ```medaka
+   import byte_parser.{ByteParser, byte, chainl1, satisfy}
+   import u8 as U8
+
+   digit : ByteParser Int
+   digit = deferMap (b => U8.toInt b - 48) (satisfy (b => b >= 48 && b <= 57))
+
+   difference : ByteParser Int
+   difference = chainl1 digit (deferMap (_ => (-)) (byte 45))
+   ``` -}
 export
 chainl1 : ByteParser a -> ByteParser (a -> a -> a) -> ByteParser a
 chainl1 p op = defer

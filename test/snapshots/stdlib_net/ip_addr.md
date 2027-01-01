@@ -1,5 +1,5 @@
 # META
-source_lines=350
+source_lines=371
 stages=DESUGAR,MARK
 # SOURCE
 {- | IPv4 and IPv6 addresses.
@@ -99,7 +99,10 @@ toBytes : IpAddr -> Bytes
 toBytes (IpV4 a) = U32.toBytesBE a
 toBytes (IpV6 a b c d) = B.concat (map U32.toBytesBE [a, b, c, d])
 
--- | The address's version; an IPv4-mapped address is `V6`.
+{- | The address's version; an IPv4-mapped address is `V6`.
+
+   > map family [v4 10 0 0 1, loopbackV6]
+   [V4, V6] -}
 export
 family : IpAddr -> Family
 family (IpV4 _) = V4
@@ -131,7 +134,19 @@ loopbackV6 = IpV6 0 0 0 1
 
 {- | The IPv4 unspecified address, `0.0.0.0`.
 
-   A listener bound to it accepts on every interface. -}
+   A listener bound to it accepts on every interface.
+
+   ```medaka
+   import net as Net
+   import net.ip_addr.{unspecifiedV4}
+
+   -- Listens for clients on other machines as well as on this one.
+   main =
+     let greet = conn => Net.sendLine conn "hello"
+     Net.withListener (display unspecifiedV4) 7000 (listener =>
+         Net.serve listener greet)
+       |> resultOrPanic "greeter"
+   ``` -}
 export
 unspecifiedV4 : IpAddr
 unspecifiedV4 = IpV4 0
@@ -277,14 +292,20 @@ isPrivate ip = match unmap ip
     inRange a 0x0a000000 8 || inRange a 0xac100000 12 || inRange a 0xc0a80000 16
   IpV6 a _ _ _ => inRange a 0xfc000000 7
 
--- | Whether the address is link-local, in `169.254.0.0/16` or `fe80::/10`.
+{- | Whether the address is link-local, in `169.254.0.0/16` or `fe80::/10`.
+
+   > map isLinkLocal (parse "169.254.10.1")
+   Some True -}
 export
 isLinkLocal : IpAddr -> Bool
 isLinkLocal ip = match unmap ip
   IpV4 a => inRange a 0xa9fe0000 16
   IpV6 a _ _ _ => inRange a 0xfe800000 10
 
--- | Whether the address is multicast, in `224.0.0.0/4` or `ff00::/8`.
+{- | Whether the address is multicast, in `224.0.0.0/4` or `ff00::/8`.
+
+   > map isMulticast (parse "224.0.0.251")
+   Some True -}
 export
 isMulticast : IpAddr -> Bool
 isMulticast ip = match unmap ip

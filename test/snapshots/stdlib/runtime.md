@@ -1,5 +1,5 @@
 # META
-source_lines=1586
+source_lines=1701
 stages=DESUGAR,MARK
 # SOURCE
 {- | The functions built into the runtime: output, input, files, text and math.
@@ -50,20 +50,45 @@ extern flushStdout : Unit -> <Stdout> Unit
 
 -- # Input
 
--- | Reads one line from standard input, without its LF and a CR just before
--- it, as `file.readLine` reads a line. Bytes that are not valid UTF-8 read as
--- U+FFFD, one per ill-formed sequence.
+{- | Reads one line from standard input, without its LF and a CR just before
+   it, as `file.readLine` reads a line. Bytes that are not valid UTF-8 read as
+   U+FFFD, one per ill-formed sequence.
+
+   ```medaka
+   main =
+     putStr "name: "
+     flushStdout ()
+     println "hello, \{readLine ()}"
+   ``` -}
 extern readLine : Unit -> <Stdin> String
 
--- | Reads one line from standard input, or `None` at end of input. The line
--- ends as `readLine`'s does. Bytes that are not valid UTF-8 read as U+FFFD,
--- one per ill-formed sequence.
+{- | Reads one line from standard input, or `None` at end of input. The line
+   ends as `readLine`'s does. Bytes that are not valid UTF-8 read as U+FFFD,
+   one per ill-formed sequence.
+
+   An empty line is `Some ""`, so a loop ends at `None` and not at a blank
+   line:
+
+   ```medaka
+   countLines : Int -> <Stdin> Int
+   countLines n = match readLineOpt ()
+     Some _ => countLines (n + 1)
+     None => n
+
+   main = println (countLines 0)
+   ``` -}
 extern readLineOpt : Unit -> <Stdin> Option String
 
--- | Reads all of standard input. Bytes that are not valid UTF-8 read as
--- U+FFFD, one per ill-formed sequence. A read that fails, rather than reaching
--- the end of input, stops the program with the runtime error `E-STDIN-READ`;
--- so do the other readers here.
+{- | Reads all of standard input. Bytes that are not valid UTF-8 read as
+   U+FFFD, one per ill-formed sequence. A read that fails, rather than reaching
+   the end of input, stops the program with the runtime error `E-STDIN-READ`;
+   so do the other readers here.
+
+   ```medaka
+   import string.{words}
+
+   main = println (length (words (readAll ())))
+   ``` -}
 extern readAll : Unit -> <Stdin> String
 
 -- | Reads all of standard input as bytes, one `Int` from 0 to 255 per byte,
@@ -344,8 +369,14 @@ extern setModifiedTime : (path : String) ->
 export
 extern args : Unit -> List String
 
--- | The value of an environment variable, or `None` when it is unset.
--- Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+{- | The value of an environment variable, or `None` when it is unset.
+   Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+
+   ```medaka
+   main = match getEnv "HOME"
+     Some home => println home
+     None => println "HOME is not set"
+   ``` -}
 extern getEnv : (name : String) -> <Env name> Option String
 
 -- | The absolute path of the running executable. Bytes that are not valid
@@ -395,18 +426,25 @@ extern buildCommit : Unit -> String
 -- as `buildFingerprint`. "" when not stamped. Native-only.
 extern buildDate : Unit -> String
 
--- | Runs a program with arguments and waits for it. `Ok` carries the exit
--- code, the captured standard output, and the captured standard error; a
--- non-zero exit code is still `Ok`. A program that cannot be executed (no
--- file of that name, or one that is not executable) is `Ok` too, with the exit
--- code 127 and the host's message as its standard error. `Err` carries the
--- host's message when the run could not be started or its exit status could
--- not be read back, and begins `ENOTCAPABLE` when the file that would run is
--- outside an `Exec` bound of the call. A `program` written
--- without a `/` is looked up in `PATH`. The program inherits the environment,
--- the working directory, and the standard input. The captured output is read as UTF-8:
--- bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
--- data does not come back unchanged.
+{- | Runs a program with arguments and waits for it. `Ok` carries the exit
+   code, the captured standard output, and the captured standard error; a
+   non-zero exit code is still `Ok`. A program that cannot be executed (no
+   file of that name, or one that is not executable) is `Ok` too, with the exit
+   code 127 and the host's message as its standard error. `Err` carries the
+   host's message when the run could not be started or its exit status could
+   not be read back, and begins `ENOTCAPABLE` when the file that would run is
+   outside an `Exec` bound of the call. A `program` written
+   without a `/` is looked up in `PATH`. The program inherits the environment,
+   the working directory, and the standard input. The captured output is read as UTF-8:
+   bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
+   data does not come back unchanged.
+
+   ```medaka
+   main = match runCommand "git" ["rev-parse", "HEAD"]
+     Ok (0, out, _) => putStr out
+     Ok (code, _, err) => putStr "git ended with \{code}: \{err}"
+     Err message => println "git did not start: \{message}"
+   ``` -}
 extern runCommand : (program : String) ->
   List String ->
   <Exec program> Result String (Int, String, String)
@@ -434,11 +472,26 @@ extern runCommandBatch : (program : String) ->
 -- > map (r => map ((c, o, _) => (c, stringLength o, stringSlice 1048560 1048576 o)) r) (runCommandBatch "sh" 2 [["-c", "yes 0123456789abcde | head -c 1048576"], ["-c", "yes 0123456789abcde | head -c 1048576"]])
 -- [Ok (0, 1048576, "0123456789abcde\n"), Ok (0, 1048576, "0123456789abcde\n")]
 
--- | Ends the program with an exit code. The call does not return, so it
--- stands where a value of any type is due, as `panic` does.
+{- | Ends the program with an exit code. The call does not return, so it
+   stands where a value of any type is due, as `panic` does.
+
+   ```medaka
+   main = match fileExists "medaka.toml"
+     True => println "found a project"
+     False =>
+       ePutStrLn "no medaka.toml here"
+       exit 1
+   ``` -}
 extern exit : Int -> a
 
--- | Aborts the program with a message. Panics cannot be caught.
+{- | Aborts the program with a message. Panics cannot be caught.
+
+   ```medaka
+   -- The caller has checked that the list is not empty.
+   largest : List Int -> Int
+   largest [] = panic "largest: empty list"
+   largest (x :: rest) = fold max x rest
+   ``` -}
 extern panic : String -> a
 
 -- Coded-OOB abort, for a container's own `Index`/`IndexMut` impl to raise on
@@ -818,9 +871,13 @@ extern regionLeave : Int -> a -> a
 -- is the only way to repeat a stream. The generator is not for key material:
 -- use `osEntropyBytes`.
 
--- | A random integer between its two arguments, inclusive. Seeded per run
--- unless `setSeed` or `MEDAKA_SEED` fixes the stream; for key material use
--- `osEntropyBytes`.
+{- | A random integer between its two arguments, inclusive. Seeded per run
+   unless `setSeed` or `MEDAKA_SEED` fixes the stream; for key material use
+   `osEntropyBytes`.
+
+   ```medaka
+   main = println "you rolled \{randomInt 1 6}"
+   ``` -}
 extern randomInt : Int -> Int -> <Rand> Int
 
 -- | A random boolean. Seeded per run unless `setSeed` or `MEDAKA_SEED` fixes
@@ -835,10 +892,16 @@ extern randomFloat : Unit -> <Rand> Float
 -- the stream; for key material use `osEntropyBytes`.
 extern randomChar : Unit -> <Rand> Char
 
--- | Seeds the random number generator, making the following draws repeatable:
--- the same seed gives the same draws on every engine. Without it the stream is
--- seeded per run (see `MEDAKA_SEED` for a repeatable run without editing the
--- program). For key material use `osEntropyBytes`.
+{- | Seeds the random number generator, making the following draws repeatable:
+   the same seed gives the same draws on every engine. Without it the stream is
+   seeded per run (see `MEDAKA_SEED` for a repeatable run without editing the
+   program). For key material use `osEntropyBytes`.
+
+   ```medaka
+   main =
+     setSeed 42
+     println [randomInt 1 6, randomInt 1 6, randomInt 1 6]
+   ``` -}
 export
 extern setSeed : Int -> <Rand> Unit
 
@@ -914,7 +977,10 @@ extern charMaxBound : Char
 export
 extern intToFloat : Int -> Float
 
--- | A float truncated towards zero as an integer.
+{- | A float truncated towards zero as an integer.
+
+   > (floatToInt 2.9, floatToInt (-2.9))
+   (2, -2) -}
 extern floatToInt : Float -> Int
 
 -- | The remainder of `a / b` with the sign of `a`, as the `%` operator
@@ -925,24 +991,39 @@ extern floatRem : Float -> Float -> Float
 -- shifts never trap: an amount of 63 or more shifts every bit out, and a
 -- negative amount panics (runtime/medaka_rt.c, mdk_shift_left/mdk_shift_right).
 
--- | Bitwise and.
+{- | Bitwise and.
+
+   > bitAnd 12 10
+   8 -}
 extern bitAnd : Int -> Int -> Int
 
--- | Bitwise or.
+{- | Bitwise or.
+
+   > bitOr 12 10
+   14 -}
 extern bitOr : Int -> Int -> Int
 
--- | Bitwise exclusive or.
+{- | Bitwise exclusive or.
+
+   > bitXor 12 10
+   6 -}
 export
 extern bitXor : Int -> Int -> Int
 
--- | The first argument shifted left by the second, in bits. The bits shifted
--- past bit 62 are discarded, so bit 62 becomes the sign, and an amount of 63
--- or more gives `0`. A negative amount panics.
+{- | The first argument shifted left by the second, in bits. The bits shifted
+   past bit 62 are discarded, so bit 62 becomes the sign, and an amount of 63
+   or more gives `0`. A negative amount panics.
+
+   > shiftLeft 1 10
+   1024 -}
 extern shiftLeft : Int -> Int -> Int
 
--- | The first argument shifted right by the second, in bits, each vacated bit
--- a copy of the sign. An amount of 63 or more gives `0`, or `-1` for a
--- negative value. A negative amount panics.
+{- | The first argument shifted right by the second, in bits, each vacated bit
+   a copy of the sign. An amount of 63 or more gives `0`, or `-1` for a
+   negative value. A negative amount panics.
+
+   > (shiftRight 20 2, shiftRight (-20) 2)
+   (5, -5) -}
 export
 extern shiftRight : Int -> Int -> Int
 
@@ -1008,7 +1089,10 @@ extern floor : Float -> Float
 -- | The smallest integral value not less than the argument.
 extern ceil : Float -> Float
 
--- | The nearest integral value, with halves rounded away from zero.
+{- | The nearest integral value, with halves rounded away from zero.
+
+   > (round 2.5, round (-2.5))
+   (3.0, -3.0) -}
 extern round : Float -> Float
 
 -- | The integral part of the argument, rounding towards zero.
@@ -1322,15 +1406,26 @@ extern stringFromUtf8Bytes : Array Int -> String
 export
 extern charToStr : Char -> String
 
--- | A character's codepoint.
+{- | A character's codepoint.
+
+   > charCode 'a'
+   97 -}
 extern charCode : Char -> Int
 
--- | The character with a codepoint, or `None` when the codepoint is not a
--- Unicode scalar value.
+{- | The character with a codepoint, or `None` when the codepoint is not a
+   Unicode scalar value.
+
+   > charFromCode 233
+   Some 'é'
+   > charFromCode 0xD800
+   None -}
 export
 extern charFromCode : Int -> Option Char
 
--- | The number of codepoints in a string.
+{- | The number of codepoints in a string.
+
+   > (stringLength "café", stringByteLength "café")
+   (4, 5) -}
 export
 extern stringLength : String -> Int
 
@@ -1338,7 +1433,12 @@ extern stringLength : String -> Int
 export
 extern stringByteLength : String -> Int
 
--- | The characters at positions `[lo, hi)`, clamped to the string.
+{- | The characters at positions `[lo, hi)`, clamped to the string.
+
+   > stringSlice 1 3 "hello"
+   "el"
+   > stringSlice 3 99 "hello"
+   "lo" -}
 export
 extern stringSlice : Int -> Int -> String -> String
 
@@ -1352,11 +1452,17 @@ extern stringCodepointAtByte : String -> Int -> Int
 -- ordered, and on codepoint boundaries. Internal primitive for `string.mdk`.
 extern stringSliceBytes : Int -> Int -> String -> String
 
--- | The strings joined end to end.
+{- | The strings joined end to end.
+
+   > stringConcat ["a", "b", "c"]
+   "abc" -}
 extern stringConcat : List String -> String
 
--- | The position of the first occurrence of the first string in the second,
--- or `None`.
+{- | The position of the first occurrence of the first string in the second,
+   or `None`.
+
+   > stringIndexOf "l" "hello"
+   Some 2 -}
 extern stringIndexOf : String -> String -> Option Int
 
 -- | Whether the second string begins with the first.
@@ -1383,9 +1489,12 @@ extern stringFindBytesFrom : String -> String -> Int -> Int
 export
 extern stringLastIndexOf : String -> String -> Option Int
 
--- | The integer written in decimal in the string, with an optional leading
--- `-` or `+`, or `None` for an empty or non-numeric string or a value outside
--- the `Int` range.
+{- | The integer written in decimal in the string, with an optional leading
+   `-` or `+`, or `None` for an empty or non-numeric string or a value outside
+   the `Int` range.
+
+   > (stringToInt "42", stringToInt "4x")
+   (Some 42, None) -}
 export
 extern stringToInt : String -> Option Int
 
@@ -1393,14 +1502,20 @@ extern stringToInt : String -> Option Int
 export
 extern stringJoin : String -> List String -> String
 
--- | The string with its codepoints in reverse order.
+{- | The string with its codepoints in reverse order.
+
+   > stringReverse "stop"
+   "pots" -}
 export
 extern stringReverse : String -> String
 
 -- | The ordering of two strings, by codepoint.
 extern stringCompare : String -> String -> Ordering
 
--- | The float written in a string, or `None`.
+{- | The float written in a string, or `None`.
+
+   > (stringToFloat "2.5", stringToFloat "two")
+   (Some 2.5, None) -}
 extern stringToFloat : String -> Option Float
 
 -- # Characters

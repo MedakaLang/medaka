@@ -1,5 +1,5 @@
 # META
-source_lines=108
+source_lines=113
 stages=DESUGAR,MARK
 # SOURCE
 {- | Builders that turn application values into JSON values.
@@ -14,7 +14,12 @@ stages=DESUGAR,MARK
    would write a null:
 
    ```medaka
+   import json.{Json(..)}
+   import json.encoder.{field, list, object, optionalField}
+
    data User = User { name : String, email : Option String, tags : List String }
+
+   userJson : User -> Json
    userJson u = object [
      field "name" (JString u.name),
      optionalField "email" JString u.email,

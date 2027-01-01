@@ -1,5 +1,5 @@
 # META
-source_lines=728
+source_lines=734
 stages=DESUGAR,MARK
 # SOURCE
 {- | A date and time in UTC, to the millisecond.
@@ -726,7 +726,13 @@ parseHttp s =
 export impl Display DateTime where
   display dt = formatIso dt
 
--- | The current UTC date and time, to the second: `millisecond` is 0.
+{- | The current UTC date and time, to the second: `millisecond` is 0.
+
+   ```medaka
+   import time.date_time.{formatIso, now}
+
+   main = println "started at \{formatIso (now ())}"
+   ``` -}
 export
 now : Unit -> <Clock> DateTime
 now u = fromEpochSeconds (floatToInt (wallTimeSec u))

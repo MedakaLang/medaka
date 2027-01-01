@@ -749,7 +749,17 @@ as it is. The exception is `medaka test`'s interpreter, which captures a
 program's output as a string, so there bytes that are not UTF-8 are
 captured as U+FFFD.
 
-[Source of `writeStdout`](../../stdlib/bytes.mdk#L1068)
+```medaka
+import bytes.{writeStdout}
+import fs.{readFileBytes}
+
+-- Copies an image to standard output, as it is.
+main = match readFileBytes "logo.png"
+  Ok image => writeStdout image
+  Err e => println e
+```
+
+[Source of `writeStdout`](../../stdlib/bytes.mdk#L1078)
 
 ### `writeStderr`
 
@@ -768,7 +778,7 @@ write that fails is not reported, as for `ePutStr`. The tree evaluator
 (`medaka run --engine eval`) holds the text a program printed until it
 ends, so there the bytes come first, as `ePutStr`'s do.
 
-[Source of `writeStderr`](../../stdlib/bytes.mdk#L1082)
+[Source of `writeStderr`](../../stdlib/bytes.mdk#L1092)
 
 ## Runtime interop
 
@@ -792,7 +802,7 @@ Panics when `n` is negative or greater than the block's length.
 [|104, 105|]
 ```
 
-[Source of `fromByteBlockPrefix`](../../stdlib/bytes.mdk#L1110)
+[Source of `fromByteBlockPrefix`](../../stdlib/bytes.mdk#L1120)
 
 ### `adoptByteBlockUnsafe`
 
@@ -813,7 +823,7 @@ larger buffer use `fromByteBlockPrefix`.
 [|104, 105|]
 ```
 
-[Source of `adoptByteBlockUnsafe`](../../stdlib/bytes.mdk#L1127)
+[Source of `adoptByteBlockUnsafe`](../../stdlib/bytes.mdk#L1137)
 
 ### `lendByteBlockUnsafe`
 
@@ -833,7 +843,7 @@ to be immutable. Read it; do not write it.
 6
 ```
 
-[Source of `lendByteBlockUnsafe`](../../stdlib/bytes.mdk#L1140)
+[Source of `lendByteBlockUnsafe`](../../stdlib/bytes.mdk#L1150)
 
 ## Instances
 

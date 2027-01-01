@@ -1,5 +1,5 @@
 # META
-source_lines=711
+source_lines=748
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -217,7 +217,10 @@ chainOnto (Link _ k v rest) acc = (k, v) :: chainOnto rest acc
 
 {- | Stores `val` at `key`, replacing any existing value.
 
-   The table is changed in place and grows as needed. -}
+   The table is changed in place and grows as needed.
+
+   > let m = singleton "a" 1 in let _ = insertInPlace "a" 2 m in get "a" m
+   Some 2 -}
 export
 insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
 insertInPlace key val m = insertHashed (hash key) key val m
@@ -271,7 +274,20 @@ moveChain (Link h k v rest) fresh =
    `map.insertWith` does; when it is absent the table keeps `val`. The table is
    changed in place. With `m` holding `1 => 10`, after
    `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
-   answers `Some 710`. -}
+   answers `Some 710`.
+
+   It keeps a running total for each key:
+
+   ```medaka
+   import hash_map as HashMap
+   import hash_map.{HashMap}
+
+   totals : List (String, Int) -> HashMap String Int
+   totals sales =
+     let found = HashMap.new ()
+     each ((name, amount) => HashMap.insertWithInPlace (+) name amount found) sales
+     found
+   ``` -}
 export
 insertWithInPlace : (Eq k, Hashable k) =>
   (v -> v -> <e> v) ->
@@ -324,7 +340,25 @@ alterInPlace f key m =
    `f` runs only when the key is absent, and then once. The table is changed
    in place. `f` may itself write to the table; a value it stores at `key` is
    replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
-   answers `40`, and afterwards `get 4 m` answers `Some 40`. -}
+   answers `40`, and afterwards `get 4 m` answers `Some 40`.
+
+   It can keep results that are slow to compute:
+
+   ```medaka
+   import hash_map as HashMap
+   import hash_map.{HashMap}
+
+   fib : HashMap Int Int -> Int -> Int
+   fib seen n
+     | n < 2 = n
+     | otherwise =
+       HashMap.getOrInsertWithInPlace
+         (k => fib seen (k - 1) + fib seen (k - 2))
+         n
+         seen
+
+   main = println (fib (HashMap.new ()) 80)
+   ``` -}
 export
 getOrInsertWithInPlace : (Eq k, Hashable k) =>
   (k -> <e> v) ->
@@ -344,7 +378,10 @@ getOrInsertWithInPlace f key m =
 
 {- | Removes the entry at `key` from the table, in place.
 
-   Nothing happens when the key is absent. -}
+   Nothing happens when the key is absent.
+
+   > let m = fromList [(1, 10), (2, 20)] in let _ = deleteInPlace 1 m in entries m
+   [(2, 20)] -}
 export
 deleteInPlace : (Eq k, Hashable k) => k -> HashMap k v -> Unit
 deleteInPlace key m = deleteHashed (hash key) key m

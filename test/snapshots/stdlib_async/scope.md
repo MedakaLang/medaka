@@ -1,5 +1,5 @@
 # META
-source_lines=82
+source_lines=92
 stages=DESUGAR,MARK
 # SOURCE
 {- | Starting tasks that all end before the block that started them returns.
@@ -26,7 +26,17 @@ stages=DESUGAR,MARK
    ``` -}
 
 import async.{Async, Task, cancelScope, joinScope, spawnIn, spawnTaskIn}
-export import async.{Scope, scope}
+
+-- | The owner of the tasks started through it. `scope` makes one and hands it
+-- to its body.
+export import async.{Scope}
+
+{- | Runs a body with a scope of its own, and answers the body's value once
+   every task started through the scope has ended.
+
+   The section [Scopes](async.md#scopes) of `async` says what happens when a
+   task is cancelled. -}
+export import async.{scope}
 
 {- | Starts `child` as a task of the scope and continues at once.
 
@@ -86,7 +96,8 @@ join : Scope -> Async e Unit
 join owner = joinScope owner
 # DESUGAR
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "cancelScope" false) (mem "joinScope" false) (mem "spawnIn" false) (mem "spawnTaskIn" false))))
-(DUse true (UseGroup ("async") ((mem "Scope" false) (mem "scope" false))))
+(DUse true (UseGroup ("async") ((mem "Scope" false))))
+(DUse true (UseGroup ("async") ((mem "scope" false))))
 (DTypeSig true "spawn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "spawn" ((PVar "owner") (PVar "child")) (EApp (EApp (EVar "spawnIn") (EVar "owner")) (EVar "child")))
 (DTypeSig true "spawnTask" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a"))))))
@@ -97,7 +108,8 @@ join owner = joinScope owner
 (DFunDef false "join" ((PVar "owner")) (EApp (EVar "joinScope") (EVar "owner")))
 # MARK
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "cancelScope" false) (mem "joinScope" false) (mem "spawnIn" false) (mem "spawnTaskIn" false))))
-(DUse true (UseGroup ("async") ((mem "Scope" false) (mem "scope" false))))
+(DUse true (UseGroup ("async") ((mem "Scope" false))))
+(DUse true (UseGroup ("async") ((mem "scope" false))))
 (DTypeSig true "spawn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "spawn" ((PVar "owner") (PVar "child")) (EApp (EApp (EVar "spawnIn") (EVar "owner")) (EVar "child")))
 (DTypeSig true "spawnTask" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a"))))))

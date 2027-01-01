@@ -364,7 +364,16 @@ Types: [`Trailing`](#trailing), [`ArgSpec`](#argspec)
 
 The specification with a trailing-section policy.
 
-[Source of `withTrailing`](../../stdlib/args.mdk#L259)
+```medaka
+> map
+>     (found => found.rest)
+>     (parse
+>       (withTrailing TrailingAfterSeparator (spec "run" [switch ["-v"] "say more"]))
+>       ["-v", "--", "ls", "-l"])
+Ok ["ls", "-l"]
+```
+
+[Source of `withTrailing`](../../stdlib/args.mdk#L266)
 
 ### `withUnknown`
 
@@ -377,7 +386,14 @@ Types: [`Unknown`](#unknown), [`ArgSpec`](#argspec)
 
 The specification with an unknown-flag policy.
 
-[Source of `withUnknown`](../../stdlib/args.mdk#L264)
+```medaka
+> map
+>     (found => found.given)
+>     (parse (withUnknown CollectUnknown (spec "set" [])) ["--color", "red"])
+Ok [("--color", Some "red")]
+```
+
+[Source of `withUnknown`](../../stdlib/args.mdk#L276)
 
 ### `withStrictDash`
 
@@ -397,7 +413,7 @@ See `ArgSpec`.
 Err "medaka x: unrecognized flag '-foo' (known: none)"
 ```
 
-[Source of `withStrictDash`](../../stdlib/args.mdk#L274)
+[Source of `withStrictDash`](../../stdlib/args.mdk#L286)
 
 ### `withOperands`
 
@@ -416,7 +432,7 @@ takes, in place of `[arguments]`.
 "usage: census <directory>..."
 ```
 
-[Source of `withOperands`](../../stdlib/args.mdk#L283)
+[Source of `withOperands`](../../stdlib/args.mdk#L295)
 
 ### `withNoOperands`
 
@@ -437,7 +453,7 @@ usage line names no operands, and an argument no flag claims is refused.
 Err "census: unexpected argument 'src' (census takes no arguments)"
 ```
 
-[Source of `withNoOperands`](../../stdlib/args.mdk#L294)
+[Source of `withNoOperands`](../../stdlib/args.mdk#L306)
 
 ## Renderings of a specification
 
@@ -457,7 +473,7 @@ A flag's canonical name, the first in its `names`.
 "-w"
 ```
 
-[Source of `canonical`](../../stdlib/args.mdk#L304)
+[Source of `canonical`](../../stdlib/args.mdk#L316)
 
 ### `rosterOf`
 
@@ -477,7 +493,7 @@ This is the `(known: ...)` list in an unknown-flag error.
 ["--json", "--release", "-r"]
 ```
 
-[Source of `rosterOf`](../../stdlib/args.mdk#L316)
+[Source of `rosterOf`](../../stdlib/args.mdk#L328)
 
 ### `commandOf`
 
@@ -497,7 +513,7 @@ The name a specification's messages start with.
 "census"
 ```
 
-[Source of `commandOf`](../../stdlib/args.mdk#L326)
+[Source of `commandOf`](../../stdlib/args.mdk#L338)
 
 ### `unknownFlagMessage`
 
@@ -515,7 +531,7 @@ The error for a flag the specification does not know.
 "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
 
-[Source of `unknownFlagMessage`](../../stdlib/args.mdk#L340)
+[Source of `unknownFlagMessage`](../../stdlib/args.mdk#L352)
 
 ### `unexpectedOperandMessage`
 
@@ -534,7 +550,7 @@ takes none.
 "census: unexpected argument 'src' (census takes no arguments)"
 ```
 
-[Source of `unexpectedOperandMessage`](../../stdlib/args.mdk#L353)
+[Source of `unexpectedOperandMessage`](../../stdlib/args.mdk#L365)
 
 ### `missingValueMessage`
 
@@ -553,7 +569,7 @@ typed.
 "medaka build: -o requires a value"
 ```
 
-[Source of `missingValueMessage`](../../stdlib/args.mdk#L363)
+[Source of `missingValueMessage`](../../stdlib/args.mdk#L375)
 
 ### `invalidValueMessage`
 
@@ -575,7 +591,7 @@ The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept
 "medaka gate: --jobs: integer out of range, got '99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903"
 ```
 
-[Source of `invalidValueMessage`](../../stdlib/args.mdk#L375)
+[Source of `invalidValueMessage`](../../stdlib/args.mdk#L387)
 
 ### `helpBlockOf`
 
@@ -596,7 +612,7 @@ columns, with no trailing newline.
 "  --write, -w    rewrite in place\n  --out <PATH>   where to write"
 ```
 
-[Source of `helpBlockOf`](../../stdlib/args.mdk#L399)
+[Source of `helpBlockOf`](../../stdlib/args.mdk#L411)
 
 ### `flagLabel`
 
@@ -615,7 +631,7 @@ name.
 "--check"
 ```
 
-[Source of `flagLabel`](../../stdlib/args.mdk#L410)
+[Source of `flagLabel`](../../stdlib/args.mdk#L422)
 
 ### `usageOf`
 
@@ -636,7 +652,7 @@ table of `helpBlockOf` when it has a public flag. No trailing newline.
 "usage: census [arguments]"
 ```
 
-[Source of `usageOf`](../../stdlib/args.mdk#L447)
+[Source of `usageOf`](../../stdlib/args.mdk#L459)
 
 ### `usageExitCode`
 
@@ -651,7 +667,7 @@ The exit code for a usage error.
 1
 ```
 
-[Source of `usageExitCode`](../../stdlib/args.mdk#L464)
+[Source of `usageExitCode`](../../stdlib/args.mdk#L476)
 
 ## Parsing
 
@@ -677,7 +693,7 @@ Ok ["a.mdk", "b.mdk"]
 Err "medaka fmt: unrecognized flag '--zzz' (known: --write, -w)"
 ```
 
-[Source of `parse`](../../stdlib/args.mdk#L480)
+[Source of `parse`](../../stdlib/args.mdk#L492)
 
 ## A script's own arguments
 
@@ -695,7 +711,7 @@ arguments, print the usage text, or stop on an error sentence.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Outcome`](../../stdlib/args.mdk#L741)
+[Source of `Outcome`](../../stdlib/args.mdk#L753)
 
 ### `outcomeOf`
 
@@ -718,7 +734,7 @@ HelpAsked
 Refused "census: unrecognized flag '--zzz' (known: --all)"
 ```
 
-[Source of `outcomeOf`](../../stdlib/args.mdk#L756)
+[Source of `outcomeOf`](../../stdlib/args.mdk#L768)
 
 ### `scriptUsageExitCode`
 
@@ -733,7 +749,7 @@ The exit code of a script whose arguments were refused.
 2
 ```
 
-[Source of `scriptUsageExitCode`](../../stdlib/args.mdk#L806)
+[Source of `scriptUsageExitCode`](../../stdlib/args.mdk#L818)
 
 ### `parseOrExit`
 
@@ -750,7 +766,22 @@ On `--help` or `-h` it prints `usageOf` on standard output and exits
 with status 0. On an argument the specification refuses it prints the
 error sentence on standard error and exits with `scriptUsageExitCode`.
 
-[Source of `parseOrExit`](../../stdlib/args.mdk#L815)
+```medaka
+import args.{flag, parseOrExit, script, switch}
+import fs.{readLines}
+
+main =
+  let found =
+    parseOrExit (script "count" [switch ["--all"] "count blank lines too"])
+  let keep = line => flag "--all" found || line /= ""
+  each
+    (path =>
+      let lines = resultOrPanic "count" (readLines path)
+      println "\{path}: \{count keep lines}")
+    found.positionals
+```
+
+[Source of `parseOrExit`](../../stdlib/args.mdk#L842)
 
 ## Querying a parse
 
@@ -768,7 +799,7 @@ Whether the flag was given.
 Ok False
 ```
 
-[Source of `flag`](../../stdlib/args.mdk#L852)
+[Source of `flag`](../../stdlib/args.mdk#L879)
 
 ### `flagValue`
 
@@ -786,7 +817,7 @@ The value of the flag's first occurrence, or `None`.
 Ok (Some "a")
 ```
 
-[Source of `flagValue`](../../stdlib/args.mdk#L862)
+[Source of `flagValue`](../../stdlib/args.mdk#L889)
 
 ### `lastValue`
 
@@ -804,7 +835,7 @@ The value of the flag's last occurrence, or `None`.
 Ok (Some "b")
 ```
 
-[Source of `lastValue`](../../stdlib/args.mdk#L876)
+[Source of `lastValue`](../../stdlib/args.mdk#L903)
 
 ### `flagInt`
 
@@ -827,7 +858,7 @@ Ok (Some 4)
 Ok None
 ```
 
-[Source of `flagInt`](../../stdlib/args.mdk#L898)
+[Source of `flagInt`](../../stdlib/args.mdk#L925)
 
 ### `flagFloat`
 
@@ -848,7 +879,7 @@ checked, so `None` means the flag was not given.
 Ok (Some 1.5)
 ```
 
-[Source of `flagFloat`](../../stdlib/args.mdk#L909)
+[Source of `flagFloat`](../../stdlib/args.mdk#L936)
 
 ### `flagValues`
 
@@ -867,5 +898,5 @@ Ok ["a", "b"]
 Ok ["a", "b"]
 ```
 
-[Source of `flagValues`](../../stdlib/args.mdk#L920)
+[Source of `flagValues`](../../stdlib/args.mdk#L947)
 

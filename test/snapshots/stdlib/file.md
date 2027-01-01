@@ -1,5 +1,5 @@
 # META
-source_lines=507
+source_lines=639
 stages=DESUGAR,MARK
 # SOURCE
 {- | Open files, read or written a piece at a time.
@@ -86,7 +86,20 @@ export data Reader (path : Authority FileRead) =
 export data Writer (path : Authority FileWrite) =
   Writer (String @path) Int (Ref (List Bytes, Int))
 
--- | Opens a file for reading.
+{- | Opens a file for reading.
+
+   `withReader` closes the file by itself. Open one by hand when it has to
+   outlive a callback:
+
+   ```medaka
+   import file as F
+
+   main = match F.openReader "input.txt"
+     Err e => println e
+     Ok input =>
+       println (debug (F.readLine input))
+       resultOrPanic "input.txt" (F.closeReader input)
+   ``` -}
 export
 openReader : (path : String) -> <FileRead path> Result IoError (Reader path)
 openReader path =
@@ -117,7 +130,21 @@ openAppender path =
 
 {- | Reads up to `count` bytes. A read may return fewer bytes than requested.
    An empty result means end of file when `count` is positive. A zero count
-   returns empty bytes, and a negative count is an error. -}
+   returns empty bytes, and a negative count is an error.
+
+   The first bytes of a file tell what kind it is:
+
+   ```medaka
+   import bytes as B
+   import file as F
+   import io_error.{IoError}
+   import u8
+
+   isPng : (path : String) -> <FileRead path> Result IoError Bool
+   isPng path =
+     let signature = B.fromArrayAssumeByteDomain [|137, 80, 78, 71|]
+     map (== signature) (F.withReader path (input => F.read input 4))
+   ``` -}
 export
 read : Reader p -> Int -> <FileRead p> Result IoError Bytes
 read (Reader path token buffer) count =
@@ -158,13 +185,30 @@ refillReader path token buffer =
       buffer := (available, 0)
       Ok (B.length available > 0)
 
--- | Reads through the next occurrence of a byte, including the delimiter.
---
--- Returns `None` at end of file when no bytes remain. A final unterminated
--- record is returned once. The reader retains bytes after the delimiter for
--- the next operation, so this can be mixed with `read` and `seekReader`.
--- Memory usage grows with the record being read. On an I/O failure, bytes
--- already consumed from the reader are not restored.
+{- | Reads through the next occurrence of a byte, including the delimiter.
+
+   Returns `None` at end of file when no bytes remain. A final unterminated
+   record is returned once. The reader retains bytes after the delimiter for
+   the next operation, so this can be mixed with `read` and `seekReader`.
+   Memory usage grows with the record being read. On an I/O failure, bytes
+   already consumed from the reader are not restored.
+
+   `find -print0` ends each name with a zero byte, because a name can hold a
+   newline. This reads such a list:
+
+   ```medaka
+   import bytes.{decodeUtf8Lossy}
+   import file as F
+   import file.{Reader}
+   import io_error.{IoError}
+   import u8 as U8
+
+   names : Reader p -> List String -> <FileRead p> Result IoError (List String)
+   names input found = match F.readUntil input (U8.truncate 0)
+     Err e => Err e
+     Ok None => Ok found
+     Ok (Some record) => names input (decodeUtf8Lossy record :: found)
+   ``` -}
 export
 readUntil : Reader p -> U8 -> <FileRead p> Result IoError (Option Bytes)
 readUntil (Reader path token buffer) delimiter = do
@@ -221,7 +265,19 @@ readUntilStep path token buffer delimiter out _ = do
    line without LF retains its bytes, including a trailing CR. An empty file
    has no lines and a trailing LF does not add an extra line. Malformed UTF-8
    returns `io_error.InvalidData` after consuming the line, so reading may continue.
-   The line and the reader's buffer occupy memory while the line is read. -}
+   The line and the reader's buffer occupy memory while the line is read.
+
+   To skip a header and read the line after it:
+
+   ```medaka
+   import file as F
+   import io_error.{IoError}
+
+   secondLine : (path : String) -> <FileRead path> Result IoError (Option String)
+   secondLine path = F.withReader path (input => do
+     F.readLine input
+     F.readLine input)
+   ``` -}
 export
 readLine : Reader p -> <FileRead p> Result IoError (Option String)
 readLine (reader@(Reader path _ _)) = do
@@ -239,14 +295,25 @@ readLine (reader@(Reader path _ _)) = do
         Some text => Ok (Some text)
         None => Err (newAt path InvalidData "line is not valid UTF-8")
 
--- | Folds UTF-8 lines from left to right, stopping at the first failure.
---
--- The callback receives the accumulator and the next line, read as `readLine`
--- reads it: without its LF, and without a CR just before that LF, so a file
--- with CRLF line ends gives the same lines as one with LF. A callback error
--- is returned immediately, leaving the reader positioned after that line.
--- Each line is read and released before the next one is requested, apart from
--- values retained by the callback in its accumulator.
+{- | Folds UTF-8 lines from left to right, stopping at the first failure.
+
+   The callback receives the accumulator and the next line, read as `readLine`
+   reads it: without its LF, and without a CR just before that LF, so a file
+   with CRLF line ends gives the same lines as one with LF. A callback error
+   is returned immediately, leaving the reader positioned after that line.
+   Each line is read and released before the next one is requested, apart from
+   values retained by the callback in its accumulator.
+
+   ```medaka
+   import file as F
+   import io_error.{IoError}
+   import string.{contains}
+
+   countErrors : (path : String) -> <FileRead path> Result IoError Int
+   countErrors path =
+     let step = n line => Ok (if contains "ERROR" line then n + 1 else n)
+     F.withReader path (input => F.foldLines input step 0)
+   ``` -}
 export
 foldLines : Reader p ->
   (a -> String -> <FileRead p | e> Result IoError a) ->
@@ -318,7 +385,17 @@ boundedLeaf step initial count0 = go initial count0
    The bytes of one call are never split: they reach the file in one host
    write, together with whatever was buffered before them or on their own. So
    on a writer from `openAppender`, the bytes of one call land at the end of
-   the file in one piece even while another process appends to it. -}
+   the file in one piece even while another process appends to it.
+
+   ```medaka
+   import bytes.{encodeUtf8}
+   import file as F
+
+   main =
+     F.withWriter "squares.txt" (out =>
+         forEach (n => F.write out (encodeUtf8 "\{n * n}\n")) [1..=1000])
+       |> resultOrPanic "squares.txt"
+   ``` -}
 export
 write : Writer p -> Bytes -> <FileWrite p> Result IoError Unit
 write (writer@(Writer path token buffer)) bytes = do
@@ -347,7 +424,22 @@ writeBlock path token bytes =
     (fileError path)
     (fileWriteBlockRaw path token (B.lendByteBlockUnsafe bytes))
 
--- | Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
+{- | Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
+
+   A writer keeps up to one buffer of bytes to itself. Flush it when another
+   program should see what has been written so far:
+
+   ```medaka
+   import bytes.{encodeUtf8}
+   import file as F
+   import file.{Writer}
+   import io_error.{IoError}
+
+   report : Writer p -> String -> <FileWrite p> Result IoError Unit
+   report out line = do
+     F.write out (encodeUtf8 "\{line}\n")
+     F.flush out
+   ``` -}
 export
 flush : Writer p -> <FileWrite p> Result IoError Unit
 flush (Writer path token buffer) =
@@ -356,7 +448,23 @@ flush (Writer path token buffer) =
     (_ => buffer := ([], 0))
     (writeBlock path token (B.concat (reverse parts)))
 
--- | Moves the reader to an absolute byte offset from the start of the file.
+{- | Moves the reader to an absolute byte offset from the start of the file.
+
+   To read the last `count` bytes of a file:
+
+   ```medaka
+   import bytes.{Bytes}
+   import file as F
+   import fs.{fileSize}
+   import io_error.{IoError}
+
+   lastBytes : (path : String) -> Int -> <FileRead path> Result IoError Bytes
+   lastBytes path count = do
+     size <- fileSize path
+     F.withReader path (input => do
+       F.seekReader input (max 0 (size - count))
+       F.read input count)
+   ``` -}
 export
 seekReader : Reader p -> Int -> <FileRead p> Result IoError Unit
 seekReader (Reader path token buffer) offset =
@@ -417,7 +525,17 @@ withWriter path body = do
   map (_ => value) closed
 
 {- | Opens an appender, runs `body`, and closes it when `body` returns.
-   A callback error takes precedence over a close error. -}
+   A callback error takes precedence over a close error.
+
+   ```medaka
+   import bytes.{encodeUtf8}
+   import file as F
+   import io_error.{IoError}
+
+   logAll : List String -> <FileWrite "run.log"> Result IoError Unit
+   logAll entries = F.withAppender "run.log" (out =>
+     forEach (entry => F.write out (encodeUtf8 "\{entry}\n")) entries)
+   ``` -}
 export
 withAppender : (path : String) ->
   (Writer path -> <FileWrite path | e> Result IoError a) ->
@@ -438,7 +556,21 @@ withAppender path body = do
    An `Err`'s subject names the file it is about. A directory is an `Err` of
    kind `io_error.IsADirectory`, any other path that is not a regular file is
    one of kind `io_error.InvalidInput`, and a missing path is one of kind
-   `io_error.NotFound`. Both files are closed on every path. -}
+   `io_error.NotFound`. Both files are closed on every path.
+
+   ```medaka
+   import file.{sameContent}
+   import fs.{copyFile}
+   import io_error.{IoError}
+
+   -- Copies `src` over `dst` only where that changes `dst`.
+   update : (src : String) ->
+     (dst : String) ->
+     <FileRead, FileWrite> Result IoError Unit
+   update src dst = match sameContent src dst
+     Ok True => Ok ()
+     _ => copyFile src dst
+   ``` -}
 export
 sameContent : (a : String) ->
   (b : String) ->

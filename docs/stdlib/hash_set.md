@@ -142,7 +142,22 @@ Adds `x` to the set, in place.
 
 Nothing happens when `x` is already a member. The set grows as needed.
 
-[Source of `insertInPlace`](../../stdlib/hash_set.mdk#L138)
+```medaka
+import hash_set as HashSet
+
+-- The first value that occurs twice.
+firstRepeat : List String -> Option String
+firstRepeat words =
+  let seen = HashSet.new ()
+  let isRepeat =
+    word =>
+      let known = HashSet.has word seen
+      HashSet.insertInPlace word seen
+      known
+  find isRepeat words
+```
+
+[Source of `insertInPlace`](../../stdlib/hash_set.mdk#L153)
 
 ### `deleteInPlace`
 
@@ -157,7 +172,12 @@ Removes `x` from the set, in place.
 
 Nothing happens when `x` is not a member.
 
-[Source of `deleteInPlace`](../../stdlib/hash_set.mdk#L184)
+```medaka
+> let s = fromList [1, 2] in let _ = deleteInPlace 1 s in toList s
+[2]
+```
+
+[Source of `deleteInPlace`](../../stdlib/hash_set.mdk#L202)
 
 ### `clearInPlace`
 
@@ -170,7 +190,7 @@ Removes every element from the set, in place.
 The set keeps working afterwards: a later `insertInPlace` adds to an empty
 set.
 
-[Source of `clearInPlace`](../../stdlib/hash_set.mdk#L199)
+[Source of `clearInPlace`](../../stdlib/hash_set.mdk#L217)
 
 ## Combining
 
@@ -192,7 +212,7 @@ The result shares nothing mutable with either argument.
 "HashSet { 1, 2, 3 }"
 ```
 
-[Source of `union`](../../stdlib/hash_set.mdk#L213)
+[Source of `union`](../../stdlib/hash_set.mdk#L231)
 
 ### `intersection`
 
@@ -212,7 +232,7 @@ The result shares nothing mutable with either argument.
 [2]
 ```
 
-[Source of `intersection`](../../stdlib/hash_set.mdk#L226)
+[Source of `intersection`](../../stdlib/hash_set.mdk#L244)
 
 ### `difference`
 
@@ -232,7 +252,7 @@ The result shares nothing mutable with either argument.
 [1]
 ```
 
-[Source of `difference`](../../stdlib/hash_set.mdk#L236)
+[Source of `difference`](../../stdlib/hash_set.mdk#L254)
 
 ### `filter`
 
@@ -256,7 +276,7 @@ prelude's.
 [2]
 ```
 
-[Source of `filter`](../../stdlib/hash_set.mdk#L250)
+[Source of `filter`](../../stdlib/hash_set.mdk#L268)
 
 ### `symmetricDifference`
 
@@ -276,7 +296,7 @@ The result shares nothing mutable with either argument.
 "HashSet { 1, 2, 4 }"
 ```
 
-[Source of `symmetricDifference`](../../stdlib/hash_set.mdk#L261)
+[Source of `symmetricDifference`](../../stdlib/hash_set.mdk#L279)
 
 ### `isDisjoint`
 
@@ -296,7 +316,7 @@ True
 False
 ```
 
-[Source of `isDisjoint`](../../stdlib/hash_set.mdk#L274)
+[Source of `isDisjoint`](../../stdlib/hash_set.mdk#L292)
 
 ### `isSubsetOf`
 
@@ -316,7 +336,7 @@ True
 False
 ```
 
-[Source of `isSubsetOf`](../../stdlib/hash_set.mdk#L285)
+[Source of `isSubsetOf`](../../stdlib/hash_set.mdk#L303)
 
 ## Instances
 
@@ -338,7 +358,7 @@ set as it was when it started.
 3
 ```
 
-[Source of `Foldable HashSet`](../../stdlib/hash_set.mdk#L351)
+[Source of `Foldable HashSet`](../../stdlib/hash_set.mdk#L369)
 
 ### `Eq (HashSet a)`
 
@@ -356,7 +376,7 @@ internal layout.
 True
 ```
 
-[Source of `Eq (HashSet a)`](../../stdlib/hash_set.mdk#L383)
+[Source of `Eq (HashSet a)`](../../stdlib/hash_set.mdk#L401)
 
 ### `Debug (HashSet a)`
 
@@ -370,7 +390,7 @@ Types: [`Debug`](core.md#debug)
 text depends on the set's layout. Compare sets with `eq`, not by their
 rendering.
 
-[Source of `Debug (HashSet a)`](../../stdlib/hash_set.mdk#L389)
+[Source of `Debug (HashSet a)`](../../stdlib/hash_set.mdk#L407)
 
 ### `Display (HashSet a)`
 
@@ -390,5 +410,5 @@ ascending order, so the text depends only on the elements.
 "HashSet {}"
 ```
 
-[Source of `Display (HashSet a)`](../../stdlib/hash_set.mdk#L409)
+[Source of `Display (HashSet a)`](../../stdlib/hash_set.mdk#L427)
 

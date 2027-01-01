@@ -475,7 +475,12 @@ the smallest doubling that holds the result, so appending many elements
 costs one copy of the live prefix (when it grows) and one copy of `xs`,
 not one grow per element.
 
-[Source of `pushArrayInPlace`](../../stdlib/vector.mdk#L621)
+```medaka
+> let v = fromList [1, 2] in let _ = pushArrayInPlace [|3, 4|] v in toList v
+[1, 2, 3, 4]
+```
+
+[Source of `pushArrayInPlace`](../../stdlib/vector.mdk#L624)
 
 ### `partsUnsafe`
 
@@ -490,7 +495,7 @@ For a caller that scans elements in place and would rather not pay
 write through it is visible in the vector, and slots at or past the
 returned length are spare capacity, not live elements.
 
-[Source of `partsUnsafe`](../../stdlib/vector.mdk#L641)
+[Source of `partsUnsafe`](../../stdlib/vector.mdk#L644)
 
 ## Instances
 

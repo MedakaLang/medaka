@@ -53,7 +53,18 @@ The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
 `key` may be any length, including empty.
 
-[Source of `sha256`](../../stdlib/crypto/hmac.mdk#L91)
+The tag of a request lets its receiver check that it was sent by someone who
+has the key. Compare tags with `ctEq`:
+
+```medaka
+import bytes.{Bytes, encodeUtf8}
+import crypto.hmac as Hmac
+
+isGenuine : Bytes -> String -> Bytes -> Bool
+isGenuine key body tag = Hmac.ctEq tag (Hmac.sha256 key (encodeUtf8 body))
+```
+
+[Source of `sha256`](../../stdlib/crypto/hmac.mdk#L102)
 
 ## `HmacSha256Key`
 
@@ -71,7 +82,7 @@ under the same key, such as PBKDF2's per-iteration folding: each
 the inner and outer hash, two SHA-256 compressions for a message that
 fits in the tag's own 32 bytes, instead of `sha256`'s four.
 
-[Source of `HmacSha256Key`](../../stdlib/crypto/hmac.mdk#L124)
+[Source of `HmacSha256Key`](../../stdlib/crypto/hmac.mdk#L135)
 
 ## `sha256Key`
 
@@ -84,7 +95,7 @@ Types: [`Bytes`](bytes.md#bytes-1), [`HmacSha256Key`](#hmacsha256key)
 
 Precomputes the ipad/opad compressions for `key`, once.
 
-[Source of `sha256Key`](../../stdlib/crypto/hmac.mdk#L128)
+[Source of `sha256Key`](../../stdlib/crypto/hmac.mdk#L139)
 
 ## `sha256WithKey`
 
@@ -100,5 +111,16 @@ The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 Byte-for-byte the same tag `sha256` gives for the same key and
 message.
 
-[Source of `sha256WithKey`](../../stdlib/crypto/hmac.mdk#L140)
+```medaka
+import bytes.{Bytes}
+import crypto.hmac as Hmac
+
+-- The tags of many messages under one key.
+tags : Bytes -> List Bytes -> List Bytes
+tags key messages =
+  let ready = Hmac.sha256Key key
+  map (Hmac.sha256WithKey ready) messages
+```
+
+[Source of `sha256WithKey`](../../stdlib/crypto/hmac.mdk#L162)
 
