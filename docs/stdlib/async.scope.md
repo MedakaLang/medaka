@@ -36,7 +36,10 @@ both left right = scope (owner => defer
 data Scope  -- abstract: the constructors are not exported
 ```
 
-[Source of `Scope`](../../stdlib/async/scope.mdk#L25)
+The owner of the tasks started through it. `scope` makes one and hands it
+to its body.
+
+[Source of `Scope`](../../stdlib/async/scope.mdk#L28)
 
 ## `scope`
 
@@ -46,7 +49,13 @@ scope : (Scope -> Async e a) -> Async e a
 
 Types: [`Async`](async.md#async-1)
 
-[Source of `scope`](../../stdlib/async/scope.mdk#L25)
+Runs a body with a scope of its own, and answers the body's value once
+every task started through the scope has ended.
+
+The section [Scopes](async.md#scopes) of `async` says what happens when a
+task is cancelled.
+
+[Source of `scope`](../../stdlib/async/scope.mdk#L35)
 
 ## `spawn`
 
@@ -75,7 +84,7 @@ protected opens a scope of its own inside the `async.shield`.
 ["child"]
 ```
 
-[Source of `spawn`](../../stdlib/async/scope.mdk#L42)
+[Source of `spawn`](../../stdlib/async/scope.mdk#L52)
 
 ## `spawnTask`
 
@@ -97,7 +106,7 @@ with `spawn` does.
 7
 ```
 
-[Source of `spawnTask`](../../stdlib/async/scope.mdk#L54)
+[Source of `spawnTask`](../../stdlib/async/scope.mdk#L64)
 
 ## `cancel`
 
@@ -122,7 +131,7 @@ its start.
 "ended"
 ```
 
-[Source of `cancel`](../../stdlib/async/scope.mdk#L69)
+[Source of `cancel`](../../stdlib/async/scope.mdk#L79)
 
 ## `join`
 
@@ -143,5 +152,5 @@ task of the scope that calls it waits for itself, which never ends.
 ["after", "child"]
 ```
 
-[Source of `join`](../../stdlib/async/scope.mdk#L80)
+[Source of `join`](../../stdlib/async/scope.mdk#L90)
 

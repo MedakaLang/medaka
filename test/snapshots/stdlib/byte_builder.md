@@ -1,5 +1,5 @@
 # META
-source_lines=546
+source_lines=567
 stages=DESUGAR,MARK
 # SOURCE
 {- | Writing binary formats: integers and bytes, in either byte order.
@@ -147,8 +147,29 @@ export
 partsUnsafe : Builder -> (MutBytes, Int)
 partsUnsafe (Builder backing len) = (MB.adoptByteBlockUnsafe !backing, !len)
 
--- | Appends a `U16` as two bytes, most significant byte first. The inverse
--- of `byte_parser.beU16`.
+{- | Appends a `U16` as two bytes, most significant byte first. The inverse
+   of `byte_parser.beU16`.
+
+   ```medaka
+   import byte_builder as Builder
+   import bytes as B
+   import bytes.{Bytes}
+   import u16 as U16
+
+   -- The length of the text in two bytes, and then the text. `None` for a text
+   -- that is too long for two bytes to count.
+   lengthPrefixed : String -> Option Bytes
+   lengthPrefixed text =
+     let body = B.encodeUtf8 text
+     map (withLength body) (U16.tryFromInt (B.length body))
+
+   withLength : Bytes -> U16 -> Bytes
+   withLength body size =
+     let buf = Builder.new ()
+     Builder.emitU16BE size buf
+     Builder.emitBytes body buf
+     Builder.buildBytes buf
+   ``` -}
 export
 emitU16BE : U16 -> Builder -> Unit
 emitU16BE v buf =

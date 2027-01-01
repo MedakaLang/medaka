@@ -15,6 +15,27 @@ what a server has read into a `Request`, and `serializeResponse` turns a
 `Response` into what it writes back. Nothing here opens a connection, sends
 a request or speaks TLS.
 
+```medaka
+import bytes as B
+import bytes.{Bytes}
+import http.{
+  makeResponse, parseRequest, requestMethod, requestTarget, serializeResponse
+}
+
+-- What a server sends back for the bytes of one request.
+answer : Bytes -> Result String Bytes
+answer input = do
+  request <- parseRequest input
+  response <- match (requestMethod request, requestTarget request)
+    ("GET", "/") => makeResponse 200 "OK" [] (B.encodeUtf8 "hello\n")
+    _ => makeResponse 404 "Not Found" [] (B.encodeUtf8 "no such page\n")
+  Ok (serializeResponse response)
+
+main =
+  let request = B.encodeUtf8 "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"
+  B.writeStdout (resultOrPanic "request" (answer request))
+```
+
 A request must be a complete HTTP/1.1 message with an origin-form
 target. Header fields keep their received order and duplicates, bodies
 stay raw bytes with any chunked coding removed, and whether the
@@ -39,7 +60,7 @@ The ceiling on one raw request, request line and framing bytes included.
 6291456
 ```
 
-[Source of `maxRequestBytes`](../../stdlib/http.mdk#L43)
+[Source of `maxRequestBytes`](../../stdlib/http.mdk#L64)
 
 ### `maxHeaderBytes`
 
@@ -50,7 +71,7 @@ maxHeaderBytes : Int
 The ceiling on the combined header and trailer sections of one request or
 response.
 
-[Source of `maxHeaderBytes`](../../stdlib/http.mdk#L49)
+[Source of `maxHeaderBytes`](../../stdlib/http.mdk#L70)
 
 ### `maxBodyBytes`
 
@@ -60,7 +81,7 @@ maxBodyBytes : Int
 
 The ceiling on one decoded body, after chunked transfer coding is removed.
 
-[Source of `maxBodyBytes`](../../stdlib/http.mdk#L54)
+[Source of `maxBodyBytes`](../../stdlib/http.mdk#L75)
 
 ### `maxRequestLineBytes`
 
@@ -70,7 +91,7 @@ maxRequestLineBytes : Int
 
 The ceiling on one request line.
 
-[Source of `maxRequestLineBytes`](../../stdlib/http.mdk#L59)
+[Source of `maxRequestLineBytes`](../../stdlib/http.mdk#L80)
 
 ### `maxResponseStatusLineBytes`
 
@@ -80,7 +101,7 @@ maxResponseStatusLineBytes : Int
 
 The ceiling on one response status line.
 
-[Source of `maxResponseStatusLineBytes`](../../stdlib/http.mdk#L64)
+[Source of `maxResponseStatusLineBytes`](../../stdlib/http.mdk#L85)
 
 ### `maxResponseChunkBytes`
 
@@ -90,7 +111,7 @@ maxResponseChunkBytes : Int
 
 The ceiling on one response chunk's declared size.
 
-[Source of `maxResponseChunkBytes`](../../stdlib/http.mdk#L69)
+[Source of `maxResponseChunkBytes`](../../stdlib/http.mdk#L90)
 
 ### `maxHeaderFields`
 
@@ -100,7 +121,7 @@ maxHeaderFields : Int
 
 The ceiling on the number of header fields in one request or response.
 
-[Source of `maxHeaderFields`](../../stdlib/http.mdk#L74)
+[Source of `maxHeaderFields`](../../stdlib/http.mdk#L95)
 
 ### `maxTrailerFields`
 
@@ -110,7 +131,7 @@ maxTrailerFields : Int
 
 The ceiling on the number of trailer fields in one request.
 
-[Source of `maxTrailerFields`](../../stdlib/http.mdk#L79)
+[Source of `maxTrailerFields`](../../stdlib/http.mdk#L100)
 
 ### `maxChunks`
 
@@ -120,7 +141,7 @@ maxChunks : Int
 
 The ceiling on the number of chunks in one chunked body.
 
-[Source of `maxChunks`](../../stdlib/http.mdk#L84)
+[Source of `maxChunks`](../../stdlib/http.mdk#L105)
 
 ### `maxJsonBodyBytes`
 
@@ -130,7 +151,7 @@ maxJsonBodyBytes : Int
 
 The ceiling on a body decoded as JSON by `decodeRequestBody`.
 
-[Source of `maxJsonBodyBytes`](../../stdlib/http.mdk#L89)
+[Source of `maxJsonBodyBytes`](../../stdlib/http.mdk#L110)
 
 ### `maxTextBodyBytes`
 
@@ -140,7 +161,7 @@ maxTextBodyBytes : Int
 
 The ceiling on a body decoded as text by `decodeRequestBody`.
 
-[Source of `maxTextBodyBytes`](../../stdlib/http.mdk#L94)
+[Source of `maxTextBodyBytes`](../../stdlib/http.mdk#L115)
 
 ### `maxRawBodyBytes`
 
@@ -150,7 +171,7 @@ maxRawBodyBytes : Int
 
 The ceiling on a body kept as raw bytes by `decodeRequestBody`.
 
-[Source of `maxRawBodyBytes`](../../stdlib/http.mdk#L99)
+[Source of `maxRawBodyBytes`](../../stdlib/http.mdk#L120)
 
 ### `checkRequestBytes`
 
@@ -169,7 +190,7 @@ diagnostic parsing reports otherwise.
 True
 ```
 
-[Source of `checkRequestBytes`](../../stdlib/http.mdk#L108)
+[Source of `checkRequestBytes`](../../stdlib/http.mdk#L129)
 
 ### `checkHeaderBytes`
 
@@ -183,7 +204,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxHeaderBytes`, `Err` with the
 diagnostic parsing reports otherwise.
 
-[Source of `checkHeaderBytes`](../../stdlib/http.mdk#L118)
+[Source of `checkHeaderBytes`](../../stdlib/http.mdk#L139)
 
 ### `checkBodyBytes`
 
@@ -197,7 +218,12 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
 parsing reports otherwise.
 
-[Source of `checkBodyBytes`](../../stdlib/http.mdk#L129)
+```medaka
+> checkBodyBytes 6000000
+Err "http: decoded body exceeds 5242880-byte resource limit"
+```
+
+[Source of `checkBodyBytes`](../../stdlib/http.mdk#L153)
 
 ### `checkRequestLineBytes`
 
@@ -211,7 +237,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxRequestLineBytes`, `Err` with the
 diagnostic parsing reports otherwise.
 
-[Source of `checkRequestLineBytes`](../../stdlib/http.mdk#L139)
+[Source of `checkRequestLineBytes`](../../stdlib/http.mdk#L163)
 
 ### `checkResponseStatusLineBytes`
 
@@ -225,7 +251,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxResponseStatusLineBytes`, `Err` with
 the diagnostic parsing reports otherwise.
 
-[Source of `checkResponseStatusLineBytes`](../../stdlib/http.mdk#L149)
+[Source of `checkResponseStatusLineBytes`](../../stdlib/http.mdk#L173)
 
 ### `checkResponseChunkBytes`
 
@@ -239,7 +265,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxResponseChunkBytes`, `Err` with the
 diagnostic parsing reports otherwise.
 
-[Source of `checkResponseChunkBytes`](../../stdlib/http.mdk#L159)
+[Source of `checkResponseChunkBytes`](../../stdlib/http.mdk#L183)
 
 ### `checkHeaderFields`
 
@@ -253,7 +279,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `count` is within `maxHeaderFields`, `Err` with the
 diagnostic parsing reports otherwise.
 
-[Source of `checkHeaderFields`](../../stdlib/http.mdk#L169)
+[Source of `checkHeaderFields`](../../stdlib/http.mdk#L193)
 
 ### `checkTrailerFields`
 
@@ -267,7 +293,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `count` is within `maxTrailerFields`, `Err` with the
 diagnostic parsing reports otherwise.
 
-[Source of `checkTrailerFields`](../../stdlib/http.mdk#L179)
+[Source of `checkTrailerFields`](../../stdlib/http.mdk#L203)
 
 ### `checkChunks`
 
@@ -281,7 +307,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `count` is within `maxChunks`, `Err` with the diagnostic
 parsing reports otherwise.
 
-[Source of `checkChunks`](../../stdlib/http.mdk#L189)
+[Source of `checkChunks`](../../stdlib/http.mdk#L213)
 
 ### `checkJsonBodyBytes`
 
@@ -300,7 +326,7 @@ Types: [`Result`](core.md#result)
 True
 ```
 
-[Source of `checkJsonBodyBytes`](../../stdlib/http.mdk#L202)
+[Source of `checkJsonBodyBytes`](../../stdlib/http.mdk#L226)
 
 ### `checkTextBodyBytes`
 
@@ -314,7 +340,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxTextBodyBytes`, `Err` with the diagnostic
 `decodeRequestBody` reports otherwise.
 
-[Source of `checkTextBodyBytes`](../../stdlib/http.mdk#L212)
+[Source of `checkTextBodyBytes`](../../stdlib/http.mdk#L236)
 
 ### `checkRawBodyBytes`
 
@@ -328,7 +354,7 @@ Types: [`Result`](core.md#result)
 `Ok` when `size` is within `maxRawBodyBytes`, `Err` with the diagnostic
 `decodeRequestBody` reports otherwise.
 
-[Source of `checkRawBodyBytes`](../../stdlib/http.mdk#L222)
+[Source of `checkRawBodyBytes`](../../stdlib/http.mdk#L246)
 
 ## Requests
 
@@ -341,7 +367,7 @@ data Header  -- abstract: the constructors are not exported
 One header or trailer field: a name and a value. The name is lowercase
 ASCII; the value is raw bytes with surrounding whitespace removed.
 
-[Source of `Header`](../../stdlib/http.mdk#L234)
+[Source of `Header`](../../stdlib/http.mdk#L258)
 
 ### `Request`
 
@@ -352,7 +378,7 @@ data Request  -- abstract: the constructors are not exported
 A framed HTTP/1.1 request. Values come only from the parsers in this
 module; the `request*` accessors read its parts.
 
-[Source of `Request`](../../stdlib/http.mdk#L238)
+[Source of `Request`](../../stdlib/http.mdk#L262)
 
 ### `ParseFailure`
 
@@ -366,7 +392,7 @@ Why framing failed. `Malformed` is a message the grammar rejects;
 `ResourceExcess` is one that exceeds a `max*` ceiling. A server answers
 the first with 400 and the second with 413. Both carry the diagnostic.
 
-[Source of `ParseFailure`](../../stdlib/http.mdk#L249)
+[Source of `ParseFailure`](../../stdlib/http.mdk#L273)
 
 ### `parseFailureMessage`
 
@@ -378,7 +404,7 @@ Types: [`ParseFailure`](#parsefailure)
 
 The diagnostic a framing failure carries, whichever class it is.
 
-[Source of `parseFailureMessage`](../../stdlib/http.mdk#L273)
+[Source of `parseFailureMessage`](../../stdlib/http.mdk#L297)
 
 ### `headerName`
 
@@ -390,7 +416,7 @@ Types: [`Header`](#header)
 
 The field's name, in lowercase ASCII.
 
-[Source of `headerName`](../../stdlib/http.mdk#L279)
+[Source of `headerName`](../../stdlib/http.mdk#L303)
 
 ### `headerValue`
 
@@ -402,7 +428,7 @@ Types: [`Header`](#header), [`Bytes`](bytes.md#bytes-1)
 
 The field's value bytes, with surrounding whitespace removed.
 
-[Source of `headerValue`](../../stdlib/http.mdk#L284)
+[Source of `headerValue`](../../stdlib/http.mdk#L308)
 
 ### `requestMethod`
 
@@ -414,7 +440,7 @@ Types: [`Request`](#request)
 
 The request method token, exactly as it was received.
 
-[Source of `requestMethod`](../../stdlib/http.mdk#L289)
+[Source of `requestMethod`](../../stdlib/http.mdk#L313)
 
 ### `requestTarget`
 
@@ -427,7 +453,7 @@ Types: [`Request`](#request)
 The request target, still percent-encoded. `parseTargetQuery` splits and
 decodes it.
 
-[Source of `requestTarget`](../../stdlib/http.mdk#L295)
+[Source of `requestTarget`](../../stdlib/http.mdk#L319)
 
 ### `requestHeaders`
 
@@ -439,7 +465,19 @@ Types: [`Request`](#request), [`Header`](#header)
 
 The header fields in received order, duplicates retained.
 
-[Source of `requestHeaders`](../../stdlib/http.mdk#L300)
+Names are in lowercase, so a field is found by its lowercase name:
+
+```medaka
+import bytes.{decodeUtf8}
+import http.{Request, headerName, headerValue, requestHeaders}
+
+userAgent : Request -> Option String
+userAgent request = do
+  header <- find (h => headerName h == "user-agent") (requestHeaders request)
+  decodeUtf8 (headerValue header)
+```
+
+[Source of `requestHeaders`](../../stdlib/http.mdk#L336)
 
 ### `requestTrailers`
 
@@ -452,7 +490,7 @@ Types: [`Request`](#request), [`Header`](#header)
 The trailer fields in received order, empty for a request whose body was
 not chunked.
 
-[Source of `requestTrailers`](../../stdlib/http.mdk#L306)
+[Source of `requestTrailers`](../../stdlib/http.mdk#L342)
 
 ### `requestBody`
 
@@ -465,7 +503,7 @@ Types: [`Request`](#request), [`Bytes`](bytes.md#bytes-1)
 The body, with any chunked transfer coding removed. Empty for a request
 without a body.
 
-[Source of `requestBody`](../../stdlib/http.mdk#L312)
+[Source of `requestBody`](../../stdlib/http.mdk#L348)
 
 ### `requestBodyLength`
 
@@ -477,7 +515,7 @@ Types: [`Request`](#request)
 
 The byte length of the decoded body.
 
-[Source of `requestBodyLength`](../../stdlib/http.mdk#L317)
+[Source of `requestBodyLength`](../../stdlib/http.mdk#L353)
 
 ### `requestKeepAlive`
 
@@ -490,7 +528,7 @@ Types: [`Request`](#request)
 Whether the connection stays open after this request. `False` when a
 `Connection` field lists `"close"`, otherwise `True`.
 
-[Source of `requestKeepAlive`](../../stdlib/http.mdk#L323)
+[Source of `requestKeepAlive`](../../stdlib/http.mdk#L359)
 
 ### `isTokenByte`
 
@@ -502,7 +540,12 @@ isTokenByte byte
 Whether `byte` is one of the ASCII bytes HTTP allows in a token, such as
 a method or a field name.
 
-[Source of `isTokenByte`](../../stdlib/http.mdk#L348)
+```medaka
+> (isTokenByte (charCode '-'), isTokenByte (charCode ':'))
+(True, False)
+```
+
+[Source of `isTokenByte`](../../stdlib/http.mdk#L387)
 
 ### `findByte`
 
@@ -516,7 +559,12 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Option`](core.md#option)
 The index of the first `wanted` in `value[pos, end)`, or `None`. No
 byte at or past `end` is read.
 
-[Source of `findByte`](../../stdlib/http.mdk#L453)
+```medaka
+> findByte (encodeUtf8 "Host: a") 0 7 (charCode ':')
+Some 4
+```
+
+[Source of `findByte`](../../stdlib/http.mdk#L495)
 
 ### `trimLeftOws`
 
@@ -530,7 +578,7 @@ Types: [`Bytes`](bytes.md#bytes-1)
 The index of the first byte in `value[pos, end)` that is not a space or
 a tab, or `end` when they all are.
 
-[Source of `trimLeftOws`](../../stdlib/http.mdk#L541)
+[Source of `trimLeftOws`](../../stdlib/http.mdk#L583)
 
 ### `trimRightOws`
 
@@ -544,7 +592,7 @@ Types: [`Bytes`](bytes.md#bytes-1)
 The index one past the last byte in `value[start, end)` that is not a
 space or a tab, or `start` when they all are.
 
-[Source of `trimRightOws`](../../stdlib/http.mdk#L553)
+[Source of `trimRightOws`](../../stdlib/http.mdk#L595)
 
 ### `parseFields`
 
@@ -563,7 +611,13 @@ and duplicates are kept. When `trailer` is `True`, the fields that may
 not appear in a trailer (`Content-Length`, `Transfer-Encoding`,
 `Trailer`, `Host`, `Connection`) are rejected.
 
-[Source of `parseFields`](../../stdlib/http.mdk#L660)
+```medaka
+> map (mapFirst (map headerName))
+>     (toOption (parseFields (encodeUtf8 "Host: a\r\nAccept: */*\r\n\r\nbody") 0 False))
+Some (["host", "accept"], 24)
+```
+
+[Source of `parseFields`](../../stdlib/http.mdk#L706)
 
 ### `hexDigit`
 
@@ -577,7 +631,12 @@ Types: [`Option`](core.md#option)
 The value of one ASCII hexadecimal digit, or `None` when `byte` is not
 one. Both letter cases are accepted.
 
-[Source of `hexDigit`](../../stdlib/http.mdk#L953)
+```medaka
+> (hexDigit (charCode 'f'), hexDigit (charCode 'g'))
+(Some 15, None)
+```
+
+[Source of `hexDigit`](../../stdlib/http.mdk#L1002)
 
 ### `skipOws`
 
@@ -591,7 +650,7 @@ Types: [`Bytes`](bytes.md#bytes-1)
 The index of the first byte in `value[pos, end)` that is not a space or
 a tab, or `end` when they all are. The same as `trimLeftOws`.
 
-[Source of `skipOws`](../../stdlib/http.mdk#L983)
+[Source of `skipOws`](../../stdlib/http.mdk#L1032)
 
 ### `parseChunked`
 
@@ -608,7 +667,13 @@ fields, and the offset just past the trailer section.
 Chunk size, chunk count, decoded body size, trailer count, and trailer
 section size are each checked against their `max*` ceiling.
 
-[Source of `parseChunked`](../../stdlib/http.mdk#L1096)
+```medaka
+> map ((body, _, end) => (decodeUtf8 body, end))
+>     (toOption (parseChunked (encodeUtf8 "5\r\nhello\r\n0\r\n\r\n") 0))
+Some (Some "hello", 15)
+```
+
+[Source of `parseChunked`](../../stdlib/http.mdk#L1149)
 
 ### `parseRequestClassified`
 
@@ -622,7 +687,19 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`ParseFailure`]
 The request framed by a buffer that holds exactly one complete request,
 or the failure with its class. Bytes after the request are an error.
 
-[Source of `parseRequestClassified`](../../stdlib/http.mdk#L1369)
+```medaka
+import bytes.{Bytes}
+import http.{ParseFailure(..), parseRequestClassified}
+
+-- The status a server answers the request with.
+statusFor : Bytes -> Int
+statusFor input = match parseRequestClassified input
+  Ok _ => 200
+  Err (Malformed _) => 400
+  Err (ResourceExcess _) => 413
+```
+
+[Source of `parseRequestClassified`](../../stdlib/http.mdk#L1434)
 
 ## Incremental framing
 
@@ -642,7 +719,7 @@ complete the request. `FramedAt n` means a complete request ends at
 that offset, where the next one begins. `FrameFailed` means no further byte
 can help.
 
-[Source of `Frame`](../../stdlib/http.mdk#L1379)
+[Source of `Frame`](../../stdlib/http.mdk#L1444)
 
 ### `Scan`
 
@@ -659,7 +736,7 @@ A state describes one buffer prefix: for a different buffer, a different
 `start`, or the next request, begin again from `scanStart`. Starting
 over reaches the same verdict as resuming; it only rescans.
 
-[Source of `Scan`](../../stdlib/http.mdk#L1394)
+[Source of `Scan`](../../stdlib/http.mdk#L1459)
 
 ### `scanStart`
 
@@ -671,7 +748,7 @@ Types: [`Scan`](#scan)
 
 A scan that has read nothing.
 
-[Source of `scanStart`](../../stdlib/http.mdk#L1397)
+[Source of `scanStart`](../../stdlib/http.mdk#L1462)
 
 ### `scanInHeaders`
 
@@ -686,7 +763,7 @@ Whether the scan is still inside the request line or the header fields.
 `False` once the blank line ending the header section has been read,
 including for a scan that has framed a whole request.
 
-[Source of `scanInHeaders`](../../stdlib/http.mdk#L1405)
+[Source of `scanInHeaders`](../../stdlib/http.mdk#L1470)
 
 ### `scanBodyRemaining`
 
@@ -705,7 +782,7 @@ It is known once the header section has fixed where the body ends: a
 header section, and for a chunked body, which declares its length one
 chunk at a time, the answer is `None`.
 
-[Source of `scanBodyRemaining`](../../stdlib/http.mdk#L1418)
+[Source of `scanBodyRemaining`](../../stdlib/http.mdk#L1483)
 
 ### `scanRequestBoundaryWithin`
 
@@ -732,7 +809,7 @@ state was produced.
 `byte_builder.partsUnsafe` hands out, and it is read in place: nothing the
 scan keeps refers to it.
 
-[Source of `scanRequestBoundaryWithin`](../../stdlib/http.mdk#L1448)
+[Source of `scanRequestBoundaryWithin`](../../stdlib/http.mdk#L1513)
 
 ### `scanRequestBoundaryFrom`
 
@@ -745,7 +822,34 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Scan`](#scan), [`Frame`](#frame)
 
 `scanRequestBoundaryWithin` over every byte of `input`.
 
-[Source of `scanRequestBoundaryFrom`](../../stdlib/http.mdk#L1478)
+A server reads until the request is whole, and passes the scan from one read
+to the next:
+
+```medaka
+import bytes as B
+import bytes.{Bytes}
+import http.{Frame(..), Scan, parseFailureMessage, scanRequestBoundaryFrom}
+import net as Net
+import net.{Connection}
+
+-- The bytes of the first request, and how many of them it takes.
+readRequest : Connection h ->
+  Bytes ->
+  Scan ->
+  <Net h> Result String (Bytes, Int)
+readRequest conn sofar scan = match scanRequestBoundaryFrom sofar 0 scan
+  (FramedAt end, _) => Ok (sofar, end)
+  (FrameFailed failure, _) => Err (parseFailureMessage failure)
+  (NeedMore, next) => match Net.recv conn 65536
+    Err e => Err (display e)
+    Ok more =>
+      if B.isEmpty more then
+        Err "the client closed the connection"
+      else
+        readRequest conn (sofar ++ more) next
+```
+
+[Source of `scanRequestBoundaryFrom`](../../stdlib/http.mdk#L1570)
 
 ### `scanRequestBoundary`
 
@@ -759,7 +863,17 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Frame`](#frame)
 The verdict of `scanRequestBoundaryFrom` started from `scanStart`,
 without the state.
 
-[Source of `scanRequestBoundary`](../../stdlib/http.mdk#L1485)
+A client can send a second request before it has the answer to the first.
+The boundary says where one ends:
+
+```medaka
+> match scanRequestBoundary (encodeUtf8 "GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /b") 0
+>     FramedAt end => end
+>     _ => 0
+27
+```
+
+[Source of `scanRequestBoundary`](../../stdlib/http.mdk#L1585)
 
 ### `parseRequestAt`
 
@@ -774,7 +888,7 @@ The request framed by `input[start, end)`, parsed as
 `parseRequestClassified` parses a copy of that slice on its own. Bounds
 outside the buffer fail as `Malformed`.
 
-[Source of `parseRequestAt`](../../stdlib/http.mdk#L1493)
+[Source of `parseRequestAt`](../../stdlib/http.mdk#L1593)
 
 ### `parseRequest`
 
@@ -788,7 +902,15 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`Request`](#req
 `parseRequestClassified` with the failure reduced to its diagnostic.
 Use the classified form to tell a 400 from a 413.
 
-[Source of `parseRequest`](../../stdlib/http.mdk#L1503)
+```medaka
+> map requestMethod
+>     (parseRequest (encodeUtf8 "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"))
+Ok "GET"
+> map requestMethod (parseRequest (encodeUtf8 "GET / HTTP/1.1\r\n\r\n"))
+Err "http: HTTP/1.1 requires exactly one Host field"
+```
+
+[Source of `parseRequest`](../../stdlib/http.mdk#L1609)
 
 ## Response parsing
 
@@ -804,7 +926,7 @@ Fields and trailers keep their received order and duplicates; the body
 has any chunked transfer coding removed. Values come only from
 `parseResponseClassified` and `parseResponse`.
 
-[Source of `ParsedResponse`](../../stdlib/http.mdk#L1516)
+[Source of `ParsedResponse`](../../stdlib/http.mdk#L1622)
 
 ### `parsedResponseStatus`
 
@@ -816,7 +938,7 @@ Types: [`ParsedResponse`](#parsedresponse)
 
 The status code.
 
-[Source of `parsedResponseStatus`](../../stdlib/http.mdk#L1520)
+[Source of `parsedResponseStatus`](../../stdlib/http.mdk#L1626)
 
 ### `parsedResponseReason`
 
@@ -829,7 +951,7 @@ Types: [`ParsedResponse`](#parsedresponse)
 The reason phrase as received, read as UTF-8: a byte sequence that is not
 UTF-8 reads back as U+FFFD.
 
-[Source of `parsedResponseReason`](../../stdlib/http.mdk#L1526)
+[Source of `parsedResponseReason`](../../stdlib/http.mdk#L1632)
 
 ### `parsedResponseHeaders`
 
@@ -841,7 +963,7 @@ Types: [`ParsedResponse`](#parsedresponse), [`Header`](#header)
 
 The header fields in received order, duplicates retained.
 
-[Source of `parsedResponseHeaders`](../../stdlib/http.mdk#L1531)
+[Source of `parsedResponseHeaders`](../../stdlib/http.mdk#L1637)
 
 ### `parsedResponseTrailers`
 
@@ -854,7 +976,7 @@ Types: [`ParsedResponse`](#parsedresponse), [`Header`](#header)
 The trailer fields in received order, empty for a body that was not
 chunked.
 
-[Source of `parsedResponseTrailers`](../../stdlib/http.mdk#L1537)
+[Source of `parsedResponseTrailers`](../../stdlib/http.mdk#L1643)
 
 ### `parsedResponseBody`
 
@@ -866,7 +988,7 @@ Types: [`ParsedResponse`](#parsedresponse), [`Bytes`](bytes.md#bytes-1)
 
 The body, with any chunked transfer coding removed.
 
-[Source of `parsedResponseBody`](../../stdlib/http.mdk#L1542)
+[Source of `parsedResponseBody`](../../stdlib/http.mdk#L1648)
 
 ### `parsedResponseBodyLength`
 
@@ -878,7 +1000,7 @@ Types: [`ParsedResponse`](#parsedresponse)
 
 The byte length of the decoded body.
 
-[Source of `parsedResponseBodyLength`](../../stdlib/http.mdk#L1547)
+[Source of `parsedResponseBodyLength`](../../stdlib/http.mdk#L1653)
 
 ### `parseResponseClassified`
 
@@ -897,7 +1019,7 @@ bounded by their `max*` ceiling. A response with neither a
 `Content-Length` nor a chunked `Transfer-Encoding` runs to the end of the
 buffer, unless its status code (1xx, 204, or 304) forbids a body.
 
-[Source of `parseResponseClassified`](../../stdlib/http.mdk#L1865)
+[Source of `parseResponseClassified`](../../stdlib/http.mdk#L1971)
 
 ### `parseResponse`
 
@@ -915,7 +1037,7 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`ParsedResponse
 True
 ```
 
-[Source of `parseResponse`](../../stdlib/http.mdk#L1898)
+[Source of `parseResponse`](../../stdlib/http.mdk#L2004)
 
 ### `responseBoundaryWithin`
 
@@ -943,7 +1065,7 @@ response whose header declares its length costs the header, not the body.
 Some 27
 ```
 
-[Source of `responseBoundaryWithin`](../../stdlib/http.mdk#L1985)
+[Source of `responseBoundaryWithin`](../../stdlib/http.mdk#L2091)
 
 ### `responseBoundary`
 
@@ -956,7 +1078,13 @@ Types: [`Bytes`](bytes.md#bytes-1), [`Option`](core.md#option)
 
 `responseBoundaryWithin` over all bytes in `input`.
 
-[Source of `responseBoundary`](../../stdlib/http.mdk#L1998)
+```medaka
+> responseBoundary
+>     (encodeUtf8 "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhiHTTP/1.1 ")
+Some 40
+```
+
+[Source of `responseBoundary`](../../stdlib/http.mdk#L2108)
 
 ## Response building
 
@@ -969,7 +1097,7 @@ data Response  -- abstract: the constructors are not exported
 A response ready to serialize. Values come only from `makeResponse`,
 which checks the status, the reason phrase, and the fields.
 
-[Source of `Response`](../../stdlib/http.mdk#L2006)
+[Source of `Response`](../../stdlib/http.mdk#L2116)
 
 ### `makeHeader`
 
@@ -984,7 +1112,14 @@ A response field with `name` lowercased, or `Err` when `name` is not a
 token or `value` is not printable ASCII. Control bytes, CR and LF among
 them, are rejected, so a field cannot split the response.
 
-[Source of `makeHeader`](../../stdlib/http.mdk#L2019)
+```medaka
+> map headerName (makeHeader "Content-Type" (encodeUtf8 "text/html"))
+Ok "content-type"
+> isErr (makeHeader "X-Name" (encodeUtf8 "a\r\nSet-Cookie: b=1"))
+True
+```
+
+[Source of `makeHeader`](../../stdlib/http.mdk#L2134)
 
 ### `makeResponse`
 
@@ -1003,7 +1138,17 @@ A response with the given status, reason phrase, fields, and body, or
 `Content-Length` or `Transfer-Encoding`; `serializeResponse` writes the
 framing itself.
 
-[Source of `makeResponse`](../../stdlib/http.mdk#L2048)
+```medaka
+import bytes.{encodeUtf8}
+import http.{Response, makeHeader, makeResponse}
+
+htmlPage : String -> Result String Response
+htmlPage body = do
+  kind <- makeHeader "Content-Type" (encodeUtf8 "text/html; charset=utf-8")
+  makeResponse 200 "OK" [kind] (encodeUtf8 body)
+```
+
+[Source of `makeResponse`](../../stdlib/http.mdk#L2173)
 
 ### `responseStatus`
 
@@ -1015,7 +1160,7 @@ Types: [`Response`](#response)
 
 The status code.
 
-[Source of `responseStatus`](../../stdlib/http.mdk#L2061)
+[Source of `responseStatus`](../../stdlib/http.mdk#L2186)
 
 ### `responseHeaders`
 
@@ -1028,7 +1173,7 @@ Types: [`Response`](#response), [`Header`](#header)
 The fields given to `makeResponse`, in that order. The `Content-Length`
 that `serializeResponse` adds is not among them.
 
-[Source of `responseHeaders`](../../stdlib/http.mdk#L2067)
+[Source of `responseHeaders`](../../stdlib/http.mdk#L2192)
 
 ### `responseBody`
 
@@ -1040,7 +1185,7 @@ Types: [`Response`](#response), [`Bytes`](bytes.md#bytes-1)
 
 The body bytes.
 
-[Source of `responseBody`](../../stdlib/http.mdk#L2072)
+[Source of `responseBody`](../../stdlib/http.mdk#L2197)
 
 ### `responseReason`
 
@@ -1052,7 +1197,7 @@ Types: [`Response`](#response)
 
 The reason phrase, as given to `makeResponse`.
 
-[Source of `responseReason`](../../stdlib/http.mdk#L2077)
+[Source of `responseReason`](../../stdlib/http.mdk#L2202)
 
 ### `serializeResponse`
 
@@ -1066,7 +1211,12 @@ The bytes of the response as an HTTP/1.1 message: the status line, the
 fields in their given order, one `content-length` field, a blank line,
 and the body.
 
-[Source of `serializeResponse`](../../stdlib/http.mdk#L2096)
+```medaka
+> map (r => decodeUtf8 (serializeResponse r)) (makeResponse 200 "OK" [] (encodeUtf8 "hi"))
+Ok (Some "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi")
+```
+
+[Source of `serializeResponse`](../../stdlib/http.mdk#L2224)
 
 ## Targets, media types, and bodies
 
@@ -1079,7 +1229,7 @@ data MediaType  -- abstract: the constructors are not exported
 A media type reduced to its type and subtype, both lowercased.
 Parameters are checked by `parseMediaType` and then dropped.
 
-[Source of `MediaType`](../../stdlib/http.mdk#L2116)
+[Source of `MediaType`](../../stdlib/http.mdk#L2244)
 
 ### `DecodedBody`
 
@@ -1096,7 +1246,7 @@ A request body decoded by its media type. An `application/json` body is
 parsed as JSON, a `text/*` body is decoded as UTF-8 text, and every other
 type keeps its bytes.
 
-[Source of `DecodedBody`](../../stdlib/http.mdk#L2121)
+[Source of `DecodedBody`](../../stdlib/http.mdk#L2249)
 
 ### `QueryParam`
 
@@ -1108,7 +1258,7 @@ data QueryParam
 One query parameter: its name and its decoded value, `""` when the
 query gave it none.
 
-[Source of `QueryParam`](../../stdlib/http.mdk#L2128)
+[Source of `QueryParam`](../../stdlib/http.mdk#L2256)
 
 ### `parseTargetQuery`
 
@@ -1126,7 +1276,17 @@ has the value `""`. A `+` stays a literal `+`. `Err` on a malformed
 percent escape, an empty parameter name, or a component that is not
 UTF-8 text.
 
-[Source of `parseTargetQuery`](../../stdlib/http.mdk#L2302)
+```medaka
+> map
+>     (mapSecond (map ((QueryParam name value) => (name, value))))
+>     (do
+>       request <- parseRequest
+>         (encodeUtf8 "GET /find?q=red%20fox&all HTTP/1.1\r\nHost: a\r\n\r\n")
+>       parseTargetQuery request)
+Ok ("/find", [("q", "red fox"), ("all", "")])
+```
+
+[Source of `parseTargetQuery`](../../stdlib/http.mdk#L2438)
 
 ### `mediaTypeType`
 
@@ -1138,7 +1298,7 @@ Types: [`MediaType`](#mediatype)
 
 The lowercased type, such as `"text"` for `text/plain`.
 
-[Source of `mediaTypeType`](../../stdlib/http.mdk#L2319)
+[Source of `mediaTypeType`](../../stdlib/http.mdk#L2455)
 
 ### `mediaTypeSubtype`
 
@@ -1150,7 +1310,7 @@ Types: [`MediaType`](#mediatype)
 
 The lowercased subtype, such as `"plain"` for `text/plain`.
 
-[Source of `mediaTypeSubtype`](../../stdlib/http.mdk#L2324)
+[Source of `mediaTypeSubtype`](../../stdlib/http.mdk#L2460)
 
 ### `parseMediaType`
 
@@ -1165,7 +1325,13 @@ The media type in `value`, with type and subtype lowercased, or `Err`
 when it is not one. Parameters are checked for form and then dropped.
 `value` must be ASCII and at most 4096 bytes.
 
-[Source of `parseMediaType`](../../stdlib/http.mdk#L2394)
+```medaka
+> map (m => (mediaTypeType m, mediaTypeSubtype m))
+>     (parseMediaType (encodeUtf8 "Text/HTML; charset=utf-8"))
+Ok ("text", "html")
+```
+
+[Source of `parseMediaType`](../../stdlib/http.mdk#L2534)
 
 ### `decodeRequestBody`
 
@@ -1182,5 +1348,18 @@ invalid, when the body exceeds the ceiling for its kind
 (`maxJsonBodyBytes`, `maxTextBodyBytes`, or `maxRawBodyBytes`), or when a
 JSON or text body is not valid UTF-8.
 
-[Source of `decodeRequestBody`](../../stdlib/http.mdk#L2435)
+```medaka
+import http.{DecodedBody(..), Request, decodeRequestBody}
+import json.{asString, get}
+
+-- The title in a request that has to carry a JSON object.
+titleOf : Request -> Result String String
+titleOf request = match decodeRequestBody request
+  Ok (JsonBody _ value) =>
+    okOr "no title" (andThen (get "title" value) asString)
+  Ok _ => Err "expected application/json"
+  Err e => Err e
+```
+
+[Source of `decodeRequestBody`](../../stdlib/http.mdk#L2588)
 

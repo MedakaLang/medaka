@@ -58,7 +58,16 @@ The time that has passed since an earlier reading.
 Time a computation with `let start = now ()`, the computation, then
 `elapsed start`.
 
-[Source of `elapsed`](../../stdlib/time/instant.mdk#L38)
+```medaka
+import time.instant as Instant
+
+main =
+  let start = Instant.now ()
+  let total = sum [1..=1000000]
+  println "\{total} after \{Instant.elapsed start}"
+```
+
+[Source of `elapsed`](../../stdlib/time/instant.mdk#L47)
 
 ## `durationBetween`
 
@@ -71,7 +80,7 @@ Types: [`Duration`](time.duration.md#duration)
 The duration from the first reading to the second, negative when the
 second is the earlier one.
 
-[Source of `durationBetween`](../../stdlib/time/instant.mdk#L44)
+[Source of `durationBetween`](../../stdlib/time/instant.mdk#L53)
 
 ## `shift`
 
@@ -87,5 +96,18 @@ negative.
 
 `durationBetween i (shift d i)` is `d`.
 
-[Source of `shift`](../../stdlib/time/instant.mdk#L52)
+```medaka
+import time.duration.{Duration, seconds}
+import time.instant as Instant
+import time.instant.{Instant}
+
+deadline : Unit -> <Clock> Instant
+deadline () = Instant.shift (seconds 30) (Instant.now ())
+
+-- The time left, negative once the deadline has passed.
+remaining : Instant -> <Clock> Duration
+remaining end = Instant.durationBetween (Instant.now ()) end
+```
+
+[Source of `shift`](../../stdlib/time/instant.mdk#L74)
 

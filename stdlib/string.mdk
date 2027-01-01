@@ -1257,7 +1257,12 @@ unwords parts = join " " parts
    A raw block can start on the line after its opening quotes, indented:
 
    ```medaka
-   dedent r"""
+   import string.{dedent}
+
+   settings : String
+   settings =
+     dedent
+       r"""
        foo = 1
        bar = 2
        """

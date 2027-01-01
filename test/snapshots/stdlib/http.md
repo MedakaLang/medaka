@@ -1,5 +1,5 @@
 # META
-source_lines=2456
+source_lines=2609
 stages=DESUGAR,MARK
 # SOURCE
 {- | HTTP/1.1 messages as bytes: parsing requests and responses, and building
@@ -9,6 +9,27 @@ stages=DESUGAR,MARK
    what a server has read into a `Request`, and `serializeResponse` turns a
    `Response` into what it writes back. Nothing here opens a connection, sends
    a request or speaks TLS.
+
+   ```medaka
+   import bytes as B
+   import bytes.{Bytes}
+   import http.{
+     makeResponse, parseRequest, requestMethod, requestTarget, serializeResponse
+   }
+
+   -- What a server sends back for the bytes of one request.
+   answer : Bytes -> Result String Bytes
+   answer input = do
+     request <- parseRequest input
+     response <- match (requestMethod request, requestTarget request)
+       ("GET", "/") => makeResponse 200 "OK" [] (B.encodeUtf8 "hello\n")
+       _ => makeResponse 404 "Not Found" [] (B.encodeUtf8 "no such page\n")
+     Ok (serializeResponse response)
+
+   main =
+     let request = B.encodeUtf8 "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"
+     B.writeStdout (resultOrPanic "request" (answer request))
+   ```
 
    A request must be a complete HTTP/1.1 message with an origin-form
    target. Header fields keep their received order and duplicates, bodies
@@ -128,8 +149,11 @@ checkHeaderBytes size =
   else
     Ok ()
 
--- | `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
--- parsing reports otherwise.
+{- | `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
+   parsing reports otherwise.
+
+   > checkBodyBytes 6000000
+   Err "http: decoded body exceeds 5242880-byte resource limit" -}
 export
 checkBodyBytes : Int -> Result String Unit
 checkBodyBytes size =
@@ -300,7 +324,19 @@ export
 requestTarget : Request -> String
 requestTarget (Request _ target _ _ _ _) = target
 
--- | The header fields in received order, duplicates retained.
+{- | The header fields in received order, duplicates retained.
+
+   Names are in lowercase, so a field is found by its lowercase name:
+
+   ```medaka
+   import bytes.{decodeUtf8}
+   import http.{Request, headerName, headerValue, requestHeaders}
+
+   userAgent : Request -> Option String
+   userAgent request = do
+     header <- find (h => headerName h == "user-agent") (requestHeaders request)
+     decodeUtf8 (headerValue header)
+   ``` -}
 export
 requestHeaders : Request -> List Header
 requestHeaders (Request _ _ headers _ _ _) = headers
@@ -347,8 +383,11 @@ lowerAscii input start end =
       (b => U8.truncate (asciiLowerCode (U8.toInt b)))
       (slice input start end))
 
--- | Whether `byte` is one of the ASCII bytes HTTP allows in a token, such as
--- a method or a field name.
+{- | Whether `byte` is one of the ASCII bytes HTTP allows in a token, such as
+   a method or a field name.
+
+   > (isTokenByte (charCode '-'), isTokenByte (charCode ':'))
+   (True, False) -}
 export
 isTokenByte : Int -> Bool
 isTokenByte byte =
@@ -452,8 +491,11 @@ validFieldValue input pos0 end = go pos0
         let byte = byteAt input pos
         (byte == 9 || byte >= 32 && byte /= 127) && go (pos + 1)
 
--- | The index of the first `wanted` in `value[pos, end)`, or `None`. No
--- byte at or past `end` is read.
+{- | The index of the first `wanted` in `value[pos, end)`, or `None`. No
+   byte at or past `end` is read.
+
+   > findByte (encodeUtf8 "Host: a") 0 7 (charCode ':')
+   Some 4 -}
 export
 findByte : Bytes -> Int -> Int -> Int -> Option Int
 findByte value pos end wanted = go pos
@@ -660,7 +702,11 @@ parseFieldsChecked inp pos0 secBeg prior n0 trailer acc0 = go pos0 n0 acc0
    Names are lowercased, values lose their surrounding whitespace, and order
    and duplicates are kept. When `trailer` is `True`, the fields that may
    not appear in a trailer (`Content-Length`, `Transfer-Encoding`,
-   `Trailer`, `Host`, `Connection`) are rejected. -}
+   `Trailer`, `Host`, `Connection`) are rejected.
+
+   > map (mapFirst (map headerName))
+   >     (toOption (parseFields (encodeUtf8 "Host: a\r\nAccept: */*\r\n\r\nbody") 0 False))
+   Some (["host", "accept"], 24) -}
 export
 parseFields : Bytes -> Int -> Bool -> Result ParseFailure (List Header, Int)
 parseFields input pos trailer =
@@ -952,8 +998,11 @@ readSliceAt input pos size =
   else
     Ok (slice input pos (pos + size), pos + size)
 
--- | The value of one ASCII hexadecimal digit, or `None` when `byte` is not
--- one. Both letter cases are accepted.
+{- | The value of one ASCII hexadecimal digit, or `None` when `byte` is not
+   one. Both letter cases are accepted.
+
+   > (hexDigit (charCode 'f'), hexDigit (charCode 'g'))
+   (Some 15, None) -}
 export
 hexDigit : Int -> Option Int
 hexDigit byte =
@@ -1096,7 +1145,11 @@ parseChunkedChecked inp pos0 hdrBytes out total0 count0 = go pos0 total0 count0
    fields, and the offset just past the trailer section.
 
    Chunk size, chunk count, decoded body size, trailer count, and trailer
-   section size are each checked against their `max*` ceiling. -}
+   section size are each checked against their `max*` ceiling.
+
+   > map ((body, _, end) => (decodeUtf8 body, end))
+   >     (toOption (parseChunked (encodeUtf8 "5\r\nhello\r\n0\r\n\r\n") 0))
+   Some (Some "hello", 15) -}
 export
 parseChunked : Bytes -> Int -> Result ParseFailure (Bytes, List Header, Int)
 parseChunked input pos =
@@ -1368,8 +1421,20 @@ parseWholeBuffer input = do
   else
     Ok request
 
--- | The request framed by a buffer that holds exactly one complete request,
--- or the failure with its class. Bytes after the request are an error.
+{- | The request framed by a buffer that holds exactly one complete request,
+   or the failure with its class. Bytes after the request are an error.
+
+   ```medaka
+   import bytes.{Bytes}
+   import http.{ParseFailure(..), parseRequestClassified}
+
+   -- The status a server answers the request with.
+   statusFor : Bytes -> Int
+   statusFor input = match parseRequestClassified input
+     Ok _ => 200
+     Err (Malformed _) => 400
+     Err (ResourceExcess _) => 413
+   ``` -}
 export
 parseRequestClassified : Bytes -> Result ParseFailure Request
 parseRequestClassified input = settle (parseWholeBuffer input)
@@ -1478,14 +1543,49 @@ scanWithin input avail start (Scan phase) =
   else
     scanVerdict avail start (Scan phase) (scanFrom input avail start phase)
 
--- | `scanRequestBoundaryWithin` over every byte of `input`.
+{- | `scanRequestBoundaryWithin` over every byte of `input`.
+
+   A server reads until the request is whole, and passes the scan from one read
+   to the next:
+
+   ```medaka
+   import bytes as B
+   import bytes.{Bytes}
+   import http.{Frame(..), Scan, parseFailureMessage, scanRequestBoundaryFrom}
+   import net as Net
+   import net.{Connection}
+
+   -- The bytes of the first request, and how many of them it takes.
+   readRequest : Connection h ->
+     Bytes ->
+     Scan ->
+     <Net h> Result String (Bytes, Int)
+   readRequest conn sofar scan = match scanRequestBoundaryFrom sofar 0 scan
+     (FramedAt end, _) => Ok (sofar, end)
+     (FrameFailed failure, _) => Err (parseFailureMessage failure)
+     (NeedMore, next) => match Net.recv conn 65536
+       Err e => Err (display e)
+       Ok more =>
+         if B.isEmpty more then
+           Err "the client closed the connection"
+         else
+           readRequest conn (sofar ++ more) next
+   ``` -}
 export
 scanRequestBoundaryFrom : Bytes -> Int -> Scan -> (Frame, Scan)
 scanRequestBoundaryFrom input start scan =
   scanWithin input (B.length input) start scan
 
--- | The verdict of `scanRequestBoundaryFrom` started from `scanStart`,
--- without the state.
+{- | The verdict of `scanRequestBoundaryFrom` started from `scanStart`,
+   without the state.
+
+   A client can send a second request before it has the answer to the first.
+   The boundary says where one ends:
+
+   > match scanRequestBoundary (encodeUtf8 "GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /b") 0
+   >     FramedAt end => end
+   >     _ => 0
+   27 -}
 export
 scanRequestBoundary : Bytes -> Int -> Frame
 scanRequestBoundary input start =
@@ -1502,8 +1602,14 @@ parseRequestAt input start end =
   else
     parseRequestClassified (slice (liveView input) start end)
 
--- | `parseRequestClassified` with the failure reduced to its diagnostic.
--- Use the classified form to tell a 400 from a 413.
+{- | `parseRequestClassified` with the failure reduced to its diagnostic.
+   Use the classified form to tell a 400 from a 413.
+
+   > map requestMethod
+   >     (parseRequest (encodeUtf8 "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"))
+   Ok "GET"
+   > map requestMethod (parseRequest (encodeUtf8 "GET / HTTP/1.1\r\n\r\n"))
+   Err "http: HTTP/1.1 requires exactly one Host field" -}
 export
 parseRequest : Bytes -> Result String Request
 parseRequest input = match parseRequestClassified input
@@ -1998,7 +2104,11 @@ responseBoundaryIn input avail =
     Ok end => Some end
     Err _ => None
 
--- | `responseBoundaryWithin` over all bytes in `input`.
+{- | `responseBoundaryWithin` over all bytes in `input`.
+
+   > responseBoundary
+   >     (encodeUtf8 "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhiHTTP/1.1 ")
+   Some 40 -}
 export
 responseBoundary : Bytes -> Option Int
 responseBoundary input = responseBoundaryIn input (B.length input)
@@ -2017,9 +2127,14 @@ validResponseValue value i =
     let byte = byteAt value i
     byte >= 32 && byte <= 126 && validResponseValue value (i + 1)
 
--- | A response field with `name` lowercased, or `Err` when `name` is not a
--- token or `value` is not printable ASCII. Control bytes, CR and LF among
--- them, are rejected, so a field cannot split the response.
+{- | A response field with `name` lowercased, or `Err` when `name` is not a
+   token or `value` is not printable ASCII. Control bytes, CR and LF among
+   them, are rejected, so a field cannot split the response.
+
+   > map headerName (makeHeader "Content-Type" (encodeUtf8 "text/html"))
+   Ok "content-type"
+   > isErr (makeHeader "X-Name" (encodeUtf8 "a\r\nSet-Cookie: b=1"))
+   True -}
 export
 makeHeader : String -> Bytes -> Result String Header
 makeHeader name value =
@@ -2048,7 +2163,17 @@ hasReservedResponseField ((Header name _) :: rest) =
    `status` must be from 100 to 599 and `reason` printable ASCII.
    `headers` may not include
    `Content-Length` or `Transfer-Encoding`; `serializeResponse` writes the
-   framing itself. -}
+   framing itself.
+
+   ```medaka
+   import bytes.{encodeUtf8}
+   import http.{Response, makeHeader, makeResponse}
+
+   htmlPage : String -> Result String Response
+   htmlPage body = do
+     kind <- makeHeader "Content-Type" (encodeUtf8 "text/html; charset=utf-8")
+     makeResponse 200 "OK" [kind] (encodeUtf8 body)
+   ``` -}
 export
 makeResponse : Int -> String -> List Header -> Bytes -> Result String Response
 makeResponse status reason headers body =
@@ -2094,9 +2219,12 @@ emitResponseHeaders ((Header name value) :: rest) out =
   emitAscii "\r\n" out
   emitResponseHeaders rest out
 
--- | The bytes of the response as an HTTP/1.1 message: the status line, the
--- fields in their given order, one `content-length` field, a blank line,
--- and the body.
+{- | The bytes of the response as an HTTP/1.1 message: the status line, the
+   fields in their given order, one `content-length` field, a blank line,
+   and the body.
+
+   > map (r => decodeUtf8 (serializeResponse r)) (makeResponse 200 "OK" [] (encodeUtf8 "hi"))
+   Ok (Some "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi") -}
 export
 serializeResponse : Response -> Bytes
 serializeResponse (Response status reason headers body) =
@@ -2302,7 +2430,15 @@ parseQueryFields input start acc =
    Parameters keep their order and duplicates, and a parameter without `=`
    has the value `""`. A `+` stays a literal `+`. `Err` on a malformed
    percent escape, an empty parameter name, or a component that is not
-   UTF-8 text. -}
+   UTF-8 text.
+
+   > map
+   >     (mapSecond (map ((QueryParam name value) => (name, value))))
+   >     (do
+   >       request <- parseRequest
+   >         (encodeUtf8 "GET /find?q=red%20fox&all HTTP/1.1\r\nHost: a\r\n\r\n")
+   >       parseTargetQuery request)
+   Ok ("/find", [("q", "red fox"), ("all", "")]) -}
 export
 parseTargetQuery : Request -> Result String (String, List QueryParam)
 parseTargetQuery (Request _ target _ _ _ _) =
@@ -2392,9 +2528,13 @@ parseMediaParameters value pos0 end count0 = go pos0 count0
                   Ok tokenEnd
               go valueEnd (count + 1)
 
--- | The media type in `value`, with type and subtype lowercased, or `Err`
--- when it is not one. Parameters are checked for form and then dropped.
--- `value` must be ASCII and at most 4096 bytes.
+{- | The media type in `value`, with type and subtype lowercased, or `Err`
+   when it is not one. Parameters are checked for form and then dropped.
+   `value` must be ASCII and at most 4096 bytes.
+
+   > map (m => (mediaTypeType m, mediaTypeSubtype m))
+   >     (parseMediaType (encodeUtf8 "Text/HTML; charset=utf-8"))
+   Ok ("text", "html") -}
 export
 parseMediaType : Bytes -> Result String MediaType
 parseMediaType value =
@@ -2435,7 +2575,20 @@ contentType headers =
    `Err` when the field is missing or repeated, when the media type is
    invalid, when the body exceeds the ceiling for its kind
    (`maxJsonBodyBytes`, `maxTextBodyBytes`, or `maxRawBodyBytes`), or when a
-   JSON or text body is not valid UTF-8. -}
+   JSON or text body is not valid UTF-8.
+
+   ```medaka
+   import http.{DecodedBody(..), Request, decodeRequestBody}
+   import json.{asString, get}
+
+   -- The title in a request that has to carry a JSON object.
+   titleOf : Request -> Result String String
+   titleOf request = match decodeRequestBody request
+     Ok (JsonBody _ value) =>
+       okOr "no title" (andThen (get "title" value) asString)
+     Ok _ => Err "expected application/json"
+     Err e => Err e
+   ``` -}
 export
 decodeRequestBody : Request -> Result String DecodedBody
 decodeRequestBody (Request _ _ headers _ packed _) = do

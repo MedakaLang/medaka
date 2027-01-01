@@ -19,7 +19,12 @@ is left out of the object when its value is `None`, where `nullable`
 would write a null:
 
 ```medaka
+import json.{Json(..)}
+import json.encoder.{field, list, object, optionalField}
+
 data User = User { name : String, email : Option String, tags : List String }
+
+userJson : User -> Json
 userJson u = object [
   field "name" (JString u.name),
   optionalField "email" JString u.email,
@@ -47,7 +52,7 @@ The JSON value for a value that may be absent: `None` is null.
 null
 ```
 
-[Source of `nullable`](../../stdlib/json/encoder.mdk#L33)
+[Source of `nullable`](../../stdlib/json/encoder.mdk#L38)
 
 ## `list`
 
@@ -67,7 +72,7 @@ A JSON array of the elements of a list, each encoded by the function.
 [1,null]
 ```
 
-[Source of `list`](../../stdlib/json/encoder.mdk#L44)
+[Source of `list`](../../stdlib/json/encoder.mdk#L49)
 
 ## `array`
 
@@ -85,7 +90,7 @@ A JSON array of the elements of an array, each encoded by the function.
 [1,2,3]
 ```
 
-[Source of `array`](../../stdlib/json/encoder.mdk#L52)
+[Source of `array`](../../stdlib/json/encoder.mdk#L57)
 
 ## `fromMap`
 
@@ -104,7 +109,7 @@ the keys.
 {"a":1,"b":2}
 ```
 
-[Source of `fromMap`](../../stdlib/json/encoder.mdk#L61)
+[Source of `fromMap`](../../stdlib/json/encoder.mdk#L66)
 
 ## `Member`
 
@@ -120,7 +125,7 @@ together.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Member`](../../stdlib/json/encoder.mdk#L72)
+[Source of `Member`](../../stdlib/json/encoder.mdk#L77)
 
 ## `field`
 
@@ -138,7 +143,7 @@ A member that is always written.
 {"id":7,"name":"Ada"}
 ```
 
-[Source of `field`](../../stdlib/json/encoder.mdk#L78)
+[Source of `field`](../../stdlib/json/encoder.mdk#L83)
 
 ## `optionalField`
 
@@ -161,7 +166,7 @@ To write a null for an absent value, use `field` with `nullable`.
 {}
 ```
 
-[Source of `optionalField`](../../stdlib/json/encoder.mdk#L91)
+[Source of `optionalField`](../../stdlib/json/encoder.mdk#L96)
 
 ## `object`
 
@@ -181,5 +186,5 @@ A key given twice is written twice.
 {"id":7,"ok":true}
 ```
 
-[Source of `object`](../../stdlib/json/encoder.mdk#L106)
+[Source of `object`](../../stdlib/json/encoder.mdk#L111)
 

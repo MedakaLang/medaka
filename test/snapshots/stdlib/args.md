@@ -1,5 +1,5 @@
 # META
-source_lines=983
+source_lines=1010
 stages=DESUGAR,MARK
 # SOURCE
 {- | A command-line argument parser.
@@ -259,12 +259,24 @@ script name fs =
   let base = spec "" fs
   { base | program = name }
 
--- | The specification with a trailing-section policy.
+{- | The specification with a trailing-section policy.
+
+   > map
+   >     (found => found.rest)
+   >     (parse
+   >       (withTrailing TrailingAfterSeparator (spec "run" [switch ["-v"] "say more"]))
+   >       ["-v", "--", "ls", "-l"])
+   Ok ["ls", "-l"] -}
 export
 withTrailing : Trailing -> ArgSpec -> ArgSpec
 withTrailing t sp = { sp | trailing = t }
 
--- | The specification with an unknown-flag policy.
+{- | The specification with an unknown-flag policy.
+
+   > map
+   >     (found => found.given)
+   >     (parse (withUnknown CollectUnknown (spec "set" [])) ["--color", "red"])
+   Ok [("--color", Some "red")] -}
 export
 withUnknown : Unknown -> ArgSpec -> ArgSpec
 withUnknown u sp = { sp | unknown = u }
@@ -815,7 +827,22 @@ scriptUsageExitCode = 2
 
    On `--help` or `-h` it prints `usageOf` on standard output and exits
    with status 0. On an argument the specification refuses it prints the
-   error sentence on standard error and exits with `scriptUsageExitCode`. -}
+   error sentence on standard error and exits with `scriptUsageExitCode`.
+
+   ```medaka
+   import args.{flag, parseOrExit, script, switch}
+   import fs.{readLines}
+
+   main =
+     let found =
+       parseOrExit (script "count" [switch ["--all"] "count blank lines too"])
+     let keep = line => flag "--all" found || line /= ""
+     each
+       (path =>
+         let lines = resultOrPanic "count" (readLines path)
+         println "\{path}: \{count keep lines}")
+       found.positionals
+   ``` -}
 export
 parseOrExit : ArgSpec -> <Stdout, Stderr> Args
 parseOrExit sp = match outcomeOf sp (args ())

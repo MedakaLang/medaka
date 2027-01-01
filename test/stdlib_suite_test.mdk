@@ -226,6 +226,7 @@ suites = [
   ("core_stack_test", (8, NativeSpeed)),
   ("core_test", (145, VmAndNative)),
   ("crypto/hmac", (12, VmAndNative)),
+  ("crypto/sha1", (1, VmAndNative)),
   ("crypto/sha1_test", (3, VmAndNative)),
   ("crypto/sha256_fast_test", (7, VmAndNative)),
   ("csv", (7, VmAndNative)),
@@ -261,7 +262,7 @@ suites = [
   ("hex", (17, VmAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (8, VmAndNative)),
+  ("http", (23, VmAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, VmAndNative)),
@@ -271,7 +272,7 @@ suites = [
   ("io_error_test", (15, VmAndNative)),
   ("json", (66, VmAndNative)),
   ("json_test", (105, VmAndNative)),
-  ("json/decoder", (1, VmAndNative)),
+  ("json/decoder", (11, VmAndNative)),
   ("json/decoder_test", (12, VmAndNative)),
   ("json/encoder", (10, VmAndNative)),
   ("json/encoder_test", (13, VmAndNative)),
@@ -299,7 +300,7 @@ suites = [
   ("random_test", (26, VmAndNative)),
   ("regex", (94, VmAndNative)),
   ("regex_test", (10, VmAndNative)),
-  ("runtime", (4, NativeCapability)),
+  ("runtime", (16, NativeCapability)),
   ("seq", (11, VmAndNative)),
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
@@ -361,7 +362,6 @@ rosterNames = map fst suites
    is the outcome an unpinned `exempt` row would have let pass silently. -}
 zeroAssertionModules : List (String, Engine)
 zeroAssertionModules = [
-  ("crypto/sha1", Vm),
   ("crypto/sha256", Vm),
   ("crypto/sha256_fast", Vm),
   ("env_host", NativeCapability),
@@ -769,6 +769,9 @@ test "stdlib/core_test.mdk executed >= 145 assertions" =
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
   floorExpectation "crypto/hmac"
 
+test "stdlib/crypto/sha1.mdk executed >= 1 assertions" =
+  floorExpectation "crypto/sha1"
+
 test "stdlib/crypto/sha1_test.mdk executed >= 3 assertions" =
   floorExpectation "crypto/sha1_test"
 
@@ -859,7 +862,7 @@ test "stdlib/heap_test.mdk executed >= 36 assertions" =
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 8 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed >= 23 assertions" = floorExpectation "http"
 
 test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 
@@ -878,7 +881,7 @@ test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 test "stdlib/json_test.mdk executed >= 105 assertions" =
   floorExpectation "json_test"
 
-test "stdlib/json/decoder.mdk executed >= 1 assertions" =
+test "stdlib/json/decoder.mdk executed >= 11 assertions" =
   floorExpectation "json/decoder"
 
 test "stdlib/json/decoder_test.mdk executed >= 12 assertions" =
@@ -955,7 +958,7 @@ test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
 test "stdlib/regex_test.mdk executed >= 10 assertions" =
   floorExpectation "regex_test"
 
-test "stdlib/runtime.mdk executed >= 4 assertions" = floorExpectation "runtime"
+test "stdlib/runtime.mdk executed >= 16 assertions" = floorExpectation "runtime"
 
 test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
 
@@ -1090,8 +1093,6 @@ zeroExpectation name = match selectionVerdict name
           "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
           "0 assertions"
           "\{intToString ran} assertions"
-
-test "stdlib/crypto/sha1.mdk runs 0 assertions" = zeroExpectation "crypto/sha1"
 
 test "stdlib/crypto/sha256.mdk runs 0 assertions" =
   zeroExpectation "crypto/sha256"

@@ -1,5 +1,5 @@
 # META
-source_lines=131
+source_lines=152
 stages=DESUGAR,MARK
 # SOURCE
 {- | Whether input and output are connected to a terminal, how big the terminal
@@ -58,7 +58,15 @@ stderr = Stream 2
    pipe or nothing.
 
    A program compiled to WebAssembly hands its output to its host and has no
-   terminal, so there the answer is always `False`. -}
+   terminal, so there the answer is always `False`.
+
+   ```medaka
+   import term
+
+   main =
+     if Term.connected Term.stdin then println "type a name, then Enter"
+     println "hello, \{readLine ()}"
+   ``` -}
 export
 connected : Stream e -> <e> Bool
 connected (Stream fd) = isTerminalFd fd
@@ -76,9 +84,13 @@ public export data Size = Size {
    program runs, so each call asks again.
 
    ```medaka
-   let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
-   ```
-   -}
+   import list.{replicate}
+   import term
+
+   main =
+     let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
+     println (stringConcat (replicate columns "-"))
+   ``` -}
 export
 size : Stream e -> <e> Option Size
 size (Stream fd) = sizeOf (terminalWidthFd fd) (terminalHeightFd fd)
@@ -102,7 +114,16 @@ sizeOf width height
    4. Otherwise, color when the stream is `connected` to a terminal.
 
    A program with an option of its own for color uses that in place of this
-   answer when the option is given. -}
+   answer when the option is given.
+
+   ```medaka
+   import term
+   import term.style.{Color(..), color, paint}
+
+   main =
+     let on = Term.colorEnabled Term.stdout
+     println (paint on (color Green) "passed")
+   ``` -}
 export
 colorEnabled : Stream e ->
   <Env "NO_COLOR", Env "FORCE_COLOR", Env "TERM" | e> Bool

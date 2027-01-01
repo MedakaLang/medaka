@@ -1,5 +1,5 @@
 # META
-source_lines=105
+source_lines=132
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cancellation for tasks: a `CancelToken` is a flag that asks operations
@@ -86,7 +86,23 @@ setOwnEvent : CancelToken -> Unit
 setOwnEvent (CancelToken None) = ()
 setOwnEvent (CancelToken (Some event)) = setEventInPlace event
 
-{- | Whether the token has been cancelled, read as a step of a task. -}
+{- | Whether the token has been cancelled, read as a step of a task.
+
+   ```medaka
+   import async.{Async}
+   import async.cancel_token.{CancelToken, isCancelled}
+
+   -- Runs the steps in turn, and stops between two of them when asked to.
+   steps : CancelToken -> List (Async e Unit) -> Async e Unit
+   steps _ [] = deferPure ()
+   steps token (step :: rest) = defer
+     stop <- isCancelled token
+     if stop then
+       deferPure ()
+     else defer
+       step
+       steps token rest
+   ``` -}
 export
 isCancelled : CancelToken -> Async e Bool
 isCancelled token = liftIO (_ => isCancelledNow token)
@@ -102,7 +118,18 @@ isCancelledNow (CancelToken None) = False
 isCancelledNow (CancelToken (Some event)) = isEventSet event
 
 {- | A wait that is satisfied once the token is cancelled, for
-   `async.awaitAny`. The wait of `never` is not satisfied. -}
+   `async.awaitAny`. The wait of `never` is not satisfied.
+
+   ```medaka
+   import async.{Async, awaitAny, waitAt}
+   import async.cancel_token as CancelToken
+   import async.cancel_token.{CancelToken}
+   import time.instant.{Instant}
+
+   -- Waits until `next`, or less when the program is asked to stop.
+   pause : CancelToken -> Instant -> Async <Clock | e> Unit
+   pause token next = awaitAny [CancelToken.wait token, waitAt next]
+   ``` -}
 export
 wait : CancelToken -> Wait e
 wait (CancelToken None) = waitAnyFlag []

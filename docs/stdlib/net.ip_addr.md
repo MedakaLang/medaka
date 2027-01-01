@@ -139,7 +139,12 @@ Types: [`Family`](#family)
 
 The address's version; an IPv4-mapped address is `V6`.
 
-[Source of `family`](../../stdlib/net/ip_addr.mdk#L99)
+```medaka
+> map family [v4 10 0 0 1, loopbackV6]
+[V4, V6]
+```
+
+[Source of `family`](../../stdlib/net/ip_addr.mdk#L102)
 
 ### `unmap`
 
@@ -157,7 +162,7 @@ Any other address comes back unchanged.
 "10.0.0.1"
 ```
 
-[Source of `unmap`](../../stdlib/net/ip_addr.mdk#L110)
+[Source of `unmap`](../../stdlib/net/ip_addr.mdk#L113)
 
 ### `loopbackV4`
 
@@ -167,7 +172,7 @@ loopbackV4 : IpAddr
 
 The IPv4 loopback address, `127.0.0.1`.
 
-[Source of `loopbackV4`](../../stdlib/net/ip_addr.mdk#L119)
+[Source of `loopbackV4`](../../stdlib/net/ip_addr.mdk#L122)
 
 ### `loopbackV6`
 
@@ -177,7 +182,7 @@ loopbackV6 : IpAddr
 
 The IPv6 loopback address, `::1`.
 
-[Source of `loopbackV6`](../../stdlib/net/ip_addr.mdk#L124)
+[Source of `loopbackV6`](../../stdlib/net/ip_addr.mdk#L127)
 
 ### `unspecifiedV4`
 
@@ -189,7 +194,19 @@ The IPv4 unspecified address, `0.0.0.0`.
 
 A listener bound to it accepts on every interface.
 
-[Source of `unspecifiedV4`](../../stdlib/net/ip_addr.mdk#L131)
+```medaka
+import net as Net
+import net.ip_addr.{unspecifiedV4}
+
+-- Listens for clients on other machines as well as on this one.
+main =
+  let greet = conn => Net.sendLine conn "hello"
+  Net.withListener (display unspecifiedV4) 7000 (listener =>
+      Net.serve listener greet)
+    |> resultOrPanic "greeter"
+```
+
+[Source of `unspecifiedV4`](../../stdlib/net/ip_addr.mdk#L146)
 
 ### `unspecifiedV6`
 
@@ -199,7 +216,7 @@ unspecifiedV6 : IpAddr
 
 The IPv6 unspecified address `::`.
 
-[Source of `unspecifiedV6`](../../stdlib/net/ip_addr.mdk#L136)
+[Source of `unspecifiedV6`](../../stdlib/net/ip_addr.mdk#L151)
 
 ## Parsing
 
@@ -228,7 +245,7 @@ Some "2001:db8::1"
 None
 ```
 
-[Source of `parse`](../../stdlib/net/ip_addr.mdk#L155)
+[Source of `parse`](../../stdlib/net/ip_addr.mdk#L170)
 
 ## Classification
 
@@ -246,7 +263,7 @@ Whether the address is the unspecified address, `0.0.0.0` or `::`.
 True
 ```
 
-[Source of `isUnspecified`](../../stdlib/net/ip_addr.mdk#L248)
+[Source of `isUnspecified`](../../stdlib/net/ip_addr.mdk#L263)
 
 ### `isLoopback`
 
@@ -262,7 +279,7 @@ Whether the address is a loopback address, in `127.0.0.0/8` or `::1`.
 True
 ```
 
-[Source of `isLoopback`](../../stdlib/net/ip_addr.mdk#L258)
+[Source of `isLoopback`](../../stdlib/net/ip_addr.mdk#L273)
 
 ### `isPrivate`
 
@@ -279,7 +296,7 @@ Whether the address is private: in `10.0.0.0/8`, `172.16.0.0/12` or
 Some True
 ```
 
-[Source of `isPrivate`](../../stdlib/net/ip_addr.mdk#L269)
+[Source of `isPrivate`](../../stdlib/net/ip_addr.mdk#L284)
 
 ### `isLinkLocal`
 
@@ -290,7 +307,12 @@ isLinkLocal ip
 
 Whether the address is link-local, in `169.254.0.0/16` or `fe80::/10`.
 
-[Source of `isLinkLocal`](../../stdlib/net/ip_addr.mdk#L277)
+```medaka
+> map isLinkLocal (parse "169.254.10.1")
+Some True
+```
+
+[Source of `isLinkLocal`](../../stdlib/net/ip_addr.mdk#L295)
 
 ### `isMulticast`
 
@@ -301,7 +323,12 @@ isMulticast ip
 
 Whether the address is multicast, in `224.0.0.0/4` or `ff00::/8`.
 
-[Source of `isMulticast`](../../stdlib/net/ip_addr.mdk#L284)
+```medaka
+> map isMulticast (parse "224.0.0.251")
+Some True
+```
+
+[Source of `isMulticast`](../../stdlib/net/ip_addr.mdk#L305)
 
 ### `isBroadcast`
 
@@ -312,5 +339,5 @@ isBroadcast ip
 
 Whether the address is the IPv4 broadcast address, `255.255.255.255`.
 
-[Source of `isBroadcast`](../../stdlib/net/ip_addr.mdk#L291)
+[Source of `isBroadcast`](../../stdlib/net/ip_addr.mdk#L312)
 

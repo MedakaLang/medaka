@@ -1,5 +1,5 @@
 # META
-source_lines=435
+source_lines=450
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -138,7 +138,22 @@ chainRemove h x (Link h2 y rest)
 
 {- | Adds `x` to the set, in place.
 
-   Nothing happens when `x` is already a member. The set grows as needed. -}
+   Nothing happens when `x` is already a member. The set grows as needed.
+
+   ```medaka
+   import hash_set as HashSet
+
+   -- The first value that occurs twice.
+   firstRepeat : List String -> Option String
+   firstRepeat words =
+     let seen = HashSet.new ()
+     let isRepeat =
+       word =>
+         let known = HashSet.has word seen
+         HashSet.insertInPlace word seen
+         known
+     find isRepeat words
+   ``` -}
 export
 insertInPlace : (Eq a, Hashable a) => a -> HashSet a -> Unit
 insertInPlace x (HashSet buckets count) =

@@ -1,5 +1,5 @@
 # META
-source_lines=54
+source_lines=76
 stages=DESUGAR,MARK
 # SOURCE
 {- | Readings of the monotonic clock, for measuring how long something took.
@@ -38,7 +38,16 @@ now u = Instant (fromSecondsFloat (monotonicSec u))
 {- | The time that has passed since an earlier reading.
 
    Time a computation with `let start = now ()`, the computation, then
-   `elapsed start`. -}
+   `elapsed start`.
+
+   ```medaka
+   import time.instant as Instant
+
+   main =
+     let start = Instant.now ()
+     let total = sum [1..=1000000]
+     println "\{total} after \{Instant.elapsed start}"
+   ``` -}
 export
 elapsed : Instant -> <Clock> Duration
 elapsed start = durationBetween start (now ())
@@ -52,7 +61,20 @@ durationBetween (Instant start) (Instant end) = sub end start
 {- | The instant a duration later, or earlier when the duration is
    negative.
 
-   `durationBetween i (shift d i)` is `d`. -}
+   `durationBetween i (shift d i)` is `d`.
+
+   ```medaka
+   import time.duration.{Duration, seconds}
+   import time.instant as Instant
+   import time.instant.{Instant}
+
+   deadline : Unit -> <Clock> Instant
+   deadline () = Instant.shift (seconds 30) (Instant.now ())
+
+   -- The time left, negative once the deadline has passed.
+   remaining : Instant -> <Clock> Duration
+   remaining end = Instant.durationBetween (Instant.now ()) end
+   ``` -}
 export
 shift : Duration -> Instant -> Instant
 shift d (Instant t) = Instant (add d t)

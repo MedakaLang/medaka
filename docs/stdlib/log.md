@@ -94,7 +94,19 @@ The names are debug, info, warn and error, and warning also means
 `Warn`, so "Debug" and "WARNING" are read and "verbose" is `None`. Meant
 for reading a level from configuration.
 
-[Source of `parseLevel`](../../stdlib/log.mdk#L86)
+```medaka
+import env as Env
+import log
+import log.{Level(..), Logger}
+
+-- A logger at the level that the LOG_LEVEL variable names.
+fromEnvironment : Unit -> <Env "LOG_LEVEL"> Logger <Stderr>
+fromEnvironment () =
+  let level = optionOr Info (Log.parseLevel (Env.getOr "LOG_LEVEL" "info"))
+  Log.atLevel level Log.stderr
+```
+
+[Source of `parseLevel`](../../stdlib/log.mdk#L98)
 
 ### `Record`
 
@@ -112,7 +124,7 @@ that made the record, each in the order given.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Record`](../../stdlib/log.mdk#L102)
+[Source of `Record`](../../stdlib/log.mdk#L114)
 
 ### `Handler`
 
@@ -127,7 +139,7 @@ A function that writes a record somewhere.
 Its effect is whatever writing does: `<Stderr>` for a line on standard
 error, none for a function that only updates a `Ref`.
 
-[Source of `Handler`](../../stdlib/log.mdk#L112)
+[Source of `Handler`](../../stdlib/log.mdk#L124)
 
 ## Loggers
 
@@ -142,7 +154,7 @@ A handler with a minimum level and fields added to every record.
 Build one with `fromHandler`, `stderr`, `stderrJson` or `silent`, and
 adjust it with `atLevel`, `withFields` and `timed`.
 
-[Source of `Logger`](../../stdlib/log.mdk#L120)
+[Source of `Logger`](../../stdlib/log.mdk#L132)
 
 ### `fromHandler`
 
@@ -160,11 +172,18 @@ A handler that keeps records in a `Ref` captures what a function logs, for
 a test:
 
 ```medaka
-let seen = Ref []
-let lg = fromHandler (r => seen := r :: !seen)
+import log
+import log.{Logger, Record}
+
+-- The records that an action writes, the last one first.
+recorded : (Logger <> -> Unit) -> List Record
+recorded action =
+  let seen = Ref []
+  action (Log.fromHandler (r => seen := r :: !seen))
+  !seen
 ```
 
-[Source of `fromHandler`](../../stdlib/log.mdk#L135)
+[Source of `fromHandler`](../../stdlib/log.mdk#L153)
 
 ### `stderr`
 
@@ -177,7 +196,7 @@ Types: [`Logger`](#logger)
 A logger that writes each record at level `Info` or above to standard
 error as a text line, in the format of `textLine`.
 
-[Source of `stderr`](../../stdlib/log.mdk#L141)
+[Source of `stderr`](../../stdlib/log.mdk#L159)
 
 ### `stderrJson`
 
@@ -190,7 +209,16 @@ Types: [`Logger`](#logger)
 A logger that writes each record at level `Info` or above to standard
 error as a JSON line, in the format of `jsonLine`.
 
-[Source of `stderrJson`](../../stdlib/log.mdk#L147)
+```medaka
+import json.{Json(..)}
+import log
+
+main = Log.info Log.stderrJson "started" [("port", JInt 8080)]
+```
+
+This writes `{"level":"INFO","msg":"started","port":8080}`.
+
+[Source of `stderrJson`](../../stdlib/log.mdk#L174)
 
 ### `silent`
 
@@ -206,7 +234,21 @@ It fits a logger of any effect, so a function that takes a logger can be
 called from pure code. `enabled` is `False` for it at every level, and
 `atLevel`, `withFields` and `timed` leave it silent.
 
-[Source of `silent`](../../stdlib/log.mdk#L156)
+```medaka
+import log
+import log.{Logger}
+
+average : Logger e -> List Float -> <e> Float
+average lg [] =
+  Log.warn lg "no values" []
+  0.0
+average _ values = sum values / intToFloat (length values)
+
+quietAverage : List Float -> Float
+quietAverage values = average Log.silent values
+```
+
+[Source of `silent`](../../stdlib/log.mdk#L197)
 
 ### `atLevel`
 
@@ -222,7 +264,7 @@ The logger with `minimum` as its lowest level written.
 Records below `minimum` are dropped, so `atLevel Debug` writes every
 record and `atLevel Error` only errors.
 
-[Source of `atLevel`](../../stdlib/log.mdk#L164)
+[Source of `atLevel`](../../stdlib/log.mdk#L205)
 
 ### `withFields`
 
@@ -239,7 +281,20 @@ The fields go after the logger's existing ones and before the fields of
 each call, so the fields of a later `withFields` come after those of an
 earlier one.
 
-[Source of `withFields`](../../stdlib/log.mdk#L174)
+```medaka
+import json.{Json(..)}
+import log
+
+main =
+  let lg = Log.withFields [("job", JInt 7)] Log.stderr
+  Log.info lg "started" []
+  Log.info lg "done" [("files", JInt 12)]
+```
+
+Both lines carry the job: the second is
+`level=INFO msg=done job=7 files=12`.
+
+[Source of `withFields`](../../stdlib/log.mdk#L228)
 
 ### `timed`
 
@@ -257,7 +312,13 @@ with three digits of fraction, such as 2026-12-21T20:59:33.123Z. Both
 line formats write it first. The clock is read only for a record that is
 written.
 
-[Source of `timed`](../../stdlib/log.mdk#L186)
+```medaka
+import log
+
+main = Log.info (Log.timed Log.stderr) "started" []
+```
+
+[Source of `timed`](../../stdlib/log.mdk#L246)
 
 ### `enabled`
 
@@ -274,7 +335,17 @@ A caller can test it before computing fields that are costly to build.
 `stderr` writes `Info` and above, so it is enabled for `Warn` and not for
 `Debug`.
 
-[Source of `enabled`](../../stdlib/log.mdk#L209)
+```medaka
+import json.{Json(..)}
+import log
+import log.{Level(..), Logger}
+
+logTotal : Logger e -> List Int -> <e> Unit
+logTotal lg values =
+  if Log.enabled Debug lg then Log.debug lg "total" [("sum", JInt (sum values))]
+```
+
+[Source of `enabled`](../../stdlib/log.mdk#L279)
 
 ## Writing
 
@@ -293,7 +364,7 @@ writes that level.
 The record's fields are the logger's fields followed by `fs`. A logger
 below `lvl`, and `silent`, write nothing.
 
-[Source of `emit`](../../stdlib/log.mdk#L225)
+[Source of `emit`](../../stdlib/log.mdk#L295)
 
 ### `debug`
 
@@ -306,7 +377,7 @@ Types: [`Logger`](#logger), [`Json`](json.md#json-1)
 
 Writes a record at level `Debug`, as `emit` does.
 
-[Source of `debug`](../../stdlib/log.mdk#L233)
+[Source of `debug`](../../stdlib/log.mdk#L303)
 
 ### `info`
 
@@ -319,7 +390,7 @@ Types: [`Logger`](#logger), [`Json`](json.md#json-1)
 
 Writes a record at level `Info`, as `emit` does.
 
-[Source of `info`](../../stdlib/log.mdk#L238)
+[Source of `info`](../../stdlib/log.mdk#L308)
 
 ### `warn`
 
@@ -332,7 +403,7 @@ Types: [`Logger`](#logger), [`Json`](json.md#json-1)
 
 Writes a record at level `Warn`, as `emit` does.
 
-[Source of `warn`](../../stdlib/log.mdk#L243)
+[Source of `warn`](../../stdlib/log.mdk#L313)
 
 ### `error`
 
@@ -345,7 +416,7 @@ Types: [`Logger`](#logger), [`Json`](json.md#json-1)
 
 Writes a record at level `Error`, as `emit` does.
 
-[Source of `error`](../../stdlib/log.mdk#L248)
+[Source of `error`](../../stdlib/log.mdk#L318)
 
 ## Line formats
 
@@ -379,7 +450,7 @@ the string pds, and status, the number 200, is written as:
 level=INFO msg="request done" svc=pds status=200
 ```
 
-[Source of `textLine`](../../stdlib/log.mdk#L275)
+[Source of `textLine`](../../stdlib/log.mdk#L345)
 
 ### `jsonLine`
 
@@ -405,5 +476,5 @@ A record at `Error` with the message boom and the field code, the number
 {"level":"ERROR","msg":"boom","code":7}
 ```
 
-[Source of `jsonLine`](../../stdlib/log.mdk#L316)
+[Source of `jsonLine`](../../stdlib/log.mdk#L386)
 

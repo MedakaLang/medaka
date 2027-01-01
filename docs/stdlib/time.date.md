@@ -394,7 +394,13 @@ today u
 
 Today's date in UTC.
 
-[Source of `today`](../../stdlib/time/date.mdk#L361)
+```medaka
+import time.date.{addDays, formatIso, today}
+
+main = println "due on \{formatIso (addDays 14 (today ()))}"
+```
+
+[Source of `today`](../../stdlib/time/date.mdk#L367)
 
 ## Instances
 
