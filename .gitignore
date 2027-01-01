@@ -30,6 +30,9 @@
 # Rendered guide pages (built by playground/build_guide.sh from docs/guide/*.md; a
 # STAGING dir that build_site.sh will fold into /playground/site/). Regenerable.
 /playground/site-guide/
+/playground/site-advanced/
+/playground/site-stdlib/
+/playground/site-reference/
 
 # SQLite demo/probe build artifacts (built to repo root by demos/oracles).
 # `/*_demo` covers the whole family (delete_demo, update_demo, update_expr_demo,

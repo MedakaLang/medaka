@@ -12,8 +12,13 @@ handoff contract for the slices that build on top of it.
 | `build_marked.sh` | ONE-TIME vendoring of `marked` 18.0.11 → `vendor/marked/marked.js`. Needs network. Re-run only to bump the version. |
 | `vendor/marked/marked.js` | The committed 43 KB single-ESM bundle. **Do not edit by hand.** |
 | `render_docs.mjs` | The renderer. Doc-set-agnostic: `--src <dir> --out <dir>`. |
-| `build_guide.sh` | Convention entry point: `docs/guide` → `playground/site-guide/`. |
-| `guide_render_test.mjs` | Standalone assertion gate over the rendered output. |
+| `site_shell.mjs` | What every page shares: the site navigation, the theme start-up script, the footer. |
+| `theme.css` | The colours, light and dark, as custom properties. Any page of the site may link it. |
+| `docs.css`, `docs.js` | The stylesheet and the script of the rendered pages and 404.html. |
+| `build_{guide,advanced_docs,stdlib_docs,reference_docs}.sh` | One entry point per doc set: `docs/guide` → `playground/site-guide/`, and so on. |
+| `guide_render_test.mjs` | Assertions over one doc set's render, the palette, and `docs.js`. |
+| `site_check.mjs` | Static checks over the rendered sets together: links between them, page structure. `build_site.sh` runs it too. |
+| `build_sitemap.mjs` | Writes `site/sitemap.xml` from the pages' canonical links. |
 
 Everything except `build_marked.sh` runs offline: `bash playground/build_guide.sh`
 needs only `node` and the committed bundle.
@@ -26,8 +31,9 @@ Every fenced code block renders as:
 <div class="codeblock kind-medaka"
      data-lang="medaka"
      data-fence="medaka"
-     data-source="…the exact fence body, HTML-escaped…">
-  <pre><code class="language-medaka">…the same text, escaped…</code></pre>
+     data-source="…the exact fence body, HTML-escaped…"
+     data-copy="…the block's name, when it gets a copy button…">
+  <pre data-scroll-role="group" data-scroll-label="Code: …"><code class="language-medaka">…the same text, escaped…</code></pre>
 </div>
 ```
 
@@ -40,48 +46,71 @@ Every fenced code block renders as:
   channel: an "open in playground" pass reads it off the `<div>` and never
   re-parses the Markdown.
 - `kind-*` classes: `kind-medaka` (`medaka`, `medaka-project`, `medaka-nocheck`),
-  `kind-output` (`medaka-expect`), `kind-toml`, `kind-plain`.
+  `kind-output` (`medaka-expect`, under a visible "Output" caption), `kind-toml`,
+  `kind-shell` (`sh`), `kind-foreign` (`python`), `kind-plain`.
 
 Fence labels are a **closed set** (`KNOWN_FENCES` in `render_docs.mjs`). An unknown
 label is a hard error, never a silent fall-through to unhighlighted prose — a doc
 that grows a new fence kind must teach the renderer about it.
 
 Headings carry `id="<slug-of-text>"`, collision-safe with a `-1`, `-2` … suffix in
-document order, plus a `<a class="anchor">` permalink. Each page has a
-`<nav class="toc">` over its `##`/`###` headings, and a `<nav class="chapters">`
-sidebar over the whole doc set.
+document order. The `<a class="anchor">` permalink follows the heading inside a
+`<div class="heading">`, so the heading's name is its own text. "On this page"
+covers the `##`/`###` headings: a closed `<details class="toc">` under the title, or
+the same list in the right margin of a wide window. `<nav class="chapters">`, the
+page list, comes after the article in the source and to its left on screen.
+
+**Tab stops.** A block that scrolls must be a tab stop, and only layout knows which
+do. The renderer marks every block whose longest line could overflow a 320px window,
+and every table; `docs.js` then measures each one, unmarks those that fit, and
+measures again on resize. Without script a few extra stops remain and nothing is
+out of reach.
+
+**Themes.** The system setting decides unless the reader picks Light or Dark, which
+is kept in `localStorage` under `medaka-theme` and set as `data-theme` on `<html>`
+by a script in `<head>`. To give another page the same themes, link `theme.css` and
+put `THEME_INIT` (`site_shell.mjs`) before it. `guide_render_test.mjs` computes the
+contrast of every text and syntax colour on every background it can appear on.
 
 ## Link rewriting
 
 The source `.md` files are **never edited** (`make docs-links` gates those). The
 rewrite is entirely in the rendered output:
 
-- an in-set bare sibling `foo.md[#frag]` → `foo.html[#frag]` — the 44 cross-chapter
-  links;
+- an in-set bare sibling `foo.md[#frag]` → `foo[#frag]`. Pages are files named
+  `foo.html`, and Cloudflare Pages answers that address with a redirect to `foo`, so
+  links leave the extension out; old `.html` addresses keep working;
+- a page of another set (`--sibling`), or a file another set renders (`--route`,
+  as `docs/spec/SYNTAX.md` → `../reference/syntax`) → that page;
 - a bare sibling `.md` that is **not** in the rendered set → **hard error** (a
   broken cross-chapter link, not an out-of-set one);
-- any other repo-relative path (`../spec/SYNTAX.md#…`, `../../stdlib/core.mdk` — 21
-  of them) → the GitHub blob URL under `--repo-url`
-  (default `https://github.com/MedakaLang/medaka/blob/main`). Pass `--repo-url ''`
-  to leave those alone. **This is a default, not a ruling** — if the site later
-  renders `docs/spec/`, point the renderer at that doc set instead.
-- absolute URLs and bare `#anchors` are untouched.
+- any other repo-relative path (`../../stdlib/core.mdk`) → the GitHub blob URL under
+  `--repo-url` (default `https://github.com/MedakaLang/medaka/blob/main`). Pass
+  `--repo-url ''` to leave those alone;
+- absolute URLs are untouched.
 
-## For S-site-wiring (S-3)
+An anchor written for GitHub (`#removed--do-not-use`) becomes ours
+(`#removed-do-not-use`).
 
-- Staging dir is `playground/site-guide/` (gitignored, like `playground/site/`). It
-  contains one `.html` per chapter plus a generated `guide.css`.
-- `build_site.sh` was deliberately **not** touched, per this slice's packet.
-- `build_marked.sh` and `build_guide.sh` are already registered in
-  `test/CI-COVERAGE-TOOLS.txt`. Without those entries `_gate_candidates()` in
-  `test/preflight.sh` would treat them as gates and **execute** them — for
-  `build_marked.sh` that means a live `npm install`.
-- ⚠️ `guide_render_test.mjs` is a `.mjs`, so it is invisible to
-  `test/diff_compiler_ci_shard_coverage.sh` (which enumerates `*.sh`) and **runs in
-  no CI job today** — same as the five pre-existing `playground/*_test.mjs` files,
-  none of which any gate or workflow invokes. Wiring it up is S-3's call; if you
-  wrap it in a `.sh`, that wrapper needs a `test/gates.toml` row and the
-  `[W-SHARD-DERIVED]` cost-baseline dance.
+Each page has a Markdown copy beside it (`/guide/foo.md`): the source with its links
+made absolute, those to pages of the site going to their Markdown copies.
+
+## Adding a reference page
+
+`/reference/` is `docs/reference/*.md` plus the `--page` lines of
+`build_reference_docs.sh`, for pages whose source lives elsewhere. The header of that
+script says how a page joins.
+
+## Where it runs
+
+- The staging dirs (`playground/site-guide/` and its siblings) are gitignored, like
+  `playground/site/`. A staged page links `../theme.css`, `../docs.js` and
+  `../favicon.svg`, which only `build_site.sh` puts in place.
+- The `build_*.sh` scripts are registered in `test/CI-COVERAGE-TOOLS.txt`. Without
+  those entries `_gate_candidates()` in `test/preflight.sh` would treat them as gates
+  and **execute** them — for `build_marked.sh` that means a live `npm install`.
+- `test/diff_compiler_guide_render.sh` runs `guide_render_test.mjs` over each doc set
+  and `site_check.mjs` over all of them, on every pull request that touches them.
 
 ## OUTLINE.md
 
@@ -100,7 +129,7 @@ fetches; assembles the WAT and runs it under Node ≥24; and diffs stdout, stder
 AND exit code against `medaka build`'s native binary.
 
 ```sh
-bash playground/build_site.sh                     # needs site/guide + dist/
+bash playground/build_site.sh --preview           # needs site/guide + dist/
 node playground/guide_wasm_differential.mjs       # add --list, --only <id>, --json <path>
 ```
 
@@ -154,7 +183,7 @@ falling back. Both modes drive the SAME `playground/server.js` via its new
 `SERVE_ROOT` env var, so there is only one MIME map and one cache policy.
 
 `.github/workflows/nightly.yml`'s `playground-e2e` job now assembles
-`playground/site/` (`bash playground/build_site.sh`) and runs the harness as
+`playground/site/` (`bash playground/build_site.sh --preview`) and runs the harness as
 `SITE=1 bash playground/e2e/run.sh`, so the guide-route assertions genuinely
 execute nightly rather than taking their skip branch. Still nightly-only: no PR
 job runs this harness (`test/preflight.sh` keeps `playground/e2e/run.sh` in

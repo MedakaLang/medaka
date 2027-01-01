@@ -459,7 +459,7 @@ jobs:
       # above has already produced it. It is `set -euo pipefail` and fails loudly on
       # a missing module or a missing guide page, so a broken site cannot look green.
       - name: Assemble the deployable site (playground/site/, incl. the rendered guide)
-        run: bash playground/build_site.sh
+        run: bash playground/build_site.sh --preview
 
       # S4 (#2442, epic #2036 visitor-wait-time arm) — F6's analyze() latency
       # ceiling (test/gates.toml `wasm/diff_visitor_analyze_latency`, nightly
