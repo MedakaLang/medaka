@@ -433,6 +433,9 @@ test/mr_helper_test            the scripts/mr.sh suite (mocked curl, throwaway g
                                test/gates.toml, runs it.
 test/gitlab_sync_shards_test    the scripts/gitlab_sync_shards.sh suite (fixture ci.yml and .gitlab-ci.yml copies). Not a
                                gate of its own: test/pr_helper_test.sh, which is enrolled in test/gates.toml, runs it.
+test/changelog_check_test      the test/changelog_check.sh suite (throwaway git repos). Not a
+                               gate of its own: test/pr_helper_test.sh, which is enrolled in
+                               test/gates.toml, runs it.
 
 # ── pds corpus extraction (the GATES are pds/test/*.sh, placed in CI by cost) ──
 pds/tools/gen_field_corpus     regenerates pds/test/vectors/field_reference_corpus.txt from

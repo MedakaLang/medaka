@@ -1,0 +1,181 @@
+-- Tests of scripts/release_notes.mdk: the notes it prints, what --write does to
+-- a checkout, and what it refuses.
+
+import fs.{listDir, makeDir, readFile, removeFile, writeFile}
+import list.{sort}
+import string.{trimRight}
+import release_notes.{Options(..), assemble, entry, notes, options}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErr,
+  expectErrContains,
+}
+import test_process.{withScratchDir}
+
+head0 : String
+head0 = "# Changelog\n\nWhat previews are.\n"
+
+-- A checkout holding a CHANGELOG.md and the entry files `files`.
+inCheckout : String ->
+  List (String, String) ->
+  (String -> <FileRead, FileWrite> Expectation) ->
+  <FileRead, FileWrite> Expectation
+inCheckout changelog files body = withScratchDir
+  (root => match stage root changelog files
+    Ok () => body root
+    Err why => Fail why "a staged checkout" "none")
+
+stage : String ->
+  String ->
+  List (String, String) ->
+  <FileWrite> Result String Unit
+stage root changelog files = do
+  () <- said (makeDir "\{root}/changes")
+  () <- said (writeFile "\{root}/changes/README.md" "How to write one.\n")
+  () <- said (writeFile "\{root}/CHANGELOG.md" changelog)
+  _ <- traverse
+    ((name, body) => said (writeFile "\{root}/changes/\{name}" body))
+    files
+  Ok ()
+
+said : Result e a -> Result String a
+said r = mapErr (_ => "a file operation failed") r
+
+some : List (String, String)
+some = [
+  ("zeta.fixed.md", "A slug.\n"),
+  ("120.fixed.md", "The later one.\n"),
+  ("9.fixed.md", "The earlier one.\n"),
+  (
+    "30-padding.added.md",
+    """
+    `padLeft` is new.
+    It pads on the left.
+    """,
+  ),
+  ("drop.breaking.md", "`old` is gone. Write `new`.\n"),
+]
+
+expected : String
+expected =
+  trimRight
+    """
+  ## 0.1.0-preview.2 (2027-01-02)
+
+  ### Breaking changes
+
+  - `old` is gone. Write `new`.
+
+  ### Added
+
+  - `padLeft` is new.
+    It pads on the left. ([#30](https://github.com/MedakaLang/medaka/pull/30))
+
+  ### Fixed
+
+  - The earlier one. ([#9](https://github.com/MedakaLang/medaka/pull/9))
+  - The later one. ([#120](https://github.com/MedakaLang/medaka/pull/120))
+  - A slug.
+  """
+
+release : String -> Bool -> <FileRead, FileWrite> Result String String
+release root doWrite = assemble root "0.1.0-preview.2" "2027-01-02" doWrite
+
+test "prints the sections in order and changes nothing" = inCheckout
+  head0
+  some
+  (root => expectAll [
+    expectEqual (Ok expected) (release root False),
+    expectEqual (Ok head0) (said (readFile "\{root}/CHANGELOG.md")),
+    expectEqual (Ok 6) (said (map length (listDir "\{root}/changes"))),
+  ])
+
+test "--write puts the section above earlier releases and deletes the entries" =
+  let earlier = "## 0.1.0-preview.1 (2027-01-01)\n\n- First.\n"
+  inCheckout "\{head0}\n\{earlier}" some (root => expectAll [
+    expectEqual (Ok expected) (release root True),
+    expectEqual
+      (Ok "\{head0}\n\{expected}\n\n\{earlier}")
+      (said (readFile "\{root}/CHANGELOG.md")),
+    expectEqual (Ok ["README.md"]) (said (map sort (listDir "\{root}/changes"))),
+  ])
+
+test "--write into a changelog with no release yet" =
+  inCheckout
+    head0
+    [("a.added.md", "New.\n")]
+    (root => expectAll [
+      expectEqual
+        (Ok "## 0.1.0-preview.2 (2027-01-02)\n\n### Added\n\n- New.")
+        (release root True),
+      expectEqual
+        (Ok
+          "\{head0}\n## 0.1.0-preview.2 (2027-01-02)\n\n### Added\n\n- New.\n")
+        (said (readFile "\{root}/CHANGELOG.md")),
+    ])
+
+test "a CHANGELOG.md that cannot be read keeps every entry" =
+  inCheckout
+    head0
+    [("a.added.md", "New.\n")]
+    (root => expectAll [
+      expectEqual (Ok ()) (said (removeFile "\{root}/CHANGELOG.md")),
+      expectErrContains "cannot read" (release root True),
+      expectEqual (Ok 2) (said (map length (listDir "\{root}/changes"))),
+    ])
+
+test "a version already released is refused and keeps every entry" =
+  let earlier = "## 0.1.0-preview.2 (2027-01-01)\n\n- First.\n"
+  inCheckout
+    "\{head0}\n\{earlier}"
+    [("a.added.md", "New.\n")]
+    (root => expectAll [
+      expectErrContains "already has a section" (release root True),
+      expectEqual (Ok 2) (said (map length (listDir "\{root}/changes"))),
+    ])
+
+test "no entries is an error" = inCheckout head0 [] (root =>
+  expectErrContains "nothing to release" (release root True))
+
+test "a misnamed file stops the release" =
+  inCheckout
+    head0
+    [("a.added.md", "New.\n"), ("note.txt", "x\n")]
+    (root =>
+      expectErrContains "changes/note.txt is not named" (release root True))
+
+test "an entry that is blank or of no known kind is refused" = expectAll [
+  expectErr (map (e => e.file) (entry "a.fix.md" "x")),
+  expectErr (map (e => e.file) (entry ".fixed.md" "x")),
+  expectErrContains "is empty" (map (e => e.file) (entry "a.fixed.md" " \n")),
+]
+
+test "only a number that ends or meets a `-` names a pull request" =
+  let linked name = map (e => e.request) (entry name "x")
+  expectAll [
+    expectEqual (Ok (Some 12)) (linked "12.fixed.md"),
+    expectEqual (Ok (Some 12)) (linked "12-slug.fixed.md"),
+    expectEqual (Ok None) (linked "32bit.fixed.md"),
+    expectEqual (Ok None) (linked "slug-12.fixed.md"),
+  ]
+
+test "empty sections are left out" =
+  expectEqual
+    (Ok "## v (d)\n\n### Security\n\n- x")
+    (map (e => notes "v" "d" [e]) (entry "a.security.md" "x"))
+
+test "the arguments" =
+  let spelled arguments =
+    map (o => (o.version, o.date, o.doWrite)) (options arguments)
+  expectAll [
+    expectEqual
+      (Ok ("v1", Some "2027-01-02", True))
+      (spelled ["v1", "--date", "2027-01-02", "--write"]),
+    expectEqual (Ok ("v1", None, False)) (spelled ["v1"]),
+    expectErrContains "usage" (spelled []),
+    expectErrContains "usage" (spelled ["v1", "v2"]),
+    expectErrContains "usage" (spelled ["--wrte", "v1"]),
+    expectErrContains "YYYY-MM-DD" (spelled ["v1", "--date", "today"]),
+  ]

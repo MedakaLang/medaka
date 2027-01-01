@@ -22,7 +22,12 @@ the release itself.
 
 ## Steps
 
-1. On a branch from `main`, set the three places above to `0.1.0-preview.N`.
+1. On a branch from `main`, set the three places above to `0.1.0-preview.N`,
+   and gather the [changelog entries](../../changes/README.md): run
+   `./medaka run scripts/release_notes.mdk 0.1.0-preview.N` to read the notes,
+   then again with `--write`, which moves them into `CHANGELOG.md` and deletes
+   the entry files. Commit with the trailer
+   `Changelog: none (release assembly)`.
 2. Rebuild with `make medaka` and check `./medaka --version` prints
    `medaka 0.1.0-preview.N (…)`.
 3. Bless the changed source's snapshot:
