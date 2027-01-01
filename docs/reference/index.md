@@ -8,6 +8,9 @@ start with [the guide](../guide/00-introduction.md).
 - [Syntax](../spec/SYNTAX.md). What the compiler accepts, with an example of each
   construct, the operator precedence table, and the spellings that were removed
   from the language.
+- [Error messages](errors.md). The codes at the end of the compiler's messages, what
+  causes each, and what to change.
+- [Lint rules](lint-rules.md). What `medaka lint` reports, with an example of each.
 - [Effect rows](../advanced/effects-7-reference.md). The spellings of a row, and
   the rule behind each effect diagnostic, listed by the first words of its
   message.
