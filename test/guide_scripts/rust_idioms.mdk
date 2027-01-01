@@ -15,28 +15,32 @@ main =
   let v = Vector.fromList xs
   let counts = HashMap.new ()
   -- cells
-  println "\{item.name}: \{item.qty}"
-  println (debug item)
-  println (debug { item | qty = 5 })
+  see "\{item.name}: \{item.qty}"
+  see (debug item)
+  see { item | qty = 5 }
   n := !n + 1
   each println xs
   each ((i, x) => println "\{i}: \{x}") (indexed xs)
-  println [0..3]
-  println (map (* 2) xs)
-  println (sum (filter (> 1) xs))
-  println (fold (acc x => acc * 10 + x) 0 xs)
-  println (any (> 2) xs)
-  println (debug (sortOn (i => i.qty) items))
-  println (map trim (split "," "a, b"))
-  println (Int.parse "42")
-  println (optionOr 0 (head xs))
-  println (flatMap Int.parse (head ["7", "8"]))
+  see [0..3]
+  see (map (* 2) xs)
+  see (sum (filter (> 1) xs))
+  see (fold (acc x => acc * 10 + x) 0 xs)
+  see (any (> 2) xs)
+  see (sortOn (i => i.qty) items)
+  see (map trim (split "," "a, b"))
+  see (Int.parse "42")
+  see (optionOr 0 (head xs))
+  see (flatMap Int.parse (head ["7", "8"]))
   each println (head xs)
-  println (isSome (head xs))
-  println (mapErr (e => "config: \{e}") (readFile "missing.toml"))
+  see (isSome (head xs))
+  see (mapErr (e => "config: \{e}") (readFile "missing.toml"))
   resultOrPanic "write failed" (writeFile "out.txt" "hello\n")
-  println (intToFloat item.qty * 0.5)
-  println (floatToInt 2.9)
+  see (intToFloat item.qty * 0.5)
+  see (floatToInt 2.9)
   Vector.pushInPlace 4 v
   HashMap.insertWithInPlace (+) "a" 1 counts
-  println (debug (args ()))
+  see (args ())
+
+-- Prints a cell that is a value, so that its result is in the recorded output.
+see : Debug a => a -> <Stdout> Unit
+see value = println (debug value)

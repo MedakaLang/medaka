@@ -1,10 +1,10 @@
-Ada: 3
+"Ada: 3"
 User { name = "Ada", email = None }
 User { name = "Bo", email = None }
 False
-none
+"none"
 None
-some
+"some"
 3
 1
 2
@@ -20,15 +20,15 @@ True
 [3, 1, 2, 4]
 [1, 2, 3]
 [User { name = "Ada", email = None }]
-3, 1, 2
-[a, b]
+"3, 1, 2"
+["a", "b"]
 Some 36
-[(ada, 36)]
+[("ada", 36)]
 Some 42
-3.14
-[3,1,2]
+"3.14"
+"[3,1,2]"
 Ok [1]
 [2, 4]
-Err (config: ENOENT: missing.json: No such file or directory)
+Err "config: ENOENT: missing.json: No such file or directory"
 None
 []

@@ -6,23 +6,30 @@ import net.{Connection, listen, listenPort}
 import net_async as Net
 import string.{toUpper}
 
-shout : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
-shout conn = deferThen (Net.recv conn 1024) (received => match received
-  Ok bytes => Net.sendString conn (toUpper (optionOr "?" (B.decodeUtf8 bytes)))
-  Err e => deferPure (Err e))
+textOf : B.Bytes -> String
+textOf received = optionOr "?" (B.decodeUtf8 received)
 
-ask : Int -> String -> Async <Clock, Net "127.0.0.1" | e> String
+shout : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
+shout conn = defer
+  received <- Net.recv conn 1024
+  match received
+    Ok bytes => Net.sendString conn (toUpper (textOf bytes))
+    Err e => deferPure (Err e)
+
+ask : Int ->
+  String ->
+  Async <Clock, Net "127.0.0.1" | e> (Result IoError String)
 ask port text = defer
   opened <- Net.connect "127.0.0.1" port
   match opened
-    Err e => deferPure "cannot connect: \{e}"
+    Err e => deferPure (Err e)
     Ok conn => defer
-      _ <- Net.sendString conn text
-      reply <- Net.recv conn 1024
+      sent <- Net.sendString conn text
+      reply <- match sent
+        Ok _ => Net.recv conn 1024
+        Err e => deferPure (Err e)
       _ <- Net.close conn
-      deferPure (match reply
-        Ok bytes => optionOr "?" (B.decodeUtf8 bytes)
-        Err e => "no reply: \{e}")
+      deferPure (map textOf reply)
 
 main : Async <Clock, Net "127.0.0.1", Stdout> Unit
 main = match listen "127.0.0.1" 0
@@ -30,6 +37,8 @@ main = match listen "127.0.0.1" 0
   Ok listener => scope (owner => defer
     Scope.spawn owner (deferMap (_ => ()) (Net.serve listener shout))
     answer <- ask (resultOr 0 (listenPort listener)) "hello"
-    liftIO (_ => println answer)
+    liftIO (_ => match answer
+      Ok text => println text
+      Err e => println "failed: \{e}")
     _ <- Net.closeListener listener
     deferPure ())

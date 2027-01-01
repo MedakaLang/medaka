@@ -1,5 +1,5 @@
-bolts: 40
-Item { name = "bolts", qty = 40 }
+"bolts: 40"
+"Item { name = \"bolts\", qty = 40 }"
 Item { name = "bolts", qty = 5 }
 1
 2
@@ -13,13 +13,13 @@ Item { name = "bolts", qty = 5 }
 123
 True
 [Item { name = "nuts", qty = 12 }, Item { name = "bolts", qty = 40 }]
-[a, b]
+["a", "b"]
 Some 42
 1
 Some 7
 1
 True
-Err (config: ENOENT: missing.toml: No such file or directory)
+Err "config: ENOENT: missing.toml: No such file or directory"
 20.0
 2
 []

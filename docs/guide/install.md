@@ -9,14 +9,16 @@ it from source, on Linux or macOS. To try the language without building anything
 - On Linux, glibc 2.34 or later. Ubuntu 22.04 and AlmaLinux 9 are new enough.
 - clang. On Linux use version 21, with the LLD and LLVM tools of the same version. On
   macOS use Apple's, from the Xcode Command Line Tools.
-- The Boehm garbage collector, packaged as `libgc-dev` on Debian and Ubuntu and as `bdw-gc`
-  in Homebrew.
 - `git`, `make`, `patch` and `gunzip`.
+- On macOS, `bdw-gc` from Homebrew, which is how the macOS build is tested.
+
+The build compiles its own copy of the Boehm garbage collector, so on Linux you do not need
+a package for it.
 
 On Debian or Ubuntu:
 
 ```
-sudo apt install clang-21 lld-21 llvm-21 libgc-dev git make patch
+sudo apt install clang-21 lld-21 llvm-21 git make patch
 export PATH="/usr/lib/llvm-21/bin:$PATH"
 export CC=/usr/lib/llvm-21/bin/clang
 export MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin

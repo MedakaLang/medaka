@@ -1,14 +1,14 @@
 # Recipes
 
-Each program here does one job and runs as it stands. Its input is written in the
-program, so to use one on a file, replace that text with the result of `readFile path`.
+Each program here does one job and runs as it stands. Most have their input written in the
+program. To use one on a file, match on `readFile path` and pass it the text from `Ok`.
 Reading, editing and counting files, running commands, and command-line flags are in
 [Writing a script in Medaka](11-writing-scripts.md).
 
 ## Read JSON into records and say where it is wrong
 
-A decoder describes the shape you expect. When the document does not have it, the error
-gives the path to the value at fault.
+A decoder is a `defer` block that reads one field a line and ends in `deferPure`. When the
+document does not fit, the error gives the path to the value at fault.
 
 ```medaka
 import json.{parse}
@@ -21,7 +21,7 @@ server = defer
   name <- field "name" string
   port <- field "port" int
   region <- optionalField "region" string
-  deferPure Server { name = name, port = port, region = region }
+  deferPure Server { name, port, region }
 
 serversIn : String -> Result String (List Server)
 serversIn text = do
@@ -56,7 +56,7 @@ starts, for the error message. `traverse` stops at the first row that `sale` ref
 
 ```medaka
 import csv.{parseWithLines}
-import float
+
 import float.{toFixed}
 import list.{drop}
 import map.{entries, groupOn}
@@ -106,54 +106,57 @@ line 2: `n/a` is not a number
 
 ## Read settings from a file, with defaults
 
-The [`toml`](../stdlib/toml.md) reader looks a value up by its section and key. Here an
-environment variable overrides the file.
+[`getInt`](../stdlib/toml.md#getint) returns `None` when a key is absent and also when its
+value has another type. `setting` tells the two apart, so that `port = "9000"` is reported
+and does not turn into the default. An environment variable overrides the file.
 
 ```medaka
 import env
 import int
+import list.{lookup}
 import toml
+import toml.{Toml(..)}
 
-data Settings = { host : String, port : Int, verbose : Bool }
+data Settings = { host : String, port : Int }
 
--- The environment wins over the file, and the file over the default.
-port : Option String -> Option Int -> Result String Int
-port (Some text) _ =
-  okOr "SERVER_PORT: `\{text}` is not a number" (Int.parse text)
-port None fromFile = Ok (optionOr 8080 fromFile)
+-- The value at `key`, or `fallback` when the file leaves it out. The `get`
+-- functions of `toml` answer `None` for a value of another type too.
+setting : (String -> Toml -> Option a) -> a -> String -> Toml -> Result String a
+setting get fallback key (doc@(Toml entries)) = match get key doc
+  Some value => Ok value
+  None => match lookup key entries
+    None => Ok fallback
+    Some found => Err "\{key}: \{found} has the wrong type"
 
-settings : String -> <Env "SERVER_PORT"> Result String Settings
-settings text = do
+settingsIn : String -> <Env "SERVER_PORT"> Result String Settings
+settingsIn text = do
   doc <- Toml.parse text
-  p <- port (Env.get "SERVER_PORT") (Toml.getInt "server.port" doc)
-  pure Settings {
-    host = optionOr "localhost" (Toml.getString "server.host" doc),
-    port = p,
-    verbose = optionOr False (Toml.getBool "server.verbose" doc),
-  }
+  host <- setting Toml.getString "localhost" "server.host" doc
+  written <- setting Toml.getInt 8080 "server.port" doc
+  port <- match Env.get "SERVER_PORT"
+    Some n => okOr "SERVER_PORT: `\{n}` is not a number" (Int.parse n)
+    None => Ok written
+  pure Settings { host, port }
 
-file = """
-  [server]
-  port = 9000
-  """
-
-main = match settings file
-  Ok s => println "\{s.host}:\{s.port}, verbose: \{s.verbose}"
-  Err why => println why
-```
-
-```medaka-expect
-localhost:9000, verbose: False
+main = match flatMap settingsIn (readFile "settings.toml")
+  Ok s => println "listening on \{s.host}:\{s.port}"
+  Err why => println "cannot start: \{why}"
 ```
 
 ```
+$ cat settings.toml
+[server]
+port = 9000
+$ medaka run settings.mdk
+listening on localhost:9000
 $ SERVER_PORT=80 medaka run settings.mdk
-localhost:80, verbose: False
-$ SERVER_PORT=http medaka run settings.mdk
-SERVER_PORT: `http` is not a number
+listening on localhost:80
+$ printf '[server]\nport = "9000"\n' > settings.toml
+$ medaka run settings.mdk
+cannot start: server.port: "9000" has the wrong type
 ```
 
-## Work out dates
+## List monthly payment dates
 
 [`addMonths`](../stdlib/time.date.md#addmonths) moves to the last day of a month that is too
 short. Count every payment from the first one, because adding a month to 28 February gives
@@ -187,8 +190,8 @@ main = match (parseIso "2027-01-31", parseIso "2027-06-15")
 
 ## Report every mistake in a form
 
-A `do` block over `Result` stops at the first error. `ap` over a
-[`Validation`](../stdlib/validation.md) runs every check and joins the errors.
+A `do` block over `Result` stops at the first error. [`map3`](../stdlib/core.md#map3) over
+three [`Validation`](../stdlib/validation.md) values runs every check and joins the errors.
 
 ```medaka
 import int
@@ -216,7 +219,7 @@ plan text =
 signup : String -> String -> String -> Result (List String) Signup
 signup e a p =
   let build = e a p => Signup { email = e, age = a, plan = p }
-  V.toResult (ap (ap (map build (email e)) (age a)) (plan p))
+  V.toResult (map3 build (email e) (age a) (plan p))
 
 report : Result (List String) Signup -> <Stdout> Unit
 report (Ok s) = println "welcome, \{s.email}"
@@ -234,35 +237,53 @@ age: must be at least 18
 plan: `gold` is not free or pro
 ```
 
-## Remember the results of a slow function
+## Remember results to suggest the closest word
 
-[`getOrInsertWithInPlace`](../stdlib/hash_map.md#getorinsertwithinplace) calls its function
-only when the key is missing. The program finds the number up to 10,000 with the longest
-Collatz sequence, and each sequence reuses the ones already counted.
+The number of edits between two words depends on the edits between their beginnings, and
+the same beginnings come up again and again.
+[`getOrInsertWithInPlace`](../stdlib/hash_map.md#getorinsertwithinplace) works each one out
+once and then reads it from the table.
 
 ```medaka
-import hash_map.{HashMap, getOrInsertWithInPlace, new, size}
+import hash_map.{HashMap, getOrInsertWithInPlace, new}
+import list.{minimumOn}
+import string
+import string.{toChars}
 
--- The number of steps the Collatz sequence takes from `n` to 1.
-steps : HashMap Int Int -> Int -> Int
-steps _ 1 = 0
-steps seen n =
-  let next = if isEven n then n / 2 else 3 * n + 1
-  getOrInsertWithInPlace (_ => 1 + steps seen next) n seen
+-- The letters to add, remove or change to turn the first `i` of `a` into the
+-- first `j` of `b`.
+edits : HashMap (Int, Int) Int -> Array Char -> Array Char -> Int -> Int -> Int
+edits _ _ _ 0 j = j
+edits _ _ _ i 0 = i
+edits seen a b i j =
+  let go = edits seen a b
+  getOrInsertWithInPlace
+    (_ =>
+      if a[i - 1] == b[j - 1] then
+        go (i - 1) (j - 1)
+      else
+        1 + min (go (i - 1) (j - 1)) (min (go (i - 1) j) (go i (j - 1))))
+    (i, j)
+    seen
+
+distance : String -> String -> Int
+distance a b =
+  edits (new ()) (toChars a) (toChars b) (String.length a) (String.length b)
 
 main =
-  let seen = new ()
-  let longest = maximum (map (n => (steps seen n, n)) [1..=10000])
-  println (debug longest)
-  println "\{size seen} results kept"
+  let commands = ["checkout", "cherry-pick", "commit", "configuration"]
+  println (distance "kitten" "sitting")
+  println (minimumOn (distance "chekcout") commands)
+  println (minimumOn (distance "comit") commands)
 ```
 
 ```medaka-expect
-Some (261, 6171)
-21663 results kept
+3
+Some checkout
+Some commit
 ```
 
-The caller creates the table and passes it in. Nothing in the type of `steps` shows that it
+`distance` creates the table and passes it in. Nothing in the type of `edits` shows that it
 writes to the table, because changing a value in memory is not an effect.
 
 ## Retry, and give up after a time limit
@@ -360,23 +381,30 @@ import net.{Connection, listen, listenPort}
 import net_async as Net
 import string.{toUpper}
 
-shout : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
-shout conn = deferThen (Net.recv conn 1024) (received => match received
-  Ok bytes => Net.sendString conn (toUpper (optionOr "?" (B.decodeUtf8 bytes)))
-  Err e => deferPure (Err e))
+textOf : B.Bytes -> String
+textOf received = optionOr "?" (B.decodeUtf8 received)
 
-ask : Int -> String -> Async <Clock, Net "127.0.0.1" | e> String
+shout : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
+shout conn = defer
+  received <- Net.recv conn 1024
+  match received
+    Ok bytes => Net.sendString conn (toUpper (textOf bytes))
+    Err e => deferPure (Err e)
+
+ask : Int ->
+  String ->
+  Async <Clock, Net "127.0.0.1" | e> (Result IoError String)
 ask port text = defer
   opened <- Net.connect "127.0.0.1" port
   match opened
-    Err e => deferPure "cannot connect: \{e}"
+    Err e => deferPure (Err e)
     Ok conn => defer
-      _ <- Net.sendString conn text
-      reply <- Net.recv conn 1024
+      sent <- Net.sendString conn text
+      reply <- match sent
+        Ok _ => Net.recv conn 1024
+        Err e => deferPure (Err e)
       _ <- Net.close conn
-      deferPure (match reply
-        Ok bytes => optionOr "?" (B.decodeUtf8 bytes)
-        Err e => "no reply: \{e}")
+      deferPure (map textOf reply)
 
 main : Async <Clock, Net "127.0.0.1", Stdout> Unit
 main = match listen "127.0.0.1" 0
@@ -384,7 +412,9 @@ main = match listen "127.0.0.1" 0
   Ok listener => scope (owner => defer
     Scope.spawn owner (deferMap (_ => ()) (Net.serve listener shout))
     answer <- ask (resultOr 0 (listenPort listener)) "hello"
-    liftIO (_ => println answer)
+    liftIO (_ => match answer
+      Ok text => println text
+      Err e => println "failed: \{e}")
     _ <- Net.closeListener listener
     deferPure ())
 ```
