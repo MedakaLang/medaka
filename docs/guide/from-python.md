@@ -88,18 +88,29 @@ import list.{last, reverse, sort, sortOn, take}
 import map.{countOn, entries}
 import path.{basename}
 import regex as R
-import string.{contains, lines, replaceAll, split, trim}
+import string.{contains, replaceAll, split, trim}
 import float.{toFixed, toSignificant}
 
 matchText : R.Match -> String
 matchText m = m.text
 
 main =
+  let s = "  abba 7, banana 12  "
+  let xs = ["ccc", "a", "bb", "a"]
+  let nums = [1, 2, 3, 4]
+  let x = 3.14159265
   let digits = R.compileOrPanic r"\d+"
-  let doc = resultOrPanic "json" (parse "{\"a\": {\"b\": 1}}")
-  let text = "alpha beta\nbeta gamma\ngamma\n"
-  let s = "  banana split  "
-  resultOrPanic "setup" (writeFile "notes.txt" text)
+  let doc = "{\"a\": {\"b\": 1}}"
+  let (p, t) = ("logs/out.txt", "hello\n")
+  let (file, f) = ("notes.txt", "old.txt")
+  let (a, textA) = ("a.txt", "one\ntwo\n")
+  let (b, textB) = ("b.txt", "one\n2\n")
+  let (target, link) = ("notes.txt", "latest.txt")
+  let mtime = 1700000000.5
+  resultOrPanic "setup" (makeDirAll "logs")
+  resultOrPanic "setup" (writeFile file "alpha beta\nbeta gamma\ngamma\n")
+  resultOrPanic "setup" (writeFile f "")
+  resultOrPanic "setup" (writeFile a textA)
   -- cells
 ```
 
@@ -111,47 +122,46 @@ main =
   let sh script = runCommand "sh" ["-c", script]
   let stdout (_, out, _) = out
   let merged (_, out, err) = out ++ err
-  resultOrPanic "setup" (makeDirAll "src")
-  resultOrPanic "setup" (writeFile "src/a.mdk" "")
-  resultOrPanic "setup" (writeFile "src/b.mdk" "")
+  let cmd = "echo out; echo err >&2; exit 2"
+  resultOrPanic "setup" (makeDirAll "d")
   -- cells
 ```
 
 | Python or shell | scripts | Medaka |
 |---|---:|---|
-| `os.environ.get("K", "d")`, `${K:-d}` | 7,176 | `println (Env.getOr "NO_SUCH_VARIABLE" "default")` |
+| `os.environ.get("K", "d")`, `${K:-d}` | 7,176 | `println (Env.getOr "K" "d")` |
 | `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` | 6,557 | `println "total: \{1 + 2}"` |
-| `open(p, "w").write(t)`, `echo t > p` | 6,176 | `resultOrPanic "write" (writeFile "out.txt" "hello\n")` |
+| `open(p, "w").write(t)`, `echo t > p` | 6,176 | `resultOrPanic "write" (writeFile p t)` |
 | `s.replace("a", "o")` | 6,165 | `println (replaceAll "a" "o" s)` |
 | `s.strip()` | 6,165 | `println (debug (trim s))` |
-| `s.split(",")` | 6,165 | `println (debug (split "," "a,b,c"))` |
-| `open(p).read()`, `cat p` | 6,105 | `println (debug (readFile "out.txt"))` |
-| `a \| b` | 5,872 | `println (debug ([3, 1, 2] \|> sort \|> reverse))` |
-| `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` | 4,974 | `println (debug (map merged (sh "echo out; echo err >&2")))` |
-| `cd d && cmd` | 4,315 | `println (debug (map stdout (sh "cd src && ls")))` |
-| `$?`, `proc.returncode` | 4,292 | `println (debug (sh "echo out; echo err >&2; exit 2"))` |
-| `for x in xs:` | 3,749 | `each println ["a", "b"]` |
-| `$(cmd)`, `subprocess.check_output` | 3,079 | `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))` |
-| `grep beta file` | 2,651 | `each println (filter (contains "beta") (lines text))` |
-| `tail -n 1 file` | 2,179 | `println (debug (map last (readLines "notes.txt")))` |
-| `head -n 2 file` | 1,807 | `println (debug (take 2 (lines text)))` |
+| `s.split(",")` | 6,165 | `println (debug (split "," s))` |
+| `open(p).read()`, `cat p` | 6,105 | `println (debug (readFile p))` |
+| `a \| b` | 5,872 | `println (debug (xs \|> sort \|> reverse))` |
+| `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` | 4,974 | `println (debug (map merged (sh cmd)))` |
+| `cd d && cmd` | 4,315 | `println (debug (map stdout (sh "cd d && \{cmd}")))` |
+| `$?`, `proc.returncode` | 4,292 | `println (debug (sh cmd))` |
+| `for x in xs:` | 3,749 | `each println xs` |
+| `$(echo hi)`, `subprocess.check_output(["echo", "hi"])` | 3,079 | `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))` |
+| `grep beta file` | 2,651 | `println (debug (map (filter (contains "beta")) (readLines file)))` |
+| `tail -n 1 file` | 2,179 | `println (debug (map last (readLines file)))` |
+| `head -n 2 file` | 1,807 | `println (debug (map (take 2) (readLines file)))` |
 | `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` | 1,555 | `resultOrPanic "mkdir" (makeDirAll "a/b/c")` |
 | `sys.argv[1:]`, `"$@"` | 1,328 | `println (debug (args ()))` |
-| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")` |
-| `[x * x for x in xs if x % 2 == 0]` | 1,253 | `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))` |
-| `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile "out.txt")` |
-| `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits "a1b22")))` |
-| `printf "%.2f"`, `f"{x:.2f}"` | 882 | `println (toFixed 2 3.14159)` |
-| `'%.6g' % x`, `f"{x:.6g}"` | – | `println (toSignificant 6 3.14159265)` |
-| `sorted(xs, key=len)` | 789 | `println (debug (sortOn stringLength ["ccc", "a", "bb"]))` |
-| `wc -l file` | 777 | `println (debug (map length (readLines "notes.txt")))` |
-| `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")` |
-| `json.loads(s)["a"]["b"]` | 679 | `println (debug (atPath ["a", "b"] doc))` |
-| `basename p`, `os.path.basename(p)` | 552 | `println (basename "src/lib/main.mdk")` |
-| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countOn (x => x) ["a", "b", "a"])))` |
-| `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))` |
-| `os.symlink(t, p)`, `ln -s t p` | – | `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")` |
-| `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
+| `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` | 1,255 | `println (R.replaceAll (R.compileOrPanic r"b+") "B" s)` |
+| `[n * n for n in nums if n % 2 == 0]` | 1,253 | `println (debug (map (n => n * n) (filter isEven nums)))` |
+| `rm f`, `os.remove(f)` | 1,249 | `resultOrPanic "rm" (removeFile f)` |
+| `re.findall(r"\d+", s)` | 1,051 | `println (debug (map matchText (R.findAll digits s)))` |
+| `printf "%.2f"`, `f"{x:.2f}"` | 882 | `println (toFixed 2 x)` |
+| `'%.6g' % x`, `f"{x:.6g}"` | – | `println (toSignificant 6 x)` |
+| `sorted(xs, key=len)` | 789 | `println (debug (sortOn stringLength xs))` |
+| `wc -l file` | 777 | `println (debug (map length (readLines file)))` |
+| `cp a b`, `shutil.copy(a, b)` | 712 | `resultOrPanic "cp" (copyFile a b)` |
+| `json.loads(doc)["a"]["b"]` | 679 | `println (debug (flatMap (atPath ["a", "b"]) (parse doc)))` |
+| `basename p`, `os.path.basename(p)` | 552 | `println (basename p)` |
+| `sort \| uniq -c`, `Counter(xs)` | 507 | `println (debug (entries (countOn (x => x) xs)))` |
+| `diff -u a b`, `difflib.unified_diff` | 336 | `print (unified 3 (a, textA) (b, textB))` |
+| `os.symlink(target, link)`, `ln -s target link` | – | `resultOrPanic "ln" (createSymlink target link)` |
+| `os.utime(p, (mtime, mtime))`, `touch -d @mtime p` | – | `resultOrPanic "touch" (setModifiedTime p mtime)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
 Cells that print nothing, such as the `makeDirAll` one, are run for what they change on disk.

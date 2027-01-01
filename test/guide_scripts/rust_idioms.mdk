@@ -11,6 +11,7 @@ main =
   let item = Item { name = "bolts", qty = 40 }
   let items = [item, Item { name = "nuts", qty = 12 }]
   let xs = [1, 2, 3]
+  let opt = Some "7"
   let n = Ref 0
   let v = Vector.fromList xs
   let counts = HashMap.new ()
@@ -30,10 +31,10 @@ main =
   see (map trim (split "," "a, b"))
   see (Int.parse "42")
   see (optionOr 0 (head xs))
-  see (flatMap Int.parse (head ["7", "8"]))
+  see (flatMap Int.parse opt)
   each println (head xs)
   see (isSome (head xs))
-  see (mapErr (e => "config: \{e}") (readFile "missing.toml"))
+  see (mapErr (e => "config: \{e}") (readFile "config.toml"))
   resultOrPanic "write failed" (writeFile "out.txt" "hello\n")
   see (intToFloat item.qty * 0.5)
   see (floatToInt 2.9)

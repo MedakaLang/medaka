@@ -68,7 +68,7 @@ absOf path = match runVerb "sh" [
 -- medaka binary and $1 the absolute program file.
 inScratch : String -> String
 inScratch body =
-  "d=$(mktemp -d); cd \"$d\" || exit 99; \{body}; rc=$?; cd /; rm -rf \"$d\"; exit $rc"
+  "unset K NAME; d=$(mktemp -d); cd \"$d\" || exit 99; \{body}; rc=$?; cd /; rm -rf \"$d\"; exit $rc"
 
 runIn : String -> String
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
@@ -1028,39 +1028,39 @@ test "test/guide_scripts holds exactly the programs this test names" =
 cheatRowsText : String
 cheatRowsText =
   r"""
-  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (Env.getOr "NO_SUCH_VARIABLE" "default")`
+  `os.environ.get("K", "d")`, `${K:-d}` ==> `println (Env.getOr "K" "d")`
   `print(f"total: {1 + 2}")`, `echo "total: $((1 + 2))"` ==> `println "total: \{1 + 2}"`
-  `open(p, "w").write(t)`, `echo t > p` ==> `resultOrPanic "write" (writeFile "out.txt" "hello\n")`
+  `open(p, "w").write(t)`, `echo t > p` ==> `resultOrPanic "write" (writeFile p t)`
   `s.replace("a", "o")` ==> `println (replaceAll "a" "o" s)`
   `s.strip()` ==> `println (debug (trim s))`
-  `s.split(",")` ==> `println (debug (split "," "a,b,c"))`
-  `open(p).read()`, `cat p` ==> `println (debug (readFile "out.txt"))`
-  `a | b` ==> `println (debug ([3, 1, 2] |> sort |> reverse))`
-  `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` ==> `println (debug (map merged (sh "echo out; echo err >&2")))`
-  `cd d && cmd` ==> `println (debug (map stdout (sh "cd src && ls")))`
-  `$?`, `proc.returncode` ==> `println (debug (sh "echo out; echo err >&2; exit 2"))`
-  `for x in xs:` ==> `each println ["a", "b"]`
-  `$(cmd)`, `subprocess.check_output` ==> `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))`
-  `grep beta file` ==> `each println (filter (contains "beta") (lines text))`
-  `tail -n 1 file` ==> `println (debug (map last (readLines "notes.txt")))`
-  `head -n 2 file` ==> `println (debug (take 2 (lines text)))`
+  `s.split(",")` ==> `println (debug (split "," s))`
+  `open(p).read()`, `cat p` ==> `println (debug (readFile p))`
+  `a | b` ==> `println (debug (xs |> sort |> reverse))`
+  `cmd 2>&1`, `subprocess.run(..., stderr=STDOUT)` ==> `println (debug (map merged (sh cmd)))`
+  `cd d && cmd` ==> `println (debug (map stdout (sh "cd d && \{cmd}")))`
+  `$?`, `proc.returncode` ==> `println (debug (sh cmd))`
+  `for x in xs:` ==> `each println xs`
+  `$(echo hi)`, `subprocess.check_output(["echo", "hi"])` ==> `println (debug (map (trim << stdout) (runCommand "echo" ["hi"])))`
+  `grep beta file` ==> `println (debug (map (filter (contains "beta")) (readLines file)))`
+  `tail -n 1 file` ==> `println (debug (map last (readLines file)))`
+  `head -n 2 file` ==> `println (debug (map (take 2) (readLines file)))`
   `mkdir -p a/b/c`, `os.makedirs(p, exist_ok=True)` ==> `resultOrPanic "mkdir" (makeDirAll "a/b/c")`
   `sys.argv[1:]`, `"$@"` ==> `println (debug (args ()))`
-  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" "abba")`
-  `[x * x for x in xs if x % 2 == 0]` ==> `println (debug (map (x => x * x) (filter isEven [1, 2, 3, 4])))`
-  `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile "out.txt")`
-  `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits "a1b22")))`
-  `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 3.14159)`
-  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 3.14159265)`
-  `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength ["ccc", "a", "bb"]))`
-  `wc -l file` ==> `println (debug (map length (readLines "notes.txt")))`
-  `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile "notes.txt" "copy.txt")`
-  `json.loads(s)["a"]["b"]` ==> `println (debug (atPath ["a", "b"] doc))`
-  `basename p`, `os.path.basename(p)` ==> `println (basename "src/lib/main.mdk")`
-  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countOn (x => x) ["a", "b", "a"])))`
-  `diff -u a b`, `difflib.unified_diff` ==> `print (unified 1 ("old", "a\nb\n") ("new", "a\nB\n"))`
-  `os.symlink(t, p)`, `ln -s t p` ==> `resultOrPanic "ln" (createSymlink "notes.txt" "latest.txt")`
-  `os.utime(p, (t, t))`, `touch -d @t p` ==> `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)`
+  `sed 's/b+/B/g'`, `re.sub(r"b+", "B", s)` ==> `println (R.replaceAll (R.compileOrPanic r"b+") "B" s)`
+  `[n * n for n in nums if n % 2 == 0]` ==> `println (debug (map (n => n * n) (filter isEven nums)))`
+  `rm f`, `os.remove(f)` ==> `resultOrPanic "rm" (removeFile f)`
+  `re.findall(r"\d+", s)` ==> `println (debug (map matchText (R.findAll digits s)))`
+  `printf "%.2f"`, `f"{x:.2f}"` ==> `println (toFixed 2 x)`
+  `'%.6g' % x`, `f"{x:.6g}"` ==> `println (toSignificant 6 x)`
+  `sorted(xs, key=len)` ==> `println (debug (sortOn stringLength xs))`
+  `wc -l file` ==> `println (debug (map length (readLines file)))`
+  `cp a b`, `shutil.copy(a, b)` ==> `resultOrPanic "cp" (copyFile a b)`
+  `json.loads(doc)["a"]["b"]` ==> `println (debug (flatMap (atPath ["a", "b"]) (parse doc)))`
+  `basename p`, `os.path.basename(p)` ==> `println (basename p)`
+  `sort | uniq -c`, `Counter(xs)` ==> `println (debug (entries (countOn (x => x) xs)))`
+  `diff -u a b`, `difflib.unified_diff` ==> `print (unified 3 (a, textA) (b, textB))`
+  `os.symlink(target, link)`, `ln -s target link` ==> `resultOrPanic "ln" (createSymlink target link)`
+  `os.utime(p, (mtime, mtime))`, `touch -d @mtime p` ==> `resultOrPanic "touch" (setModifiedTime p mtime)`
   """
 
 cheatRows : List (String, String)
