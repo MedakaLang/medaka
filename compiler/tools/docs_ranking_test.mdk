@@ -7,14 +7,16 @@
 -- column.  The idiom entries, which hold both columns, are left out of the
 -- index here.
 --
--- Do not change the ranker to improve these numbers.  The library grows, and a new
+-- Do not change the ranker to improve the numbers for `heldOut`.  The library grows, and a new
 -- declaration can outrank an answer, so the floors sit below what is measured: a
 -- fault in the ranker costs many places, a new module one or two.
 
-import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
-import docs_search.{Hit(..), Page(..), Query(..), newIndex, search}
-import list.{findIndex}
-import test.{Expectation, expectAll, expectAtLeast, fail}
+import tools.docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
+import tools.docs_search.{Hit(..), Index, Page(..), Query(..), newIndex, search}
+import list.{findIndex, head}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, fail
+}
 import test_process.{underRoot}
 
 -- A query, and the ids of the entries that answer it.
@@ -93,20 +95,55 @@ test "held-out queries find their answers about as often as measured" =
     Err why => fail why
     Ok catalog => graded catalog
 
+-- What someone new to the language types, and the entry to show first. These do
+-- tune the ranker.
+newcomers : List (String, String)
+newcomers = [
+  ("read a file", "fs.readFile"),
+  ("sort a list", "list.sort"),
+  ("string to int", "int.parse"),
+  ("int to string", "int.toString"),
+  ("list to array", "array.fromList"),
+  ("current time", "time.now"),
+  ("if else", "guide/02-expressions#everything-is-an-expression"),
+  ("loop", "core.each"),
+  ("while", "core.each"),
+  ("mutable variable", "guide/02-expressions#mutable-state-goes-in-a-ref"),
+  ("remove duplicates", "list.unique"),
+  ("how do I parse json", "json.parse"),
+  ("list.srotOn", "list.sortOn"),
+  ("json.prase", "json.parse"),
+]
+
+test "a newcomer's question has its answer first" =
+  match loadCheckout (underRoot "")
+    Err why => fail why
+    Ok catalog =>
+      let index = newIndex catalog
+      expectEach
+        (map
+          ((asked, answer) => (
+            asked,
+            expectEqual (Some answer) (head (firstFive index asked)),
+          ))
+          newcomers)
+
+firstFive : Index -> String -> List String
+firstFive index text = match search index Query {
+  text = text,
+  kinds = [],
+  module_ = None,
+  limit = 5,
+  after = None,
+}
+  Ok page => map (h => h.entry.id) page.hits
+  Err _ => []
+
 graded : Catalog -> Expectation
 graded catalog =
   let known = filter (e => e.kind /= Idiom) catalog.entries
   let index = newIndex Catalog { catalog | entries = known }
-  let firstFive text = match search index Query {
-    text = text,
-    kinds = [],
-    module_ = None,
-    limit = 5,
-    after = None,
-  }
-    Ok page => map (h => h.entry.id) page.hits
-    Err _ => []
-  let places = filterMap (placeOfAnswer firstFive) heldOut
+  let places = filterMap (placeOfAnswer (firstFive index)) heldOut
   expectAll [
     expectAtLeast floorFirst (count (== 1) places),
     expectAtLeast floorFirstFive (length places),

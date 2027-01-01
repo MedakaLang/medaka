@@ -1,4 +1,4 @@
-[project]
+[package]
 name = "compiler"
 
 # The compiler is a real internal-extern caller (#42), so it DECLARES the

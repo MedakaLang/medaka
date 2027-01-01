@@ -1,0 +1,146 @@
+-- Sibling test module for `compiler/tools/docs_cmd.mdk`: what a topic selects,
+-- asked of the documents of this checkout.
+
+import fs.{makeDirAll}
+import list.{unique}
+import string as Str
+import test.{
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEach, expectEqual,
+  expectErrContains, expectTextContainsAll, expectFalse, fail
+}
+import test_process.{underRoot, withScratchDir}
+import tools.docs_catalog.{Catalog(..), DocEntry(..), DocKind(..)}
+import tools.docs_cmd.{
+  DocPage(..), Found(..), answer, catalogAt, named, pagesOf
+}
+
+onCheckout : (Catalog -> <IO> Expectation) -> <IO> Expectation
+onCheckout check = match catalogAt (underRoot "")
+  Err why => fail why
+  Ok catalog => check catalog
+
+-- What is printed for [topic] starts with [first] and has each of [texts].
+prints : Catalog -> String -> String -> List String -> <IO> Expectation
+prints catalog topic first texts = match answer topic catalog
+  Err why => fail why
+  Ok text => expectAll [
+    expectEqual (Some first) (map fst (Str.splitOnce "\n" text)),
+    expectTextContainsAll texts text,
+  ]
+
+test "one match is printed whole" = onCheckout (catalog => expectEach [
+  (
+    "a qualified name",
+    prints catalog "list.sortOn" "# sortOn" [
+      "import list.{sortOn}", "> sortOn", "docs/stdlib/list.md:"
+    ],
+  ),
+  (
+    "a name as the program writes it",
+    prints catalog "HashMap.insertWithInPlace" "# insertWithInPlace" [
+      "hash_map",
+    ],
+  ),
+  ("another language's name", prints catalog "nub" "# unique" ["import list"]),
+  ("a constructor", prints catalog "Some" "# Option" ["Some a"]),
+  ("a diagnostic code", prints catalog "R-UNBOUND" "# R-UNBOUND" []),
+  ("a code in small letters", prints catalog "r-unbound" "# R-UNBOUND" []),
+  ("a name in backticks", prints catalog "`list.sortOn`" "# sortOn" []),
+  (
+    "a page",
+    prints catalog "effects-and-io" "# Effects & IO" ["## ", "```medaka"],
+  ),
+  (
+    "a page by its file",
+    prints catalog "07-effects-and-io.md" "# Effects & IO" [],
+  ),
+])
+
+test "a module is its introduction and a line for each thing in it" = onCheckout
+  (catalog => expectAll [
+    prints catalog "json" "# json" [
+      "import json", "`render : Json -> String`", "- `data Json`", "Source: ",
+      "docs/stdlib/json.md", "Also called `json`: `benchmark.json`."
+    ],
+    match answer "list" catalog
+      Err why => fail why
+      Ok text => expectFalse (Str.contains "> sortOn" text),
+  ])
+
+test "several matches are listed by the topic that selects each" = onCheckout
+  (catalog => expectAll [
+    prints
+      catalog
+      "sortOn"
+      "3 results for `sortOn`. To read one: `medaka docs array.sortOn`"
+      ["- `list.sortOn` (value): `sortOn : Ord b =>"],
+    match answer "effects" catalog
+      Err why => fail why
+      Ok text =>
+        expectTextContainsAll
+          ["- `effects-and-io` (page)", "- `effects-1-rows` (page)"]
+          text,
+    match answer "remove duplicates" catalog
+      Err why => fail why
+      Ok text => expectAll [
+        expectTextContainsAll ["- `list.unique` (value)"] text,
+        expectAtMost 14 (length (Str.lines text)),
+      ],
+  ])
+
+test "a topic that names nothing is refused with the nearest names" = onCheckout
+  (catalog => expectAll [
+    expectErrContains
+      "no exact match for `list.srotOn`. Closest:\n\n- `list.sortOn` (value): "
+      (answer "list.srotOn" catalog),
+    expectErrContains
+      "Closest:\n\n- `effects-and-io` (page): "
+      (answer "efects" catalog),
+    expectErrContains
+      "`medaka docs` lists what there is"
+      (answer "zzzqq" catalog),
+  ])
+
+-- A list prints ids and page names, so each has to lead to the one thing it is
+-- printed for.
+test "every page's name and every id selects that page or entry" = onCheckout
+  (catalog =>
+    let pages = pagesOf catalog
+    let isItself page = match named catalog pages page.short
+      [Whole p] => p.file == page.file
+      _ => False
+    let names = flatMap (p => [p.short]) pages
+    let moduleNames =
+      map (e => e.name) (filter (e => e.kind == StdlibModule) catalog.entries)
+    expectAll [
+      expectAtLeast 30 (length pages),
+      expectEqual [] (map (p => p.file) (filter (not << isItself) pages)),
+      expectEqual names (unique names),
+      expectEqual
+        []
+        (filter (e => elem e.id names) catalog.entries |> map (e => e.id)),
+      expectEqual [] (filter (name => elem name names) moduleNames),
+    ])
+
+test "no topic lists the pages and the modules" = onCheckout
+  (catalog => match answer "" catalog
+    Err why => fail why
+    Ok text =>
+      expectTextContainsAll
+        ["- `quick-start`: Quick Start", "- `testing`: ", "`hash_map`"]
+        text)
+
+test "an installation with no documentation says where to read it" = withScratchDir
+  (dir => expectAll [
+    expectErrContains
+      "has no documentation: \{dir}/agent-service/docs is missing. Read it at https://medaka-lang.dev"
+      (map (c => c.version) (catalogAt dir)),
+    match (do
+      mapErr display (makeDirAll "\{dir}/agent-service/docs")
+      writeFile "\{dir}/agent-service/docs/release.json" "{}")
+      Err why => fail why
+      Ok _ =>
+        expectErrContains
+          "release.json: it states no version"
+          (map (c => c.version) (catalogAt dir)),
+  ])

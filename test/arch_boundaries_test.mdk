@@ -1076,11 +1076,29 @@ awaitedExports = [
 -- A value no other file uses is private, so that `rule-dead-code` can tell when
 -- nothing uses it at all.
 test "arch_boundaries: every exported value of a compiler module is named by an importer" =
-  match walkDir (underRoot "compiler")
+  match (do
+    own <- walkDir (underRoot "compiler")
+    service <- walkDir (underRoot "agent-service")
+    Ok (own, service))
     Err e => fail "\{e}"
-    Ok paths =>
-      let files = filterMap (sourceFileAt (underRoot "compiler")) paths
-      expectEqual awaitedExports (unusedExports files)
+    Ok (own, service) =>
+      let files = filterMap (sourceFileAt (underRoot "compiler")) own
+      let importers =
+        filterMap (sourceFileAt (underRoot "agent-service")) service
+          |> map fromOutside
+      expectEqual
+        awaitedExports
+        (filter
+          (not << startsWith "outside ")
+          (unusedExports (files ++ importers)))
+
+-- A module of a project that depends on `compiler`: it imports `tools.x` as
+-- `compiler.tools.x`, and its own exports are not this check's.
+fromOutside : SourceFile -> SourceFile
+fromOutside file = { file |
+  id = "outside",
+  imports = filterMap (stripPrefix "compiler.") file.imports,
+}
 
 sourceFileAt : String -> String -> <IO> Option SourceFile
 sourceFileAt root path

@@ -284,7 +284,9 @@ files the queue can read without a compiler.
      compared realpath-canonicalized, so `lib = "../lib"` and
      `l = "../lib"` are one edge. **Never** from import names:
      an import name can coincide with a stdlib module's name, so an `import`-grep
-     graph fabricates edges no manifest declares.
+     graph fabricates edges no manifest declares. A dependency on `compiler` is not
+     an edge: `agent-service` has one, for the documentation search it shares with
+     `medaka docs`, and its gate lists those modules in `sources`.
   3. **Corpus** — a gate whose registry `corpus` names a project reads that
      project's tree as its fixtures (`wasm/diff_gzip` → `gzip`,
      `wasm/diff_sqlite` → `sqlite`, both owned by `compiler`), so a selected

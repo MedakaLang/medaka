@@ -2247,7 +2247,7 @@ section it writes into is the one the interpreter reads, and `readPackageName` r
 fetched package's name). The editor keeps a writer's rules for the token it writes and
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
-manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:52`) and the scratch manifests of the native test
+manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:128`) and the scratch manifests of the native test
 probes (`scratchProbeManifest`, `compiler/driver/scratch_project.mdk`, called by
 `compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
 `native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes

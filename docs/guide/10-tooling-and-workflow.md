@@ -39,6 +39,22 @@ medaka check: no target given; checking the project at /home/me/proj
 -- checked 4 file(s): all ok
 ```
 
+## `docs`
+
+`medaka docs` prints the documentation installed with the compiler, so it describes
+the version you have and needs no network. Its argument can be any of these:
+
+```
+medaka docs list.sortOn          # a library function, with its examples
+medaka docs json                 # a library module and what is in it
+medaka docs effects-and-io       # a page of this guide
+medaka docs P-FOR-WHILE          # a diagnostic code
+medaka docs remove duplicates    # words to search for
+```
+
+When several things match, `docs` lists them with the argument that selects each.
+With no argument it lists the guide pages and the library modules.
+
 ## `fmt`
 
 ```

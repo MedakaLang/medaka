@@ -286,7 +286,7 @@ test "diff_compiler_lint_fix fixtures reproduce their one-rule goldens" =
 test "`medaka new`'s scaffold matches its golden tree" =
   report
     "scaffold"
-    (scaffoldFailures "test/bin/new_main" "myapp" "test/new_golden/myapp" 4)
+    (scaffoldFailures "test/bin/new_main" "myapp" "test/new_golden/myapp" 5)
 
 test "entry-probe error paths exit nonzero with an empty artifact" =
   report "error-path" (errorPathFailures "test/bin/llvm_emit_modules_main" 6)
