@@ -94,6 +94,9 @@ printf '%s\n' \
   'docs/advanced/effects-1-rows.md' \
   'docs/advanced/notes.txt' \
   'docs/advancedly/x.md' \
+  'docs/reference/errors.md' \
+  'docs/reference/notes.txt' \
+  'docs/referenced/x.md' \
   'LICENSE' \
   'LICENSE.txt' \
   'LICENSE.md' \

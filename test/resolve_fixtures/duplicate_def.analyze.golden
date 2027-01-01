@@ -1,1 +1,1 @@
-error: duplicate definition of `T`; rename this type
+error: duplicate definition of `T`; rename this type [R-DUPLICATE-DEF]

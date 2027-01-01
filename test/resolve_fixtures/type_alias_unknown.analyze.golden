@@ -1,1 +1,1 @@
-error: unknown type `UnknownT`
+error: unknown type `UnknownT` [R-UNKNOWN-TYPE]

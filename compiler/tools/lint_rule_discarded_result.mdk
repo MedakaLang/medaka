@@ -36,7 +36,7 @@ rule =
       summary =
         "`let _ = e` on a call that returns a Result or an Option, in a plain block. Propagate it, handle it or name the discard",
       doc =
-        "A call whose declared result is a `Result` or an `Option` carries a failure or an absence, and `let _ =` throws it away unread. In a plain block the error must be propagated (the enclosing function's type permits `?`, a match or `andThen`, or its signature changes with its callers), or the discard named with `bestEffort \"<reason>\"`, whose reason says why this error is ignorable. A discarded `Option` has a `None` case to handle, or the call is rewritten so the result is not discarded. `do` blocks are not checked, nor is a list of results or a result dropped inside another function. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.\n\nBefore:\n  let _ = writeFile path text\n  next ()\nAfter:\n  bestEffort \"the scratch file is advisory\" (writeFile path text)\n  next ()",
+        "`let _ =` in front of a call that returns a `Result` or an `Option`. If the call fails, nobody finds out. Handle the failure with a `match`, or return it to the caller. When an error really does not matter, say why with `bestEffort`, which takes the reason and the `Result`.\n\nThe rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `Fs.writeFile`, are left alone, and so is a call inside a `do` block.\n\nBefore:\n  import fs.{writeFile}\n\n  main =\n    let _ = writeFile \"cache.txt\" \"42\"\n    println \"done\"\nAfter:\n  import fs.{writeFile}\n\n  main =\n    bestEffort \"a missing cache is rebuilt\" (writeFile \"cache.txt\" \"42\")\n    println \"done\"",
       category = Style,
       scope = Universal,
       ratchet = Gated,
@@ -72,7 +72,7 @@ finding message loc = Finding {
 
 resultMessage : String
 resultMessage =
-  "`let _ = e` throws away a Result, and with it the error. Propagate the error (`?`, a match, `andThen`, or change the signature and its callers), or name the discard: `bestEffort \"<why this error is ignorable>\" (e)`"
+  "`let _ = e` throws away a Result, and with it the error. Propagate the error (a `do` block, a `match`, or a signature that returns it to the callers), or name the discard: `bestEffort \"<why this error is ignorable>\" (e)`"
 
 optionMessage : String
 optionMessage =

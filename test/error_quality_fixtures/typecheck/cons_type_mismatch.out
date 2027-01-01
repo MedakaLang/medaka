@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/cons_type_mismatch.mdk:1:23: `::` head is Int but the list holds String
+error: test/error_quality_fixtures/typecheck/cons_type_mismatch.mdk:1:23: `::` head is Int but the list holds String [T-TYPE-MISMATCH]
   |
 1 | main = println (debug (1 :: ["a", "b"]))
   |                        ^

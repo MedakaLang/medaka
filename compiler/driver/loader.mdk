@@ -51,7 +51,7 @@ import driver.override_notes.{OverrideNote(..), overrideNotesOf}
 import driver.parse_memo.{parseCachedWith, retainParsed}
 import driver.project_manifest.{readDeps}
 import driver.search_roots.{findProjectRootOrSelf}
-import driver.source_read.{readTargetE, sourceNotUtf8Message}
+import driver.source_read.{readTargetE}
 
 -- Parses the text given second, of the file given first.  The path only selects a
 -- parser or a saved tree: the text may be an unsaved buffer's.
@@ -65,7 +65,7 @@ readModuleAt : ModuleParser ->
 readModuleAt parseFn read path = match read path
   Some src => parsedModule parseFn path src
   None => match readTargetE path
-    Err None => Err (LoadMsg (sourceNotUtf8Message path))
+    Err None => Err (LoadNotUtf8 path)
     Err (Some e) => Err (LoadMsg "\{path}: \{e}")
     Ok src => parsedModule parseFn path src
 

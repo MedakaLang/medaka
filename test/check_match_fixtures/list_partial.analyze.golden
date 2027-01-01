@@ -1,1 +1,1 @@
-warning: non-exhaustive match on `List`: missing `_ :: _`
+warning: non-exhaustive match on `List`: missing `_ :: _` [W-NONEXHAUSTIVE]

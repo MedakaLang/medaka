@@ -63,7 +63,7 @@ effects, and the compiler holds it to that. Add a `println` to its body and chec
 fails:
 
 ```
-error: probe.mdk:3:10: performs <Stdout> where only <> is allowed
+error: probe.mdk:3:10: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   println "doubling"
   |           ^
@@ -147,7 +147,7 @@ a `do` block is an error:
 
 ```
 error: probe.mdk:3:4: this `do` block needs a `Thenable` value here, such as `Option` or
-`Result`, but got `Unit`
+`Result`, but got `Unit` [T-TYPE-MISMATCH]
   |
 3 |     println "step one"
   |     ^

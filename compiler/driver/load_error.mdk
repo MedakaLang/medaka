@@ -8,6 +8,8 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import support.diag_codes.{DiagCode(..)}
+import driver.diagnostic_value.{DiagId(..), withCode}
+import driver.parse_diag_adapter.{codedParseError}
 import driver.package_graph.{ImportTarget(..), PackageError(..), faultManifests}
 import list.{head}
 import support.manifest.{controlsEscaped}
@@ -16,12 +18,13 @@ import support.util.{
 }
 
 import driver.import_fault_text.{ImportNotes(..), importErrorText}
+import driver.source_read.{sourceNotUtf8Message}
 import driver.package_fault_text.{PackageNotes(..), packageErrorText}
 
 -- Why a load failed.
 --
 -- `LoadMsg` is a failure that names no import: an unreadable file, an entry with no
--- module name.
+-- module name.  `LoadNotUtf8 path` is a module whose bytes are not UTF-8 text.
 --
 -- `LoadParseFailed path src err` is a parse or lex error of the module at [path].  It
 -- carries the text that was parsed, because an unsaved buffer may stand for the file:
@@ -39,6 +42,7 @@ import driver.package_fault_text.{PackageNotes(..), packageErrorText}
 -- raised so that the message stays a pure function of the error.
 public export data LoadError =
   | LoadMsg String
+  | LoadNotUtf8 String
   | LoadUnknownModule String String (Option (String, Loc))
   | LoadParseFailed String String ParseError
   | LoadCycle String String (Option (String, Loc))
@@ -52,6 +56,7 @@ public export data LoadError =
 export
 loadErrorMessage : LoadError -> String
 loadErrorMessage (LoadMsg m) = m
+loadErrorMessage (LoadNotUtf8 path) = sourceNotUtf8Message path
 loadErrorMessage (LoadUnknownModule written _ _) = "unknown module: \{written}"
 loadErrorMessage (LoadCycle m _ _) = m
 loadErrorMessage (LoadTestImport m _ _) = m
@@ -62,6 +67,14 @@ loadErrorMessage (LoadPackages errs notes) =
   joinWith "\n" (map (packageErrorText notes) errs)
 loadErrorMessage (LoadImport written importer target _ notes) =
   controlsEscaped (importErrorText written importer target notes)
+
+-- `loadErrorMessage` with the code the diagnostic of [err] carries.
+export
+codedLoadErrorMessage : LoadError -> String
+codedLoadErrorMessage err = match (err, loadErrorSite "" err)
+  (LoadParseFailed _ _ e, _) => codedParseError e (loadErrorMessage err)
+  (_, Some (code, _, _, _, _)) => withCode (Coded code) (loadErrorMessage err)
+  (_, None) => loadErrorMessage err
 
 -- The diagnostic a load error that names an import stands for: its code, its message,
 -- the file it belongs to (the importing module, else [target]), the source the loader
@@ -88,6 +101,8 @@ loadErrorSite target err = match err
     None,
     None,
   )
+  LoadNotUtf8 path =>
+    Some (RFileNotUtf8, loadErrorMessage err, path, None, None)
   LoadMsg _ | LoadParseFailed _ _ _ => None
   where
     -- An import of the module at [path]; one with no site belongs to [target].

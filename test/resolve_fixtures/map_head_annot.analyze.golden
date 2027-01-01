@@ -1,1 +1,1 @@
-error: unknown type `Map`
+error: unknown type `Map` [R-UNKNOWN-TYPE]

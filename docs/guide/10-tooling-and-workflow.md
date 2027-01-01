@@ -10,12 +10,15 @@ chapter is a tour of each.
 this guide goes through it. A type error looks like this:
 
 ```
-error: file.mdk:1:16: no impl of Num for String
+error: file.mdk:1:16: no impl of Num for String [T-NO-IMPL]
   |
 1 | main = println (1 + "x")
   |                 ^
   help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`
 ```
+
+The code in brackets has an entry in [Error messages](../reference/errors.md), with
+the usual causes and what to change.
 
 `check` reports every error it finds in the file, not only the first, and exits 1 if
 there were any. Warnings, such as a non-exhaustive match, are printed but do not

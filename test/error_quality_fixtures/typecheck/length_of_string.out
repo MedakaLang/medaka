@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/length_of_string.mdk:1:30: `length` expects a container such as `List` here but got `String`
+error: test/error_quality_fixtures/typecheck/length_of_string.mdk:1:30: `length` expects a container such as `List` here but got `String` [T-TYPE-MISMATCH]
   |
 1 | main = println (debug (length "abc"))
   |                               ^

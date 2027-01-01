@@ -360,7 +360,7 @@ so:
 
 ```
 $ medaka check paths.mdk
-error: paths.mdk:2:25: performs <FileRead "data/blocks/*"> where only <> is allowed
+error: paths.mdk:2:25: performs <FileRead "data/blocks/*"> where only <> is allowed [T-EFFECT-LEAK]
   |
 2 | loadBlock cid = readFile ("data/blocks/" ++ cid)
   |                          ^

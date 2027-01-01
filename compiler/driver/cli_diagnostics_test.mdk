@@ -1,7 +1,10 @@
 -- Sibling test for `compiler/driver/cli_diagnostics.mdk`: what `check`, `run` and
 -- `build` print about a program of several modules.  Each case writes a project,
 -- runs a verb on its `main.mdk` and grades the whole of standard error, so an
--- added, missing or repeated diagnostic fails it.
+-- added, missing or repeated diagnostic fails it.  The cases state the wording, so the
+-- code at the end of each message is left out (`medakaSays`); that the code is printed
+-- is a case of `diagnostics_test.mdk`, and which one is pinned by
+-- `test/error_quality_fixtures/`.
 
 import test.{
   Expectation(..), expectAll, expectEach, expectEqual, expectTextContainsAll,
@@ -9,8 +12,11 @@ import test.{
 }
 import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
 import fs.{makeDirAll}
-import list.{drop, head, mapWithIndex, scan, sort, take, zip}
-import string.{contains, join, repeat, replaceAll, split, startsWith, toChars}
+import list.{drop, findMap, head, mapWithIndex, scan, sort, take, zip}
+import string.{
+  contains, join, repeat, replaceAll, split, startsWith, stripSuffix, toChars
+}
+import support.diag_codes.{allDiagCodes, codeText}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -34,6 +40,23 @@ isLocated : String -> String -> Bool
 isLocated dir line =
   length (split "\{dir}/" line) > 1 && length (split "|" line) == 1
 
+-- `medaka` run with [args]: its exit code and output, without the codes of its messages.
+medakaSays : List String -> <Exec, IO> Result String (Int, String, String)
+medakaSays args =
+  map
+    ((code, out, err) => (code, out, uncoded err))
+    (boundedVerb (medakaBin ()) args)
+
+-- [text] without the diagnostic codes its lines end with.
+uncoded : String -> String
+uncoded text = join "\n" (map uncodedLine (split "\n" text))
+
+uncodedLine : String -> String
+uncodedLine line =
+  optionOr
+    line
+    (findMap (c => stripSuffix " [\{codeText c}]" line) allDiagCodes)
+
 -- The exit code and standard output of [verb] on [entry] of the project [files],
 -- and the diagnostics on its standard error.
 runVerb : String ->
@@ -44,7 +67,7 @@ runVerb : String ->
 runVerb dir files entry verb = do
   _ <- writeFiles dir files
   let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
-  (code, out, err) <- boundedVerb (medakaBin ()) (words ++ ["\{dir}/\{entry}"])
+  (code, out, err) <- medakaSays (words ++ ["\{dir}/\{entry}"])
   pure (code, out, located dir err)
 
 -- Whether [verb] on [files] exits [code] with exactly the diagnostics [expected].
@@ -700,7 +723,7 @@ lines : List String ->
 lines marks files expected = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+    medakaSays ["check", "\{dir}/main.mdk"]
   match ran
     Err e => fail e
     Ok (_, _, err) =>
@@ -993,7 +1016,7 @@ main = println "x"
   withScratchDir (dir =>
     let ran = do
       _ <- writeFiles dir files
-      boundedVerb (medakaBin ()) ["check", "--json", "\{dir}/main.mdk"]
+      medakaSays ["check", "--json", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (_, out, _) =>
@@ -1016,7 +1039,7 @@ advises : Files ->
 advises files expected helps followed = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+    medakaSays ["check", "\{dir}/main.mdk"]
   match ran
     Err e => fail e
     Ok (_, _, err) =>
@@ -2580,7 +2603,7 @@ test "the prelude as the entry is refused for its missing main by every verb tha
   let refused =
     verb => withScratchDir (dir =>
       let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
-      match boundedVerb (medakaBin ()) (words ++ [entry])
+      match medakaSays (words ++ [entry])
         Err e => fail e
         Ok (code, _, err) =>
           expectEqual
@@ -2856,7 +2879,7 @@ test "`check --types` prints a type the module shadows with its module" = withSc
       """
     let ran = do
       _ <- writeFiles dir (only source)
-      boundedVerb (medakaBin ()) ["check", "--types", "\{dir}/main.mdk"]
+      medakaSays ["check", "--types", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (code, out, _) =>
@@ -3035,7 +3058,7 @@ test "a long source line is shown around its error, with the caret under it" = w
       _ <- writeFiles
         dir
         (only "main = println (length [\{filler}\"x\", 1, \{filler}\"y\"])\n")
-      boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+      medakaSays ["check", "\{dir}/main.mdk"]
     match ran
       Err e => fail e
       Ok (_, _, err) => match filter isExcerpt (split "\n" err)
@@ -3073,7 +3096,7 @@ held : String ->
 held source policy args judge = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir [("main.mdk", source), ("p.toml", policy)]
-    boundedVerb (medakaBin ()) (args dir)
+    medakaSays (args dir)
   judge ran)
 
 test "a direction override in a path is escaped in every report" =
@@ -3658,7 +3681,7 @@ says : Files ->
 says files args code shown = withScratchDir (dir =>
   let ran = do
     _ <- writeFiles dir files
-    boundedVerb (medakaBin ()) (args dir)
+    medakaSays (args dir)
   match ran
     Err e => fail e
     Ok (got, out, err) => expectAll [
@@ -4126,9 +4149,15 @@ test "a file with a syntax error is not kept as clean, and `fmt` leaves it" = wi
       _ <- writeFiles dir [("main.mdk", brokenProgram)]
       (_, _, first) <- checked ()
       (code, _, again) <- checked ()
-      (fmtCode, _, _) <- boundedVerb (medakaBin ()) ["fmt", "--write", path]
+      (fmtCode, _, _) <- medakaSays ["fmt", "--write", path]
       after <- mapErr display (readFile path)
-      pure (code, located dir first, located dir again, fmtCode, after)
+      pure (
+        code,
+        located dir (uncoded first),
+        located dir (uncoded again),
+        fmtCode,
+        after,
+      )
     expectEqual (Ok (1, brokenErrors, brokenErrors, 1, brokenProgram)) ran)
 
 test "`lint` lists each syntax error" = withScratchDir (dir =>

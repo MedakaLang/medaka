@@ -1,5 +1,5 @@
 # META
-source_lines=673
+source_lines=674
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted Medaka REPL (Stage 4, Phase B.9)
@@ -53,7 +53,8 @@ import driver.module_trust.{
   EntryTrust(..), entryTrust, projectTrust, stdlibOwnership
 }
 import driver.load_records.{LoadedDecls(..), idAndDecls}
-import driver.load_error.{loadErrorMessage}
+import driver.load_error.{codedLoadErrorMessage}
+import driver.parse_diag_adapter.{codedParseError}
 import driver.loader.{
   JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
@@ -249,7 +250,7 @@ importedModules roots parsed source =
       stdinEntry
       roots
   match load.jlResult
-    Err fault => Err (loadErrorMessage fault)
+    Err fault => Err (codedLoadErrorMessage fault)
     Ok (modules, _) => Ok (
       filter (m => m.path /= stdinEntry && m.modId /= "core") modules,
       load.jlSources,
@@ -384,8 +385,8 @@ printParseErr prefix e =
   let line = parseErrorLine e
   let col = parseErrorCol e
   let adjusted = if line == 1 then max 0 (col - prefix) else col
-  ePutStrLn
-    "<repl>:\{intToString line}:\{intToString adjusted}: \{parseErrorMessage e}"
+  let said = codedParseError e (parseErrorMessage e)
+  ePutStrLn "<repl>:\{intToString line}:\{intToString adjusted}: \{said}"
 
 -- ── Process a declaration input ───────────────────────────────────────────
 -- A top-level value binding is initialised when the program starts, and an
@@ -692,7 +693,8 @@ printInputError declError exprError =
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" true) (mem "entryTrust" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
-(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "codedLoadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "codedParseError" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
 (DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false))))
@@ -752,7 +754,7 @@ printInputError declError exprError =
 (DTypeSig false "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "codedLoadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))
@@ -769,7 +771,7 @@ printInputError declError exprError =
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printErr" ((PVar "msg")) (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "<repl>: ")) (EVar "msg"))))
 (DTypeSig true "printParseErr" (TyFun (TyCon "Int") (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "printParseErr" ((PVar "prefix") (PVar "e")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "parseErrorLine") (EVar "e"))) (DoLet false false (PVar "col") (EApp (EVar "parseErrorCol") (EVar "e"))) (DoLet false false (PVar "adjusted") (EIf (EBinOp "==" (EVar "line") (ELit (LInt 1))) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EVar "col") (EVar "prefix"))) (EVar "col"))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "adjusted")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString "")))))))
+(DFunDef false "printParseErr" ((PVar "prefix") (PVar "e")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "parseErrorLine") (EVar "e"))) (DoLet false false (PVar "col") (EApp (EVar "parseErrorCol") (EVar "e"))) (DoLet false false (PVar "adjusted") (EIf (EBinOp "==" (EVar "line") (ELit (LInt 1))) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EVar "col") (EVar "prefix"))) (EVar "col"))) (DoLet false false (PVar "said") (EApp (EApp (EVar "codedParseError") (EVar "e")) (EApp (EVar "parseErrorMessage") (EVar "e")))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "adjusted")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))))))
 (DTypeSig false "mayFailAtInit" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "mayFailAtInit" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "mayFailAtInit") (EVar "d")))
 (DFunDef false "mayFailAtInit" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EVar "True"))
@@ -851,7 +853,8 @@ printInputError declError exprError =
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" true) (mem "entryTrust" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
-(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "codedLoadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "codedParseError" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
 (DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false))))
@@ -911,7 +914,7 @@ printInputError declError exprError =
 (DTypeSig false "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "codedLoadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))
@@ -928,7 +931,7 @@ printInputError declError exprError =
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printErr" ((PVar "msg")) (EApp (EVar "ePutStrLn") (EBinOp "++" (ELit (LString "<repl>: ")) (EVar "msg"))))
 (DTypeSig true "printParseErr" (TyFun (TyCon "Int") (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "printParseErr" ((PVar "prefix") (PVar "e")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "parseErrorLine") (EVar "e"))) (DoLet false false (PVar "col") (EApp (EVar "parseErrorCol") (EVar "e"))) (DoLet false false (PVar "adjusted") (EIf (EBinOp "==" (EVar "line") (ELit (LInt 1))) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EVar "col") (EVar "prefix"))) (EVar "col"))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "adjusted")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString "")))))))
+(DFunDef false "printParseErr" ((PVar "prefix") (PVar "e")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "parseErrorLine") (EVar "e"))) (DoLet false false (PVar "col") (EApp (EVar "parseErrorCol") (EVar "e"))) (DoLet false false (PVar "adjusted") (EIf (EBinOp "==" (EVar "line") (ELit (LInt 1))) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EVar "col") (EVar "prefix"))) (EVar "col"))) (DoLet false false (PVar "said") (EApp (EApp (EVar "codedParseError") (EVar "e")) (EApp (EVar "parseErrorMessage") (EVar "e")))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<repl>:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "adjusted")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString "")))))))
 (DTypeSig false "mayFailAtInit" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "mayFailAtInit" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "mayFailAtInit") (EVar "d")))
 (DFunDef false "mayFailAtInit" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EVar "True"))

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/do_not_thenable_after_nested_do.mdk:15:7: `do` needs a value whose type implements `Thenable`, such as `Option` or `Result`; for IO sequencing use a bare indented block instead of `do`
+error: test/error_quality_fixtures/typecheck/do_not_thenable_after_nested_do.mdk:15:7: `do` needs a value whose type implements `Thenable`, such as `Option` or `Result`; for IO sequencing use a bare indented block instead of `do` [T-DO-NOT-MONAD]
   |
 15 |   a <- do
   |        ^

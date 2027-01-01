@@ -33,7 +33,7 @@ rule =
       summary =
         "negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`",
       doc =
-        "A negated equality test has a direct operator.\n\nBefore:\n  not (a == b)\nAfter:\n  a /= b",
+        "`not` in front of a comparison with `==` or `/=`. Use the other operator.\n\nBefore:\n  isOpen : String -> Bool\n  isOpen status = not (status == \"closed\")\n\n  main = println (isOpen \"new\")\nAfter:\n  isOpen : String -> Bool\n  isOpen status = status /= \"closed\"\n\n  main = println (isOpen \"new\")",
       category = Style,
       scope = Universal,
       ratchet = Gated,

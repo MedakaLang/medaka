@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/if_missing_then.mdk:2:2: this `if` has no `then`; write `if cond then a else b`, with no `:` or braces
+error: test/error_quality_fixtures/parse/if_missing_then.mdk:2:2: this `if` has no `then`; write `if cond then a else b`, with no `:` or braces [P-PARSE]
   |
 2 |   if True
   |   ^

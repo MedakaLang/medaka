@@ -749,7 +749,7 @@ codeEntries file content = do
     rows => traverse ((n, cells) => codeEntry file s n cells) rows
 
 {- | The entries of diagnostic codes with what `content`, a document that has a
-   second-level heading for each code, says of them. A code it does not have
+   third-level heading for each code, says of them. A code it does not have
    keeps what the registry says. -}
 explained : String -> String -> List DocEntry -> List DocEntry
 explained file content entries =
@@ -760,13 +760,13 @@ explained file content entries =
       { e | body = body, file = file, anchor = anchor, line = line }
   map explain entries
 
--- Each second-level section by its title, with the text down to the next one:
--- the sections under it keep their headings.
+-- Each third-level section by its title, with the text down to the next one or to
+-- the next group: the sections under it keep their headings.
 codeSections : List Section -> List (String, (String, Int, String))
-codeSections sections = match dropWhile (s => s.level /= 2) sections
+codeSections sections = match dropWhile (s => s.level /= 3) sections
   [] => []
   s :: rest =>
-    let (under, others) = span (t => t.level > 2) rest
+    let (under, others) = span (t => t.level > 3) rest
     let parts = textOf s.lines :: map sectionText under
     (
         s.title,
@@ -954,7 +954,7 @@ codeEntry _ _ n _ =
 (DTypeSig false "explained" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))))
 (DFunDef false "explained" ((PVar "file") (PVar "content") (PVar "entries")) (EBlock (DoLet false false (PVar "places") (EApp (EVar "M.fromList") (EApp (EVar "codeSections") (EApp (EVar "sectionsOf") (EVar "content"))))) (DoLet false true (PVar "explain") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "e") "name")) (EVar "places")) (arm (PCon "None") () (EVar "e")) (arm (PCon "Some" (PTuple (PVar "anchor") (PVar "line") (PVar "body"))) () (ERecordUpdate (EVar "e") ((fa "body" (EVar "body")) (fa "file" (EVar "file")) (fa "anchor" (EVar "anchor")) (fa "line" (EVar "line")))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "explain")) (EVar "entries")))))
 (DTypeSig false "codeSections" (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String"))))))
-(DFunDef false "codeSections" ((PVar "sections")) (EMatch (EApp (EApp (EVar "dropWhile") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "level") (ELit (LInt 2))))) (EVar "sections")) (arm (PList) () (EListLit)) (arm (PCons (PVar "s") (PVar "rest")) () (EBlock (DoLet false false (PTuple (PVar "under") (PVar "others")) (EApp (EApp (EVar "span") (ELam ((PVar "t")) (EBinOp ">" (EFieldAccess (EVar "t") "level") (ELit (LInt 2))))) (EVar "rest"))) (DoLet false false (PVar "parts") (EBinOp "::" (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")) (EApp (EApp (EVar "map") (EVar "sectionText")) (EVar "under")))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "s") "title") (ETuple (EFieldAccess (EVar "s") "anchor") (EFieldAccess (EVar "s") "line") (EApp (EApp (EVar "Str.join") (ELit (LString "\n\n"))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "parts"))))) (EApp (EVar "codeSections") (EVar "others"))))))))
+(DFunDef false "codeSections" ((PVar "sections")) (EMatch (EApp (EApp (EVar "dropWhile") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "level") (ELit (LInt 3))))) (EVar "sections")) (arm (PList) () (EListLit)) (arm (PCons (PVar "s") (PVar "rest")) () (EBlock (DoLet false false (PTuple (PVar "under") (PVar "others")) (EApp (EApp (EVar "span") (ELam ((PVar "t")) (EBinOp ">" (EFieldAccess (EVar "t") "level") (ELit (LInt 3))))) (EVar "rest"))) (DoLet false false (PVar "parts") (EBinOp "::" (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")) (EApp (EApp (EVar "map") (EVar "sectionText")) (EVar "under")))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "s") "title") (ETuple (EFieldAccess (EVar "s") "anchor") (EFieldAccess (EVar "s") "line") (EApp (EApp (EVar "Str.join") (ELit (LString "\n\n"))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "parts"))))) (EApp (EVar "codeSections") (EVar "others"))))))))
 (DTypeSig false "sectionText" (TyFun (TyCon "Section") (TyCon "String")))
 (DFunDef false "sectionText" ((PVar "s")) (EApp (EVar "Str.trim") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "Str.repeat") (EFieldAccess (EVar "s") "level")) (ELit (LString "#"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "title"))) (ELit (LString "\n\n"))) (EApp (EVar "$core.display") (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")))) (ELit (LString "")))))
 (DTypeSig false "isMark" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool"))))
@@ -1120,7 +1120,7 @@ codeEntry _ _ n _ =
 (DTypeSig false "explained" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))))
 (DFunDef false "explained" ((PVar "file") (PVar "content") (PVar "entries")) (EBlock (DoLet false false (PVar "places") (EApp (EVar "M.fromList") (EApp (EVar "codeSections") (EApp (EVar "sectionsOf") (EVar "content"))))) (DoLet false true (PVar "explain") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "e") "name")) (EVar "places")) (arm (PCon "None") () (EVar "e")) (arm (PCon "Some" (PTuple (PVar "anchor") (PVar "line") (PVar "body"))) () (ERecordUpdate (EVar "e") ((fa "body" (EVar "body")) (fa "file" (EVar "file")) (fa "anchor" (EVar "anchor")) (fa "line" (EVar "line")))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "explain")) (EVar "entries")))))
 (DTypeSig false "codeSections" (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String"))))))
-(DFunDef false "codeSections" ((PVar "sections")) (EMatch (EApp (EApp (EVar "dropWhile") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "level") (ELit (LInt 2))))) (EVar "sections")) (arm (PList) () (EListLit)) (arm (PCons (PVar "s") (PVar "rest")) () (EBlock (DoLet false false (PTuple (PVar "under") (PVar "others")) (EApp (EApp (EVar "span") (ELam ((PVar "t")) (EBinOp ">" (EFieldAccess (EVar "t") "level") (ELit (LInt 2))))) (EVar "rest"))) (DoLet false false (PVar "parts") (EBinOp "::" (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")) (EApp (EApp (EMethodRef "map") (EVar "sectionText")) (EVar "under")))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "s") "title") (ETuple (EFieldAccess (EVar "s") "anchor") (EFieldAccess (EVar "s") "line") (EApp (EApp (EVar "Str.join") (ELit (LString "\n\n"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "parts"))))) (EApp (EVar "codeSections") (EVar "others"))))))))
+(DFunDef false "codeSections" ((PVar "sections")) (EMatch (EApp (EApp (EVar "dropWhile") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "level") (ELit (LInt 3))))) (EVar "sections")) (arm (PList) () (EListLit)) (arm (PCons (PVar "s") (PVar "rest")) () (EBlock (DoLet false false (PTuple (PVar "under") (PVar "others")) (EApp (EApp (EVar "span") (ELam ((PVar "t")) (EBinOp ">" (EFieldAccess (EVar "t") "level") (ELit (LInt 3))))) (EVar "rest"))) (DoLet false false (PVar "parts") (EBinOp "::" (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")) (EApp (EApp (EMethodRef "map") (EVar "sectionText")) (EVar "under")))) (DoExpr (EBinOp "::" (ETuple (EFieldAccess (EVar "s") "title") (ETuple (EFieldAccess (EVar "s") "anchor") (EFieldAccess (EVar "s") "line") (EApp (EApp (EVar "Str.join") (ELit (LString "\n\n"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "parts"))))) (EApp (EVar "codeSections") (EVar "others"))))))))
 (DTypeSig false "sectionText" (TyFun (TyCon "Section") (TyCon "String")))
 (DFunDef false "sectionText" ((PVar "s")) (EApp (EVar "Str.trim") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "Str.repeat") (EFieldAccess (EVar "s") "level")) (ELit (LString "#"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "title"))) (ELit (LString "\n\n"))) (EApp (EVar "$core.display") (EApp (EVar "textOf") (EFieldAccess (EVar "s") "lines")))) (ELit (LString "")))))
 (DTypeSig false "isMark" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool"))))

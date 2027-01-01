@@ -10,7 +10,7 @@ import support.util.{
   startsWith,
 }
 
-import driver.source_read.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Line}
 
 -- The name `medaka run -` gives a program read from standard input: the entry
 -- path every diagnostic shows, and the one entry `entryUnderRoots` accepts
@@ -56,7 +56,7 @@ readStdinProgram _ =
     Err
       "\{stdinEntry}: standard input is empty, so there is no program text to run"
   else if Str.contains "\u{fffd}" text then
-    Err (sourceNotUtf8Message stdinEntry)
+    Err (sourceNotUtf8Line stdinEntry)
   else
     Ok text
 

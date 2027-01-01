@@ -589,7 +589,7 @@ piped args = boundedVerb "sh" [
 
 readOnce : String
 readOnce =
-  "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file"
+  "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file [R-FILE-NOT-FOUND]"
 
 -- `check` reads its file twice and once called the second, empty reading ok.
 test "a verb that reads its file again refuses a pipe" =

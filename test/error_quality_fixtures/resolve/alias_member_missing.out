@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/alias_member_missing.mdk:6:26: unbound variable `M.put`: module `map` has no export `put`
+error: test/error_quality_fixtures/resolve/alias_member_missing.mdk:6:26: unbound variable `M.put`: module `map` has no export `put` [R-UNBOUND]
   |
 6 |   println (debug (M.size (M.put 1 2 (M.fromList [])) + S.size s))
   |                           ^

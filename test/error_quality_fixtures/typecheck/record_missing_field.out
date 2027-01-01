@@ -1,11 +1,11 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:23: missing field `age` in `Person`
+error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:23: missing field `age` in `Person` [T-MISSING-FIELD]
   |
 2 | main = println (debug (Person { name = "Alice" }))
   |                        ^
-error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:16: no impl of Debug for Person
+error: test/error_quality_fixtures/typecheck/record_missing_field.mdk:2:16: no impl of Debug for Person [T-NO-IMPL]
   |
 2 | main = println (debug (Person { name = "Alice" }))
   |                 ^

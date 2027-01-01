@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unknown_module.mdk:1:0: unknown module: collections; did you mean `hash_map`?
+error: test/error_quality_fixtures/resolve/unknown_module.mdk:1:0: unknown module: collections; did you mean `hash_map`? [R-MODULE-LOAD]
   |
 1 | import collections.HashMap
   | ^

@@ -9,7 +9,7 @@ import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{couldNotWrite}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith}
-import driver.load_error.{loadErrorMessage}
+import driver.load_error.{codedLoadErrorMessage}
 import driver.load_graph.{packageGraphOfTyped}
 import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{PackageGraph, graphPackages}
@@ -51,7 +51,7 @@ export
 targetGraph : String -> String -> <IO> Result String PackageGraph
 targetGraph stdlibDir input =
   match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
-    Err fault => Err (loadErrorMessage fault)
+    Err fault => Err (codedLoadErrorMessage fault)
     Ok (_, g) => Ok g
 
 -- The libraries a native build of the entry [input] links, in link order, or
@@ -205,7 +205,7 @@ alsoClause o =
 (DUse false (UseGroup ("driver" "build_output") ((mem "couldNotWrite" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "codedLoadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageGraphOfTyped" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false))))
@@ -218,7 +218,7 @@ alsoClause o =
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
 (DTypeSig true "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
-(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
+(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "codedLoadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
 (DTypeSig true "linkedLibraries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ForeignLib")))))))
 (DFunDef false "linkedLibraries" ((PVar "stdlibDir") (PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EVar "stdlibDir")) (EVar "input"))) (ELam ((PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (ELit (LString ""))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "lpLibs")))))))))
 (DTypeSig true "linkInputsOf" (TyFun (TyCon "BuildRun") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))
@@ -245,7 +245,7 @@ alsoClause o =
 (DUse false (UseGroup ("driver" "build_output") ((mem "couldNotWrite" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "codedLoadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageGraphOfTyped" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false))))
@@ -258,7 +258,7 @@ alsoClause o =
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
 (DTypeSig true "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
-(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
+(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "codedLoadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
 (DTypeSig true "linkedLibraries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ForeignLib")))))))
 (DFunDef false "linkedLibraries" ((PVar "stdlibDir") (PVar "input")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EVar "stdlibDir")) (EVar "input"))) (ELam ((PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (ELit (LString ""))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "lpLibs")))))))))
 (DTypeSig true "linkInputsOf" (TyFun (TyCon "BuildRun") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))

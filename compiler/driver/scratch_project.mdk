@@ -10,7 +10,7 @@ import support.util.{joinNl}
 import driver.search_roots.{findProjectRootOrSelf}
 import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
-import driver.link_libraries.{ForeignLib(..)}
+import driver.link_libraries.{ForeignLib(..), shownNote}
 import support.manifest.{keyValueLine}
 import support.path.{joinPath, canonicalOrSelf}
 
@@ -120,7 +120,7 @@ noteOne note =
     ()
   else
     printedNotes := note :: !printedNotes
-    ePutStrLn note
+    ePutStrLn (shownNote note)
 
 -- Why a native probe has no scratch manifest: the target project's packages
 -- are invalid (the fault as `check` words it) or its libraries cannot be

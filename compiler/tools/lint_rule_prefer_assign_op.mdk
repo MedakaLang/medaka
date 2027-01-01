@@ -54,7 +54,7 @@ rule =
       summary =
         "`setRef r v` (predates the `:=` write operator), or a `:=` write bound to a wildcard `let _ =`. Prefer `r := v` as a statement",
       doc =
-        "`setRef r v` predates the `:=` write operator, and a `:=` write bound to a wildcard `let _ =` is a statement in disguise.\n\nBefore:\n  setRef counter 1\nAfter:\n  counter := 1",
+        "A `Ref` written with `setRef`, or a `:=` with `let _ =` in front of it. `counter := 1` is a statement and needs neither.\n\nBefore:\n  main =\n    let counter = Ref 0\n    setRef counter 1\n    println !counter\nAfter:\n  main =\n    let counter = Ref 0\n    counter := 1\n    println !counter",
       category = Style,
       scope = Universal,
       ratchet = Gated,

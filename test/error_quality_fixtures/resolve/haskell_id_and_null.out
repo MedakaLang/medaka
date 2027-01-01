@@ -1,12 +1,12 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:27: unbound variable `id`
+error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:27: unbound variable `id` [R-UNBOUND]
   |
 1 | main = println (debug (map id [1, 2]), null [3])
   |                            ^
   help: did you mean `identity`? (Haskell's `id` is `identity` in Medaka)
-error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:39: unbound variable `null`: Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty`
+error: test/error_quality_fixtures/resolve/haskell_id_and_null.mdk:1:39: unbound variable `null`: Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty` [R-UNBOUND]
   |
 1 | main = println (debug (map id [1, 2]), null [3])
   |                                        ^

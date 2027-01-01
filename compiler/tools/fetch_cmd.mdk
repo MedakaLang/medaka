@@ -16,7 +16,7 @@
    (`fetchEntry`). -}
 
 import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
-import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_error.{LoadError(..), codedLoadErrorMessage}
 import driver.load_graph.{packageFaultsOf}
 import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
@@ -107,10 +107,10 @@ rounds entry roots = go 0 []
               each (l => ePutStrLn (emptyTreeFault l)) empty
               1
         _ =>
-          ePutStrLn (loadErrorMessage (LoadPackages errs notes))
+          ePutStrLn (codedLoadErrorMessage (LoadPackages errs notes))
           1
       Some other =>
-        ePutStrLn (loadErrorMessage other)
+        ePutStrLn (codedLoadErrorMessage other)
         1
     fetchAll missing done made =
       if gitPresent () then
@@ -156,7 +156,7 @@ failureOf (Ok _) = []
 reportRemaining : String -> List String -> <IO> Int
 reportRemaining entry roots =
   match packageFaultsOf entry roots
-    Some e => ePutStrLn (loadErrorMessage e)
+    Some e => ePutStrLn (codedLoadErrorMessage e)
     None => ()
   1
 

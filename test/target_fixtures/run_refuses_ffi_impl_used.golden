@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/ffi_impl_used.mdk:2:7: the extern `cMag` is reached via `main → mag → cMag`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds
+error: <fixtures>/ffi_impl_used.mdk:2:7: the extern `cMag` is reached via `main → mag → cMag`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds [T-TARGET-NO-BINDING]
   |
 2 | extern cMag : Int -> <FFI "c"> Int
   |        ^

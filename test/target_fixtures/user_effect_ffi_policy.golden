@@ -2,7 +2,7 @@ exit=1
 --- stdout
 --- stderr
 rejected. compiler analysis failed before policy evaluation:
-error: <fixtures>/user_effect_ffi.mdk:5:20: foreign declaration `ffiAddInts` names `FFI` in its result row, but that `FFI` is a label declared with `effect FFI`, not the foreign-call effect; rename the declared label so `FFI` here means the foreign call
+error: <fixtures>/user_effect_ffi.mdk:5:20: foreign declaration `ffiAddInts` names `FFI` in its result row, but that `FFI` is a label declared with `effect FFI`, not the foreign-call effect; rename the declared label so `FFI` here means the foreign call [T-FFI-UNLABELLED]
   |
 5 | extern ffiAddInts : Int -> Int -> <FFI> Int
   |                     ^

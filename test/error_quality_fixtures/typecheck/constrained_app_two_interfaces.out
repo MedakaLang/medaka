@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/constrained_app_two_interfaces.mdk:4:22: type mismatch: a Int vs Int
+error: test/error_quality_fixtures/typecheck/constrained_app_two_interfaces.mdk:4:22: type mismatch: a Int vs Int [T-TYPE-MISMATCH]
   |
 4 | main = println (twice (x => x))
   |                       ^

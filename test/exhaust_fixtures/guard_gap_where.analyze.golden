@@ -1,1 +1,1 @@
-warning: guards may not be exhaustive
+warning: guards may not be exhaustive [W-GUARD-INEXHAUSTIVE]
