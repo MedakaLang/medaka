@@ -1,13 +1,12 @@
 # META
-source_lines=21
+source_lines=20
 stages=DESUGAR,MARK
 # SOURCE
 {- | The environment primitives under a second name, for `env` to call.
 
-   `env` defines `args`, `currentDir` and `executablePath` itself, so inside
-   `env` those names are its own and the primitives cannot be written. Each
-   function here is the primitive. A program calls `env`, or the primitive by
-   its own name. -}
+   A program has no use for this module. Call `env`, or the primitives
+   themselves, which are in scope without an import: `argsRaw` here is the
+   primitive `args`. -}
 
 {- | The primitive `args`. -}
 export

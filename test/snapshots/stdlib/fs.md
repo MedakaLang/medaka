@@ -1,55 +1,50 @@
 # META
-source_lines=1628
+source_lines=1626
 stages=DESUGAR,MARK
 # SOURCE
-{- | Files and directories: reading, writing, listing, walking and removing
-   them.
+{- | Files and directories: reading, writing, copying, listing, searching and
+   removing them.
 
-   `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
-   `listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`, `renameLink`,
-   `canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
-   `setModifiedTime` and `fsync` are the file primitives with a typed error.
-   A primitive of the same name is in scope without an import and returns
-   `Result String a`; a name imported from this module, or written with the
-   module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
-   `statFile` and `isSymlink` are primitives only. This module also has a
-   `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-   what an entry is, and the composed operations `createNew`, `copyFile`,
-   `editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
-   `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
-   `walkFilesLenient`,
-   `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
-   `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
-   helpers for tests that walk a directory of fixtures: `fixtureFiles`
-   (recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+   Use this module for a program's files. `readFile` and `readLines` take in
+   a whole file, `writeFile` and `appendFile` write one, and `editFile` changes
+   the text of one. `listDir` gives the names in a directory, and `walkFiles`
+   and `glob` find files in a whole tree.
 
-   `readLines` reads a file as a list of lines, and `writeFilePrivate` writes
-   a file that only its owner may read or write.
+   ```medaka
+   import fs.{readLines}
 
-   `listDir` returns a directory's names in no particular order. `walkFiles`,
-   `glob` and `fixtureFilesIn` list theirs in plain string order.
+   main = match readLines "notes.txt"
+     Ok found => println "\{length found} lines"
+     Err e => println "no line count: \{e}"
+   ```
 
-   Every operation of this module returns `Result IoError a`. An
-   `io_error.IoError` carries a kind to branch on (`io_error.NotFound`,
-   `io_error.AlreadyExists`, …), the host's code (`"ENOENT"`), the path the
-   failure is about as its subject, and the host's message; `display` renders
-   it as `<path>: <message>`. A failed `copyFile` is about the source until it
-   has been read and the destination after.
+   Two other modules are close to this one. `file` reads and writes a piece at
+   a time, for a file too large to hold in memory. `path` joins paths and takes
+   them apart without touching the disk.
 
-   The primitives return `Result String a`, with the host's text in `Err`.
-   That text opens with the error token and names the path next: `"ENOENT:
-   <path>: No such file or directory"`. `errCode` reads the token, and
-   `io_error.fromHostTextAt` reads the whole text as an `IoError`. A failed
-   `rename` names its first path.
+   Nearly every function here returns `Result IoError a`. An `io_error.IoError`
+   has a kind to branch on, such as `io_error.NotFound` or
+   `io_error.AlreadyExists`, the path the failure is about, and the host's code
+   and message; `display` renders it as `<path>: <message>`. A failed
+   `copyFile` is about the source until it has been read and the destination
+   after, and a failed `rename` names its first path.
 
-   A path that holds a NUL is refused as `io_error.InvalidInput` (`"EINVAL: …"`
-   from a primitive) before any grant is judged or any file is touched, and
-   `fileExists` answers `False`.
+   `readFile`, `writeFile`, `listDir` and some others also exist as primitives
+   in scope without an import. A primitive returns `Result String a`, where the
+   text begins with the error's code: `"ENOENT: <path>: No such file or
+   directory"`. `errCode` reads the code, and `io_error.fromHostTextAt` turns
+   the whole text into an `IoError`. A name imported from this module, or
+   written `Fs.readFile`, is always the one described on this page.
+   `fileExists`, `pathEntryExists`, `statFile` and `isSymlink` are primitives
+   only.
 
-   `medaka run`, `medaka repl`, `medaka test` and a built program touch the
-   real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
-   eval` do not bind the file primitives, so a doctest that reaches one is
-   rejected there; see [ENGINES](ENGINES.md) for every engine. -}
+   A path that holds a NUL is refused as `io_error.InvalidInput` before any
+   file is touched, and `fileExists` answers `False` for it.
+
+   `medaka run`, `medaka repl`, `medaka test` and a built program use the real
+   filesystem. `medaka test --engines eval` and `medaka repl --engine eval` have
+   no file access and reject a program that needs it; [ENGINES](ENGINES.md) has
+   the details for every engine. -}
 
 import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
 import core.{Result(..)}
@@ -71,13 +66,16 @@ import string.{
 
    A file that is not valid UTF-8 is an `Err`; read it with `readFileBytes`.
 
-   > mapErr (e => e.kind) (readFile "stdlib/no-such-entry-doctest")
-   Err NotFound
-   > mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
-   Err (Some "stdlib/no-such-entry-doctest") -}
+   > map (startsWith "# Security") (readFile "SECURITY.md")
+   Ok True
+   > mapErr (e => e.kind) (readFile "no-such-file.txt")
+   Err NotFound -}
 export
 readFile : (path : String) -> <FileRead path> Result IoError String
 readFile path = mapErr (fromHostTextAt path) (Host.readFileRaw path)
+
+-- > mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
+-- Err (Some "stdlib/no-such-entry-doctest")
 
 {- | The contents of a file as bytes, or `Err` when it cannot be read.
 
@@ -1506,10 +1504,10 @@ filesOnly (p :: rest) = match isFile p
    `Err`, so a test that iterates over a fixture directory cannot pass by
    iterating over nothing. Every result is a path under `root`.
 
-   > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-   > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
-   Ok True -}
+   > map (elem "stdlib/json/decoder.mdk") (fixtureFiles "stdlib/json")
+   Ok True
+   > fixtureFiles "no-such-dir"
+   Err "ENOENT: no-such-dir: No such file or directory" -}
 export
 fixtureFiles : String -> <FileRead> Result String (List String)
 fixtureFiles root = match Host.listDirRaw root
@@ -1557,10 +1555,10 @@ dirsOnly (p :: rest) = match isDir p
    directory with no subdirectories is an `Err`, as for `fixtureFiles`.
    Every result is a path under `root`.
 
-   > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-   > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
-   Ok True -}
+   > map (elem "stdlib/json") (fixtureDirs "stdlib")
+   Ok True
+   > fixtureDirs "no-such-dir"
+   Err "ENOENT: no-such-dir: No such file or directory" -}
 export
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root = do

@@ -1,53 +1,55 @@
 # fs
 
-Files and directories: reading, writing, listing, walking and removing
-them.
+Files and directories: reading, writing, copying, listing, searching and
+removing them.
 
-`readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`,
-`listDir`, `makeDir`, `removeFile`, `removeDir`, `rename`, `renameLink`,
-`canonicalizePath`, `readLink`, `createSymlink`, `fileMode`, `setFileMode`,
-`setModifiedTime` and `fsync` are the file primitives with a typed error.
-A primitive of the same name is in scope without an import and returns
-`Result String a`; a name imported from this module, or written with the
-module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
-`statFile` and `isSymlink` are primitives only. This module also has a
-`FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-what an entry is, and the composed operations `createNew`, `copyFile`,
-`editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
-`makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
-`walkFilesLenient`,
-`walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
-`withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
-helpers for tests that walk a directory of fixtures: `fixtureFiles`
-(recursive), `fixtureFilesIn` (one level), and `fixtureDirs`.
+Import it in either form:
 
-`readLines` reads a file as a list of lines, and `writeFilePrivate` writes
-a file that only its owner may read or write.
+```
+import fs              -- Fs.walkFiles
+import fs.{walkFiles}  -- walkFiles
+```
 
-`listDir` returns a directory's names in no particular order. `walkFiles`,
-`glob` and `fixtureFilesIn` list theirs in plain string order.
+Use this module for a program's files. `readFile` and `readLines` take in
+a whole file, `writeFile` and `appendFile` write one, and `editFile` changes
+the text of one. `listDir` gives the names in a directory, and `walkFiles`
+and `glob` find files in a whole tree.
 
-Every operation of this module returns `Result IoError a`. An
-`io_error.IoError` carries a kind to branch on (`io_error.NotFound`,
-`io_error.AlreadyExists`, …), the host's code (`"ENOENT"`), the path the
-failure is about as its subject, and the host's message; `display` renders
-it as `<path>: <message>`. A failed `copyFile` is about the source until it
-has been read and the destination after.
+```medaka
+import fs.{readLines}
 
-The primitives return `Result String a`, with the host's text in `Err`.
-That text opens with the error token and names the path next: `"ENOENT:
-<path>: No such file or directory"`. `errCode` reads the token, and
-`io_error.fromHostTextAt` reads the whole text as an `IoError`. A failed
-`rename` names its first path.
+main = match readLines "notes.txt"
+  Ok found => println "\{length found} lines"
+  Err e => println "no line count: \{e}"
+```
 
-A path that holds a NUL is refused as `io_error.InvalidInput` (`"EINVAL: …"`
-from a primitive) before any grant is judged or any file is touched, and
-`fileExists` answers `False`.
+Two other modules are close to this one. `file` reads and writes a piece at
+a time, for a file too large to hold in memory. `path` joins paths and takes
+them apart without touching the disk.
 
-`medaka run`, `medaka repl`, `medaka test` and a built program touch the
-real filesystem. Only `medaka test --engines eval` and `medaka repl --engine
-eval` do not bind the file primitives, so a doctest that reaches one is
-rejected there; see [ENGINES](ENGINES.md) for every engine.
+Nearly every function here returns `Result IoError a`. An `io_error.IoError`
+has a kind to branch on, such as `io_error.NotFound` or
+`io_error.AlreadyExists`, the path the failure is about, and the host's code
+and message; `display` renders it as `<path>: <message>`. A failed
+`copyFile` is about the source until it has been read and the destination
+after, and a failed `rename` names its first path.
+
+`readFile`, `writeFile`, `listDir` and some others also exist as primitives
+in scope without an import. A primitive returns `Result String a`, where the
+text begins with the error's code: `"ENOENT: <path>: No such file or
+directory"`. `errCode` reads the code, and `io_error.fromHostTextAt` turns
+the whole text into an `IoError`. A name imported from this module, or
+written `Fs.readFile`, is always the one described on this page.
+`fileExists`, `pathEntryExists`, `statFile` and `isSymlink` are primitives
+only.
+
+A path that holds a NUL is refused as `io_error.InvalidInput` before any
+file is touched, and `fileExists` answers `False` for it.
+
+`medaka run`, `medaka repl`, `medaka test` and a built program use the real
+filesystem. `medaka test --engines eval` and `medaka repl --engine eval` have
+no file access and reject a program that needs it; [ENGINES](ENGINES.md) has
+the details for every engine.
 
 ## Files and directories
 
@@ -58,16 +60,20 @@ readFile : (path : String) -> <FileRead path> Result IoError String
 readFile path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 The contents of a file as a string, or `Err` when it cannot be read.
 
 A file that is not valid UTF-8 is an `Err`; read it with `readFileBytes`.
 
 ```medaka
-> mapErr (e => e.kind) (readFile "stdlib/no-such-entry-doctest")
+> map (startsWith "# Security") (readFile "SECURITY.md")
+Ok True
+> mapErr (e => e.kind) (readFile "no-such-file.txt")
 Err NotFound
-> mapErr (e => e.subject) (readFile "stdlib/no-such-entry-doctest")
-Err (Some "stdlib/no-such-entry-doctest")
 ```
+
+[Source of `readFile`](../../stdlib/fs.mdk#L69)
 
 ### `readFileBytes`
 
@@ -76,6 +82,8 @@ readFileBytes : (path : String) -> <FileRead path> Result IoError Bytes
 readFileBytes path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Bytes`](bytes.md#bytes-1)
+
 The contents of a file as bytes, or `Err` when it cannot be read.
 
 ```medaka
@@ -83,12 +91,16 @@ The contents of a file as bytes, or `Err` when it cannot be read.
 Err NotFound
 ```
 
+[Source of `readFileBytes`](../../stdlib/fs.mdk#L80)
+
 ### `readLines`
 
 ```
 readLines : (path : String) -> <FileRead path> Result IoError (List String)
 readLines path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 The lines of a file, or `Err` when the file cannot be read.
 
@@ -101,13 +113,19 @@ text already in hand, such as `readAll ()`, the same way.
 Err NotFound
 ```
 
+[Source of `readLines`](../../stdlib/fs.mdk#L95)
+
 ### `writeFilePrivate`
 
 ```
 writeFilePrivate : (path : String) -> String -> <FileWrite path> Result IoError Unit
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 See [file modes and private writes](file_mode.md).
+
+[Source of `writeFilePrivate`](../../stdlib/fs.mdk#L100)
 
 ### `writeFile`
 
@@ -116,11 +134,15 @@ writeFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
 writeFile path text
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Writes a string to a file, replacing any existing contents.
 
 The file is made when it does not exist; its directory is not. The write
 is not atomic: use `replaceDurably` where a reader must never see half of
 it.
+
+[Source of `writeFile`](../../stdlib/fs.mdk#L107)
 
 ### `writeFileBytes`
 
@@ -129,9 +151,13 @@ writeFileBytes : (path : String) -> Bytes -> <FileWrite path> Result IoError Uni
 writeFileBytes path content
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Writes bytes to a file, replacing any existing contents.
 
 The file is made when it does not exist; its directory is not.
+
+[Source of `writeFileBytes`](../../stdlib/fs.mdk#L114)
 
 ### `appendFile`
 
@@ -140,7 +166,11 @@ appendFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
 appendFile path text
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Appends a string to a file, making the file when it does not exist.
+
+[Source of `appendFile`](../../stdlib/fs.mdk#L122)
 
 ### `listDir`
 
@@ -148,6 +178,8 @@ Appends a string to a file, making the file when it does not exist.
 listDir : (path : String) -> <FileRead path> Result IoError (List String)
 listDir path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 The names of the entries in a directory, in no particular order.
 
@@ -161,6 +193,8 @@ order.
 Err NotADirectory
 ```
 
+[Source of `listDir`](../../stdlib/fs.mdk#L136)
+
 ### `makeDir`
 
 ```
@@ -168,11 +202,15 @@ makeDir : (path : String) -> <FileWrite path> Result IoError Unit
 makeDir path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Makes a directory.
 
 The parent must exist, and a path that exists already is an `Err` of kind
 `io_error.AlreadyExists`. `makeDirAll` makes the parents too and accepts a
 directory that is already there.
+
+[Source of `makeDir`](../../stdlib/fs.mdk#L145)
 
 ### `removeFile`
 
@@ -181,10 +219,14 @@ removeFile : (path : String) -> <FileWrite path> Result IoError Unit
 removeFile path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Deletes a file.
 
 A directory is an `Err`: `removeDir` deletes an empty one and `removeTree`
 a whole tree.
+
+[Source of `removeFile`](../../stdlib/fs.mdk#L153)
 
 ### `removeDir`
 
@@ -193,10 +235,14 @@ removeDir : (path : String) -> <FileWrite path> Result IoError Unit
 removeDir path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Deletes an empty directory.
 
 A directory that still has entries is an `Err` of kind
 `io_error.DirectoryNotEmpty`; `removeTree` deletes one with its contents.
+
+[Source of `removeDir`](../../stdlib/fs.mdk#L161)
 
 ### `rename`
 
@@ -204,6 +250,8 @@ A directory that still has entries is an `Err` of kind
 rename : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result IoError Unit
 rename src dst
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Moves or renames a path, replacing a file that is already at the
 destination.
@@ -213,12 +261,16 @@ A source that is a symbolic link is refused, with an `Err` of kind
 `renameLink` does that. A failure is about the source path, and a
 destination that the granted authority refuses is about the destination.
 
+[Source of `rename`](../../stdlib/fs.mdk#L172)
+
 ### `renameLink`
 
 ```
 renameLink : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result IoError Unit
 renameLink src dst
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Moves or renames a symbolic link, replacing a file that is already at
 the destination.
@@ -229,12 +281,16 @@ read against the link's new directory. A source that is not a link is an
 path, and a destination that the granted authority refuses is about the
 destination.
 
+[Source of `renameLink`](../../stdlib/fs.mdk#L186)
+
 ### `canonicalizePath`
 
 ```
 canonicalizePath : (path : String) -> <FileRead path> Result IoError String
 canonicalizePath path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 The absolute path with `.`, `..` and symbolic links resolved.
 
@@ -245,12 +301,16 @@ The path must exist: a missing one is an `Err` of kind `io_error.NotFound`.
 Err NotFound
 ```
 
+[Source of `canonicalizePath`](../../stdlib/fs.mdk#L218)
+
 ### `readLink`
 
 ```
 readLink : (path : String) -> <FileRead path> Result IoError String
 readLink path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 The text a symbolic link holds, as it was stored.
 
@@ -262,6 +322,8 @@ link is an `Err` of kind `io_error.InvalidInput`.
 Err InvalidInput
 ```
 
+[Source of `readLink`](../../stdlib/fs.mdk#L230)
+
 ### `createSymlink`
 
 ```
@@ -269,11 +331,15 @@ createSymlink : (target : String) -> (path : String) -> <FileWrite path, FileLin
 createSymlink target path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Makes `path` a symbolic link that holds `target`.
 
 The target is stored as written and need not exist. Nothing is replaced: a
 `path` that exists, of any kind, is an `Err` of kind
 `io_error.AlreadyExists`.
+
+[Source of `createSymlink`](../../stdlib/fs.mdk#L239)
 
 ### `fileMode`
 
@@ -282,9 +348,13 @@ fileMode : (path : String) -> <FileRead path> Result IoError Int
 fileMode path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 A path's permission bits, `0` to `4095`.
 
 `0o600` is `rw-------`. A symbolic link is followed.
+
+[Source of `fileMode`](../../stdlib/fs.mdk#L249)
 
 ### `setFileMode`
 
@@ -293,10 +363,14 @@ setFileMode : (path : String) -> Int -> <FileWrite path> Result IoError Unit
 setFileMode path mode
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Sets a path's permission bits.
 
 The mode must lie in `0` to `4095`: `0o755` is `rwxr-xr-x`. A symbolic
 link is not followed.
+
+[Source of `setFileMode`](../../stdlib/fs.mdk#L257)
 
 ### `setModifiedTime`
 
@@ -305,10 +379,14 @@ setModifiedTime : (path : String) -> Float -> <FileWrite path> Result IoError Un
 setModifiedTime path seconds
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Sets a file's modification time, in seconds since the Unix epoch.
 
 The access time is set to the same instant, and a symbolic link is
 followed. A time that is negative or not finite is an `Err`.
+
+[Source of `setModifiedTime`](../../stdlib/fs.mdk#L266)
 
 ### `fsync`
 
@@ -317,9 +395,13 @@ fsync : (path : String) -> <FileWrite path> Result IoError Unit
 fsync path
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Flushes a file's or a directory's contents to durable storage.
 
 A `rename` is durable once its containing directory is flushed.
+
+[Source of `fsync`](../../stdlib/fs.mdk#L276)
 
 ## Metadata
 
@@ -337,6 +419,8 @@ two writes in the same second can tell apart.
 
 Instances: `Eq`, `Debug`
 
+[Source of `FileStat`](../../stdlib/fs.mdk#L286)
+
 ### `stat`
 
 ```
@@ -344,8 +428,12 @@ stat : (path : String) -> <FileRead path> Result IoError FileStat
 stat p
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`FileStat`](#filestat)
+
 The metadata of a path as a `FileStat`, or `Err` when the path cannot
 be examined, for instance because it does not exist.
+
+[Source of `stat`](../../stdlib/fs.mdk#L295)
 
 ### `isDir`
 
@@ -354,9 +442,13 @@ isDir : (path : String) -> <FileRead path> Result IoError Bool
 isDir p
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Whether a path is a directory, or `Err` when the path cannot be
 examined, for instance because it does not exist: `fileExists` asks
 that.
+
+[Source of `isDir`](../../stdlib/fs.mdk#L305)
 
 ### `isFile`
 
@@ -365,9 +457,13 @@ isFile : (path : String) -> <FileRead path> Result IoError Bool
 isFile p
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Whether a path is a regular file, or `Err` when the path cannot be
 examined, for instance because it does not exist: `fileExists` asks
 that.
+
+[Source of `isFile`](../../stdlib/fs.mdk#L312)
 
 ### `fileSize`
 
@@ -376,7 +472,11 @@ fileSize : (path : String) -> <FileRead path> Result IoError Int
 fileSize p
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 The size of a file in bytes.
+
+[Source of `fileSize`](../../stdlib/fs.mdk#L317)
 
 ### `FileKind`
 
@@ -393,12 +493,16 @@ anything else (a named pipe, a socket, a device).
 
 Instances: `Eq`, `Debug`
 
+[Source of `FileKind`](../../stdlib/fs.mdk#L323)
+
 ### `entryKind`
 
 ```
 entryKind : (path : String) -> <FileRead path> Result IoError FileKind
 entryKind path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`FileKind`](#filekind)
 
 The kind of the entry at a path, judged without following a symbolic
 link: a link is a `SymbolicLink` whatever it points at, a dangling one and
@@ -417,6 +521,8 @@ Ok RegularFile
 Err NotFound
 ```
 
+[Source of `entryKind`](../../stdlib/fs.mdk#L344)
+
 ## Programs
 
 ### `findProgram`
@@ -425,6 +531,8 @@ Err NotFound
 findProgram : String -> <Env, FileRead> Option String
 findProgram name
 ```
+
+Types: [`Option`](core.md#option)
 
 The path of a program, found as a shell finds it, or `None` when there is
 no such program.
@@ -448,6 +556,8 @@ that is executable only for another user is still found.
 On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
 "/bin/sh"`.
 
+[Source of `findProgram`](../../stdlib/fs.mdk#L379)
+
 ## Operations
 
 ### `createNew`
@@ -456,6 +566,8 @@ On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
 createNew : (path : String) -> <FileWrite path> Result IoError Bool
 createNew path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Creates an empty file at `path` only if nothing is there yet: `Ok True`
 when this call created it, `Ok False` when the path already existed, file
@@ -466,12 +578,16 @@ The new file is readable and writable by its owner only (`0600`).
 `Err` is a failure other than an existing path, such as a missing parent
 directory.
 
+[Source of `createNew`](../../stdlib/fs.mdk#L427)
+
 ### `copyFile`
 
 ```
 copyFile : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit
 copyFile src dst
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
@@ -485,12 +601,16 @@ refer to the same file. Native programs, the evaluator, and the VM copy
 in fixed-size chunks and need temporary disk space for the source bytes.
 Wasm reads the whole source into memory before writing.
 
+[Source of `copyFile`](../../stdlib/fs.mdk#L442)
+
 ### `editFile`
 
 ```
 editFile : (path : String) -> (String -> <e> Result String String) -> <FileRead path, FileWrite path | e> Result IoError Unit
 editFile path f
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Rewrites the file at `path` with the result of `f` applied to its text.
 
@@ -502,12 +622,16 @@ replace.
 
 `f` may perform effects of its own. It runs once, after the file is read.
 
+[Source of `editFile`](../../stdlib/fs.mdk#L468)
+
 ### `editFiles`
 
 ```
 editFiles : List (String, String -> <e> Result String String) -> <FileRead, FileWrite | e> Result IoError Unit
 editFiles edits
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Rewrites each file with the result of its function applied to its text,
 and writes none of them unless every function answers `Ok`.
@@ -528,12 +652,16 @@ The paths are not in the type of this function as the path of `editFile`
 is in its own, so a policy that grants `FileRead` or `FileWrite` for some
 paths only refuses a program that calls it.
 
+[Source of `editFiles`](../../stdlib/fs.mdk#L495)
+
 ### `copyTree`
 
 ```
 copyTree : String -> String -> <FileRead, FileWrite> Result IoError Unit
 copyTree src dst
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Copies the directory `src` to a new directory `dst`, every regular file
 and every directory under it, empty ones included. Other entries (named
@@ -560,6 +688,8 @@ the default mode, not its source's, and neither owner nor times are kept.
 Err NotFound
 ```
 
+[Source of `copyTree`](../../stdlib/fs.mdk#L573)
+
 ### `errCode`
 
 ```
@@ -581,12 +711,16 @@ one or more of `A-Z`, `0-9` and `_`. The functions of this module return an
 ""
 ```
 
+[Source of `errCode`](../../stdlib/fs.mdk#L664)
+
 ### `replaceDurably`
 
 ```
 replaceDurably : String -> String -> String -> <FileRead, FileWrite> Result IoError Unit
 replaceDurably staged target content
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Replaces `target` with `content` so that a crash leaves either the
 old file or the new one, never a partial write.
@@ -615,12 +749,16 @@ file instead, pass `canonicalizePath target` as `target`.
 Err NotFound
 ```
 
+[Source of `replaceDurably`](../../stdlib/fs.mdk#L711)
+
 ### `replaceDurablyBytes`
 
 ```
 replaceDurablyBytes : String -> String -> Bytes -> <FileRead, FileWrite> Result IoError Unit
 replaceDurablyBytes staged target content
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1), [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Replaces `target` with the bytes `content`, as `replaceDurably` replaces
 it with a string: a crash leaves either the old file or the new one, the
@@ -633,12 +771,16 @@ that is a symbolic link is replaced, not written through.
 Err NotFound
 ```
 
+[Source of `replaceDurablyBytes`](../../stdlib/fs.mdk#L730)
+
 ### `makeDirAll`
 
 ```
 makeDirAll : String -> <FileRead, FileWrite> Result IoError Unit
 makeDirAll path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Creates a directory and every missing parent, like `mkdir -p`.
 
@@ -649,12 +791,16 @@ a regular file is a `io_error.NotADirectory` error. A path below a dangling
 link is a `io_error.NotFound` error, not the link's
 `io_error.AlreadyExists`. The error's subject is `path`.
 
+[Source of `makeDirAll`](../../stdlib/fs.mdk#L787)
+
 ### `makeDirAllDurably`
 
 ```
 makeDirAllDurably : String -> <FileRead, FileWrite> Result IoError Unit
 makeDirAllDurably path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Creates a directory and every missing parent, like `makeDirAll`, and
 makes each directory it creates durable by flushing that directory's
@@ -675,12 +821,16 @@ Err AlreadyExists
 Err NotADirectory
 ```
 
+[Source of `makeDirAllDurably`](../../stdlib/fs.mdk#L833)
+
 ### `walkDir`
 
 ```
 walkDir : (root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))
 walkDir root
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Every path under a directory, files and subdirectories both, depth
 first.
@@ -706,12 +856,16 @@ directories below the top of the tree is `io_error.InvalidInput`
 `String` read from the arguments, makes the row the whole `FileRead`:
 links are followed, and the limit of 127 does not apply.
 
+[Source of `walkDir`](../../stdlib/fs.mdk#L883)
+
 ### `walkFiles`
 
 ```
 walkFiles : (root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))
 walkFiles root
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Every regular file under `root`, in plain string order.
 
@@ -742,12 +896,16 @@ cannot read and does not enter a link to a directory;
 Err NotFound
 ```
 
+[Source of `walkFiles`](../../stdlib/fs.mdk#L967)
+
 ### `walkFilesSkipping`
 
 ```
 walkFilesSkipping : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> Result IoError (List (String @root))
 walkFilesSkipping skip root
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 `walkFiles`, but a directory whose path satisfies `skip` is not entered.
 
@@ -767,12 +925,16 @@ whole `FileRead` in the walk's row.
 Err NotFound
 ```
 
+[Source of `walkFilesSkipping`](../../stdlib/fs.mdk#L987)
+
 ### `walkFilesLenient`
 
 ```
 walkFilesLenient : (root : String @FileRead*) -> <FileRead root> (List (String @root), List IoError)
 walkFilesLenient root
 ```
+
+Types: [`IoError`](io_error.md#ioerror)
 
 `walkFiles` for a tree that may hold entries it cannot read: the regular
 files under `root`, and an error for each entry that could not be read.
@@ -798,12 +960,16 @@ a file, and so is each other entry `walkDir` says a held walk refuses.
 [NotFound]
 ```
 
+[Source of `walkFilesLenient`](../../stdlib/fs.mdk#L1102)
+
 ### `walkFilesLenientSkipping`
 
 ```
 walkFilesLenientSkipping : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root), List IoError)
 walkFilesLenientSkipping skip root
 ```
+
+Types: [`IoError`](io_error.md#ioerror)
 
 `walkFilesLenient`, but a directory whose path satisfies `skip` is not
 entered, as `walkFilesSkipping` skips one: the predicate sees the path
@@ -815,12 +981,16 @@ directory adds no files and no errors.
 [NotFound]
 ```
 
+[Source of `walkFilesLenientSkipping`](../../stdlib/fs.mdk#L1114)
+
 ### `walkTree`
 
 ```
 walkTree : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root, FileKind), List IoError)
 walkTree keep root
 ```
+
+Types: [`FileKind`](#filekind), [`IoError`](io_error.md#ioerror)
 
 Every entry under `root` with its `FileKind`, and an error for each part
 of the tree that could not be read.
@@ -858,12 +1028,16 @@ walk goes is one of the errors.
 [(Some "stdlib/no-such-walk-doctest-dir", NotFound)]
 ```
 
+[Source of `walkTree`](../../stdlib/fs.mdk#L1207)
+
 ### `removeTree`
 
 ```
 removeTree : String -> <FileRead, FileWrite> Result IoError Unit
 removeTree path
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Removes a file, a symbolic link, or a directory with everything under it.
 
@@ -893,12 +1067,16 @@ Err "removeTree: /tmp/../x has a . or .. component"
 Ok ()
 ```
 
+[Source of `removeTree`](../../stdlib/fs.mdk#L1278)
+
 ### `withTempDir`
 
 ```
 withTempDir : String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result IoError a
 withTempDir prefix body
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Runs `body` with the path of a new, empty directory, removes the directory
 and everything `body` left in it, and returns what `body` returned.
@@ -916,12 +1094,16 @@ Ok True
 Ok True
 ```
 
+[Source of `withTempDir`](../../stdlib/fs.mdk#L1365)
+
 ### `glob`
 
 ```
 glob : String -> <FileRead> Result IoError (List String)
 glob pattern
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 The files whose paths match the glob `pattern`, in plain string order.
 
@@ -949,12 +1131,16 @@ Err NotFound
 Ok []
 ```
 
+[Source of `glob`](../../stdlib/fs.mdk#L1398)
+
 ### `fixtureFiles`
 
 ```
 fixtureFiles : String -> <FileRead> Result String (List String)
 fixtureFiles root
 ```
+
+Types: [`Result`](core.md#result)
 
 Every regular file under `root`, depth first, at every level, or `Err`
 when there are none.
@@ -965,11 +1151,13 @@ does not recurse. A directory that reads cleanly but holds no files is an
 iterating over nothing. Every result is a path under `root`.
 
 ```medaka
-> fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-> map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
+> map (elem "stdlib/json/decoder.mdk") (fixtureFiles "stdlib/json")
 Ok True
+> fixtureFiles "no-such-dir"
+Err "ENOENT: no-such-dir: No such file or directory"
 ```
+
+[Source of `fixtureFiles`](../../stdlib/fs.mdk#L1507)
 
 ### `fixtureFilesIn`
 
@@ -977,6 +1165,8 @@ Ok True
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root
 ```
+
+Types: [`Result`](core.md#result)
 
 The regular files directly in `root`, in plain string order, or `Err`
 when there are none.
@@ -991,12 +1181,16 @@ joined with a file's name.
 Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 ```
 
+[Source of `fixtureFilesIn`](../../stdlib/fs.mdk#L1534)
+
 ### `fixtureDirs`
 
 ```
 fixtureDirs : String -> <FileRead> Result String (List String)
 fixtureDirs root
 ```
+
+Types: [`Result`](core.md#result)
 
 Every top-level subdirectory of `root`, or `Err` when there are none.
 
@@ -1006,11 +1200,13 @@ directory with no subdirectories is an `Err`, as for `fixtureFiles`.
 Every result is a path under `root`.
 
 ```medaka
-> fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
-> map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
+> map (elem "stdlib/json") (fixtureDirs "stdlib")
 Ok True
+> fixtureDirs "no-such-dir"
+Err "ENOENT: no-such-dir: No such file or directory"
 ```
+
+[Source of `fixtureDirs`](../../stdlib/fs.mdk#L1558)
 
 ### `expectUnitCount`
 
@@ -1018,6 +1214,8 @@ Ok True
 expectUnitCount : Int -> List a -> Result String Unit
 expectUnitCount want units
 ```
+
+Types: [`Result`](core.md#result)
 
 `Ok` when `units` has exactly `want` elements, otherwise an `Err`
 naming both counts.
@@ -1033,4 +1231,6 @@ Ok ()
 > expectUnitCount 3 ["a", "b"]
 Err "expected 3 units, found 2"
 ```
+
+[Source of `expectUnitCount`](../../stdlib/fs.mdk#L1579)
 

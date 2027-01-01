@@ -6,7 +6,7 @@
 > exists (`string.toUpperAscii`, `float.parse`), and reach for a name on this
 > page only when no library module covers it.
 
-The host primitives.
+The functions built into the runtime: output, input, files, text and math.
 
 Every name here is an `extern`: a function the runtime implements, where
 the rest of the library is written in Medaka. A name that ends in Raw is
@@ -28,6 +28,8 @@ putStr : String -> <Stdout> Unit
 
 Writes a string to standard output.
 
+[Source of `putStr`](../../stdlib/runtime.mdk#L31)
+
 ### `putStrLn`
 
 ```
@@ -35,6 +37,8 @@ putStrLn : String -> <Stdout> Unit
 ```
 
 Writes a string and a newline to standard output.
+
+[Source of `putStrLn`](../../stdlib/runtime.mdk#L34)
 
 ### `ePutStr`
 
@@ -44,6 +48,8 @@ ePutStr : String -> <Stderr> Unit
 
 Writes a string to standard error.
 
+[Source of `ePutStr`](../../stdlib/runtime.mdk#L38)
+
 ### `ePutStrLn`
 
 ```
@@ -52,6 +58,8 @@ ePutStrLn : String -> <Stderr> Unit
 
 Writes a string and a newline to standard error.
 
+[Source of `ePutStrLn`](../../stdlib/runtime.mdk#L41)
+
 ### `flushStdout`
 
 ```
@@ -59,6 +67,8 @@ flushStdout : Unit -> <Stdout> Unit
 ```
 
 Flushes buffered standard output.
+
+[Source of `flushStdout`](../../stdlib/runtime.mdk#L45)
 
 ## Input
 
@@ -72,15 +82,21 @@ Reads one line from standard input, without its LF and a CR just before
 it, as `file.readLine` reads a line. Bytes that are not valid UTF-8 read as
 U+FFFD, one per ill-formed sequence.
 
+[Source of `readLine`](../../stdlib/runtime.mdk#L52)
+
 ### `readLineOpt`
 
 ```
 readLineOpt : Unit -> <Stdin> Option String
 ```
 
+Types: [`Option`](core.md#option)
+
 Reads one line from standard input, or `None` at end of input. The line
 ends as `readLine`'s does. Bytes that are not valid UTF-8 read as U+FFFD,
 one per ill-formed sequence.
+
+[Source of `readLineOpt`](../../stdlib/runtime.mdk#L57)
 
 ### `readAll`
 
@@ -92,6 +108,8 @@ Reads all of standard input. Bytes that are not valid UTF-8 read as
 U+FFFD, one per ill-formed sequence. A read that fails, rather than reaching
 the end of input, stops the program with the runtime error `E-STDIN-READ`;
 so do the other readers here.
+
+[Source of `readAll`](../../stdlib/runtime.mdk#L63)
 
 ### `readAllBytes`
 
@@ -106,16 +124,22 @@ gives `[||]`; a read that fails, from a directory or a closed descriptor,
 stops the program with `E-STDIN-READ`. `bytes.fromArrayAssumeByteDomain` turns the result
 into `bytes.Bytes`, which `bytes.decodeUtf8` decodes.
 
+[Source of `readAllBytes`](../../stdlib/runtime.mdk#L71)
+
 ### `readExactly`
 
 ```
 readExactly : Int -> <Stdin> Option String
 ```
 
+Types: [`Option`](core.md#option)
+
 Reads exactly the given number of bytes from standard input, or `None`
 at end of input or on a short read. Like every string read from outside the
 program, each ill-formed UTF-8 sequence becomes U+FFFD, so the result's
 UTF-8 length can differ from the count.
+
+[Source of `readExactly`](../../stdlib/runtime.mdk#L77)
 
 ## Mutable references
 
@@ -128,6 +152,8 @@ Ref : a -> Ref a
 A new mutable cell holding a value. Read it with `!r` and write it
 with `r := v`.
 
+[Source of `Ref`](../../stdlib/runtime.mdk#L83)
+
 ## Files
 
 ### `readFile`
@@ -136,9 +162,13 @@ with `r := v`.
 readFile : (path : String) -> <FileRead path> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 The contents of a file as a string, or `Err` with the host's message.
 A file that is not valid UTF-8 is an `Err` naming the path; read it with
 `readFileBytes`.
+
+[Source of `readFile`](../../stdlib/runtime.mdk#L148)
 
 ### `copyFileRaw`
 
@@ -146,8 +176,12 @@ A file that is not valid UTF-8 is an `Err` naming the path; read it with
 copyFileRaw : (src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Copies bytes after reading the complete source. The source is staged in
 temporary disk space before the destination is opened.
+
+[Source of `copyFileRaw`](../../stdlib/runtime.mdk#L152)
 
 ### `readFileBytes`
 
@@ -155,8 +189,12 @@ temporary disk space before the destination is opened.
 readFileBytes : (path : String) -> <FileRead path> Result String (Array Int)
 ```
 
+Types: [`Result`](core.md#result)
+
 The contents of a file as bytes, `0` to `255` each, or `Err` with the
 host's message.
+
+[Source of `readFileBytes`](../../stdlib/runtime.mdk#L158)
 
 ### `writeFile`
 
@@ -164,7 +202,11 @@ host's message.
 writeFile : (path : String) -> String -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Writes a string to a file, replacing any existing contents.
+
+[Source of `writeFile`](../../stdlib/runtime.mdk#L195)
 
 ### `writeFileBytes`
 
@@ -172,14 +214,20 @@ Writes a string to a file, replacing any existing contents.
 writeFileBytes : (path : String) -> Array Int -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Writes bytes, `0` to `255` each, to a file, replacing any existing
 contents.
+
+[Source of `writeFileBytes`](../../stdlib/runtime.mdk#L201)
 
 ### `writeFileMode`
 
 ```
 writeFileMode : (path : String) -> Int -> String -> <FileWrite path> Result String Unit
 ```
+
+Types: [`Result`](core.md#result)
 
 Writes a string to a file, replacing any existing contents, and leaves
 the file at exactly the permission bits the given mode names (`384` is
@@ -189,13 +237,19 @@ The contents never exist at a wider mode: the mode is set on the open
 file before the first byte is written, so neither the process umask nor a
 pre-existing file's own mode can widen the result.
 
+[Source of `writeFileMode`](../../stdlib/runtime.mdk#L212)
+
 ### `appendFile`
 
 ```
 appendFile : (path : String) -> String -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Appends a string to a file, creating it when it does not exist.
+
+[Source of `appendFile`](../../stdlib/runtime.mdk#L218)
 
 ### `appendFileExceptStdout`
 
@@ -203,10 +257,14 @@ Appends a string to a file, creating it when it does not exist.
 appendFileExceptStdout : (path : String) -> String -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Appends to a regular file, creating it if absent, while excluding stdout.
 The opened file is checked against stdout by device and inode before any
 bytes are written through that same descriptor. Other file kinds, stdout
 aliases, and failures to inspect either descriptor return `Err`.
+
+[Source of `appendFileExceptStdout`](../../stdlib/runtime.mdk#L226)
 
 ### `fileExists`
 
@@ -215,6 +273,8 @@ fileExists : (path : String) -> <FileRead path> Bool
 ```
 
 Whether a path exists.
+
+[Source of `fileExists`](../../stdlib/runtime.mdk#L231)
 
 ### `pathEntryExists`
 
@@ -225,14 +285,20 @@ pathEntryExists : (path : String) -> <FileRead path> Bool
 Whether the path names a directory entry, including a dangling symbolic
 link. A trailing slash requires the target to be a directory.
 
+[Source of `pathEntryExists`](../../stdlib/runtime.mdk#L235)
+
 ### `fileMode`
 
 ```
 fileMode : (path : String) -> <FileRead path> Result String Int
 ```
 
+Types: [`Result`](core.md#result)
+
 A path's permission bits, `0` to `4095` (`384` is `rw-------`), or
 `Err` with the host's message. Symbolic links are followed.
+
+[Source of `fileMode`](../../stdlib/runtime.mdk#L239)
 
 ### `canonicalizePath`
 
@@ -240,11 +306,15 @@ A path's permission bits, `0` to `4095` (`384` is `rw-------`), or
 canonicalizePath : (path : String) -> <FileRead path> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 The absolute path with `.`, `..`, and symbolic links resolved, or
 `Err` with the host's message when it cannot be resolved (a missing
 path is `ENOENT`; a path the granted authority refuses is
 `Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
 with U+FFFD in their place, and so may not name the entry it came from.
+
+[Source of `canonicalizePath`](../../stdlib/runtime.mdk#L246)
 
 ### `listDir`
 
@@ -252,11 +322,15 @@ with U+FFFD in their place, and so may not name the entry it came from.
 listDir : (path : String) -> <FileRead path> Result String (List String)
 ```
 
+Types: [`Result`](core.md#result)
+
 The names of the entries in a directory. A name whose bytes are not
 valid UTF-8 reads with U+FFFD in their place, so two such names can read
 alike and a returned name may not open the entry it came from. The order
 of the names is unspecified; sort them, or walk with `fs.walkFiles`, for a
 stable one.
+
+[Source of `listDir`](../../stdlib/runtime.mdk#L254)
 
 ### `makeDir`
 
@@ -264,7 +338,11 @@ stable one.
 makeDir : (path : String) -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Creates a directory.
+
+[Source of `makeDir`](../../stdlib/runtime.mdk#L262)
 
 ### `removeFile`
 
@@ -272,7 +350,11 @@ Creates a directory.
 removeFile : (path : String) -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Deletes a file.
+
+[Source of `removeFile`](../../stdlib/runtime.mdk#L265)
 
 ### `rename`
 
@@ -280,8 +362,12 @@ Deletes a file.
 rename : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Moves or renames a path. A `src` that is a symbolic link is refused
 (`ENOTCAPABLE`): `renameLink` moves one.
+
+[Source of `rename`](../../stdlib/runtime.mdk#L269)
 
 ### `renameLink`
 
@@ -289,10 +375,14 @@ Moves or renames a path. A `src` that is a symbolic link is refused
 renameLink : (src : String) -> (dst : String) -> <FileWrite src, FileWrite dst, FileLink> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Moves or renames a symbolic link, as `rename` does any other entry. The
 text the link holds is not read or changed, so a relative target is read
 against the link's new directory. A `src` that is not a link is an `Err`
 (`EINVAL`).
+
+[Source of `renameLink`](../../stdlib/runtime.mdk#L277)
 
 ### `fsync`
 
@@ -300,9 +390,13 @@ against the link's new directory. A `src` that is not a link is an `Err`
 fsync : (path : String) -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Flushes a path's contents to durable storage. Works on a regular file or
 a directory; the durability of a `rename` is a property of the containing
 directory, not of either file.
+
+[Source of `fsync`](../../stdlib/runtime.mdk#L284)
 
 ### `removeDir`
 
@@ -310,7 +404,11 @@ directory, not of either file.
 removeDir : (path : String) -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Removes an empty directory.
+
+[Source of `removeDir`](../../stdlib/runtime.mdk#L287)
 
 ### `statFile`
 
@@ -318,9 +416,13 @@ Removes an empty directory.
 statFile : (path : String) -> <FileRead path> Result String (Int, Bool, Bool, Float)
 ```
 
+Types: [`Result`](core.md#result)
+
 A path's size in bytes, whether it is a directory, whether it is a
 regular file, and its modification time in seconds since the Unix epoch,
 with the fraction the host keeps. `fs.stat` returns the same as a record.
+
+[Source of `statFile`](../../stdlib/runtime.mdk#L292)
 
 ### `isSymlink`
 
@@ -328,10 +430,14 @@ with the fraction the host keeps. `fs.stat` returns the same as a record.
 isSymlink : (path : String) -> <FileRead path> Result String Bool
 ```
 
+Types: [`Result`](core.md#result)
+
 Whether the entry at a path is itself a symbolic link, judged without
 following it: `Ok True` for a link, a dangling one included, `Ok False` for
 a file, a directory or anything else, and `Err` with the host's message
 when the entry cannot be examined (a missing path is `ENOENT`).
+
+[Source of `isSymlink`](../../stdlib/runtime.mdk#L299)
 
 ### `setFileMode`
 
@@ -339,10 +445,14 @@ when the entry cannot be examined (a missing path is `ENOENT`).
 setFileMode : (path : String) -> Int -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Sets a path's permission bits to the integer, which names them
 (`0o755` is `rwxr-xr-x`) and must lie in `0` to `4095`, else it is an `Err`.
 It acts on the entry itself and never follows a symbolic link: a path
 that is a link is an `Err` on Linux and has its own mode changed on macOS.
+
+[Source of `setFileMode`](../../stdlib/runtime.mdk#L305)
 
 ### `makeTempDir`
 
@@ -350,10 +460,14 @@ that is a link is an `Err` on Linux and has its own mode changed on macOS.
 makeTempDir : (prefix : String) -> <FileWrite> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 Makes a new, empty directory that only its owner can use, and returns
 its absolute path. The directory is made under the one the `TMPDIR`
 variable names (`/tmp` when it is unset or empty) and its name starts with
 `prefix`, which must not contain `/`. The caller removes it.
+
+[Source of `makeTempDir`](../../stdlib/runtime.mdk#L313)
 
 ### `readLink`
 
@@ -361,10 +475,14 @@ variable names (`/tmp` when it is unset or empty) and its name starts with
 readLink : (path : String) -> <FileRead path> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 The text a symbolic link holds, as it was stored: a relative target stays
 relative and is not resolved, and a target of any length comes back whole.
 It is `Err` with the host's message when the path is not a link (`EINVAL`) or
 cannot be examined (a missing path is `ENOENT`).
+
+[Source of `readLink`](../../stdlib/runtime.mdk#L319)
 
 ### `createSymlink`
 
@@ -372,9 +490,13 @@ cannot be examined (a missing path is `ENOENT`).
 createSymlink : (target : String) -> (path : String) -> <FileWrite path, FileLink> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Makes `path` a symbolic link that holds `target`, which is stored as
 written and need not exist. It never replaces: a `path` that exists, of any
 kind, is an `Err` (`EEXIST`).
+
+[Source of `createSymlink`](../../stdlib/runtime.mdk#L324)
 
 ### `setModifiedTime`
 
@@ -382,10 +504,14 @@ kind, is an `Err` (`EEXIST`).
 setModifiedTime : (path : String) -> Float -> <FileWrite path> Result String Unit
 ```
 
+Types: [`Result`](core.md#result)
+
 Sets a file's modification time, and its access time to the same instant,
 to a number of seconds since the Unix epoch, with the fraction the host
 keeps (nanoseconds on Linux and macOS). It follows a symbolic link, as
 `statFile` does. A time that is negative or not finite is an `Err`.
+
+[Source of `setModifiedTime`](../../stdlib/runtime.mdk#L332)
 
 ## Processes and environment
 
@@ -398,14 +524,20 @@ args : Unit -> List String
 The command-line arguments after the program name. Bytes that are not
 valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 
+[Source of `args`](../../stdlib/runtime.mdk#L340)
+
 ### `getEnv`
 
 ```
 getEnv : (name : String) -> <Env name> Option String
 ```
 
+Types: [`Option`](core.md#option)
+
 The value of an environment variable, or `None` when it is unset.
 Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+
+[Source of `getEnv`](../../stdlib/runtime.mdk#L345)
 
 ### `executablePath`
 
@@ -416,16 +548,22 @@ executablePath : Unit -> <Env> String
 The absolute path of the running executable. Bytes that are not valid
 UTF-8 read as U+FFFD, one per ill-formed sequence.
 
+[Source of `executablePath`](../../stdlib/runtime.mdk#L349)
+
 ### `currentDir`
 
 ```
 currentDir : Unit -> <Env> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 The absolute path of the process's current directory, or `Err` with the
 system's message when it cannot be read, for instance because the
 directory has been removed. Bytes that are not valid UTF-8 read as U+FFFD,
 one per ill-formed sequence.
+
+[Source of `currentDir`](../../stdlib/runtime.mdk#L355)
 
 ### `environment`
 
@@ -437,6 +575,8 @@ Every environment variable as (name, value), in the order the system
 lists them. An entry with no `=` is left out, and a value may contain `=`.
 Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 
+[Source of `environment`](../../stdlib/runtime.mdk#L360)
+
 ### `buildTarget`
 
 ```
@@ -446,6 +586,8 @@ buildTarget : Unit -> String
 The processor type and the operating system this program was built for,
 such as `"x86_64-linux"`. `env.arch` and `env.os` give each a type.
 
+[Source of `buildTarget`](../../stdlib/runtime.mdk#L364)
+
 ### `processIdRaw`
 
 ```
@@ -453,6 +595,8 @@ processIdRaw : Unit -> <Env> Int
 ```
 
 The primitive behind `env.pid`.
+
+[Source of `processIdRaw`](../../stdlib/runtime.mdk#L367)
 
 ### `hostNameRaw`
 
@@ -464,6 +608,8 @@ The primitive behind `env.hostName`: the empty text when the system
 reports none. Bytes that are not valid UTF-8 read as U+FFFD, one per
 ill-formed sequence.
 
+[Source of `hostNameRaw`](../../stdlib/runtime.mdk#L372)
+
 ### `cpuCountRaw`
 
 ```
@@ -472,11 +618,15 @@ cpuCountRaw : Unit -> <Env> Int
 
 The primitive behind `env.cpuCount`.
 
+[Source of `cpuCountRaw`](../../stdlib/runtime.mdk#L375)
+
 ### `runCommand`
 
 ```
 runCommand : (program : String) -> List String -> <Exec program> Result String (Int, String, String)
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs a program with arguments and waits for it. `Ok` carries the exit
 code, the captured standard output, and the captured standard error; a
@@ -491,11 +641,15 @@ the working directory, and the standard input. The captured output is read as UT
 bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
 data does not come back unchanged.
 
+[Source of `runCommand`](../../stdlib/runtime.mdk#L406)
+
 ### `runCommandBatch`
 
 ```
 runCommandBatch : (program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))
 ```
+
+Types: [`Result`](core.md#result)
 
 Runs `program` once for each argument list, at most the given number of
 runs at a time, and waits for all of them. A number below 1 runs them one
@@ -513,6 +667,8 @@ way the other runs still happen.
 [Ok (0, "x\n", ""), Ok (0, "y\n", ""), Ok (0, "z\n", "")]
 ```
 
+[Source of `runCommandBatch`](../../stdlib/runtime.mdk#L423)
+
 ### `exit`
 
 ```
@@ -522,6 +678,8 @@ exit : Int -> a
 Ends the program with an exit code. The call does not return, so it
 stands where a value of any type is due, as `panic` does.
 
+[Source of `exit`](../../stdlib/runtime.mdk#L435)
+
 ### `panic`
 
 ```
@@ -529,6 +687,8 @@ panic : String -> a
 ```
 
 Aborts the program with a message. Panics cannot be caught.
+
+[Source of `panic`](../../stdlib/runtime.mdk#L438)
 
 ## Networking
 
@@ -538,7 +698,11 @@ Aborts the program with a message. Panics cannot be caught.
 netResolve : (host : String) -> <Net host> Result String (List String)
 ```
 
+Types: [`Result`](core.md#result)
+
 The numeric addresses a host name resolves to.
+
+[Source of `netResolve`](../../stdlib/runtime.mdk#L574)
 
 ### `netTcpConnect`
 
@@ -546,7 +710,11 @@ The numeric addresses a host name resolves to.
 netTcpConnect : (host : String) -> Int -> <Net host> Result String (Socket host)
 ```
 
+Types: [`Result`](core.md#result), [`Socket`](core.md#socket)
+
 Opens a TCP connection to a host and port.
+
+[Source of `netTcpConnect`](../../stdlib/runtime.mdk#L577)
 
 ### `netTcpListen`
 
@@ -554,8 +722,12 @@ Opens a TCP connection to a host and port.
 netTcpListen : (host : String) -> Int -> <Net host> Result String (ListenSocket host)
 ```
 
+Types: [`Result`](core.md#result), [`ListenSocket`](core.md#listensocket)
+
 Starts listening for TCP connections on an address and port. Port `0`
 picks a free port. The empty address is every interface.
+
+[Source of `netTcpListen`](../../stdlib/runtime.mdk#L583)
 
 ### `netListenPort`
 
@@ -563,7 +735,11 @@ picks a free port. The empty address is every interface.
 netListenPort : ListenSocket a -> <Net a> Result String Int
 ```
 
+Types: [`ListenSocket`](core.md#listensocket), [`Result`](core.md#result)
+
 The port a listener is bound to. Use it after listening on port `0`.
+
+[Source of `netListenPort`](../../stdlib/runtime.mdk#L588)
 
 ### `netTcpAccept`
 
@@ -571,9 +747,13 @@ The port a listener is bound to. Use it after listening on port `0`.
 netTcpAccept : ListenSocket a -> <Net a> Result String (Socket a)
 ```
 
+Types: [`ListenSocket`](core.md#listensocket), [`Result`](core.md#result), [`Socket`](core.md#socket)
+
 Waits for the next connection on a listener. The connection is at the
 listener's authority: it is reached through the address the listener was
 granted.
+
+[Source of `netTcpAccept`](../../stdlib/runtime.mdk#L593)
 
 ### `netSend`
 
@@ -581,8 +761,12 @@ granted.
 netSend : Socket h -> Array Int -> <Net h> Result String Int
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Sends bytes on a connection. The result is the number of bytes
 written, which may be fewer than given.
+
+[Source of `netSend`](../../stdlib/runtime.mdk#L597)
 
 ### `netSendFrom`
 
@@ -590,9 +774,13 @@ written, which may be fewer than given.
 netSendFrom : Socket h -> Array Int -> Int -> <Net h> Result String Int
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Sends bytes starting at the given offset into the array. The result is the number
 of bytes written, which may be fewer than given and is limited to 64 KiB per
 call so a loop can retain one array while advancing through it.
+
+[Source of `netSendFrom`](../../stdlib/runtime.mdk#L602)
 
 ### `netRecv`
 
@@ -600,8 +788,12 @@ call so a loop can retain one array while advancing through it.
 netRecv : Socket h -> Int -> <Net h> Result String (Array Int)
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Receives up to the given number of bytes from a connection. An empty array means the
 other side has closed.
+
+[Source of `netRecv`](../../stdlib/runtime.mdk#L606)
 
 ### `netShutdown`
 
@@ -609,8 +801,12 @@ other side has closed.
 netShutdown : Socket h -> Int -> <Net h> Result String Unit
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Shuts down one or both directions of a connection: `0` for reading,
 `1` for writing, `2` for both.
+
+[Source of `netShutdown`](../../stdlib/runtime.mdk#L610)
 
 ### `netClose`
 
@@ -618,7 +814,11 @@ Shuts down one or both directions of a connection: `0` for reading,
 netClose : Socket h -> <Net h> Result String Unit
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Closes a connection. Closing one twice is not an error.
+
+[Source of `netClose`](../../stdlib/runtime.mdk#L613)
 
 ### `netCloseListener`
 
@@ -626,7 +826,11 @@ Closes a connection. Closing one twice is not an error.
 netCloseListener : ListenSocket a -> <Net a> Result String Unit
 ```
 
+Types: [`ListenSocket`](core.md#listensocket), [`Result`](core.md#result)
+
 Closes a listener. Closing one twice is not an error.
+
+[Source of `netCloseListener`](../../stdlib/runtime.mdk#L616)
 
 ### `netSetTimeout`
 
@@ -634,8 +838,12 @@ Closes a listener. Closing one twice is not an error.
 netSetTimeout : Socket h -> Int -> <Net h> Result String Unit
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Sets a connection's send and receive timeout in milliseconds. `0`
 means no timeout.
+
+[Source of `netSetTimeout`](../../stdlib/runtime.mdk#L620)
 
 ### `socketFd`
 
@@ -643,8 +851,12 @@ means no timeout.
 socketFd : Socket h -> Int
 ```
 
+Types: [`Socket`](core.md#socket)
+
 The number that stands for a connection in `ioPoll`. It is no descriptor
 of the system's, it grants nothing, and no later connection has the same one.
+
+[Source of `socketFd`](../../stdlib/runtime.mdk#L624)
 
 ### `listenSocketFd`
 
@@ -652,14 +864,20 @@ of the system's, it grants nothing, and no later connection has the same one.
 listenSocketFd : ListenSocket a -> Int
 ```
 
+Types: [`ListenSocket`](core.md#listensocket)
+
 The number that stands for a listener in `ioPoll`, as `socketFd` answers
 a connection's.
+
+[Source of `listenSocketFd`](../../stdlib/runtime.mdk#L628)
 
 ### `ioPoll`
 
 ```
 ioPoll : Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)
 ```
+
+Types: [`Result`](core.md#result)
 
 Waits until any of the descriptors is ready, or the timeout in
 milliseconds passes (`-1` waits forever). The interests are parallel to the
@@ -668,13 +886,19 @@ both bits on an error, a hangup or a closed socket so a retry surfaces the error
 reaches no endpoint: it reads and writes nothing on any descriptor it
 watches, so it is a timed wait, charged as the clock.
 
+[Source of `ioPoll`](../../stdlib/runtime.mdk#L656)
+
 ### `netSetNonblock`
 
 ```
 netSetNonblock : Socket h -> Bool -> <Net h> Result String Unit
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
+
 Switches a connection's non-blocking mode on or off.
+
+[Source of `netSetNonblock`](../../stdlib/runtime.mdk#L679)
 
 ### `netSetNonblockListener`
 
@@ -682,7 +906,11 @@ Switches a connection's non-blocking mode on or off.
 netSetNonblockListener : ListenSocket a -> Bool -> <Net a> Result String Unit
 ```
 
+Types: [`ListenSocket`](core.md#listensocket), [`Result`](core.md#result)
+
 Switches a listener's non-blocking mode on or off.
+
+[Source of `netSetNonblockListener`](../../stdlib/runtime.mdk#L682)
 
 ### `netTryAccept`
 
@@ -690,7 +918,11 @@ Switches a listener's non-blocking mode on or off.
 netTryAccept : ListenSocket a -> <Net a> Result String (Option (Socket a))
 ```
 
+Types: [`ListenSocket`](core.md#listensocket), [`Result`](core.md#result), [`Option`](core.md#option), [`Socket`](core.md#socket)
+
 `netTcpAccept` that returns `None` instead of blocking.
+
+[Source of `netTryAccept`](../../stdlib/runtime.mdk#L687)
 
 ### `netConnectStart`
 
@@ -698,16 +930,22 @@ netTryAccept : ListenSocket a -> <Net a> Result String (Option (Socket a))
 netConnectStart : (host : String) -> Int -> <Net host> Result String (Socket host)
 ```
 
+Types: [`Result`](core.md#result), [`Socket`](core.md#socket)
+
 `netTcpConnect` that returns as soon as the dial is under way: the lookup
 of a host name, or the handshake with an address. The result is a
 non-blocking socket that is not connected yet: wait for it to become
 writable, then ask `netConnectCheck` whether it arrived.
+
+[Source of `netConnectStart`](../../stdlib/runtime.mdk#L694)
 
 ### `netConnectCheck`
 
 ```
 netConnectCheck : Socket h -> <Net h> Result String (Option Unit)
 ```
+
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
 
 Whether a socket from `netConnectStart` has finished its handshake.
 `None` means not yet, so a woken task asks again rather than trusting the
@@ -716,14 +954,20 @@ each address this goes on to. `Err` is the dial's own failure (a name with
 no address, or every address refused or unreachable) and leaves the socket
 for the caller to close.
 
+[Source of `netConnectCheck`](../../stdlib/runtime.mdk#L704)
+
 ### `netTryRecv`
 
 ```
 netTryRecv : Socket h -> Int -> <Net h> Result String (Option (Array Int))
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
+
 `netRecv` that returns `None` instead of blocking. `Some []` is end of
 stream.
+
+[Source of `netTryRecv`](../../stdlib/runtime.mdk#L708)
 
 ### `netTryRecvBytes`
 
@@ -731,10 +975,14 @@ stream.
 netTryRecvBytes : Socket h -> Int -> <Net h> Result String (Option ByteBlock)
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
+
 `netTryRecv` delivering the chunk as a packed block, one byte per byte
 rather than one boxed word per byte. `Some` an empty block is end of
 stream. The block is allocated for this call alone and reaches the caller
 with no other reference to it.
+
+[Source of `netTryRecvBytes`](../../stdlib/runtime.mdk#L716)
 
 ### `netTrySend`
 
@@ -742,8 +990,12 @@ with no other reference to it.
 netTrySend : Socket h -> Array Int -> <Net h> Result String (Option Int)
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
+
 `netSend` that returns `None` instead of blocking. `Some n` is the count
 written, which may be short.
+
+[Source of `netTrySend`](../../stdlib/runtime.mdk#L722)
 
 ### `netTrySendFrom`
 
@@ -751,14 +1003,20 @@ written, which may be short.
 netTrySendFrom : Socket h -> Array Int -> Int -> <Net h> Result String (Option Int)
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
+
 `netTrySend` starting at the given offset into the array, sending at most 64 KiB
 per call, so a loop over a large payload pays only for the bytes it sends.
+
+[Source of `netTrySendFrom`](../../stdlib/runtime.mdk#L726)
 
 ### `netSendBytesFrom`
 
 ```
 netSendBytesFrom : Socket h -> ByteBlock -> Int -> Int -> <Net h> Result String Int
 ```
+
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result)
 
 Sends the bytes of a block in the window between two indices, from the
 first index up to but not including the second, at most 64 KiB per call.
@@ -771,15 +1029,21 @@ is less than the first, or the second is past the block's length, is
 clamped: a window outside the block is a caller's mistake, and clamping
 would hide it.
 
+[Source of `netSendBytesFrom`](../../stdlib/runtime.mdk#L741)
+
 ### `netTrySendBytesFrom`
 
 ```
 netTrySendBytesFrom : Socket h -> ByteBlock -> Int -> Int -> <Net h> Result String (Option Int)
 ```
 
+Types: [`Socket`](core.md#socket), [`Result`](core.md#result), [`Option`](core.md#option)
+
 `netSendBytesFrom` that returns `None` instead of blocking. `Some n` is
 the count written, which may be short. A window outside the block is `Err`,
 as for `netSendBytesFrom`.
+
+[Source of `netTrySendBytesFrom`](../../stdlib/runtime.mdk#L750)
 
 ## Time
 
@@ -791,6 +1055,8 @@ wallTimeSec : Unit -> <Clock> Float
 
 The wall-clock time in seconds since the epoch.
 
+[Source of `wallTimeSec`](../../stdlib/runtime.mdk#L759)
+
 ### `monotonicSec`
 
 ```
@@ -798,6 +1064,8 @@ monotonicSec : Unit -> <Clock> Float
 ```
 
 A monotonic clock reading in seconds, for measuring intervals.
+
+[Source of `monotonicSec`](../../stdlib/runtime.mdk#L762)
 
 ### `sleepMs`
 
@@ -807,11 +1075,15 @@ sleepMs : Int -> <Clock> Unit
 
 Pauses the program for a number of milliseconds.
 
+[Source of `sleepMs`](../../stdlib/runtime.mdk#L765)
+
 ### `fetchText`
 
 ```
 fetchText : (url : String) -> <Net url> Result String String
 ```
+
+Types: [`Result`](core.md#result)
 
 Fetches a URL with an HTTP GET. A 2xx response gives `Ok body`, decoding
 the body leniently when it is not valid UTF-8; any other status gives
@@ -825,6 +1097,8 @@ its own text grants, gives the same `Err`.
 Available only on the `wasmgc/edge` target, under a host with JSPI; every
 other target refuses it at check time.
 
+[Source of `fetchText`](../../stdlib/runtime.mdk#L778)
+
 ### `allocBytes`
 
 ```
@@ -832,6 +1106,8 @@ allocBytes : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand
 ```
 
 The total number of bytes the program has allocated.
+
+[Source of `allocBytes`](../../stdlib/runtime.mdk#L781)
 
 ## Random numbers
 
@@ -845,6 +1121,8 @@ A random integer between its two arguments, inclusive. Seeded per run
 unless `setSeed` or `MEDAKA_SEED` fixes the stream; for key material use
 `osEntropyBytes`.
 
+[Source of `randomInt`](../../stdlib/runtime.mdk#L820)
+
 ### `randomBool`
 
 ```
@@ -853,6 +1131,8 @@ randomBool : Unit -> <Rand> Bool
 
 A random boolean. Seeded per run unless `setSeed` or `MEDAKA_SEED` fixes
 the stream; for key material use `osEntropyBytes`.
+
+[Source of `randomBool`](../../stdlib/runtime.mdk#L824)
 
 ### `randomFloat`
 
@@ -863,6 +1143,8 @@ randomFloat : Unit -> <Rand> Float
 A random float. Seeded per run unless `setSeed` or `MEDAKA_SEED` fixes the
 stream; for key material use `osEntropyBytes`.
 
+[Source of `randomFloat`](../../stdlib/runtime.mdk#L828)
+
 ### `randomChar`
 
 ```
@@ -871,6 +1153,8 @@ randomChar : Unit -> <Rand> Char
 
 A random character. Seeded per run unless `setSeed` or `MEDAKA_SEED` fixes
 the stream; for key material use `osEntropyBytes`.
+
+[Source of `randomChar`](../../stdlib/runtime.mdk#L832)
 
 ### `setSeed`
 
@@ -883,6 +1167,8 @@ the same seed gives the same draws on every engine. Without it the stream is
 seeded per run (see `MEDAKA_SEED` for a repeatable run without editing the
 program). For key material use `osEntropyBytes`.
 
+[Source of `setSeed`](../../stdlib/runtime.mdk#L838)
+
 ### `randomState`
 
 ```
@@ -893,6 +1179,8 @@ The complete RNG state, for replay or an isolated stream. Capturing it does
 not draw a value, but it does fix the per-run seed if nothing has seeded the
 generator yet. `osEntropyBytes` is a separate source that never reads it.
 
+[Source of `randomState`](../../stdlib/runtime.mdk#L844)
+
 ### `restoreRandomState`
 
 ```
@@ -900,6 +1188,8 @@ restoreRandomState : U64 -> <Rand> Unit
 ```
 
 Restores a state captured by `randomState`, including all 64 bits.
+
+[Source of `restoreRandomState`](../../stdlib/runtime.mdk#L848)
 
 ### `osEntropyBytes`
 
@@ -911,6 +1201,8 @@ Exactly the given number of bytes from the operating system's entropy
 source. Independent of `setSeed`. Panics for a negative length or when the
 source fails.
 
+[Source of `osEntropyBytes`](../../stdlib/runtime.mdk#L854)
+
 ## Hashing
 
 ### `hashInt`
@@ -921,6 +1213,8 @@ hashInt : Int -> Int
 
 The hash of an integer.
 
+[Source of `hashInt`](../../stdlib/runtime.mdk#L865)
+
 ### `hashFloat`
 
 ```
@@ -929,6 +1223,8 @@ hashFloat : Float -> Int
 
 The hash of a float.
 
+[Source of `hashFloat`](../../stdlib/runtime.mdk#L868)
+
 ### `hashString`
 
 ```
@@ -936,6 +1232,8 @@ hashString : String -> Int
 ```
 
 The hash of a string.
+
+[Source of `hashString`](../../stdlib/runtime.mdk#L871)
 
 ### `hashStringHex`
 
@@ -947,15 +1245,21 @@ A 64-bit digest of a string's UTF-8 bytes, as 16 lowercase hex
 characters. Unlike `hashString` it is wide enough to key a cache on, and it
 agrees with `hashFile` on equal bytes. Not cryptographic.
 
+[Source of `hashStringHex`](../../stdlib/runtime.mdk#L876)
+
 ### `hashFile`
 
 ```
 hashFile : (path : String) -> <FileRead path> Result String String
 ```
 
+Types: [`Result`](core.md#result)
+
 The same digest over a file's bytes, or `Err` with the host's message.
 The bytes are hashed raw, so a file that is not valid UTF-8 is hashed, not
 refused.
+
+[Source of `hashFile`](../../stdlib/runtime.mdk#L881)
 
 ### `hashChar`
 
@@ -965,6 +1269,8 @@ hashChar : Char -> Int
 
 The hash of a character.
 
+[Source of `hashChar`](../../stdlib/runtime.mdk#L884)
+
 ### `hashBool`
 
 ```
@@ -972,6 +1278,8 @@ hashBool : Bool -> Int
 ```
 
 The hash of a boolean.
+
+[Source of `hashBool`](../../stdlib/runtime.mdk#L887)
 
 ## Numbers
 
@@ -983,6 +1291,8 @@ pi : Float
 
 The constant π.
 
+[Source of `pi`](../../stdlib/runtime.mdk#L892)
+
 ### `e`
 
 ```
@@ -990,6 +1300,8 @@ e : Float
 ```
 
 The constant e, the base of natural logarithms.
+
+[Source of `e`](../../stdlib/runtime.mdk#L895)
 
 ### `intMinBound`
 
@@ -999,6 +1311,8 @@ intMinBound : Int
 
 The smallest `Int`.
 
+[Source of `intMinBound`](../../stdlib/runtime.mdk#L898)
+
 ### `intMaxBound`
 
 ```
@@ -1006,6 +1320,8 @@ intMaxBound : Int
 ```
 
 The largest `Int`.
+
+[Source of `intMaxBound`](../../stdlib/runtime.mdk#L901)
 
 ### `charMinBound`
 
@@ -1015,6 +1331,8 @@ charMinBound : Char
 
 The smallest `Char`, U+0000.
 
+[Source of `charMinBound`](../../stdlib/runtime.mdk#L904)
+
 ### `charMaxBound`
 
 ```
@@ -1022,6 +1340,8 @@ charMaxBound : Char
 ```
 
 The largest `Char`, U+10FFFF.
+
+[Source of `charMaxBound`](../../stdlib/runtime.mdk#L907)
 
 ### `intToFloat`
 
@@ -1031,6 +1351,8 @@ intToFloat : Int -> Float
 
 An integer as a float.
 
+[Source of `intToFloat`](../../stdlib/runtime.mdk#L910)
+
 ### `floatToInt`
 
 ```
@@ -1038,6 +1360,8 @@ floatToInt : Float -> Int
 ```
 
 A float truncated towards zero as an integer.
+
+[Source of `floatToInt`](../../stdlib/runtime.mdk#L914)
 
 ### `floatRem`
 
@@ -1048,6 +1372,8 @@ floatRem : Float -> Float -> Float
 The remainder of `a / b` with the sign of `a`, as the `%` operator
 computes it for floats.
 
+[Source of `floatRem`](../../stdlib/runtime.mdk#L918)
+
 ### `bitAnd`
 
 ```
@@ -1055,6 +1381,8 @@ bitAnd : Int -> Int -> Int
 ```
 
 Bitwise and.
+
+[Source of `bitAnd`](../../stdlib/runtime.mdk#L925)
 
 ### `bitOr`
 
@@ -1064,6 +1392,8 @@ bitOr : Int -> Int -> Int
 
 Bitwise or.
 
+[Source of `bitOr`](../../stdlib/runtime.mdk#L928)
+
 ### `bitXor`
 
 ```
@@ -1071,6 +1401,8 @@ bitXor : Int -> Int -> Int
 ```
 
 Bitwise exclusive or.
+
+[Source of `bitXor`](../../stdlib/runtime.mdk#L931)
 
 ### `shiftLeft`
 
@@ -1082,6 +1414,8 @@ The first argument shifted left by the second, in bits. The bits shifted
 past bit 62 are discarded, so bit 62 becomes the sign, and an amount of 63
 or more gives `0`. A negative amount panics.
 
+[Source of `shiftLeft`](../../stdlib/runtime.mdk#L937)
+
 ### `shiftRight`
 
 ```
@@ -1092,6 +1426,8 @@ The first argument shifted right by the second, in bits, each vacated bit
 a copy of the sign. An amount of 63 or more gives `0`, or `-1` for a
 negative value. A negative amount panics.
 
+[Source of `shiftRight`](../../stdlib/runtime.mdk#L942)
+
 ### `bitNot`
 
 ```
@@ -1099,6 +1435,8 @@ bitNot : Int -> Int
 ```
 
 Bitwise complement.
+
+[Source of `bitNot`](../../stdlib/runtime.mdk#L946)
 
 ## Math
 
@@ -1110,6 +1448,8 @@ sqrt : Float -> Float
 
 The square root.
 
+[Source of `sqrt`](../../stdlib/runtime.mdk#L957)
+
 ### `cbrt`
 
 ```
@@ -1117,6 +1457,8 @@ cbrt : Float -> Float
 ```
 
 The cube root.
+
+[Source of `cbrt`](../../stdlib/runtime.mdk#L960)
 
 ### `exp`
 
@@ -1126,6 +1468,8 @@ exp : Float -> Float
 
 e raised to the given power.
 
+[Source of `exp`](../../stdlib/runtime.mdk#L963)
+
 ### `log`
 
 ```
@@ -1133,6 +1477,8 @@ log : Float -> Float
 ```
 
 The natural logarithm.
+
+[Source of `log`](../../stdlib/runtime.mdk#L966)
 
 ### `log2`
 
@@ -1142,6 +1488,8 @@ log2 : Float -> Float
 
 The base-2 logarithm.
 
+[Source of `log2`](../../stdlib/runtime.mdk#L969)
+
 ### `log10`
 
 ```
@@ -1149,6 +1497,8 @@ log10 : Float -> Float
 ```
 
 The base-10 logarithm.
+
+[Source of `log10`](../../stdlib/runtime.mdk#L972)
 
 ### `sin`
 
@@ -1158,6 +1508,8 @@ sin : Float -> Float
 
 The sine of an angle in radians.
 
+[Source of `sin`](../../stdlib/runtime.mdk#L975)
+
 ### `cos`
 
 ```
@@ -1165,6 +1517,8 @@ cos : Float -> Float
 ```
 
 The cosine of an angle in radians.
+
+[Source of `cos`](../../stdlib/runtime.mdk#L978)
 
 ### `tan`
 
@@ -1174,6 +1528,8 @@ tan : Float -> Float
 
 The tangent of an angle in radians.
 
+[Source of `tan`](../../stdlib/runtime.mdk#L981)
+
 ### `asin`
 
 ```
@@ -1181,6 +1537,8 @@ asin : Float -> Float
 ```
 
 The arc sine, in radians.
+
+[Source of `asin`](../../stdlib/runtime.mdk#L984)
 
 ### `acos`
 
@@ -1190,6 +1548,8 @@ acos : Float -> Float
 
 The arc cosine, in radians.
 
+[Source of `acos`](../../stdlib/runtime.mdk#L987)
+
 ### `atan`
 
 ```
@@ -1197,6 +1557,8 @@ atan : Float -> Float
 ```
 
 The arc tangent, in radians.
+
+[Source of `atan`](../../stdlib/runtime.mdk#L990)
 
 ### `sinh`
 
@@ -1206,6 +1568,8 @@ sinh : Float -> Float
 
 The hyperbolic sine.
 
+[Source of `sinh`](../../stdlib/runtime.mdk#L993)
+
 ### `cosh`
 
 ```
@@ -1213,6 +1577,8 @@ cosh : Float -> Float
 ```
 
 The hyperbolic cosine.
+
+[Source of `cosh`](../../stdlib/runtime.mdk#L996)
 
 ### `tanh`
 
@@ -1222,6 +1588,8 @@ tanh : Float -> Float
 
 The hyperbolic tangent.
 
+[Source of `tanh`](../../stdlib/runtime.mdk#L999)
+
 ### `floor`
 
 ```
@@ -1229,6 +1597,8 @@ floor : Float -> Float
 ```
 
 The largest integral value not greater than the argument.
+
+[Source of `floor`](../../stdlib/runtime.mdk#L1002)
 
 ### `ceil`
 
@@ -1238,6 +1608,8 @@ ceil : Float -> Float
 
 The smallest integral value not less than the argument.
 
+[Source of `ceil`](../../stdlib/runtime.mdk#L1005)
+
 ### `round`
 
 ```
@@ -1245,6 +1617,8 @@ round : Float -> Float
 ```
 
 The nearest integral value, with halves rounded away from zero.
+
+[Source of `round`](../../stdlib/runtime.mdk#L1008)
 
 ### `trunc`
 
@@ -1254,6 +1628,8 @@ trunc : Float -> Float
 
 The integral part of the argument, rounding towards zero.
 
+[Source of `trunc`](../../stdlib/runtime.mdk#L1011)
+
 ### `pow`
 
 ```
@@ -1262,6 +1638,8 @@ pow : Float -> Float -> Float
 
 The first argument raised to the power of the second.
 
+[Source of `pow`](../../stdlib/runtime.mdk#L1014)
+
 ### `atan2`
 
 ```
@@ -1269,6 +1647,8 @@ atan2 : Float -> Float -> Float
 ```
 
 The angle in radians of the point `(x, y)`, given as `atan2 y x`.
+
+[Source of `atan2`](../../stdlib/runtime.mdk#L1017)
 
 ### `hypot`
 
@@ -1279,6 +1659,8 @@ hypot : Float -> Float -> Float
 The length of the hypotenuse, `sqrt (x * x + y * y)`, without
 intermediate overflow.
 
+[Source of `hypot`](../../stdlib/runtime.mdk#L1021)
+
 ### `intBitsToFloat`
 
 ```
@@ -1287,6 +1669,8 @@ intBitsToFloat : Int -> Float
 
 The float whose IEEE 754 bit pattern is the given integer.
 
+[Source of `intBitsToFloat`](../../stdlib/runtime.mdk#L1029)
+
 ### `floatToBytes64`
 
 ```
@@ -1294,6 +1678,8 @@ floatToBytes64 : Float -> Array Int
 ```
 
 A float as its eight big-endian IEEE 754 bytes, `0` to `255` each.
+
+[Source of `floatToBytes64`](../../stdlib/runtime.mdk#L1036)
 
 ## Rendering
 
@@ -1305,6 +1691,8 @@ intToString : Int -> String
 
 An integer in decimal.
 
+[Source of `intToString`](../../stdlib/runtime.mdk#L1044)
+
 ### `floatToString`
 
 ```
@@ -1312,6 +1700,8 @@ floatToString : Float -> String
 ```
 
 A float in decimal.
+
+[Source of `floatToString`](../../stdlib/runtime.mdk#L1048)
 
 ### `floatToFixed`
 
@@ -1324,6 +1714,8 @@ first. The text is rounded from the float's exact binary value, with exact
 ties going to the even digit, and a value that rounds to zero keeps its sign.
 NaN and the infinities print as `floatToString` prints them. It is only
 ever called with `0` to `100` digits, by `float.toFixed`.
+
+[Source of `floatToFixed`](../../stdlib/runtime.mdk#L1055)
 
 ### `floatToSignificant`
 
@@ -1340,6 +1732,8 @@ otherwise. Zero is `0` and negative zero is `-0`. NaN and the infinities
 print as `floatToString` prints them. It is only ever called with `1` to `100`
 digits, by `float.toSignificant`.
 
+[Source of `floatToSignificant`](../../stdlib/runtime.mdk#L1065)
+
 ## Arrays
 
 ### `arrayLength`
@@ -1350,6 +1744,8 @@ arrayLength : Array a -> Int
 
 The number of elements.
 
+[Source of `arrayLength`](../../stdlib/runtime.mdk#L1084)
+
 ### `arrayMake`
 
 ```
@@ -1358,6 +1754,8 @@ arrayMake : Int -> a -> Array a
 
 A new array of the given length, every element a copy of the value. A
 negative length panics.
+
+[Source of `arrayMake`](../../stdlib/runtime.mdk#L1089)
 
 ### `arrayMakeWith`
 
@@ -1368,6 +1766,8 @@ arrayMakeWith : Int -> (Int -> <e> a) -> <e> Array a
 A new array of the given length whose element at each index is the
 function applied to that index. A negative length panics.
 
+[Source of `arrayMakeWith`](../../stdlib/runtime.mdk#L1093)
+
 ### `arrayCopy`
 
 ```
@@ -1376,6 +1776,8 @@ arrayCopy : Array a -> Array a
 
 A new array with the same elements.
 
+[Source of `arrayCopy`](../../stdlib/runtime.mdk#L1104)
+
 ### `arrayFromList`
 
 ```
@@ -1383,6 +1785,8 @@ arrayFromList : List a -> Array a
 ```
 
 A new array holding the elements of a list.
+
+[Source of `arrayFromList`](../../stdlib/runtime.mdk#L1114)
 
 ## Byte blocks
 
@@ -1394,6 +1798,8 @@ byteBlockLength : ByteBlock -> Int
 
 The number of bytes.
 
+[Source of `byteBlockLength`](../../stdlib/runtime.mdk#L1234)
+
 ### `byteBlockToIntArray`
 
 ```
@@ -1402,6 +1808,8 @@ byteBlockToIntArray : ByteBlock -> Array Int
 
 A new array holding each byte as an `Int` in the range 0 to 255.
 
+[Source of `byteBlockToIntArray`](../../stdlib/runtime.mdk#L1260)
+
 ### `byteBlockFromString`
 
 ```
@@ -1409,6 +1817,8 @@ byteBlockFromString : String -> ByteBlock
 ```
 
 A new block holding the UTF-8 encoding of a string.
+
+[Source of `byteBlockFromString`](../../stdlib/runtime.mdk#L1263)
 
 ## Strings
 
@@ -1420,6 +1830,8 @@ stringToChars : String -> Array Char
 
 The codepoints of a string.
 
+[Source of `stringToChars`](../../stdlib/runtime.mdk#L1300)
+
 ### `stringFromChars`
 
 ```
@@ -1428,6 +1840,8 @@ stringFromChars : Array Char -> String
 
 A string built from an array of characters.
 
+[Source of `stringFromChars`](../../stdlib/runtime.mdk#L1303)
+
 ### `stringToUtf8Bytes`
 
 ```
@@ -1435,6 +1849,8 @@ stringToUtf8Bytes : String -> Array Int
 ```
 
 The UTF-8 encoding of a string, one byte (`0` to `255`) per element.
+
+[Source of `stringToUtf8Bytes`](../../stdlib/runtime.mdk#L1310)
 
 ### `stringFromUtf8Bytes`
 
@@ -1446,6 +1862,8 @@ The string encoded by an array of UTF-8 bytes. Only the low eight bits
 of each element are used, and each ill-formed sequence becomes one U+FFFD
 per maximal subpart.
 
+[Source of `stringFromUtf8Bytes`](../../stdlib/runtime.mdk#L1315)
+
 ### `charToStr`
 
 ```
@@ -1453,6 +1871,8 @@ charToStr : Char -> String
 ```
 
 A one-character string.
+
+[Source of `charToStr`](../../stdlib/runtime.mdk#L1318)
 
 ### `charCode`
 
@@ -1462,14 +1882,20 @@ charCode : Char -> Int
 
 A character's codepoint.
 
+[Source of `charCode`](../../stdlib/runtime.mdk#L1322)
+
 ### `charFromCode`
 
 ```
 charFromCode : Int -> Option Char
 ```
 
+Types: [`Option`](core.md#option)
+
 The character with a codepoint, or `None` when the codepoint is not a
 Unicode scalar value.
+
+[Source of `charFromCode`](../../stdlib/runtime.mdk#L1326)
 
 ### `stringLength`
 
@@ -1479,6 +1905,8 @@ stringLength : String -> Int
 
 The number of codepoints in a string.
 
+[Source of `stringLength`](../../stdlib/runtime.mdk#L1330)
+
 ### `stringByteLength`
 
 ```
@@ -1486,6 +1914,8 @@ stringByteLength : String -> Int
 ```
 
 The number of UTF-8 bytes in a string.
+
+[Source of `stringByteLength`](../../stdlib/runtime.mdk#L1334)
 
 ### `stringSlice`
 
@@ -1495,6 +1925,8 @@ stringSlice : Int -> Int -> String -> String
 
 The characters at positions `[lo, hi)`, clamped to the string.
 
+[Source of `stringSlice`](../../stdlib/runtime.mdk#L1338)
+
 ### `stringConcat`
 
 ```
@@ -1503,14 +1935,20 @@ stringConcat : List String -> String
 
 The strings joined end to end.
 
+[Source of `stringConcat`](../../stdlib/runtime.mdk#L1352)
+
 ### `stringIndexOf`
 
 ```
 stringIndexOf : String -> String -> Option Int
 ```
 
+Types: [`Option`](core.md#option)
+
 The position of the first occurrence of the first string in the second,
 or `None`.
+
+[Source of `stringIndexOf`](../../stdlib/runtime.mdk#L1356)
 
 ### `stringStartsWith`
 
@@ -1520,6 +1958,8 @@ stringStartsWith : String -> String -> Bool
 
 Whether the second string begins with the first.
 
+[Source of `stringStartsWith`](../../stdlib/runtime.mdk#L1359)
+
 ### `stringEndsWith`
 
 ```
@@ -1527,6 +1967,8 @@ stringEndsWith : String -> String -> Bool
 ```
 
 Whether the second string ends with the first.
+
+[Source of `stringEndsWith`](../../stdlib/runtime.mdk#L1363)
 
 ### `stringCountOccurrences`
 
@@ -1537,14 +1979,20 @@ stringCountOccurrences : String -> String -> Int
 The number of non-overlapping occurrences of the first string in the
 second; `0` for an empty needle.
 
+[Source of `stringCountOccurrences`](../../stdlib/runtime.mdk#L1368)
+
 ### `stringLastIndexOf`
 
 ```
 stringLastIndexOf : String -> String -> Option Int
 ```
 
+Types: [`Option`](core.md#option)
+
 The position of the last occurrence of the first string in the second,
 or `None`. Occurrences may overlap; an empty needle is at the end.
+
+[Source of `stringLastIndexOf`](../../stdlib/runtime.mdk#L1379)
 
 ### `stringToInt`
 
@@ -1552,9 +2000,13 @@ or `None`. Occurrences may overlap; an empty needle is at the end.
 stringToInt : String -> Option Int
 ```
 
+Types: [`Option`](core.md#option)
+
 The integer written in decimal in the string, with an optional leading
 `-` or `+`, or `None` for an empty or non-numeric string or a value outside
 the `Int` range.
+
+[Source of `stringToInt`](../../stdlib/runtime.mdk#L1385)
 
 ### `stringJoin`
 
@@ -1564,6 +2016,8 @@ stringJoin : String -> List String -> String
 
 The strings joined with the first between each adjacent pair.
 
+[Source of `stringJoin`](../../stdlib/runtime.mdk#L1389)
+
 ### `stringReverse`
 
 ```
@@ -1572,13 +2026,19 @@ stringReverse : String -> String
 
 The string with its codepoints in reverse order.
 
+[Source of `stringReverse`](../../stdlib/runtime.mdk#L1393)
+
 ### `stringCompare`
 
 ```
 stringCompare : String -> String -> Ordering
 ```
 
+Types: [`Ordering`](core.md#ordering)
+
 The ordering of two strings, by codepoint.
+
+[Source of `stringCompare`](../../stdlib/runtime.mdk#L1397)
 
 ### `stringToFloat`
 
@@ -1586,7 +2046,11 @@ The ordering of two strings, by codepoint.
 stringToFloat : String -> Option Float
 ```
 
+Types: [`Option`](core.md#option)
+
 The float written in a string, or `None`.
+
+[Source of `stringToFloat`](../../stdlib/runtime.mdk#L1400)
 
 ## Characters
 
@@ -1598,6 +2062,8 @@ charIsAlpha : Char -> Bool
 
 Whether a character is an ASCII letter.
 
+[Source of `charIsAlpha`](../../stdlib/runtime.mdk#L1412)
+
 ### `charIsSpace`
 
 ```
@@ -1605,6 +2071,8 @@ charIsSpace : Char -> Bool
 ```
 
 Whether a character is ASCII whitespace.
+
+[Source of `charIsSpace`](../../stdlib/runtime.mdk#L1415)
 
 ### `charIsUpper`
 
@@ -1614,6 +2082,8 @@ charIsUpper : Char -> Bool
 
 Whether a character is an ASCII uppercase letter.
 
+[Source of `charIsUpper`](../../stdlib/runtime.mdk#L1418)
+
 ### `charIsLower`
 
 ```
@@ -1621,6 +2091,8 @@ charIsLower : Char -> Bool
 ```
 
 Whether a character is an ASCII lowercase letter.
+
+[Source of `charIsLower`](../../stdlib/runtime.mdk#L1421)
 
 ### `charIsPunct`
 
@@ -1633,6 +2105,8 @@ ASCII symbols `$`, `+`, `<`, `=`, `>`, `^`, `|`, `~` and the backtick
 are not, and no non-ASCII character is; `char.isPunctAscii` accepts all
 32 ASCII punctuation characters.
 
+[Source of `charIsPunct`](../../stdlib/runtime.mdk#L1427)
+
 ### `charToUpper`
 
 ```
@@ -1640,6 +2114,8 @@ charToUpper : Char -> Char
 ```
 
 An ASCII letter in uppercase. Any other character is unchanged.
+
+[Source of `charToUpper`](../../stdlib/runtime.mdk#L1430)
 
 ### `charToLower`
 
@@ -1649,6 +2125,8 @@ charToLower : Char -> Char
 
 An ASCII letter in lowercase. Any other character is unchanged.
 
+[Source of `charToLower`](../../stdlib/runtime.mdk#L1433)
+
 ### `stringToUpper`
 
 ```
@@ -1656,6 +2134,8 @@ stringToUpper : String -> String
 ```
 
 A string with every ASCII letter in uppercase.
+
+[Source of `stringToUpper`](../../stdlib/runtime.mdk#L1436)
 
 ### `stringToLower`
 
@@ -1665,6 +2145,8 @@ stringToLower : String -> String
 
 A string with every ASCII letter in lowercase.
 
+[Source of `stringToLower`](../../stdlib/runtime.mdk#L1439)
+
 ## Child processes
 
 ### `processRetryStartRaw`
@@ -1673,7 +2155,11 @@ A string with every ASCII letter in lowercase.
 processRetryStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String, Option (LaunchTicket p)) (Process p)
 ```
 
+Types: [`LaunchTicket`](core.md#launchticket), [`Result`](core.md#result), [`Option`](core.md#option), [`Process`](core.md#process)
+
 The primitive behind `process.retryStart`.
+
+[Source of `processRetryStartRaw`](../../stdlib/runtime.mdk#L1475)
 
 ### `processCheckStartRaw`
 
@@ -1681,9 +2167,13 @@ The primitive behind `process.retryStart`.
 processCheckStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
 ```
 
+Types: [`LaunchTicket`](core.md#launchticket), [`Result`](core.md#result), [`Option`](core.md#option), [`Process`](core.md#process)
+
 The primitive behind `process.checkStart`. The result is a code for
 where the launch stands, the process when it has started, and the error
 when it has failed.
+
+[Source of `processCheckStartRaw`](../../stdlib/runtime.mdk#L1481)
 
 ### `processAbortStartRaw`
 
@@ -1691,8 +2181,12 @@ when it has failed.
 processAbortStartRaw : LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))
 ```
 
+Types: [`LaunchTicket`](core.md#launchticket), [`Result`](core.md#result), [`Option`](core.md#option), [`Process`](core.md#process)
+
 The primitive behind `process.abortStart`, with the result of
 `processCheckStartRaw`.
+
+[Source of `processAbortStartRaw`](../../stdlib/runtime.mdk#L1486)
 
 ### `processPollExitRaw`
 
@@ -1700,9 +2194,13 @@ The primitive behind `process.abortStart`, with the result of
 processPollExitRaw : Process p -> <Exec p> Result (Int, Int, String) (Option (Int, Int, Bool))
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result), [`Option`](core.md#option)
+
 The primitive behind `process.pollExit`. An exit is a code for how the
 child ended, its exit code or signal number, and whether it left a core
 dump.
+
+[Source of `processPollExitRaw`](../../stdlib/runtime.mdk#L1492)
 
 ### `processCloseStdinRaw`
 
@@ -1710,7 +2208,11 @@ dump.
 processCloseStdinRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result)
+
 The primitive behind `process.closeStdin`.
+
+[Source of `processCloseStdinRaw`](../../stdlib/runtime.mdk#L1496)
 
 ### `processDisposeRaw`
 
@@ -1718,7 +2220,11 @@ The primitive behind `process.closeStdin`.
 processDisposeRaw : Process p -> <Exec p> Result (Int, Int, String) Unit
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result)
+
 The primitive behind `process.dispose`.
+
+[Source of `processDisposeRaw`](../../stdlib/runtime.mdk#L1500)
 
 ### `processSignalRaw`
 
@@ -1726,8 +2232,12 @@ The primitive behind `process.dispose`.
 processSignalRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Unit
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result)
+
 The primitive behind `process.signal`: `0` asks the child to exit and
 `1` kills it.
+
+[Source of `processSignalRaw`](../../stdlib/runtime.mdk#L1504)
 
 ### `processTryReadRaw`
 
@@ -1735,8 +2245,12 @@ The primitive behind `process.signal`: `0` asks the child to exit and
 processTryReadRaw : Process p -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option ByteBlock)
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result), [`Option`](core.md#option)
+
 The primitive behind `process.tryRead`: the stream, `1` for standard
 output or `2` for standard error, then the most bytes to read.
+
+[Source of `processTryReadRaw`](../../stdlib/runtime.mdk#L1510)
 
 ### `processTryWriteRaw`
 
@@ -1744,8 +2258,12 @@ output or `2` for standard error, then the most bytes to read.
 processTryWriteRaw : Process p -> ByteBlock -> Int -> Int -> <Exec p> Result (Int, Int, String) (Option Int)
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result), [`Option`](core.md#option)
+
 The primitive behind `process.tryWrite`: the bytes, then the offset to
 start at and the number of bytes to write.
+
+[Source of `processTryWriteRaw`](../../stdlib/runtime.mdk#L1517)
 
 ### `processStreamFdRaw`
 
@@ -1753,7 +2271,11 @@ start at and the number of bytes to write.
 processStreamFdRaw : Process p -> Int -> <Exec p> Result (Int, Int, String) Int
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result)
+
 The primitive behind `process.streamFd` and `process.exitFd`.
+
+[Source of `processStreamFdRaw`](../../stdlib/runtime.mdk#L1524)
 
 ### `processPidRaw`
 
@@ -1761,7 +2283,11 @@ The primitive behind `process.streamFd` and `process.exitFd`.
 processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
 ```
 
+Types: [`Process`](core.md#process), [`Result`](core.md#result)
+
 The primitive behind `process.pid`.
+
+[Source of `processPidRaw`](../../stdlib/runtime.mdk#L1529)
 
 ## Standard streams as a channel
 
@@ -1774,11 +2300,15 @@ extern data StdioToken
 The program's standard input and output, held open as a byte channel.
 `stdio_async.Stdio` wraps one, and that module is the form to use.
 
+[Source of `StdioToken`](../../stdlib/runtime.mdk#L1553)
+
 ### `stdioOpenRaw`
 
 ```
 stdioOpenRaw : Unit -> <Signal, Stderr, Stdin, Stdout> Result (Int, Int, String) StdioToken
 ```
+
+Types: [`Result`](core.md#result), [`StdioToken`](#stdiotoken)
 
 The primitive behind `stdio_async.open`. An error is a code for the kind
 of failure, the host's error number, and a fixed label naming the step that
@@ -1786,14 +2316,20 @@ failed, not the host's message. The row lists `Stderr` because text printed
 while the channel is open goes to standard error, and `Signal` because the
 signals that ask a program to end are held back until it is released.
 
+[Source of `stdioOpenRaw`](../../stdlib/runtime.mdk#L1560)
+
 ### `stdioTryReadRaw`
 
 ```
 stdioTryReadRaw : StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)
 ```
 
+Types: [`StdioToken`](#stdiotoken), [`Result`](core.md#result), [`Option`](core.md#option)
+
 Reads up to the given number of bytes from the channel without waiting.
 `None` means nothing is available yet, and an empty block is end of input.
+
+[Source of `stdioTryReadRaw`](../../stdlib/runtime.mdk#L1565)
 
 ### `stdioTryWriteRaw`
 
@@ -1801,9 +2337,13 @@ Reads up to the given number of bytes from the channel without waiting.
 stdioTryWriteRaw : StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)
 ```
 
+Types: [`StdioToken`](#stdiotoken), [`Result`](core.md#result), [`Option`](core.md#option)
+
 Writes bytes of a block to the channel without waiting: the block, the
 offset to start at, and the number of bytes. `None` means the output is
 full, and otherwise the result is the number of bytes written.
+
+[Source of `stdioTryWriteRaw`](../../stdlib/runtime.mdk#L1572)
 
 ### `stdioFdRaw`
 
@@ -1811,8 +2351,12 @@ full, and otherwise the result is the number of bytes written.
 stdioFdRaw : StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int
 ```
 
+Types: [`StdioToken`](#stdiotoken), [`Result`](core.md#result)
+
 The descriptor number of one side of the channel, `0` for input and `1`
 for output, for waiting with `async.waitRead` and `async.waitWrite`.
+
+[Source of `stdioFdRaw`](../../stdlib/runtime.mdk#L1580)
 
 ### `stdioReleaseRaw`
 
@@ -1820,5 +2364,9 @@ for output, for waiting with `async.waitRead` and `async.waitWrite`.
 stdioReleaseRaw : StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit
 ```
 
+Types: [`StdioToken`](#stdiotoken), [`Result`](core.md#result)
+
 The primitive behind `stdio_async.release`.
+
+[Source of `stdioReleaseRaw`](../../stdlib/runtime.mdk#L1585)
 

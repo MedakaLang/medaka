@@ -2,7 +2,7 @@
 source_lines=546
 stages=DESUGAR,MARK
 # SOURCE
-{- | A buffer for building byte arrays.
+{- | Writing binary formats: integers and bytes, in either byte order.
 
    A `Builder` collects bytes in emission order. Create one with
    `new`, append with the emit functions, and take the result with

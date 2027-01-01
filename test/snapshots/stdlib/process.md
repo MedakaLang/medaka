@@ -1,36 +1,50 @@
 # META
-source_lines=1380
+source_lines=1394
 stages=DESUGAR,MARK
 # SOURCE
-{- | Child processes: starting a program, exchanging bytes with it, and
-   collecting its exit status.
+{- | Running other programs, to their end or alongside this one.
 
-   `start` runs a program and answers a `Process`, a handle the caller owns
-   until `dispose` releases it. `tryRead` and `tryWrite` move bytes through
-   the child's pipes, `pollExit` asks whether it has exited, `signal` asks
-   it to stop, and `closeStdin` ends its input. None of them waits: each
+   `run` runs a program to its end and gives back its output and how it ended.
+   Its options include the working directory, the environment, the input and a
+   time limit. `runAttached` runs one on this program's own terminal, as an
+   editor needs. Where no option is needed, `io.runCommandOk` takes only the
+   command and its arguments.
+
+   ```medaka
+   import process.{inheritOptions, run}
+
+   showStatus : Unit -> <Exec "git", Clock, Env, Stdout> Unit
+   showStatus () =
+     match run "git" { inheritOptions () | arguments = ["status", "--short"] }
+       Ok result => putStr result.out
+       Err e => println e
+   ```
+
+   `medaka run` refuses a program that starts another one, unless a policy
+   grants it: `medaka run --policy <file>`, with the program to start under
+   `Exec`. A program built with `medaka build` needs no policy. The operations
+   here work on Linux, and answer `Unsupported` on another platform.
+
+   The rest of the module is for a child that this program talks to while it
+   runs. `start` runs a program and answers a `Process`, a handle the caller
+   owns until `dispose` releases it. `tryRead` and `tryWrite` move bytes
+   through the child's pipes, `pollExit` asks whether it has exited, `signal`
+   asks it to stop, and `closeStdin` ends its input. None of them waits: each
    reports what is true now. The `process_async` module adds the waiting
    forms, with deadlines and cancellation.
 
    `Process` and `LaunchTicket` are prelude types, in scope without an
    import. Each carries the program's path, the one its `Exec` effect names.
 
-   The child inherits nothing it is not given. The program is an absolute
-   path, run directly with no shell and no search of `PATH`; `run` and its
-   kin also take a name, as described there. Its environment is
-   exactly the `environment` list, and each of its standard streams is a pipe to
-   this program, the null device, or with `Inherit` this program's own stream,
-   which is what `spawnOptions` starts from. No other open file reaches it. An
-   `Exec` bound holds of the file that would run, with links resolved.
+   `start` needs the program's absolute path, and runs it directly, with no
+   shell and no search of `PATH`. `run` and `runAttached` also accept a name
+   such as `"git"`. An `Exec` bound holds of the file that would run, with
+   links resolved.
 
-   To run a command and collect its output in one call, `runCommand` and
-   `io.runCommandOk` are simpler. Use this module when the child is long
-   lived, or when the program talks to it while it runs.
-
-   The operations work on Linux, in a program built with `medaka build` and
-   under `medaka run --policy <file>` when the policy grants `Exec` for the
-   program. Without a policy `medaka run` refuses a program that reaches
-   them, and on another platform they answer `Unsupported`. -}
+   The child inherits nothing it is not given. Its environment is exactly the
+   `environment` list, and each of its standard streams is a pipe to this
+   program, the null device, or with `Inherit` this program's own stream,
+   which is what `spawnOptions` starts from. No other open file reaches it. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B

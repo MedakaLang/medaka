@@ -2,6 +2,13 @@
 
 Operations on `Char`, one Unicode codepoint.
 
+Import it in either form:
+
+```
+import char            -- Char.isDigit
+import char.{isDigit}  -- isDigit
+```
+
 Letter, digit and case functions here are ASCII only: a non-ASCII character
 is never a letter or a digit and has no other case, and each such function
 but `isDigit` says so in its name. `isSpace` also accepts the Unicode
@@ -32,12 +39,16 @@ The codepoint of `c`, from `0` to `1114111`.
 233
 ```
 
+[Source of `code`](../../stdlib/char.mdk#L23)
+
 ### `fromCode`
 
 ```
 fromCode : Int -> Option Char
 fromCode n
 ```
+
+Types: [`Option`](core.md#option)
 
 The character at the codepoint `n`, or `None` when `n` is not one: below
 `0`, above `1114111`, or a surrogate.
@@ -48,6 +59,8 @@ Some 'A'
 > fromCode (-1)
 None
 ```
+
+[Source of `fromCode`](../../stdlib/char.mdk#L34)
 
 ## Classification
 
@@ -67,6 +80,8 @@ True
 False
 ```
 
+[Source of `isDigit`](../../stdlib/char.mdk#L51)
+
 ### `isAlphaAscii`
 
 ```
@@ -83,6 +98,8 @@ True
 False
 ```
 
+[Source of `isAlphaAscii`](../../stdlib/char.mdk#L61)
+
 ### `isAlphaNumAscii`
 
 ```
@@ -98,6 +115,8 @@ True
 > isAlphaNumAscii '_'
 False
 ```
+
+[Source of `isAlphaNumAscii`](../../stdlib/char.mdk#L71)
 
 ### `isSpace`
 
@@ -120,6 +139,8 @@ True
 False
 ```
 
+[Source of `isSpace`](../../stdlib/char.mdk#L86)
+
 ### `isUpperAscii`
 
 ```
@@ -137,6 +158,8 @@ True
 > isUpperAscii 'É'
 False
 ```
+
+[Source of `isUpperAscii`](../../stdlib/char.mdk#L111)
 
 ### `isLowerAscii`
 
@@ -156,6 +179,8 @@ True
 False
 ```
 
+[Source of `isLowerAscii`](../../stdlib/char.mdk#L123)
+
 ### `isPunctAscii`
 
 ```
@@ -171,6 +196,8 @@ True
 > isPunctAscii 'a'
 False
 ```
+
+[Source of `isPunctAscii`](../../stdlib/char.mdk#L133)
 
 ## Case
 
@@ -190,6 +217,8 @@ toUpperAscii c
 'é'
 ```
 
+[Source of `toUpperAscii`](../../stdlib/char.mdk#L145)
+
 ### `toLowerAscii`
 
 ```
@@ -206,6 +235,8 @@ toLowerAscii c
 'É'
 ```
 
+[Source of `toLowerAscii`](../../stdlib/char.mdk#L155)
+
 ## Digits
 
 ### `toDigit`
@@ -214,6 +245,8 @@ toLowerAscii c
 toDigit : Char -> Option Int
 toDigit c
 ```
+
+Types: [`Option`](core.md#option)
 
 The value of a hexadecimal digit: `'0'` to `'9'` give `0` to `9`, and
 `'a'` to `'f'` or `'A'` to `'F'` give `10` to `15`. `None` for any other
@@ -228,12 +261,16 @@ Some 7
 Some 15
 ```
 
+[Source of `toDigit`](../../stdlib/char.mdk#L171)
+
 ### `fromDigit`
 
 ```
 fromDigit : Int -> Option Char
 fromDigit n
 ```
+
+Types: [`Option`](core.md#option)
 
 The lowercase hexadecimal digit for a value from `0` to `15`, or `None`
 outside that range. The inverse of `toDigit`.
@@ -245,6 +282,8 @@ Some '7'
 Some 'c'
 ```
 
+[Source of `fromDigit`](../../stdlib/char.mdk#L196)
+
 ## Instances
 
 - `Char`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-char), `Arbitrary`, `Generic`
@@ -255,10 +294,14 @@ Some 'c'
 impl Bounded Char
 ```
 
+Types: [`Bounded`](core.md#bounded)
+
 The Unicode scalar values, U+0000 to U+10FFFF.
 
 ```medaka
 > charCode (maxBound : Char)
 1114111
 ```
+
+[Source of `Bounded Char`](../../stdlib/core.mdk#L1141)
 

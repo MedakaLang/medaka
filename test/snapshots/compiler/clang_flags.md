@@ -1,5 +1,5 @@
 # META
-source_lines=235
+source_lines=252
 stages=DESUGAR,MARK
 # SOURCE
 -- The C compiler of a native build and the flags its version and the platform call for.
@@ -22,6 +22,23 @@ buildCc () = envOr "CC" (optionOr "clang" (carriedClang (installedRoot ())))
 carriedClang : String -> <IO> Option String
 carriedClang root =
   findProgram (joinPath (joinPath root "toolchain/bin") "clang")
+
+-- The link flag with which the carried clang finds the gcc of Amazon Linux on arm64: LLVM's
+-- clang looks for gcc's start files under a list of target names that holds Amazon's for
+-- x86-64 alone.  Another clang is not given it, since clang 17 and older refuse it.
+export
+gccLookupFlags : String -> <IO> List String
+gccLookupFlags cc =
+  if carriedClang (installedRoot ()) == Some cc then
+    gccLookupFlagsIn "/usr/lib/gcc"
+  else
+    []
+
+-- `gccLookupFlags`, given the directory that holds one directory for each gcc target.
+gccLookupFlagsIn : String -> <IO> List String
+gccLookupFlagsIn gccDir =
+  let triple = "aarch64-amazon-linux"
+  if fileExists (joinPath gccDir triple) then ["--gcc-triple=\{triple}"] else []
 
 -- Whether the host is Darwin.  A probe that cannot run answers no, so every caller takes the
 -- GNU default.
@@ -249,6 +266,10 @@ resolveProfile profile =
 (DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (EApp (EApp (EVar "optionOr") (ELit (LString "clang"))) (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))))))
 (DTypeSig false "carriedClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "carriedClang" ((PVar "root")) (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "toolchain/bin")))) (ELit (LString "clang")))))
+(DTypeSig true "gccLookupFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "gccLookupFlags" ((PVar "cc")) (EIf (EBinOp "==" (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))) (EApp (EVar "Some") (EVar "cc"))) (EApp (EVar "gccLookupFlagsIn") (ELit (LString "/usr/lib/gcc"))) (EListLit)))
+(DTypeSig false "gccLookupFlagsIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "gccLookupFlagsIn" ((PVar "gccDir")) (EBlock (DoLet false false (PVar "triple") (ELit (LString "aarch64-amazon-linux"))) (DoExpr (EIf (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "gccDir")) (EVar "triple"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "--gcc-triple=")) (EApp (EVar "$core.display") (EVar "triple"))) (ELit (LString "")))) (EListLit)))))
 (DTypeSig true "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
@@ -309,6 +330,10 @@ resolveProfile profile =
 (DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (EApp (EApp (EVar "optionOr") (ELit (LString "clang"))) (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))))))
 (DTypeSig false "carriedClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "carriedClang" ((PVar "root")) (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "toolchain/bin")))) (ELit (LString "clang")))))
+(DTypeSig true "gccLookupFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "gccLookupFlags" ((PVar "cc")) (EIf (EBinOp "==" (EApp (EVar "carriedClang") (EApp (EVar "installedRoot") (ELit LUnit))) (EApp (EVar "Some") (EVar "cc"))) (EApp (EVar "gccLookupFlagsIn") (ELit (LString "/usr/lib/gcc"))) (EListLit)))
+(DTypeSig false "gccLookupFlagsIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "gccLookupFlagsIn" ((PVar "gccDir")) (EBlock (DoLet false false (PVar "triple") (ELit (LString "aarch64-amazon-linux"))) (DoExpr (EIf (EApp (EVar "fileExists") (EApp (EApp (EVar "joinPath") (EVar "gccDir")) (EVar "triple"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "--gcc-triple=")) (EApp (EVar "$core.display") (EVar "triple"))) (ELit (LString "")))) (EListLit)))))
 (DTypeSig true "onDarwin" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "onDarwin" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "uname"))) (EListLit (ELit (LString "-s")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString "Darwin")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "gcSectionsCflags" (TyApp (TyCon "List") (TyCon "String")))
