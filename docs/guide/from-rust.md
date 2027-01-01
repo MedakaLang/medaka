@@ -123,6 +123,7 @@ main =
   let item = Item { name = "bolts", qty = 40 }
   let items = [item, Item { name = "nuts", qty = 12 }]
   let xs = [1, 2, 3]
+  let opt = Some "7"
   let n = Ref 0
   let v = Vector.fromList xs
   let counts = HashMap.new ()
@@ -135,7 +136,7 @@ main =
 | `Item { qty: 5, ..item }` | `{ item \| qty = 5 }` |
 | `n += 1` | `n := !n + 1` |
 | `for x in &xs { println!("{x}") }` | `each println xs` |
-| `for (i, x) in xs.iter().enumerate()` | `each ((i, x) => println "\{i}: \{x}") (indexed xs)` |
+| `for (i, x) in xs.iter().enumerate() { println!("{i}: {x}") }` | `each ((i, x) => println "\{i}: \{x}") (indexed xs)` |
 | `(0..3).collect::<Vec<_>>()` | `[0..3]` |
 | `xs.iter().map(\|x\| x * 2)` | `map (* 2) xs` |
 | `xs.iter().filter(\|x\| **x > 1).sum::<i64>()` | `sum (filter (> 1) xs)` |
@@ -145,11 +146,11 @@ main =
 | `"a, b".split(',').map(str::trim)` | `map trim (split "," "a, b")` |
 | `"42".parse::<i64>().ok()` | `Int.parse "42"` |
 | `xs.first().unwrap_or(&0)` | `optionOr 0 (head xs)` |
-| `opt.and_then(f)` | `flatMap Int.parse (head ["7", "8"])` |
+| `opt.and_then(\|s\| s.parse::<i64>().ok())` | `flatMap Int.parse opt` |
 | `if let Some(x) = xs.first() { println!("{x}") }` | `each println (head xs)` |
 | `xs.first().is_some()` | `isSome (head xs)` |
-| `fs::read_to_string(p).map_err(f)` | `mapErr (e => "config: \{e}") (readFile "missing.toml")` |
-| `fs::write(p, s).expect("write failed")` | `resultOrPanic "write failed" (writeFile "out.txt" "hello\n")` |
+| `fs::read_to_string("config.toml").map_err(\|e\| format!("config: {e}"))` | `mapErr (e => "config: \{e}") (readFile "config.toml")` |
+| `fs::write("out.txt", "hello\n").expect("write failed")` | `resultOrPanic "write failed" (writeFile "out.txt" "hello\n")` |
 | `item.qty as f64 * 0.5` | `intToFloat item.qty * 0.5` |
 | `2.9_f64 as i64` | `floatToInt 2.9` |
 | `v.push(4)` | `Vector.pushInPlace 4 v` |
