@@ -110,6 +110,9 @@ done
 commit exempt
 expect "exempt paths" 0 "no user-facing source changed"
 
+start; put compiler/ARCHITECTURE.md "changed"; commit docs
+expect "a Markdown file under a source folder" 0 "no user-facing source changed"
+
 # ── events ──
 start; put compiler/a.mdk "a = 2"; commit fix
 head="$(g rev-parse HEAD)"

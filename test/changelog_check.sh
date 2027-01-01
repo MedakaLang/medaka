@@ -12,7 +12,7 @@
 #      <slug-or-PR-number>.<kind>.md, or holds no text.
 #   2. A user-facing file changed, no entry file was added or edited, and no commit
 #      message in the range carries `Changelog: none (<reason>)`.
-# User-facing: compiler/, stdlib/, runtime/, editors/, except *_test.mdk,
+# User-facing: compiler/, stdlib/, runtime/, editors/, except *.md, *_test.mdk,
 # compiler/seed/, compiler/entries/ and *.golden.
 # The kinds are also listed in scripts/release_notes.mdk and changes/README.md.
 #
@@ -93,7 +93,7 @@ while IFS="$TAB" read -r status path; do
       else
         entries=$((entries + 1))
       fi ;;
-    *_test.mdk | *.golden | compiler/seed/* | compiler/entries/*) ;;
+    *.md | *_test.mdk | *.golden | compiler/seed/* | compiler/entries/*) ;;
     compiler/* | stdlib/* | runtime/* | editors/*)
       printf '%s\n' "$path" >> "$TMP/facing" ;;
   esac

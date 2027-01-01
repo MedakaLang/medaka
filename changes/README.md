@@ -30,7 +30,7 @@ with `split "\n"` instead.
 ## When none is needed
 
 Nothing a user could notice: a refactor, a test, CI, a comment, internal
-tooling. A pull request that touches `compiler/`, `stdlib/`, `runtime/` or
+tooling. Markdown files are never counted. A pull request that touches `compiler/`, `stdlib/`, `runtime/` or
 `editors/` then says so in a commit message, with a reason:
 
 ```
