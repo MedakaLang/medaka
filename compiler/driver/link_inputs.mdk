@@ -5,7 +5,7 @@ import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{couldNotWrite}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith}
-import driver.load_error.{loadErrorMessage}
+import driver.load_error.{codedLoadErrorMessage}
 import driver.load_graph.{packageGraphOfTyped}
 import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{PackageGraph, graphPackages}
@@ -47,7 +47,7 @@ export
 targetGraph : String -> String -> <IO> Result String PackageGraph
 targetGraph stdlibDir input =
   match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
-    Err fault => Err (loadErrorMessage fault)
+    Err fault => Err (codedLoadErrorMessage fault)
     Ok (_, g) => Ok g
 
 -- The libraries a native build of the entry [input] links, in link order, or

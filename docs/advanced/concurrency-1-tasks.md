@@ -742,7 +742,7 @@ The compiler reports the mismatch at each step it affects. This is the one for
 the `sleep`:
 
 ```
-error: rows.mdk:10:2: effect index mismatch: <Stdout> vs <Clock, Stdout>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdout | e>`
+error: rows.mdk:10:2: effect index mismatch: <Stdout> vs <Clock, Stdout>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, `<Stdout | e>` [T-EFFECT-INDEX-MISMATCH]
   |
 10 |   sleep (millis 10)
   |   ^

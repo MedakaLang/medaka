@@ -3,7 +3,7 @@
 
 import driver.stage_diags.{diagOfTypeError}
 import driver.diagnostic_value.{
-  Severity(..), Diag(..), DiagId(..), messageText, shownDiag
+  Severity(..), Diag(..), DiagId(..), headText, shownDiag, withCode
 }
 import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
@@ -21,11 +21,11 @@ ppSeverity : Severity -> String
 ppSeverity SevError = "error"
 ppSeverity SevWarning = "warning"
 
--- Render a diagnostic as "severity: message", without its loc.
+-- Render a diagnostic as "severity: message [CODE]", without its loc.
 export
 ppDiag : Diag -> String
 ppDiag (d@(Diag sev _ _ _ _ _ _)) =
-  "\{ppSeverity sev}: \{displayText (messageText d)}"
+  "\{ppSeverity sev}: \{displayText (headText d)}"
 
 -- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
@@ -44,7 +44,7 @@ ppDiagCliLines srcLines file diag = ppShownDiag srcLines file (shownDiag diag)
 ppShownDiag : SrcLines -> String -> Diag -> String
 ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
   let header =
-    "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{messageText d}"
+    "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{headText d}"
   match nthLineChars srcLines sl
     None => header ++ helpLine help
     Some line =>
@@ -56,7 +56,7 @@ ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
 -- them, not just the located ones.  This does NOT invent a location: `--json` reports
 -- `"range":null` for the same diagnostic.
 ppShownDiag _ _ (d@(Diag sev _ _ None help _ _)) =
-  "\{ppSeverity sev}: <unknown location>: \{messageText d}\{helpLine help}"
+  "\{ppSeverity sev}: <unknown location>: \{headText d}\{helpLine help}"
 
 -- The part of a source line to echo with the caret under column [col], and the
 -- caret's column in it: the whole line, or for a very long one the text around
@@ -93,7 +93,7 @@ export
 ppDiagCliOfFile : String -> Diag -> String
 ppDiagCliOfFile file diag = match shownDiag diag
   d@(Diag sev _ _ _ help _ _) =>
-    "\{ppSeverity sev}: \{displayPath file}: \{messageText d}\{helpLine help}"
+    "\{ppSeverity sev}: \{displayPath file}: \{headText d}\{helpLine help}"
 
 -- The structured `help` as a trailing line of the plain output, as `--json`
 -- carries it in its `help` field; absent when the diagnostic has none.
@@ -225,14 +225,20 @@ nthLineChars (SrcLines src starts kept) n
     kept := (n, line)
     Some line
 
--- A load fault with no location prints as its message alone, as `medaka check`
--- prints it; every other diagnostic takes [render]'s located envelope.
+-- A load fault with no location prints as its message and code alone, as `medaka
+-- check` prints it; every other diagnostic takes [render]'s located envelope.
 export
 ppDiagOrBare : (Diag -> String) -> Diag -> String
-ppDiagOrBare _ (Diag _ (Coded RModuleLoad) msg None _ _ _) = msg
-ppDiagOrBare _ (Diag _ (Coded RPackageManifest) msg None _ _ _) = msg
-ppDiagOrBare _ (Diag _ (Coded RTestModuleImport) msg None _ _ _) = msg
+ppDiagOrBare render (d@(Diag _ id msg None _ _ _))
+  | isLoadFault id = withCode id msg
+  | otherwise = render d
 ppDiagOrBare render d = render d
+
+isLoadFault : DiagId -> Bool
+isLoadFault (Coded c) =
+  c == RModuleLoad || c == RPackageManifest || c == RTestModuleImport
+isLoadFault (LintRule _) = False
+
 -- The errors [ds] of one file as the command line prints them.
 export
 ppDiagsOrBare : String -> String -> List Diag -> String
@@ -247,13 +253,13 @@ readFileSafe path =
     Some src => src
     None => resultOr "" (readFile path)
 
--- A type error as one text for a verb that prints no caret block: the message,
--- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+-- A type error as one text for a verb that prints no caret block: the message and its
+-- code, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
 export
 tcDiagText : TcDiag -> String
 tcDiagText d =
-  let (Diag _ _ _ _ help _ _) = diagOfTypeError d
-  "\{messageText (diagOfTypeError d)}\{helpLine help}"
+  let (shown@(Diag _ _ _ _ help _ _)) = diagOfTypeError d
+  "\{headText shown}\{helpLine help}"
 
 -- The text of every type error in [report], module by module.
 export

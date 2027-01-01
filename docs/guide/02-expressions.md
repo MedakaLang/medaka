@@ -52,7 +52,7 @@ without `else` is for side effects only. Dropping the `else` in the program abov
 a type error:
 
 ```
-error: probe.mdk:3:14: type mismatch: String vs Unit
+error: probe.mdk:3:14: type mismatch: String vs Unit [T-TYPE-MISMATCH]
   |
 3 |   let label = if n > 5 then "big"
   |               ^

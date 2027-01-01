@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/alias_member_typo.mdk:3:23: unbound variable `M.sizee`: module `map` has no export `sizee`
+error: test/error_quality_fixtures/resolve/alias_member_typo.mdk:3:23: unbound variable `M.sizee`: module `map` has no export `sizee` [R-UNBOUND]
   |
 3 | main = println (debug (M.sizee (M.fromList [(1, 2)])))
   |                        ^

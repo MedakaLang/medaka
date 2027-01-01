@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/block_comment_banner.mdk:1:0: Medaka has no `/* ... */` comments; write `{- ... -}` or `--`
+error: test/error_quality_fixtures/parse/block_comment_banner.mdk:1:0: Medaka has no `/* ... */` comments; write `{- ... -}` or `--` [L-BLOCKCOMMENT]
   |
 1 | /*****************
   | ^

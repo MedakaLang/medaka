@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/lex/bad_escape.mdk:1:20: invalid escape sequence `\q`; valid escapes are \n \t \r \0 \\ \" \u{...}
+error: test/error_quality_fixtures/lex/bad_escape.mdk:1:20: invalid escape sequence `\q`; valid escapes are \n \t \r \0 \\ \" \u{...} [L-BAD-ESCAPE]
   |
 1 | main = println "bad \q escape"
   |                     ^

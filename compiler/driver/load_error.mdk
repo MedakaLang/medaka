@@ -8,6 +8,8 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import support.diag_codes.{DiagCode(..)}
+import driver.diagnostic_value.{DiagId(..), withCode}
+import driver.parse_diag_adapter.{codedParseError}
 import driver.package_graph.{ImportTarget(..), PackageError(..), faultManifests}
 import list.{head}
 import support.manifest.{controlsEscaped}
@@ -62,6 +64,14 @@ loadErrorMessage (LoadPackages errs notes) =
   joinWith "\n" (map (packageErrorText notes) errs)
 loadErrorMessage (LoadImport written importer target _ notes) =
   controlsEscaped (importErrorText written importer target notes)
+
+-- `loadErrorMessage` with the code the diagnostic of [err] carries.
+export
+codedLoadErrorMessage : LoadError -> String
+codedLoadErrorMessage err = match (err, loadErrorSite "" err)
+  (LoadParseFailed _ _ e, _) => codedParseError e (loadErrorMessage err)
+  (_, Some (code, _, _, _, _)) => withCode (Coded code) (loadErrorMessage err)
+  (_, None) => loadErrorMessage err
 
 -- The diagnostic a load error that names an import stands for: its code, its message,
 -- the file it belongs to (the importing module, else [target]), the source the loader

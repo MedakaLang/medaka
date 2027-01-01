@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/lex/unterminated_char.mdk:1:22: unterminated character literal
+error: test/error_quality_fixtures/lex/unterminated_char.mdk:1:22: unterminated character literal [L-BAD-CHAR-LITERAL]
   |
 1 | main = println (debug 'a)
   |                       ^

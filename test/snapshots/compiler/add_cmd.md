@@ -26,7 +26,7 @@ stages=DESUGAR,MARK
    Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
    runs. -}
 
-import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_error.{LoadError(..), codedLoadErrorMessage}
 import driver.load_graph.{packageFaultsOf}
 import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
@@ -409,7 +409,7 @@ faulted _ _ file key (TailAfterValue n t) =
     "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
 faulted stdlibDir dir file _ ReaderFault =
   match faultsOf stdlibDir dir
-    Some e => ePutStrLn (loadErrorMessage e)
+    Some e => ePutStrLn (codedLoadErrorMessage e)
     None =>
       ePutStrLn
         "medaka add: \{file} has a dependency line the reader refuses; `medaka check` names it"
@@ -478,7 +478,7 @@ atLine manifest n err = any (== (manifest, n)) (faultSites err)
 -- what the graph found.
 takenBack : String -> String -> DepEdit -> LoadError -> <IO> Unit
 takenBack file before edit e =
-  ePutStrLn (loadErrorMessage (withoutNotFetched e))
+  ePutStrLn (codedLoadErrorMessage (withoutNotFetched e))
   restored file before edit
 
 -- Put [before] back over [edit]'s text, and say so.
@@ -507,7 +507,7 @@ replaceText file seen text = match rewriteSource file seen text
   Err why => Err "\{file}: \{hostTextAt file why}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "codedLoadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
@@ -602,7 +602,7 @@ replaceText file seen text = match rewriteSource file seen text
 (DFunDef false "faulted" (PWild PWild PWild PWild (PCon "BadValue")) (EApp (EVar "complain") (EApp (EVar "unwritable") (ELit (LString "the URL")))))
 (DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)")))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") (PVar "key") (PCon "TailAfterValue" (PVar "n") (PVar "t"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the line of `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " has text after its value (`"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`); delete it or correct the line, then run medaka add again")))))
-(DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
+(DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "codedLoadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
 (DTypeSig false "judgeEntry" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "judgeEntry" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (ELit (LString "/medaka.toml"))))
 (DTypeSig false "faultsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError"))))))
@@ -618,7 +618,7 @@ replaceText file seen text = match rewriteSource file seen text
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
 (DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
+(DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "codedLoadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "restored" ((PVar "file") (PVar "before") (PVar "edit")) (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EFieldAccess (EVar "edit") "deText")) (EVar "before")) (arm (PCon "Ok" PWild) () (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: the line was rejected and has been taken back")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: the line was rejected, and could not be taken back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
 (DTypeSig false "withoutNotFetched" (TyFun (TyCon "LoadError") (TyCon "LoadError")))
@@ -628,7 +628,7 @@ replaceText file seen text = match rewriteSource file seen text
 (DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "rewriteSource") (EVar "file")) (EVar "seen")) (EVar "text")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "why")))) (ELit (LString "")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "codedLoadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
@@ -723,7 +723,7 @@ replaceText file seen text = match rewriteSource file seen text
 (DFunDef false "faulted" (PWild PWild PWild PWild (PCon "BadValue")) (EApp (EVar "complain") (EApp (EVar "unwritable") (ELit (LString "the URL")))))
 (DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)")))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") (PVar "key") (PCon "TailAfterValue" (PVar "n") (PVar "t"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the line of `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " has text after its value (`"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`); delete it or correct the line, then run medaka add again")))))
-(DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
+(DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "codedLoadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
 (DTypeSig false "judgeEntry" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "judgeEntry" ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (ELit (LString "/medaka.toml"))))
 (DTypeSig false "faultsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError"))))))
@@ -739,7 +739,7 @@ replaceText file seen text = match rewriteSource file seen text
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
 (DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
+(DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "codedLoadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "restored" ((PVar "file") (PVar "before") (PVar "edit")) (EMatch (EApp (EApp (EApp (EVar "replaceText") (EVar "file")) (EFieldAccess (EVar "edit") "deText")) (EVar "before")) (arm (PCon "Ok" PWild) () (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: the line was rejected and has been taken back")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: the line was rejected, and could not be taken back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
 (DTypeSig false "withoutNotFetched" (TyFun (TyCon "LoadError") (TyCon "LoadError")))

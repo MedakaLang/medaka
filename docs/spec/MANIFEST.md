@@ -39,7 +39,7 @@ was reached by, so a fault in the project root's `y.mdk` is printed as `../y.mdk
 `sub/` prints
 
 ```
-error: ../y.mdk:3:4: type mismatch: Int vs String
+error: ../y.mdk:3:4: type mismatch: Int vs String [T-TYPE-MISMATCH]
   |
 3 | y = "s"
   |     ^
@@ -186,7 +186,7 @@ line 4):
 
 <!-- fixture: reader/ffi-unquoted -->
 ```
-./medaka.toml:4: the line `m = vendor` is not read (unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+./medaka.toml:4: the line `m = vendor` is not read (unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line. [R-PACKAGE-MANIFEST]
 ```
 
 A refused line in `[dependencies]` is worded as that section's lines are, under "What
@@ -367,14 +367,14 @@ The key quoted (`"json5" = "../json5"`, line 5):
 
 <!-- fixture: forms/quoted-key -->
 ```
-./medaka.toml:5: dependency name `"json5"` is quoted, and a dependency name is written bare, as imports write it. Write `json5 = "../json5"`.
+./medaka.toml:5: dependency name `"json5"` is quoted, and a dependency name is written bare, as imports write it. Write `json5 = "../json5"`. [R-PACKAGE-MANIFEST]
 ```
 
 A table (`[dependencies.json5]`, line 4):
 
 <!-- fixture: forms/table -->
 ```
-./medaka.toml:4: `[dependencies.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
+./medaka.toml:4: `[dependencies.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. [R-PACKAGE-MANIFEST]
 ```
 
 A line with no `=` (`json5 "../json5"`; `json5: "../json5"` reads the same with its own
@@ -382,21 +382,21 @@ text, line 5):
 
 <!-- fixture: forms/no-equals -->
 ```
-./medaka.toml:5: the line `json5 "../json5"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`.
+./medaka.toml:5: the line `json5 "../json5"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`. [R-PACKAGE-MANIFEST]
 ```
 
 A name that is not one import segment (`json-5 = "../json5"`, line 5):
 
 <!-- fixture: forms/not-a-name -->
 ```
-./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
+./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest. [R-PACKAGE-MANIFEST]
 ```
 
 A name with a `'` (`json5' = "../json5"`, line 4) reads the same with its own name:
 
 <!-- fixture: reader/prime-key -->
 ```
-./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
+./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest. [R-PACKAGE-MANIFEST]
 ```
 
 A key that is no TOML key (`stdc++ = ""` under `[foreign-libraries]`, line 5) is a
@@ -404,7 +404,7 @@ refused line, and its reason says to quote the key:
 
 <!-- fixture: reader/key-plus -->
 ```
-./medaka.toml:5: the line `stdc++ = ""` is not read (key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+./medaka.toml:5: the line `stdc++ = ""` is not read (key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line. [R-PACKAGE-MANIFEST]
 ```
 
 A line without a key (`k # = """` in `[package]`, line 3) opens no string, so the line
@@ -412,8 +412,8 @@ after it (`zz = vendor`, line 4) is read and reported as well:
 
 <!-- fixture: reader/hash-key -->
 ```
-./medaka.toml:3: the line `k # = """` is not read (expected '=' in: k). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
-./medaka.toml:4: the line `zz = vendor` is not read (unsupported value for key 'zz': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+./medaka.toml:3: the line `k # = """` is not read (expected '=' in: k). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line. [R-PACKAGE-MANIFEST]
+./medaka.toml:4: the line `zz = vendor` is not read (unsupported value for key 'zz': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line. [R-PACKAGE-MANIFEST]
 ```
 
 A dependency line whose key is quoted and whose value opens a multi-line string
@@ -422,7 +422,7 @@ one:
 
 <!-- fixture: reader/quoted-opener -->
 ```
-./medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `'''`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. The lines after it are not read.
+./medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `'''`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. The lines after it are not read. [R-PACKAGE-MANIFEST]
 ```
 
 A header whose segment is quoted is the table it spells (`["target"]` with `profile =
@@ -430,14 +430,14 @@ A header whose segment is quoted is the table it spells (`["target"]` with `prof
 
 <!-- fixture: reader/quoted-target -->
 ```
-./medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+./medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm) [R-PACKAGE-MANIFEST]
 ```
 
 A value followed by text that is not a comment (`json5 = "../json5" then more`, line 4):
 
 <!-- fixture: reader/tail-junk -->
 ```
-./medaka.toml:4: the value of dependency `json5` is not a double-quoted string: `"../json5" then more`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
+./medaka.toml:4: the value of dependency `json5` is not a double-quoted string: `"../json5" then more`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. [R-PACKAGE-MANIFEST]
 ```
 
 A value holding a control character once decoded (`json5 = "../json5\u0000"`, line 5; a
@@ -445,7 +445,7 @@ newline, `\n`, reads the same with `U+000A`):
 
 <!-- fixture: forms/control-char -->
 ```
-./medaka.toml:5: the value of dependency `json5` holds a control character (U+0000), which a path cannot hold. Write the path without the escape.
+./medaka.toml:5: the value of dependency `json5` holds a control character (U+0000), which a path cannot hold. Write the path without the escape. [R-PACKAGE-MANIFEST]
 ```
 
 A line that opens a multi-line string (`description = """` in `[package]`, line 3, with a
@@ -453,7 +453,7 @@ A line that opens a multi-line string (`description = """` in `[package]`, line 
 
 <!-- fixture: reader/mlstring-deps -->
 ```
-./medaka.toml:3: `description` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read.
+./medaka.toml:3: `description` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read. [R-PACKAGE-MANIFEST]
 ```
 
 An array that opens and does not close on its line (`members = [`, line 5) is worded the
@@ -461,7 +461,7 @@ same with `array` in place of `string`:
 
 <!-- fixture: forms/array-opener -->
 ```
-./medaka.toml:5: `members` opens a multi-line array, which medaka.toml does not read; write it on one line. The lines after it are not read.
+./medaka.toml:5: `members` opens a multi-line array, which medaka.toml does not read; write it on one line. The lines after it are not read. [R-PACKAGE-MANIFEST]
 ```
 
 Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, before
@@ -469,7 +469,7 @@ Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, be
 
 <!-- fixture: forms/top-level -->
 ```
-./medaka.toml:1: `dependencies.json5 = "../json5"` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
+./medaka.toml:1: `dependencies.json5 = "../json5"` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. [R-PACKAGE-MANIFEST]
 ```
 
 `dependencies = { json5 = "../json5" }` and `[[dependencies]]`, and their quoted
@@ -481,7 +481,7 @@ quotes, so its lines are read, and judged, as those of `[dependencies]`; the fau
 
 <!-- fixture: forms/quoted-header -->
 ```
-./medaka.toml:4: `["dependencies"]` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`.
+./medaka.toml:4: `["dependencies"]` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`. [R-PACKAGE-MANIFEST]
 ```
 
 When the project also has a directory or module of the name `json5`, the key is a
@@ -566,7 +566,7 @@ An entry that has not been fetched (probe `pgit`, with `MEDAKA_CACHE_DIR` an emp
 directory):
 
 ```
-pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is not fetched: its cache entry `<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd` does not exist or is empty. Run `medaka fetch` in pgit/app to fetch it.
+pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is not fetched: its cache entry `<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd` does not exist or is empty. Run `medaka fetch` in pgit/app to fetch it. [R-PACKAGE-MANIFEST]
 ```
 
 When the project is the working directory the line says `Run \`medaka fetch\` here to
@@ -576,7 +576,7 @@ fault (`medaka fetch` leaves it in place; the text is from a scratch project run
 its directory, as `check main.mdk`, with a file where the entry belongs):
 
 ```
-./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a file where its cache entry belongs: `<cache>/pkg/json5/<commit>` is not a directory. Remove the file, and run `medaka fetch` in . to fetch the entry.
+./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a file where its cache entry belongs: `<cache>/pkg/json5/<commit>` is not a directory. Remove the file, and run `medaka fetch` in . to fetch the entry. [R-PACKAGE-MANIFEST]
 ```
 
 Only `medaka fetch` and `medaka add` make entries, and neither makes a link, so an entry
@@ -584,14 +584,14 @@ reached through a symbolic link (at `<cache>/pkg/<repo>` or at `<commit>`) is re
 nothing under it is read:
 
 ```
-./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a symbolic link where its cache entry belongs: `<cache>/pkg/json5/<commit>` is another directory. Remove the link, and run `medaka fetch` in . to fetch the entry; to build against a working copy, name its directory in the root manifest.
+./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a symbolic link where its cache entry belongs: `<cache>/pkg/json5/<commit>` is another directory. Remove the link, and run `medaka fetch` in . to fetch the entry; to build against a working copy, name its directory in the root manifest. [R-PACKAGE-MANIFEST]
 ```
 
 Not a full commit (probe `pgitshort`; a tag, as in probe `pgittag`, reads the same with
 the tag in place of `3f2a9c1`):
 
 ```
-pgitshort/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `3f2a9c1` is not one. Write the id; `git rev-parse 3f2a9c1` prints it.
+pgitshort/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `3f2a9c1` is not one. Write the id; `git rev-parse 3f2a9c1` prints it. [R-PACKAGE-MANIFEST]
 ```
 
 A source with no `#` at all says `does not name a commit` and ends `` Write the id;
@@ -600,25 +600,25 @@ A source with no `#` at all says `does not name a commit` and ends `` Write the 
 A transport that is not allowed (probe `pgitext`):
 
 ```
-pgitext/app/medaka.toml:5: dependency `json5` (`git+ext::sh -c touch% /tmp/pwned#3f2a9c1e5b7d00112233445566778899aabbccdd`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `ext::sh -c touch% /tmp/pwned`. Only those transports are fetched; another can run a command.
+pgitext/app/medaka.toml:5: dependency `json5` (`git+ext::sh -c touch% /tmp/pwned#3f2a9c1e5b7d00112233445566778899aabbccdd`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `ext::sh -c touch% /tmp/pwned`. Only those transports are fetched; another can run a command. [R-PACKAGE-MANIFEST]
 ```
 
 A value that is not a double-quoted string (probe `pinline`):
 
 ```
-pinline/app/medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `{ git = "https://example.invalid/someone/json5", rev = "3f2a9c1e5b7d00112233445566778899aabbccdd" }`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
+pinline/app/medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `{ git = "https://example.invalid/someone/json5", rev = "3f2a9c1e5b7d00112233445566778899aabbccdd" }`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. [R-PACKAGE-MANIFEST]
 ```
 
 A dotted name (probe `pdotted`):
 
 ```
-./medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest.
+./medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest. [R-PACKAGE-MANIFEST]
 ```
 
 A path that is a file (probe `pfiledir`):
 
 ```
-pfiledir/app/medaka.toml:5: dependency `gamma` names a file, not a directory: `../gamma.txt` (as written), `pfiledir/app/../gamma.txt` (resolved). A dependency is the directory of a package.
+pfiledir/app/medaka.toml:5: dependency `gamma` names a file, not a directory: `../gamma.txt` (as written), `pfiledir/app/../gamma.txt` (resolved). A dependency is the directory of a package. [R-PACKAGE-MANIFEST]
 ```
 
 A git source on a machine that has none of `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` and
@@ -626,7 +626,7 @@ A git source on a machine that has none of `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` 
 empty environment):
 
 ```
-pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`.
+pgit/app/medaka.toml:5: dependency `json5` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`. [R-PACKAGE-MANIFEST]
 ```
 
 A line that the root manifest replaces (I2) is not judged for any of these faults, so a
@@ -636,7 +636,7 @@ Two sources for one name is I2's fault in its git form (probe `ptwocommits`). It
 reported before anything is fetched, and neither line gets a "not fetched" fault:
 
 ```
-dependency `json5` names two sources: `git+https://example.invalid/someone/json5#00000000000000000000000000000000000000aa` (required by `beta` at ptwocommits/app/../beta/medaka.toml:2) and `git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd` (required by `alpha` at ptwocommits/app/../alpha/medaka.toml:2). One name means one directory per build: declare `json5` in the root manifest ptwocommits/app/medaka.toml to choose.
+dependency `json5` names two sources: `git+https://example.invalid/someone/json5#00000000000000000000000000000000000000aa` (required by `beta` at ptwocommits/app/../beta/medaka.toml:2) and `git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd` (required by `alpha` at ptwocommits/app/../alpha/medaka.toml:2). One name means one directory per build: declare `json5` in the root manifest ptwocommits/app/medaka.toml to choose. [R-PACKAGE-MANIFEST]
 ```
 
 #### A package stays inside its repository (P8)
@@ -649,7 +649,7 @@ a path that points into the cache is judged the same way. Probe `pleaky`, whose 
 package `leaky` declares `escape = "../../json5/3f2a…"`, run with the fixture's cache:
 
 ```
-<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd/medaka.toml:5: dependency `escape` names `../../json5/3f2a9c1e5b7d00112233445566778899aabbccdd` (as written), `<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd/../../json5/3f2a9c1e5b7d00112233445566778899aabbccdd` (resolved), outside the fetched repository `<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd` that declares it. A path dependency of a fetched package stays inside its repository.
+<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd/medaka.toml:5: dependency `escape` names `../../json5/3f2a9c1e5b7d00112233445566778899aabbccdd` (as written), `<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd/../../json5/3f2a9c1e5b7d00112233445566778899aabbccdd` (resolved), outside the fetched repository `<cache>/pkg/leaky/3f2a9c1e5b7d00112233445566778899aabbccdd` that declares it. A path dependency of a fetched package stays inside its repository. [R-PACKAGE-MANIFEST]
 ```
 
 A path that does not exist at all is the fault of "A declared directory must exist"
@@ -733,15 +733,15 @@ failure is followed by the graph's remaining faults, and the exit code is 1:
 ```
 medaka fetch: fetching `money` (git+file://<dir>/money#0000000000000000000000000000000000000000)
 medaka fetch: could not fetch `money`: commit 0000000000000000000000000000000000000000 of file://<dir>/money: fatal: unable to read tree (0000000000000000000000000000000000000000)
-./medaka.toml:5: dependency `money` (`git+file://<dir>/money#0000000000000000000000000000000000000000`) is not fetched: its cache entry `<cache>/pkg/money/0000000000000000000000000000000000000000` does not exist or is empty. Run `medaka fetch` here to fetch it.
+./medaka.toml:5: dependency `money` (`git+file://<dir>/money#0000000000000000000000000000000000000000`) is not fetched: its cache entry `<cache>/pkg/money/0000000000000000000000000000000000000000` does not exist or is empty. Run `medaka fetch` here to fetch it. [R-PACKAGE-MANIFEST]
 ```
 
 A graph with another fault, here a fetchable line beside a path that does not exist,
 prints both and fetches nothing:
 
 ```
-./medaka.toml:5: dependency `money` (`git+file://<dir>/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is not fetched: its cache entry `<cache>/pkg/money/64bb2dfdb407d514ac70a85f601c7fb5feb5de70` does not exist or is empty. Run `medaka fetch` here to fetch it.
-./medaka.toml:6: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `./../nowhere` (resolved).
+./medaka.toml:5: dependency `money` (`git+file://<dir>/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is not fetched: its cache entry `<cache>/pkg/money/64bb2dfdb407d514ac70a85f601c7fb5feb5de70` does not exist or is empty. Run `medaka fetch` here to fetch it. [R-PACKAGE-MANIFEST]
+./medaka.toml:6: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `./../nowhere` (resolved). [R-PACKAGE-MANIFEST]
 ```
 
 The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (known: none)`,
@@ -928,7 +928,7 @@ medaka add: a dependency is declared twice in <dir>/app/medaka.toml (lines 7 8):
 ```
 
 ```
-<dir>/app/medaka.toml:7: the line `json5 "../x"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`.
+<dir>/app/medaka.toml:7: the line `json5 "../x"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`. [R-PACKAGE-MANIFEST]
 medaka add: nothing was written
 ```
 
@@ -987,7 +987,7 @@ bytes it had, with the fault printed as `check` prints it and exit code 1, in tw
   makes them, and the project was clean without it.
 
 ```
-<dir>/app/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, use a commit of the package whose `[package] name` is another name, and declare it under that name.
+<dir>/app/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, use a commit of the package whose `[package] name` is another name, and declare it under that name. [R-PACKAGE-MANIFEST]
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -1003,7 +1003,7 @@ stays, the fault is printed and `add` exits 1 (a project whose `[dependencies]` 
 holds `nowhere = "../nowhere"`):
 
 ```
-<dir>/app/medaka.toml:7: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `<dir>/app/../nowhere` (resolved).
+<dir>/app/medaka.toml:7: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `<dir>/app/../nowhere` (resolved). [R-PACKAGE-MANIFEST]
 ```
 
 Some faults are only seen after the cache is filled: a package whose dependencies are not
@@ -1018,8 +1018,8 @@ project that had no fault; the manifest is byte for byte as it was, the fault is
 printed once, and `q` is in the cache):
 
 ```
-<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.
-<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/x` (resolved).
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. [R-PACKAGE-MANIFEST]
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/x` (resolved). [R-PACKAGE-MANIFEST]
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -1100,7 +1100,7 @@ case, taken from a run of the probe named beside it. Paths are printed as the lo
 `alpha` gives `app` nothing, and `app` giving `alpha` a `gamma` does not either.
 
 ```
-error: app/second.mdk:1:0: import `gamma.core` in app/second.mdk: `gamma` is a dependency of `alpha` (declared at app/../alpha/medaka.toml:6); `app` does not declare it. Add `gamma = "../gamma"` under `[dependencies]` in app/medaka.toml.
+error: app/second.mdk:1:0: import `gamma.core` in app/second.mdk: `gamma` is a dependency of `alpha` (declared at app/../alpha/medaka.toml:6); `app` does not declare it. Add `gamma = "../gamma"` under `[dependencies]` in app/medaka.toml. [R-MODULE-LOAD]
 ```
 
 (probe `p5352`: `app` imports `alpha`, which declares `gamma`, and imports
@@ -1108,7 +1108,7 @@ error: app/second.mdk:1:0: import `gamma.core` in app/second.mdk: `gamma` is a d
 declared by the project that depends on it:
 
 ```
-error: app/../alpha/api.mdk:1:0: import `gamma.core` in app/../alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:7); `alpha` does not declare it. Add `gamma = "../gamma"` under `[dependencies]` in app/../alpha/medaka.toml.
+error: app/../alpha/api.mdk:1:0: import `gamma.core` in app/../alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:7); `alpha` does not declare it. Add `gamma = "../gamma"` under `[dependencies]` in app/../alpha/medaka.toml. [R-MODULE-LOAD]
 ```
 
 (probe `pinherit`.) The line to add is written from the importer's manifest, so a
@@ -1117,7 +1117,7 @@ nested importer gets a different path from its declarer's: with `app` declaring
 (`test/cross_project_fixtures/graph/pdepth`):
 
 ```
-error: app/../libs/alpha/api.mdk:1:0: import `gamma.core` in app/../libs/alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:6); `alpha` does not declare it. Add `gamma = "../../gamma"` under `[dependencies]` in app/../libs/alpha/medaka.toml.
+error: app/../libs/alpha/api.mdk:1:0: import `gamma.core` in app/../libs/alpha/api.mdk: `gamma` is a dependency of `app` (declared at app/medaka.toml:6); `alpha` does not declare it. Add `gamma = "../../gamma"` under `[dependencies]` in app/../libs/alpha/medaka.toml. [R-MODULE-LOAD]
   |
 1 | import gamma.core as G
   | ^
@@ -1130,7 +1130,7 @@ and the dependencies it declares, or ends `` `alpha` declares no dependencies.``
 when it declares none:
 
 ```
-error: app/../alpha/api.mdk:1:0: import `apponly` in app/../alpha/api.mdk: no module `apponly` in package `alpha` (app/../alpha) or the stdlib. `alpha` declares: `gamma`, `delta`.
+error: app/../alpha/api.mdk:1:0: import `apponly` in app/../alpha/api.mdk: no module `apponly` in package `alpha` (app/../alpha) or the stdlib. `alpha` declares: `gamma`, `delta`. [R-MODULE-LOAD]
   |
 1 | import apponly as G
   | ^
@@ -1147,7 +1147,7 @@ stdlib's module list.
 packages that require one name at two directories are rejected:
 
 ```
-dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by `alpha` at app/../alpha/medaka.toml:6) and `app/../beta/../gamma2` (required by `beta` at app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest app/medaka.toml to choose.
+dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by `alpha` at app/../alpha/medaka.toml:6) and `app/../beta/../gamma2` (required by `beta` at app/../beta/medaka.toml:6). One name means one directory per build: declare `gamma` in the root manifest app/medaka.toml to choose. [R-PACKAGE-MANIFEST]
 ```
 
 (probe `p5351`, with `app` declaring `alpha` and `beta`, each declaring `gamma` at a
@@ -1160,7 +1160,7 @@ for one name in one manifest are the same fault, and say so
 instead (`test/cross_project_fixtures/graph/pduplicate`, `app` declaring `gamma` on lines 7 and 8):
 
 ```
-dependency `gamma` is declared twice in app/medaka.toml (lines 7 and 8): keep one.
+dependency `gamma` is declared twice in app/medaka.toml (lines 7 and 8): keep one. [R-PACKAGE-MANIFEST]
 ```
 
 Two spellings of one directory are one directory, so `../gamma` and
@@ -1176,7 +1176,7 @@ required it, naming the line that replaced it (`rootOverrides`,
 `compiler/driver/package_graph.mdk:1659`):
 
 ```
-proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
+proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7). [W-PACKAGE-OVERRIDE]
 ```
 
 (`medaka check` of probe `proottie`.) A replaced line may be a git source, and the line
@@ -1185,7 +1185,7 @@ that replaces it a path, which is how to work on a dependency of a dependency: p
 `json5 = "../json5local"`:
 
 ```
-pgitoverride/app/../alpha/medaka.toml:5: note: dependency `json5` of `alpha` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is replaced by the root manifest's `json5 = "../json5local"` (pgitoverride/app/medaka.toml:6).
+pgitoverride/app/../alpha/medaka.toml:5: note: dependency `json5` of `alpha` (`git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd`) is replaced by the root manifest's `json5 = "../json5local"` (pgitoverride/app/medaka.toml:6). [W-PACKAGE-OVERRIDE]
 ```
 
 The note is a warning with the code `W-PACKAGE-OVERRIDE` and does not change the exit
@@ -1205,20 +1205,20 @@ entry's manifest), whose modules are known by unprefixed ids as the stdlib's are
 The manifest is rejected, whichever file is the entry, at the manifest line:
 
 ```
-./medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either, and a package named `crypto` cannot be declared here. To declare it, rename the package in ./../fakecrypto/medaka.toml and declare it under its new name.
+./medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either, and a package named `crypto` cannot be declared here. To declare it, rename the package in ./../fakecrypto/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 (probe `p5341a`.) The stdlib module spelling, for `list = "../mylist"` (probe `pbare`):
 
 ```
-./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name.
+./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 The declaring package's own directory, for `lib = "../libdep"` beside a `lib/`
 directory of the package (probe `p5341b`):
 
 ```
-./medaka.toml:6: dependency `lib` has the name of the directory `./lib` of this package, so `import lib.x` could mean either, and a package named `lib` cannot be declared here. To declare it, rename the directory `./lib`, or rename the package in ./../libdep/medaka.toml and declare it under its new name.
+./medaka.toml:6: dependency `lib` has the name of the directory `./lib` of this package, so `import lib.x` could mean either, and a package named `lib` cannot be declared here. To declare it, rename the directory `./lib`, or rename the package in ./../libdep/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 A top-level directory of the declaring package that is itself a package root (I5) is
@@ -1247,7 +1247,7 @@ same way, at the dependency's line, and the message names the root package (`tes
 where `alpha` declares `util` and `app` has a `util/` directory):
 
 ```
-./../alpha/medaka.toml:5: dependency `util` has the name of the directory `./util` of the root package `app`, so `import util.x` could mean either, and a package named `util` cannot be declared here. To declare it, rename the directory `./util`, or rename the package in ./../alpha/../utilpkg/medaka.toml and declare it under its new name.
+./../alpha/medaka.toml:5: dependency `util` has the name of the directory `./util` of the root package `app`, so `import util.x` could mean either, and a package named `util` cannot be declared here. To declare it, rename the directory `./util`, or rename the package in ./../alpha/../utilpkg/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 The check reads the package root and not the entry's directory, so the verdict is
@@ -1260,7 +1260,7 @@ through to a search root. With `gamma` declared and no `extra` in it (probe
 `pfallthrough`, where `src/gamma/extra.mdk` exists beside the entry):
 
 ```
-error: app/src/main.mdk:2:0: import `gamma.extra` in app/src/main.mdk: package `gamma` (app/../gamma) has no module `extra`. Its modules: `core`.
+error: app/src/main.mdk:2:0: import `gamma.extra` in app/src/main.mdk: package `gamma` (app/../gamma) has no module `extra`. Its modules: `core`. [R-MODULE-LOAD]
   |
 2 | import gamma.extra as X
   | ^
@@ -1270,14 +1270,14 @@ The list names at most twenty modules and then `and N more`. A bare import of a
 package name is a different mistake and says so (`test/cross_project_fixtures/graph/pbareimport`):
 
 ```
-error: app/main.mdk:1:0: import `gamma`: `gamma` is a package, not a module. Import one of its modules, for example `import gamma.core`.
+error: app/main.mdk:1:0: import `gamma`: `gamma` is a package, not a module. Import one of its modules, for example `import gamma.core`. [R-MODULE-LOAD]
 ```
 
 **A declared directory must exist.** A dependency whose directory is not on disk
 is a manifest fault even when nothing imports it (probe `p5342c`):
 
 ```
-app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `app/../nowhere` (resolved).
+app/medaka.toml:6: dependency `beta` names a directory that does not exist: `../nowhere` (as written), `app/../nowhere` (resolved). [R-PACKAGE-MANIFEST]
 ```
 
 A directory that is missing under a name the entry manifest replaced is not a fault.
@@ -1305,7 +1305,7 @@ spells it. Probe `plinknested` (its row writes the link): `app/lnk` links to `su
 and `app/sub/` holds a manifest, so `import lnk.y` in `app` prints
 
 ```
-error: main.mdk:1:0: import `lnk.y` in main.mdk: ./sub/inner/y.mdk belongs to package `sub` (./sub), not to `app`. Add `sub = "./sub"` under `[dependencies]` in ./medaka.toml.
+error: main.mdk:1:0: import `lnk.y` in main.mdk: ./sub/inner/y.mdk belongs to package `sub` (./sub), not to `app`. Add `sub = "./sub"` under `[dependencies]` in ./medaka.toml. [R-MODULE-LOAD]
 ```
 
 A link into the interior of a package that the importer declares is refused beside its
@@ -1313,7 +1313,7 @@ name, whichever spelling comes first (probe `plinkpkg`, where `app` declares `pk
 `dapp/link` links to `../pkg/inner`):
 
 ```
-error: linkfirst.mdk:1:0: import `link.y` in linkfirst.mdk: ./../pkg/inner/y.mdk belongs to package `pkg` (./../pkg), not to `app`. `app` declares it as `pkg`: write `import pkg.inner.y`.
+error: linkfirst.mdk:1:0: import `link.y` in linkfirst.mdk: ./../pkg/inner/y.mdk belongs to package `pkg` (./../pkg), not to `app`. `app` declares it as `pkg`: write `import pkg.inner.y`. [R-MODULE-LOAD]
 ```
 
 A link into the stdlib's interior is the stdlib's (probe `plinkstd`, `app/cr` linked to
@@ -1345,7 +1345,7 @@ the same package is the fault, and the remedy names the declared one (probe `pve
 `gamma.core`):
 
 ```
-error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.
+error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`. [R-MODULE-LOAD]
 ```
 
 The import is a fault whichever of the two spellings comes first (probe `pvendortype`
@@ -1355,7 +1355,7 @@ When the importer's package does not declare it, the remedy is the line to add (
 `medaka.toml`):
 
 ```
-error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml.
+error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml. [R-MODULE-LOAD]
 ```
 
 The path is written from the importer's manifest, as I1's is, and the key is the
@@ -1371,14 +1371,14 @@ is the same from every importer: from a dependency's file
 `d`'s manifest):
 
 ```
-error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./../d/medaka.toml.
+error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./../d/medaka.toml. [R-MODULE-LOAD]
 ```
 
 and through a declared name (probe `pdepnestname`: `app` declares `d` and imports
 `d.inner.y`; the line is for `app`'s manifest):
 
 ```
-error: main.mdk:1:0: import `d.inner.y` in main.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `app`. Add `inner = "../d/inner"` under `[dependencies]` in ./medaka.toml.
+error: main.mdk:1:0: import `d.inner.y` in main.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `app`. Add `inner = "../d/inner"` under `[dependencies]` in ./medaka.toml. [R-MODULE-LOAD]
 ```
 
 When the package's name is no key (`my-app` is not one import segment, `let` is a
@@ -1389,14 +1389,14 @@ the package in its own manifest. The extent row `extent: a package whose name is
 dependency key ...` runs each name; `my-app`, beside the entry:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name. [R-MODULE-LOAD]
 ```
 
 A nested package that has the importer's own name is a different package, and says so; its
 name is a key the importer's manifest accepts, and the line is offered:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to a different package that is also named `app` (./inner), not to the one that imports it. Add `app = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import app.x`.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to a different package that is also named `app` (./inner), not to the one that imports it. Add `app = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import app.x`. [R-MODULE-LOAD]
 ```
 
 The importer's own package, reached through a dependency on its parent (`outer/app/`
@@ -1404,7 +1404,7 @@ declares `outer = ".."` and imports `outer.app.helper`), is the importer's own, 
 remedy is the import that reaches it from there:
 
 ```
-error: v2.mdk:1:0: import `outer.app.helper` in v2.mdk: ./../app/helper.mdk belongs to this package, `app` (./../app), which a dependency on its parent reaches. Write `import helper`.
+error: v2.mdk:1:0: import `outer.app.helper` in v2.mdk: ./../app/helper.mdk belongs to this package, `app` (./../app), which a dependency on its parent reaches. Write `import helper`. [R-MODULE-LOAD]
 ```
 
 A dependency is a package, so its directory holds a manifest, and the fault of an
@@ -1414,7 +1414,7 @@ a package (the extent row `extent: an importer in a dependency whose manifest de
 nothing gets the line added there`, run in `app/`):
 
 ```
-error: vendor/d/api.mdk:1:0: import `inner.y` in ./vendor/d/api.mdk: ./vendor/d/inner/y.mdk belongs to package `inner` (./vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./vendor/d/medaka.toml.
+error: vendor/d/api.mdk:1:0: import `inner.y` in ./vendor/d/api.mdk: ./vendor/d/inner/y.mdk belongs to package `inner` (./vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./vendor/d/medaka.toml. [R-MODULE-LOAD]
 ```
 
 Adding that line to `vendor/d/medaka.toml` is enough, and the program loads and prints
@@ -1427,7 +1427,7 @@ the package's name is no key there: `d` declares `g` already. With `d` declaring
 ...`, run in `app/`):
 
 ```
-error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `g` (./../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. `g` cannot be the key of that line: `g` is a key this manifest declares already. Rename the package `g` in ./../d/inner/medaka.toml, then declare it under its new name.
+error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `g` (./../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. `g` cannot be the key of that line: `g` is a key this manifest declares already. Rename the package `g` in ./../d/inner/medaka.toml, then declare it under its new name. [R-MODULE-LOAD]
 ```
 
 The text names one way out. Where the key is taken by another line of the importer's own
@@ -1460,7 +1460,7 @@ spelling; it is refused, and the remedy is the stdlib's name (probe `pstdcross`,
 `app/std` a link to the stdlib directory; the fixture holds no link, and its row writes one):
 
 ```
-error: main.mdk:1:0: import `std.list` in main.mdk: ./std/list.mdk belongs to the stdlib, not to `app`. Write `import list`.
+error: main.mdk:1:0: import `std.list` in main.mdk: ./std/list.mdk belongs to the stdlib, not to `app`. Write `import list`. [R-MODULE-LOAD]
 ```
 
 A nested package that nothing imports across is untouched. A file that is the entry of
@@ -1548,7 +1548,7 @@ beside it does not answer that file's `import list`. `check` accepts it, and `ru
 
 <!-- fixture: doors/e6/app/hm.mdk run 1 -->
 ```
-error: hm.mdk: no `main` in this file; add `main = ...`
+error: hm.mdk: no `main` in this file; add `main = ...` [W-MAIN-MISSING]
 ```
 
 **E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
@@ -1570,52 +1570,52 @@ error: sub/load.mdk:1:0: unknown module: nosuch; available modules:
 
 <!-- fixture: doors/e10/app/lnk_type.mdk check 1 -->
 ```
-error: sub/typ.mdk:3:7: type mismatch: Int vs String
+error: sub/typ.mdk:3:7: type mismatch: Int vs String [T-TYPE-MISMATCH]
 ```
 
 <!-- fixture: doors/e10/app/lnk_alone.mdk check 1 -->
 ```
-error: sub/alone.mdk:2:7: type mismatch: Int vs String
+error: sub/alone.mdk:2:7: type mismatch: Int vs String [T-TYPE-MISMATCH]
 ```
 
 <!-- fixture: doors/e10/app/lnk_alone.mdk run 1 -->
 ```
-error: sub/alone.mdk:2:7: type mismatch: Int vs String
+error: sub/alone.mdk:2:7: type mismatch: Int vs String [T-TYPE-MISMATCH]
 ```
 
 <!-- fixture: doors/e10/app/lnk_alone.mdk build 1 -->
 ```
-error: sub/alone.mdk:2:7: type mismatch: Int vs String
+error: sub/alone.mdk:2:7: type mismatch: Int vs String [T-TYPE-MISMATCH]
 ```
 
 <!-- fixture: doors/e10/app/lnk_alone.mdk check-policy 1 -->
 ```
-error: sub/alone.mdk:2:7: type mismatch: Int vs String
+error: sub/alone.mdk:2:7: type mismatch: Int vs String [T-TYPE-MISMATCH]
 ```
 
 <!-- fixture: doors/e10/app/lnk_unparsed.mdk check 1 -->
 ```
-error: sub/unparsed.mdk:2:9: unexpected `)`
+error: sub/unparsed.mdk:2:9: unexpected `)` [P-PARSE]
 ```
 
 <!-- fixture: doors/e10/app/lnk_unparsed.mdk run 1 -->
 ```
-error: sub/unparsed.mdk:2:9: unexpected `)`
+error: sub/unparsed.mdk:2:9: unexpected `)` [P-PARSE]
 ```
 
 <!-- fixture: doors/e10/app/lnk_unparsed.mdk build 1 -->
 ```
-error: sub/unparsed.mdk:2:9: unexpected `)`
+error: sub/unparsed.mdk:2:9: unexpected `)` [P-PARSE]
 ```
 
 <!-- fixture: doors/e10/app/lnk_unparsed.mdk check-policy 1 -->
 ```
-error: sub/unparsed.mdk:2:9: unexpected `)`
+error: sub/unparsed.mdk:2:9: unexpected `)` [P-PARSE]
 ```
 
 <!-- fixture: doors/e10/app/lnk_unparsed.mdk test 1 -->
 ```
-error: sub/unparsed.mdk:2:9: unexpected `)`
+error: sub/unparsed.mdk:2:9: unexpected `)` [P-PARSE]
 ```
 
 What is named after the command keeps the user's spelling: `medaka build lnk.mdk` writes
@@ -1636,7 +1636,7 @@ of `a` that `app` does not declare:
 
 <!-- fixture: doors/t1/app/und_test.mdk test 1 -->
 ```
-error: und_test.mdk:1:0: import `b.x` in und_test.mdk: `b` is a dependency of `a` (declared at ./../a/medaka.toml:5); `app` does not declare it. Add `b = "../b"` under `[dependencies]` in ./medaka.toml.
+error: und_test.mdk:1:0: import `b.x` in und_test.mdk: `b` is a dependency of `a` (declared at ./../a/medaka.toml:5); `app` does not declare it. Add `b = "../b"` under `[dependencies]` in ./medaka.toml. [R-MODULE-LOAD]
   |
 1 | import b.x as B
   | ^
@@ -1704,12 +1704,12 @@ directory that does not exist:
 
 <!-- fixture: doors/g2/app/main.mdk lint 1 -->
 ```
-./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved). [R-PACKAGE-MANIFEST]
 ```
 
 <!-- fixture: doors/g2/app/main.mdk doc 1 -->
 ```
-./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved). [R-PACKAGE-MANIFEST]
 ```
 
 `medaka mcp`'s `medaka_check` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
@@ -1877,7 +1877,7 @@ refused, and the fault names the line to write:
 
 <!-- fixture: keys/alias -->
 ```
-./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`.
+./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`. [R-PACKAGE-MANIFEST]
 ```
 
 With that line and `import gamma.core` the project loads. A key that differs from the name
@@ -1891,12 +1891,12 @@ its own manifest:
 
 <!-- fixture: keys/not-a-key -->
 ```
-./medaka.toml:5: dependency `my_app` is the package `my-app` (./../gamma), and a dependency is declared under its package's own name, which `my-app` cannot be: a dependency name is one import segment. Rename the package in ./../gamma/medaka.toml, then declare it under its new name.
+./medaka.toml:5: dependency `my_app` is the package `my-app` (./../gamma), and a dependency is declared under its package's own name, which `my-app` cannot be: a dependency name is one import segment. Rename the package in ./../gamma/medaka.toml, then declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 <!-- fixture: keys/reserved-word -->
 ```
-./medaka.toml:5: dependency `lett` is the package `let` (./../gamma), and a dependency is declared under its package's own name, which `let` cannot be: `let` is a reserved word of the language, so `import let.x` cannot be written. Rename the package in ./../gamma/medaka.toml, then declare it under its new name.
+./medaka.toml:5: dependency `lett` is the package `let` (./../gamma), and a dependency is declared under its package's own name, which `let` cannot be: `let` is a reserved word of the language, so `import let.x` cannot be written. Rename the package in ./../gamma/medaka.toml, then declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
 Once the package is named `my_app` in its manifest and declared under that name, the project
@@ -1915,8 +1915,8 @@ package `shared` as `sh`, and `mid`, which `app` declares, declaring it as `core
 
 <!-- fixture: keys/twonames -->
 ```
-./medaka.toml:5: dependency `sh` is the package `shared` (./../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`.
-./../mid/medaka.toml:5: dependency `core2` is the package `shared` (./../mid/../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`.
+./medaka.toml:5: dependency `sh` is the package `shared` (./../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`. [R-PACKAGE-MANIFEST]
+./../mid/medaka.toml:5: dependency `core2` is the package `shared` (./../mid/../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`. [R-PACKAGE-MANIFEST]
 ```
 
 The fixture `test/cross_project_fixtures/twonames` is the program that loads: `app` and `mid`
@@ -1931,12 +1931,12 @@ name that cannot be a key asks for another commit of it:
 
 <!-- fixture: keys/git -->
 ```
-./medaka.toml:5: dependency `j` is the package `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name. Write `json5 = "git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd"`, then import it as `json5.<module>`.
+./medaka.toml:5: dependency `j` is the package `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name. Write `json5 = "git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd"`, then import it as `json5.<module>`. [R-PACKAGE-MANIFEST]
 ```
 
 <!-- fixture: keys/git-not-a-key -->
 ```
-./medaka.toml:5: dependency `j` is the package `my-lib` (<cache>/pkg/my-lib/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name, which `my-lib` cannot be: a dependency name is one import segment. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name.
+./medaka.toml:5: dependency `j` is the package `my-lib` (<cache>/pkg/my-lib/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name, which `my-lib` cannot be: a dependency name is one import segment. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name. [R-PACKAGE-MANIFEST]
 ```
 
 **A dependency is a package.** The directory a line names holds a `medaka.toml`, and the
@@ -1946,19 +1946,19 @@ with a manifest that names nothing:
 
 <!-- fixture: keys/no-manifest -->
 ```
-./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`.
+./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`. [R-PACKAGE-MANIFEST]
 ```
 
 <!-- fixture: keys/no-name -->
 ```
-./medaka.toml:5: dependency `gamma` (./../gamma) has a medaka.toml with no `[package] name` the reader reads, and a dependency is a package: a directory whose medaka.toml names it. Add `name = "gamma"` under `[package]` in ./../gamma/medaka.toml.
+./medaka.toml:5: dependency `gamma` (./../gamma) has a medaka.toml with no `[package] name` the reader reads, and a dependency is a package: a directory whose medaka.toml names it. Add `name = "gamma"` under `[package]` in ./../gamma/medaka.toml. [R-PACKAGE-MANIFEST]
 ```
 
 For a git line the text asks for another commit instead of an edit:
 
 <!-- fixture: keys/git-no-manifest -->
 ```
-./medaka.toml:5: dependency `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Use a commit of it whose medaka.toml has `[package]` and `name = "json5"`.
+./medaka.toml:5: dependency `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Use a commit of it whose medaka.toml has `[package]` and `name = "json5"`. [R-PACKAGE-MANIFEST]
 ```
 
 A manifest the reader cannot read, or whose `name` is not a string, keeps its own fault alone.
@@ -1970,7 +1970,7 @@ the stdlib's modules are imported by their own names.
 
 <!-- fixture: keys/stdlib -->
 ```
-./medaka.toml:5: dependency `s` names the stdlib (<stdlib>), which is not a dependency: its modules are imported by their own names, such as `import list`. Remove the line.
+./medaka.toml:5: dependency `s` names the stdlib (<stdlib>), which is not a dependency: its modules are imported by their own names, such as `import list`. Remove the line. [R-PACKAGE-MANIFEST]
 ```
 
 The extent of a file no longer depends on the load. A directory that holds a manifest is a
@@ -2090,7 +2090,7 @@ the directory is not searched and which root line would search it:
 
 <!-- fixture: libraries/unused-dir 0 -->
 ```
-./../dep/medaka.toml:5: note: the directory `vendor` of the foreign library `twice` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `twice = "../dep/vendor"` under [foreign-libraries] in ./medaka.toml.
+./../dep/medaka.toml:5: note: the directory `vendor` of the foreign library `twice` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `twice = "../dep/vendor"` under [foreign-libraries] in ./medaka.toml. [W-FFI-LIB-DIR-UNUSED]
 ```
 
 The note is `W-FFI-LIB-DIR-UNUSED` and the error is `B-FFI-LIB-NOT-FOUND`; under
@@ -2110,7 +2110,7 @@ before anything is compiled. `build` prints:
 
 <!-- fixture: libraries/not-a-string 1 -->
 ```
-./medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+./medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none [R-PACKAGE-MANIFEST]
 ```
 
 Every package's section is read the same way, so a dependency's value that is not a
@@ -2123,7 +2123,7 @@ TOML writes it, so the fault holds no control character itself. Here `dep` holds
 
 <!-- fixture: libraries/dep-not-a-string 1 -->
 ```
-./../dep/medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+./../dep/medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none [R-PACKAGE-MANIFEST]
 ```
 
 ### Order, and one limit

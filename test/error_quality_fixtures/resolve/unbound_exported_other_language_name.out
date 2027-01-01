@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unbound_exported_other_language_name.mdk:2:23: unbound variable `concat`
+error: test/error_quality_fixtures/resolve/unbound_exported_other_language_name.mdk:2:23: unbound variable `concat` [R-UNBOUND]
   |
 2 | main = println (debug (concat [[1], [2]]))
   |                        ^

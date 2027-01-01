@@ -1,5 +1,5 @@
 # META
-source_lines=2352
+source_lines=2354
 stages=DESUGAR,MARK
 # SOURCE
 import types.tc_drive.{
@@ -100,7 +100,8 @@ import backend.llvm_symbols as LlvmSymbols
 export import driver.diagnostic_value.{
   Severity(..), Fix(..), FileDiags(..), hasDiags, Diag(..), Places(..),
   DiagId(..), mkDiag, diagIdText, anyErrorIn, diagIdKind, diagIdIsSyntax,
-  diagIsError, diagIsWarn, diagKind, eachPlace, messageText, repeatOf, shownDiag
+  diagIsError, diagIsWarn, diagKind, eachPlace, messageText, repeatOf,
+  shownDiag, withCode
 }
 
 -- compiler/driver/diagnostics.mdk — runs the front end over a file or a loaded
@@ -1477,7 +1478,8 @@ withOverrideNotes notes buckets =
 
 export
 emitOverrideNotes : List OverrideNote -> <IO> Unit
-emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
+emitOverrideNotes notes =
+  each (n => ePutStrLn (withCode (Coded WPackageOverride) n.onText)) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool
@@ -2403,7 +2405,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DUse true (UseGroup ("driver" "test_siblings") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "hasDiags" false) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "anyErrorIn" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "messageText" false) (mem "repeatOf" false) (mem "shownDiag" false))))
+(DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "hasDiags" false) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "anyErrorIn" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "messageText" false) (mem "repeatOf" false) (mem "shownDiag" false) (mem "withCode" false))))
 (DTypeSig true "ppResolveErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ppResolveErrorsByFile" ((PVar "pairs")) (EApp (EVar "ppDiagBuckets") (EApp (EApp (EVar "map") (EVar "resolveBucket")) (EVar "pairs"))))
 (DTypeSig true "analyze" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
@@ -2588,7 +2590,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DTypeSig true "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "withOverrideNotes" ((PVar "notes") (PVar "buckets")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "pushDiags") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "acc")))) (EVar "buckets")) (EVar "notes")))
 (DTypeSig true "emitOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EVar "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
+(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EVar "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "WPackageOverride"))) (EFieldAccess (EVar "n") "onText"))))) (EVar "notes")))
 (DTypeSig false "bucketsResolveRejected" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
 (DFunDef false "bucketsResolveRejected" ((PVar "buckets")) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "resolveRejected") (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets")))
 (DTypeSig true "projectEntrySchemes" (TyFun (TyCon "ProjectLoad") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))
@@ -2775,7 +2777,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DUse true (UseGroup ("driver" "test_siblings") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
-(DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "hasDiags" false) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "anyErrorIn" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "messageText" false) (mem "repeatOf" false) (mem "shownDiag" false))))
+(DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "FileDiags" true) (mem "hasDiags" false) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "anyErrorIn" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "diagKind" false) (mem "eachPlace" false) (mem "messageText" false) (mem "repeatOf" false) (mem "shownDiag" false) (mem "withCode" false))))
 (DTypeSig true "ppResolveErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))) (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ppResolveErrorsByFile" ((PVar "pairs")) (EApp (EVar "ppDiagBuckets") (EApp (EApp (EMethodRef "map") (EVar "resolveBucket")) (EVar "pairs"))))
 (DTypeSig true "analyze" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
@@ -2960,7 +2962,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DTypeSig true "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "withOverrideNotes" ((PVar "notes") (PVar "buckets")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "pushDiags") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "acc")))) (EVar "buckets")) (EVar "notes")))
 (DTypeSig true "emitOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EDictApp "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EFieldAccess (EVar "n") "onText")))) (EVar "notes")))
+(DFunDef false "emitOverrideNotes" ((PVar "notes")) (EApp (EApp (EDictApp "each") (ELam ((PVar "n")) (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "WPackageOverride"))) (EFieldAccess (EVar "n") "onText"))))) (EVar "notes")))
 (DTypeSig false "bucketsResolveRejected" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
 (DFunDef false "bucketsResolveRejected" ((PVar "buckets")) (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EApp (EVar "resolveRejected") (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets")))
 (DTypeSig true "projectEntrySchemes" (TyFun (TyCon "ProjectLoad") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))))

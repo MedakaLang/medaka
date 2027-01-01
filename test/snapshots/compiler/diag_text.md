@@ -1,5 +1,5 @@
 # META
-source_lines=264
+source_lines=270
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_text.mdk — a diagnostic as the command line prints it: the header
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 
 import driver.stage_diags.{diagOfTypeError}
 import driver.diagnostic_value.{
-  Severity(..), Diag(..), DiagId(..), messageText, shownDiag
+  Severity(..), Diag(..), DiagId(..), headText, shownDiag, withCode
 }
 import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
@@ -25,11 +25,11 @@ ppSeverity : Severity -> String
 ppSeverity SevError = "error"
 ppSeverity SevWarning = "warning"
 
--- Render a diagnostic as "severity: message", without its loc.
+-- Render a diagnostic as "severity: message [CODE]", without its loc.
 export
 ppDiag : Diag -> String
 ppDiag (d@(Diag sev _ _ _ _ _ _)) =
-  "\{ppSeverity sev}: \{displayText (messageText d)}"
+  "\{ppSeverity sev}: \{displayText (headText d)}"
 
 -- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
@@ -48,7 +48,7 @@ ppDiagCliLines srcLines file diag = ppShownDiag srcLines file (shownDiag diag)
 ppShownDiag : SrcLines -> String -> Diag -> String
 ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
   let header =
-    "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{messageText d}"
+    "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{headText d}"
   match nthLineChars srcLines sl
     None => header ++ helpLine help
     Some line =>
@@ -60,7 +60,7 @@ ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
 -- them, not just the located ones.  This does NOT invent a location: `--json` reports
 -- `"range":null` for the same diagnostic.
 ppShownDiag _ _ (d@(Diag sev _ _ None help _ _)) =
-  "\{ppSeverity sev}: <unknown location>: \{messageText d}\{helpLine help}"
+  "\{ppSeverity sev}: <unknown location>: \{headText d}\{helpLine help}"
 
 -- The part of a source line to echo with the caret under column [col], and the
 -- caret's column in it: the whole line, or for a very long one the text around
@@ -97,7 +97,7 @@ export
 ppDiagCliOfFile : String -> Diag -> String
 ppDiagCliOfFile file diag = match shownDiag diag
   d@(Diag sev _ _ _ help _ _) =>
-    "\{ppSeverity sev}: \{displayPath file}: \{messageText d}\{helpLine help}"
+    "\{ppSeverity sev}: \{displayPath file}: \{headText d}\{helpLine help}"
 
 -- The structured `help` as a trailing line of the plain output, as `--json`
 -- carries it in its `help` field; absent when the diagnostic has none.
@@ -229,14 +229,20 @@ nthLineChars (SrcLines src starts kept) n
     kept := (n, line)
     Some line
 
--- A load fault with no location prints as its message alone, as `medaka check`
--- prints it; every other diagnostic takes [render]'s located envelope.
+-- A load fault with no location prints as its message and code alone, as `medaka
+-- check` prints it; every other diagnostic takes [render]'s located envelope.
 export
 ppDiagOrBare : (Diag -> String) -> Diag -> String
-ppDiagOrBare _ (Diag _ (Coded RModuleLoad) msg None _ _ _) = msg
-ppDiagOrBare _ (Diag _ (Coded RPackageManifest) msg None _ _ _) = msg
-ppDiagOrBare _ (Diag _ (Coded RTestModuleImport) msg None _ _ _) = msg
+ppDiagOrBare render (d@(Diag _ id msg None _ _ _))
+  | isLoadFault id = withCode id msg
+  | otherwise = render d
 ppDiagOrBare render d = render d
+
+isLoadFault : DiagId -> Bool
+isLoadFault (Coded c) =
+  c == RModuleLoad || c == RPackageManifest || c == RTestModuleImport
+isLoadFault (LintRule _) = False
+
 -- The errors [ds] of one file as the command line prints them.
 export
 ppDiagsOrBare : String -> String -> List Diag -> String
@@ -251,13 +257,13 @@ readFileSafe path =
     Some src => src
     None => resultOr "" (readFile path)
 
--- A type error as one text for a verb that prints no caret block: the message,
--- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+-- A type error as one text for a verb that prints no caret block: the message and its
+-- code, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
 export
 tcDiagText : TcDiag -> String
 tcDiagText d =
-  let (Diag _ _ _ _ help _ _) = diagOfTypeError d
-  "\{messageText (diagOfTypeError d)}\{helpLine help}"
+  let (shown@(Diag _ _ _ _ help _ _)) = diagOfTypeError d
+  "\{headText shown}\{helpLine help}"
 
 -- The text of every type error in [report], module by module.
 export
@@ -269,7 +275,7 @@ reportErrorMessages report =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "messageText" false) (mem "shownDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "headText" false) (mem "shownDiag" false) (mem "withCode" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
@@ -284,14 +290,14 @@ reportErrorMessages report =
 (DFunDef false "ppSeverity" ((PCon "SevError")) (ELit (LString "error")))
 (DFunDef false "ppSeverity" ((PCon "SevWarning")) (ELit (LString "warning")))
 (DTypeSig true "ppDiag" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "messageText") (EVar "d"))))) (ELit (LString ""))))
+(DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "headText") (EVar "d"))))) (ELit (LString ""))))
 (DTypeSig true "ppDiagCliSrc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliSrc" ((PVar "src") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliLines" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliLines" ((PVar "srcLines") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppShownDiag") (EVar "srcLines")) (EVar "file")) (EApp (EVar "shownDiag") (EVar "diag"))))
 (DTypeSig false "ppShownDiag" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
-(DFunDef false "ppShownDiag" ((PVar "srcLines") (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild)) (PVar "help") PWild PWild))) (EBlock (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sc")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "nthLineChars") (EVar "srcLines")) (EVar "sl")) (arm (PCon "None") () (EBinOp "++" (EVar "header") (EApp (EVar "helpLine") (EVar "help")))) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "caret")) (EApp (EApp (EVar "echoWindow") (EVar "line")) (EVar "sc"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n  |\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "\n  | "))) (EApp (EVar "$core.display") (EApp (EVar "spaces") (EVar "caret")))) (ELit (LString "^"))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))))))
-(DFunDef false "ppShownDiag" (PWild PWild (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") (PVar "help") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": <unknown location>: "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
+(DFunDef false "ppShownDiag" ((PVar "srcLines") (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild)) (PVar "help") PWild PWild))) (EBlock (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sc")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "nthLineChars") (EVar "srcLines")) (EVar "sl")) (arm (PCon "None") () (EBinOp "++" (EVar "header") (EApp (EVar "helpLine") (EVar "help")))) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "caret")) (EApp (EApp (EVar "echoWindow") (EVar "line")) (EVar "sc"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n  |\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "\n  | "))) (EApp (EVar "$core.display") (EApp (EVar "spaces") (EVar "caret")))) (ELit (LString "^"))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))))))
+(DFunDef false "ppShownDiag" (PWild PWild (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") (PVar "help") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": <unknown location>: "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
 (DTypeSig false "echoWindow" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "echoWindow" ((PVar "line") (PVar "col")) (ELetGroup ((lgb "len" (clause () (EApp (EVar "arrayLength") (EVar "line")))) (lgb "part" (clause ((PVar "from") (PVar "to")) (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EVar "to")) (EVar "line")))))) (EIf (EBinOp "<=" (EVar "len") (EVar "echoLimit")) (ETuple (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (ELit (LInt 0))) (EVar "len"))) (EApp (EVar "stringLength") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (ELit (LInt 0))) (EVar "col"))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "from") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (EBinOp "-" (EVar "col") (EBinOp "/" (EVar "echoWidth") (ELit (LInt 2))))) (EBinOp "-" (EVar "len") (EVar "echoWidth"))))) (DoLet false false (PVar "to") (EBinOp "+" (EVar "from") (EVar "echoWidth"))) (DoLet false false (PVar "before") (EIf (EBinOp ">" (EVar "from") (ELit (LInt 0))) (ELit (LString "...")) (ELit (LString "")))) (DoLet false false (PVar "after") (EIf (EBinOp "<" (EVar "to") (EVar "len")) (ELit (LString "...")) (ELit (LString "")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (EVar "from")) (EVar "to"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "after"))) (ELit (LString ""))) (EBinOp "+" (EApp (EVar "stringLength") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (EVar "from")) (EApp (EApp (EVar "max") (EVar "from")) (EVar "col"))))) (EApp (EVar "stringLength") (EVar "before")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "echoLimit" (TyCon "Int"))
@@ -299,7 +305,7 @@ reportErrorMessages report =
 (DTypeSig false "echoWidth" (TyCon "Int"))
 (DFunDef false "echoWidth" () (ELit (LInt 160)))
 (DTypeSig true "ppDiagCliOfFile" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagCliOfFile" ((PVar "file") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild (PVar "help") PWild PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
+(DFunDef false "ppDiagCliOfFile" ((PVar "file") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild (PVar "help") PWild PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig false "helpLine" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "helpLine" ((PCon "None")) (ELit (LString "")))
 (DFunDef false "helpLine" ((PCon "Some" (PVar "h"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\n  help: ")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))
@@ -330,22 +336,23 @@ reportErrorMessages report =
 (DTypeSig false "nthLineChars" (TyFun (TyCon "SrcLines") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Char"))))))
 (DFunDef false "nthLineChars" ((PCon "SrcLines" (PVar "src") (PVar "starts") (PVar "kept")) (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 1))) (EBinOp ">" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts")))) (EVar "None") (EIf (EBinOp "==" (EApp (EVar "fst") (EUnOp "!" (EVar "kept"))) (EVar "n")) (EApp (EVar "Some") (EApp (EVar "snd") (EUnOp "!" (EVar "kept")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "end") (EIf (EBinOp "<" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts"))) (EBinOp "-" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "n")) (EVar "starts")) (ELit (LInt 1))) (EApp (EVar "stringByteLength") (EVar "src")))) (DoLet false false (PVar "line") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "starts"))) (EVar "end")) (EVar "src")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "kept")) (ETuple (EVar "n") (EVar "line")))) (DoExpr (EApp (EVar "Some") (EVar "line")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "ppDiagOrBare" (TyFun (TyFun (TyCon "Diag") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RModuleLoad")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RPackageManifest")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RTestModuleImport")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
+(DFunDef false "ppDiagOrBare" ((PVar "render") (PAs "d" (PCon "Diag" PWild (PVar "id") (PVar "msg") (PCon "None") PWild PWild PWild))) (EIf (EApp (EVar "isLoadFault") (EVar "id")) (EApp (EApp (EVar "withCode") (EVar "id")) (EVar "msg")) (EIf (EVar "otherwise") (EApp (EVar "render") (EVar "d")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
+(DTypeSig false "isLoadFault" (TyFun (TyCon "DiagId") (TyCon "Bool")))
+(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))))
+(DFunDef false "isLoadFault" ((PCon "LintRule" PWild)) (EVar "False"))
 (DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
 (DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))
 (DTypeSig true "readFileSafe" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readFileSafe" ((PVar "path")) (EMatch (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "loadedSourceOf") (EVar "path")) (EVar "None")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path"))))))
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
-(DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
+(DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PAs "shown" (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild)) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "shown")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "messageText" false) (mem "shownDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "DiagId" true) (mem "headText" false) (mem "shownDiag" false) (mem "withCode" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
@@ -360,14 +367,14 @@ reportErrorMessages report =
 (DFunDef false "ppSeverity" ((PCon "SevError")) (ELit (LString "error")))
 (DFunDef false "ppSeverity" ((PCon "SevWarning")) (ELit (LString "warning")))
 (DTypeSig true "ppDiag" (TyFun (TyCon "Diag") (TyCon "String")))
-(DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "messageText") (EVar "d"))))) (ELit (LString ""))))
+(DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "headText") (EVar "d"))))) (ELit (LString ""))))
 (DTypeSig true "ppDiagCliSrc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliSrc" ((PVar "src") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliLines" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliLines" ((PVar "srcLines") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppShownDiag") (EVar "srcLines")) (EVar "file")) (EApp (EVar "shownDiag") (EVar "diag"))))
 (DTypeSig false "ppShownDiag" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
-(DFunDef false "ppShownDiag" ((PVar "srcLines") (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild)) (PVar "help") PWild PWild))) (EBlock (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sc")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "nthLineChars") (EVar "srcLines")) (EVar "sl")) (arm (PCon "None") () (EBinOp "++" (EVar "header") (EApp (EVar "helpLine") (EVar "help")))) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "caret")) (EApp (EApp (EVar "echoWindow") (EVar "line")) (EVar "sc"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n  |\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "\n  | "))) (EApp (EVar "$core.display") (EApp (EVar "spaces") (EVar "caret")))) (ELit (LString "^"))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))))))
-(DFunDef false "ppShownDiag" (PWild PWild (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") (PVar "help") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": <unknown location>: "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
+(DFunDef false "ppShownDiag" ((PVar "srcLines") (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild)) (PVar "help") PWild PWild))) (EBlock (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sc")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "nthLineChars") (EVar "srcLines")) (EVar "sl")) (arm (PCon "None") () (EBinOp "++" (EVar "header") (EApp (EVar "helpLine") (EVar "help")))) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "caret")) (EApp (EApp (EVar "echoWindow") (EVar "line")) (EVar "sc"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n  |\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sl")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "\n  | "))) (EApp (EVar "$core.display") (EApp (EVar "spaces") (EVar "caret")))) (ELit (LString "^"))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))))))
+(DFunDef false "ppShownDiag" (PWild PWild (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") (PVar "help") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": <unknown location>: "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))
 (DTypeSig false "echoWindow" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "echoWindow" ((PVar "line") (PVar "col")) (ELetGroup ((lgb "len" (clause () (EApp (EVar "arrayLength") (EVar "line")))) (lgb "part" (clause ((PVar "from") (PVar "to")) (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "from")) (EVar "to")) (EVar "line")))))) (EIf (EBinOp "<=" (EVar "len") (EVar "echoLimit")) (ETuple (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (ELit (LInt 0))) (EVar "len"))) (EApp (EVar "stringLength") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (ELit (LInt 0))) (EVar "col"))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "from") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (EBinOp "-" (EVar "col") (EBinOp "/" (EVar "echoWidth") (ELit (LInt 2))))) (EBinOp "-" (EVar "len") (EVar "echoWidth"))))) (DoLet false false (PVar "to") (EBinOp "+" (EVar "from") (EVar "echoWidth"))) (DoLet false false (PVar "before") (EIf (EBinOp ">" (EVar "from") (ELit (LInt 0))) (ELit (LString "...")) (ELit (LString "")))) (DoLet false false (PVar "after") (EIf (EBinOp "<" (EVar "to") (EVar "len")) (ELit (LString "...")) (ELit (LString "")))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (EVar "from")) (EVar "to"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "after"))) (ELit (LString ""))) (EBinOp "+" (EApp (EVar "stringLength") (EApp (EVar "displaySource") (EApp (EApp (EVar "part") (EVar "from")) (EApp (EApp (EMethodRef "max") (EVar "from")) (EVar "col"))))) (EApp (EVar "stringLength") (EVar "before")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "echoLimit" (TyCon "Int"))
@@ -375,7 +382,7 @@ reportErrorMessages report =
 (DTypeSig false "echoWidth" (TyCon "Int"))
 (DFunDef false "echoWidth" () (ELit (LInt 160)))
 (DTypeSig true "ppDiagCliOfFile" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagCliOfFile" ((PVar "file") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild (PVar "help") PWild PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
+(DFunDef false "ppDiagCliOfFile" ((PVar "file") (PVar "diag")) (EMatch (EApp (EVar "shownDiag") (EVar "diag")) (arm (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild (PVar "help") PWild PWild)) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig false "helpLine" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
 (DFunDef false "helpLine" ((PCon "None")) (ELit (LString "")))
 (DFunDef false "helpLine" ((PCon "Some" (PVar "h"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\n  help: ")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))
@@ -406,15 +413,16 @@ reportErrorMessages report =
 (DTypeSig false "nthLineChars" (TyFun (TyCon "SrcLines") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Char"))))))
 (DFunDef false "nthLineChars" ((PCon "SrcLines" (PVar "src") (PVar "starts") (PVar "kept")) (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 1))) (EBinOp ">" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts")))) (EVar "None") (EIf (EBinOp "==" (EApp (EVar "fst") (EUnOp "!" (EVar "kept"))) (EVar "n")) (EApp (EVar "Some") (EApp (EVar "snd") (EUnOp "!" (EVar "kept")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "end") (EIf (EBinOp "<" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts"))) (EBinOp "-" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "n")) (EVar "starts")) (ELit (LInt 1))) (EApp (EVar "stringByteLength") (EVar "src")))) (DoLet false false (PVar "line") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "starts"))) (EVar "end")) (EVar "src")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "kept")) (ETuple (EVar "n") (EVar "line")))) (DoExpr (EApp (EVar "Some") (EVar "line")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "ppDiagOrBare" (TyFun (TyFun (TyCon "Diag") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RModuleLoad")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RPackageManifest")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
-(DFunDef false "ppDiagOrBare" (PWild (PCon "Diag" PWild (PCon "Coded" (PCon "RTestModuleImport")) (PVar "msg") (PCon "None") PWild PWild PWild)) (EVar "msg"))
+(DFunDef false "ppDiagOrBare" ((PVar "render") (PAs "d" (PCon "Diag" PWild (PVar "id") (PVar "msg") (PCon "None") PWild PWild PWild))) (EIf (EApp (EVar "isLoadFault") (EVar "id")) (EApp (EApp (EVar "withCode") (EVar "id")) (EVar "msg")) (EIf (EVar "otherwise") (EApp (EVar "render") (EVar "d")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
+(DTypeSig false "isLoadFault" (TyFun (TyCon "DiagId") (TyCon "Bool")))
+(DFunDef false "isLoadFault" ((PCon "Coded" (PVar "c"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "RModuleLoad")) (EBinOp "==" (EVar "c") (EVar "RPackageManifest"))) (EBinOp "==" (EVar "c") (EVar "RTestModuleImport"))))
+(DFunDef false "isLoadFault" ((PCon "LintRule" PWild)) (EVar "False"))
 (DTypeSig true "ppDiagsOrBare" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "String")))))
 (DFunDef false "ppDiagsOrBare" ((PVar "src") (PVar "file") (PVar "ds")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")))) (EVar "ds"))))
 (DTypeSig true "readFileSafe" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readFileSafe" ((PVar "path")) (EMatch (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "loadedSourceOf") (EVar "path")) (EVar "None")) (arm (PCon "Some" (PVar "src")) () (EVar "src")) (arm (PCon "None") () (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EVar "path"))))))
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
-(DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
+(DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PAs "shown" (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild)) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "shown")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))

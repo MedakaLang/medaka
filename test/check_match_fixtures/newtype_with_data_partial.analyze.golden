@@ -1,1 +1,1 @@
-warning: non-exhaustive match on `Color`: missing `Blue`
+warning: non-exhaustive match on `Color`: missing `Blue` [W-NONEXHAUSTIVE]

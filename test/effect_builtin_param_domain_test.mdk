@@ -140,7 +140,7 @@ test "a callback stored in a module-level Ref is refused only where a pure funct
     "check"
     [fixture "module_ref_callback_reject.mdk"]
     1
-    "error: \{fixture "module_ref_callback_reject.mdk"}:8:14: performs <Stdout> where only <> is allowed\n  |\n8 |   Some g => g ()\n  |               ^\n"
+    "error: \{fixture "module_ref_callback_reject.mdk"}:8:14: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]\n  |\n8 |   Some g => g ()\n  |               ^\n"
     []
 
 test "a manifest names the files a callback stored in a module-level Ref reads" =
@@ -195,12 +195,12 @@ test "a pattern written with a `..` holds no path with another `..`, directory o
     "own_dotdot_pattern_reject.mdk:5:20: performs <FileRead \"cfg/../a/../x\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
     "own_dotdot_pattern_reject.mdk:8:20: performs <FileRead \"etc/../x\"> where only <FileRead \"cfg/../*\"> is allowed",
     "own_dotdot_pattern_reject.mdk:11:20: performs <FileRead \"x\"> where only <FileRead \"cfg/../*\"> is allowed",
-    "own_dotdot_pattern_reject.mdk:14:22: performs <FileRead \"cfg/../*\"> where only <FileRead \"cfg/../sub/*\"> is allowed\n",
-    "own_dotdot_pattern_reject.mdk:17:19: performs <FileRead \"cfg/../b\"> where only <FileRead \"cfg/../a*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:14:22: performs <FileRead \"cfg/../*\"> where only <FileRead \"cfg/../sub/*\"> is allowed [T-EFFECT-LEAK]\n",
+    "own_dotdot_pattern_reject.mdk:17:19: performs <FileRead \"cfg/../b\"> where only <FileRead \"cfg/../a*\"> is allowed [T-EFFECT-LEAK]\n",
     "own_dotdot_pattern_reject.mdk:20:44: performs <Exec \"sub/../bin/../tool\"> where only <Exec \"sub/../bin/*\"> is allowed; a `..` after a named directory is not resolved",
     "own_dotdot_pattern_reject.mdk:23:20: performs <FileRead \"cfg/../..\"> where only <FileRead \"cfg/../*\"> is allowed; a `..` after a named directory is not resolved",
-    "own_dotdot_pattern_reject.mdk:26:22: performs <FileRead \"cfg/../s2/x\"> where only <FileRead \"cfg/../s1/*\"> is allowed\n",
-    "> where only <Exec \"s/../bin/*\", Exec \"zz/*\"> is allowed\n",
+    "own_dotdot_pattern_reject.mdk:26:22: performs <FileRead \"cfg/../s2/x\"> where only <FileRead \"cfg/../s1/*\"> is allowed [T-EFFECT-LEAK]\n",
+    "> where only <Exec \"s/../bin/*\", Exec \"zz/*\"> is allowed [T-EFFECT-LEAK]\n",
   ]
 
 test "`.` and empty components keep a FileWrite path under its directory" =
@@ -1445,7 +1445,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
       "a text appended to a value read through a path or a program bound",
       expectCheckReject (fixture "order_append_bound_reject.mdk") [
         "order_append_bound_reject.mdk:22:10: `sibling` reaches \"a*\" where its declared bound admits only \"a/*\"; stay within the bound, or widen it; a path with no `/` after the directory's name may be a sibling of the directory",
-        "order_append_bound_reject.mdk:25:9: `longer` reaches \"a/x*\" where its declared bound admits only \"a/xy\"; stay within the bound, or widen it\n",
+        "order_append_bound_reject.mdk:25:9: `longer` reaches \"a/x*\" where its declared bound admits only \"a/xy\"; stay within the bound, or widen it [T-AUTHORITY]\n",
         "order_append_bound_reject.mdk:28:18: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed; a path with no `/` after the directory's name may be a sibling of the directory",
         "order_append_bound_reject.mdk:31:20: performs <FileRead \"a*\"> where only <FileRead \"a/*\", Stdout> is allowed",
         "order_append_bound_reject.mdk:34:14: `ranged` reaches the whole domain where only d is admitted, a pattern-ranging authority the caller chooses; build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`",

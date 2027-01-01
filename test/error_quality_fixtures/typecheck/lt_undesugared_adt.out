@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/lt_undesugared_adt.mdk:6:16: no impl of Ord for Color
+error: test/error_quality_fixtures/typecheck/lt_undesugared_adt.mdk:6:16: no impl of Ord for Color [T-NO-IMPL]
   |
 6 | lessColor a b = a < b
   |                 ^

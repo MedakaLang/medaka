@@ -49,7 +49,7 @@ bound the body must fit. An effect cannot be hidden inside a function that
 claims not to have it:
 
 ```
-error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed
+error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   let _ = ePutStrLn "tallying"
   |                     ^
@@ -69,7 +69,7 @@ do anything:
 
 ```
 $ medaka run --policy policy.toml wide.mdk
-error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*"
+error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the policy `policy.toml` does not grant; the policy grants FileRead "notes/*" [T-RUN-POLICY]
 ```
 
 The file paths a policy grants also bound the run itself, as real paths. A

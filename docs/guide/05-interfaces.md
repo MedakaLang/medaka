@@ -197,7 +197,7 @@ says so:
 
 ```
 error: d2.mdk:4:13: method `currency` of interface `Priced` does not mention the interface
-parameter `a`, so it cannot be dispatched
+parameter `a`, so it cannot be dispatched [T-PHANTOM-METHOD]
 ```
 
 ## Conditional implementations: `impl … requires …`

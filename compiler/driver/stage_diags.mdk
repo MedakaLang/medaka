@@ -3,7 +3,7 @@
 -- replaced package requirement.
 
 import driver.diagnostic_value.{
-  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag
+  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag, withCode
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Loc(..)}
@@ -49,11 +49,12 @@ resErrorHelpFix e = match resErrorDidYouMean e
     (resErrorHelp e, fix)
   None => (resErrorHelp e, None)
 
--- A resolve error as one text for a verb that prints no caret block: the
--- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+-- A resolve error as one text for a verb that prints no caret block: the message and
+-- its code, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
 export
 resDiagText : ResError -> String
-resDiagText e = resErrorText (spellImports moduleNameOf e)
+resDiagText e =
+  withCode (Coded (resErrorCode e)) (resErrorText (spellImports moduleNameOf e))
 
 -- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
 export

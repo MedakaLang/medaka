@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/effect/row_var_tail_help.mdk:6:36: performs <Stdout> where only <> is allowed
+error: test/error_quality_fixtures/effect/row_var_tail_help.mdk:6:36: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 6 | shout s = run (liftIO (u => println s))
   |                                     ^

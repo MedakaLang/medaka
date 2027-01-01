@@ -1,1 +1,1 @@
-error: duplicate definition of `y`; rename or remove this one
+error: duplicate definition of `y`; rename or remove this one [R-DUP-BINDING]

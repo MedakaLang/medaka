@@ -51,7 +51,7 @@ Reading a path the bound does not admit is refused with the same message as any
 other escape, now with parameters in it:
 
 ```
-error: authority.mdk:7:21: performs <Store "secrets/key"> where only <Store "cfg/*"> is allowed
+error: authority.mdk:7:21: performs <Store "secrets/key"> where only <Store "cfg/*"> is allowed [T-EFFECT-LEAK]
   |
 7 | readConfig () = load "secrets/key"
   |                      ^
@@ -145,7 +145,7 @@ substituted its literal for the name, so the row `main` is charged with is exact
 And the compiler holds the body of `under` to its promise:
 
 ```
-error: authority.mdk:7:18: `sneaky` reaches "secrets/key" where only dir is admitted, an authority the caller chooses; perform the operation on the named argument, or widen the declared row to the label bare
+error: authority.mdk:7:18: `sneaky` reaches "secrets/key" where only dir is admitted, an authority the caller chooses; perform the operation on the named argument, or widen the declared row to the label bare [T-AUTHORITY]
   |
 7 | sneaky dir = load "secrets/key"
   |                   ^
@@ -263,7 +263,7 @@ The last rule is the one that matters for security. A path that arrives at
 runtime abstracts to the whole domain, and the whole domain does not fit a bound:
 
 ```
-error: authority.mdk:7:23: performs <Store> where only <Store "cfg/*"> is allowed
+error: authority.mdk:7:23: performs <Store> where only <Store "cfg/*"> is allowed [T-EFFECT-LEAK]
   |
 7 | readConfig name = load name
   |                        ^
@@ -335,7 +335,7 @@ Bounding `readBeside` to `"cfg/*"`, or even to `"./*"`, is refused before
 anything runs:
 
 ```
-error: authority.mdk:5:27: performs <FileRead "cfg/../*"> where only <FileRead "cfg/*"> is allowed; a `..` after a named directory is not resolved, because the directory can be a symlink
+error: authority.mdk:5:27: performs <FileRead "cfg/../*"> where only <FileRead "cfg/*"> is allowed; a `..` after a named directory is not resolved, because the directory can be a symlink [T-EFFECT-LEAK]
   |
 5 | readBeside name = readFile ("cfg/../" ++ name)
   |                            ^
@@ -416,7 +416,7 @@ A set bound admits exactly its members, and the same message reports a name that
 is not one of them:
 
 ```
-error: authority.mdk:7:44: performs <Var {"HOME", "SECRET"}> where only <Var {"HOME", "PATH"}> is allowed
+error: authority.mdk:7:44: performs <Var {"HOME", "SECRET"}> where only <Var {"HOME", "PATH"}> is allowed [T-EFFECT-LEAK]
   |
 7 | paths () = readVar "HOME" ++ ":" ++ readVar "SECRET"
   |                                             ^
@@ -483,7 +483,7 @@ is the whole `Method` axis, and it does not fit. Here `getAny` has the bound
 `getItems` has, and takes its method as a `String` argument `m`:
 
 ```
-error: method.mdk:7:46: performs <Http Host="api.example.com/v1/items"> where only <Http Host="api.example.com/*" Method={"GET"}> is allowed
+error: method.mdk:7:46: performs <Http Host="api.example.com/v1/items"> where only <Http Host="api.example.com/*" Method={"GET"}> is allowed [T-EFFECT-LEAK]
   |
 7 | getAny m = request "api.example.com/v1/items" m
   |                                               ^
@@ -520,7 +520,7 @@ elements of one label, and a set literal at most 16 members. Inferred rows,
 policies, and manifests have no cap.
 
 ```
-error: authority.mdk:6:16: invalid effect parameter on <Var>: a set holds at most 16 members, and this one has 17
+error: authority.mdk:6:16: invalid effect parameter on <Var>: a set holds at most 16 members, and this one has 17 [T-EFFECT-PARAM]
   |
 6 | many : Unit -> <Var {"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17"}> String
   |                 ^
@@ -572,7 +572,7 @@ domain too, and a binder may have several of these as long as they agree.
 With none of them the compiler explains:
 
 ```
-error: authority.mdk:6:32: the qualifier names `dir`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `(dir : String @FileRead)`, or name the label it bounds, `<FileRead dir>`
+error: authority.mdk:6:32: the qualifier names `dir`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `(dir : String @FileRead)`, or name the label it bounds, `<FileRead dir>` [T-AUTHORITY-DOMAIN]
   |
 6 | same : (dir : String) -> String @dir
   |                                 ^
@@ -620,7 +620,7 @@ reach: an exported `loopback : String @"127.0.0.1"` passed to
 body outside the bound is refused where it is written:
 
 ```
-error: authority.mdk:7:13: `configFile` reaches "secrets/key" where its declared bound admits only "cfg/*"; stay within the bound, or widen it
+error: authority.mdk:7:13: `configFile` reaches "secrets/key" where its declared bound admits only "cfg/*"; stay within the bound, or widen it [T-AUTHORITY]
   |
 7 | configFile = "secrets/key"
   |              ^
@@ -661,7 +661,7 @@ every path label compares the same way, and `check` prints a path under
 to write:
 
 ```
-error: authority.mdk:10:8: `files` reaches "cfg/*", which compares paths, where its declared bound "cfg/*" compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileRead "cfg/*"`
+error: authority.mdk:10:8: `files` reaches "cfg/*", which compares paths, where its declared bound "cfg/*" compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileRead "cfg/*"` [T-AUTHORITY]
    |
 10 | files = [inside cfg]
    |         ^
@@ -779,7 +779,7 @@ records `a <= d` between them. `inCfg` fixes one side to `"cfg/*"`. A use that
 violates the relation is refused at the use, naming the binding that carries it:
 
 ```
-error: authority.mdk:14:6: `inCfg` needs "data/x" to lie within "cfg/*" here, but this use does not satisfy it; pass values whose authorities do
+error: authority.mdk:14:6: `inCfg` needs "data/x" to lie within "cfg/*" here, but this use does not satisfy it; pass values whose authorities do [T-AUTHORITY]
   |
 14 | bad = inCfg (Dir "data/x")
   |       ^

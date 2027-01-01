@@ -1,5 +1,5 @@
 # META
-source_lines=104
+source_lines=114
 stages=DESUGAR,MARK
 # SOURCE
 -- Why a load failed, as a value; its text; and the diagnostic it stands for.
@@ -12,6 +12,8 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import support.diag_codes.{DiagCode(..)}
+import driver.diagnostic_value.{DiagId(..), withCode}
+import driver.parse_diag_adapter.{codedParseError}
 import driver.package_graph.{ImportTarget(..), PackageError(..), faultManifests}
 import list.{head}
 import support.manifest.{controlsEscaped}
@@ -67,6 +69,14 @@ loadErrorMessage (LoadPackages errs notes) =
 loadErrorMessage (LoadImport written importer target _ notes) =
   controlsEscaped (importErrorText written importer target notes)
 
+-- `loadErrorMessage` with the code the diagnostic of [err] carries.
+export
+codedLoadErrorMessage : LoadError -> String
+codedLoadErrorMessage err = match (err, loadErrorSite "" err)
+  (LoadParseFailed _ _ e, _) => codedParseError e (loadErrorMessage err)
+  (_, Some (code, _, _, _, _)) => withCode (Coded code) (loadErrorMessage err)
+  (_, None) => loadErrorMessage err
+
 -- The diagnostic a load error that names an import stands for: its code, its message,
 -- the file it belongs to (the importing module, else [target]), the source the loader
 -- parsed for that file when it kept one, and the span of the import.  A package
@@ -111,6 +121,8 @@ faultManifest errs = do
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "DiagId" true) (mem "withCode" false))))
+(DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "codedParseError" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "ImportTarget" true) (mem "PackageError" true) (mem "faultManifests" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "controlsEscaped" false))))
@@ -127,6 +139,8 @@ faultManifest errs = do
 (DFunDef false "loadErrorMessage" ((PCon "LoadParseFailed" (PVar "path") PWild (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorLine") (EVar "e")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorCol") (EVar "e")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString ""))))
 (DFunDef false "loadErrorMessage" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EApp (EVar "packageErrorText") (EVar "notes"))) (EVar "errs"))))
 (DFunDef false "loadErrorMessage" ((PCon "LoadImport" (PVar "written") (PVar "importer") (PVar "target") PWild (PVar "notes"))) (EApp (EVar "controlsEscaped") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "importer")) (EVar "target")) (EVar "notes"))))
+(DTypeSig true "codedLoadErrorMessage" (TyFun (TyCon "LoadError") (TyCon "String")))
+(DFunDef false "codedLoadErrorMessage" ((PVar "err")) (EMatch (ETuple (EVar "err") (EApp (EApp (EVar "loadErrorSite") (ELit (LString ""))) (EVar "err"))) (arm (PTuple (PCon "LoadParseFailed" PWild PWild (PVar "e")) PWild) () (EApp (EApp (EVar "codedParseError") (EVar "e")) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PTuple PWild (PCon "Some" (PTuple (PVar "code") PWild PWild PWild PWild))) () (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "loadErrorMessage") (EVar "err")))))
 (DTypeSig true "loadErrorSite" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyApp (TyCon "Option") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PVar "err")) (ELetGroup ((lgb "atImport" (clause ((PVar "path") (PCon "Some" (PTuple (PVar "source") (PVar "loc"))) (PVar "code") (PVar "message")) (EApp (EVar "Some") (ETuple (EVar "code") (EVar "message") (EVar "path") (EApp (EVar "Some") (EVar "source")) (EApp (EVar "Some") (EVar "loc"))))) (clause (PWild (PCon "None") (PVar "code") (PVar "message")) (EApp (EVar "Some") (ETuple (EVar "code") (EVar "message") (EVar "target") (EVar "None") (EVar "None")))))) (EMatch (EVar "err") (arm (PCon "LoadUnknownModule" PWild (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PCon "LoadCycle" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EVar "m"))) (arm (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RTestModuleImport")) (EVar "m"))) (arm (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EVar "m"))) (arm (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "reached") (PVar "site") (PVar "notes")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "reached")) (EVar "notes")))) (arm (PCon "LoadPackages" (PVar "errs") PWild) () (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EVar "err")) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None")))) (arm (POr (PCon "LoadMsg" PWild) (PCon "LoadParseFailed" PWild PWild PWild)) () (EVar "None")))))
 (DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -136,6 +150,8 @@ faultManifest errs = do
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "DiagId" true) (mem "withCode" false))))
+(DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "codedParseError" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "ImportTarget" true) (mem "PackageError" true) (mem "faultManifests" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "controlsEscaped" false))))
@@ -152,6 +168,8 @@ faultManifest errs = do
 (DFunDef false "loadErrorMessage" ((PCon "LoadParseFailed" (PVar "path") PWild (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorLine") (EVar "e")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorCol") (EVar "e")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString ""))))
 (DFunDef false "loadErrorMessage" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "packageErrorText") (EVar "notes"))) (EVar "errs"))))
 (DFunDef false "loadErrorMessage" ((PCon "LoadImport" (PVar "written") (PVar "importer") (PVar "target") PWild (PVar "notes"))) (EApp (EVar "controlsEscaped") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "importer")) (EVar "target")) (EVar "notes"))))
+(DTypeSig true "codedLoadErrorMessage" (TyFun (TyCon "LoadError") (TyCon "String")))
+(DFunDef false "codedLoadErrorMessage" ((PVar "err")) (EMatch (ETuple (EVar "err") (EApp (EApp (EVar "loadErrorSite") (ELit (LString ""))) (EVar "err"))) (arm (PTuple (PCon "LoadParseFailed" PWild PWild (PVar "e")) PWild) () (EApp (EApp (EVar "codedParseError") (EVar "e")) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PTuple PWild (PCon "Some" (PTuple (PVar "code") PWild PWild PWild PWild))) () (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "loadErrorMessage") (EVar "err")))))
 (DTypeSig true "loadErrorSite" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyApp (TyCon "Option") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PVar "err")) (ELetGroup ((lgb "atImport" (clause ((PVar "path") (PCon "Some" (PTuple (PVar "source") (PVar "loc"))) (PVar "code") (PVar "message")) (EApp (EVar "Some") (ETuple (EVar "code") (EVar "message") (EVar "path") (EApp (EVar "Some") (EVar "source")) (EApp (EVar "Some") (EVar "loc"))))) (clause (PWild (PCon "None") (PVar "code") (PVar "message")) (EApp (EVar "Some") (ETuple (EVar "code") (EVar "message") (EVar "target") (EVar "None") (EVar "None")))))) (EMatch (EVar "err") (arm (PCon "LoadUnknownModule" PWild (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EApp (EVar "loadErrorMessage") (EVar "err")))) (arm (PCon "LoadCycle" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EVar "m"))) (arm (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RTestModuleImport")) (EVar "m"))) (arm (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EVar "m"))) (arm (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "reached") (PVar "site") (PVar "notes")) () (EApp (EApp (EApp (EApp (EVar "atImport") (EVar "path")) (EVar "site")) (EVar "RModuleLoad")) (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "reached")) (EVar "notes")))) (arm (PCon "LoadPackages" (PVar "errs") PWild) () (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EVar "err")) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None")))) (arm (POr (PCon "LoadMsg" PWild) (PCon "LoadParseFailed" PWild PWild PWild)) () (EVar "None")))))
 (DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))

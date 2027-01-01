@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/hs_pow_operator.mdk:1:18: Medaka has no `**`; write `pow x y`
+error: test/error_quality_fixtures/parse/hs_pow_operator.mdk:1:18: Medaka has no `**`; write `pow x y` [P-NO-POW-OPERATOR]
   |
 1 | main = println (2 ** 10)
   |                   ^

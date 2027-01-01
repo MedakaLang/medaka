@@ -70,7 +70,7 @@ interface's parameter has whichever kind its methods use it at, and an `impl` ha
 to supply a type of that kind. Supplying the wrong one is an error at the head:
 
 ```
-error: kinds.mdk:3:15: `Tree` has kind `Type`, but a type of kind `Type -> Type` is expected here; write a type of that kind
+error: kinds.mdk:3:15: `Tree` has kind `Type`, but a type of kind `Type -> Type` is expected here; write a type of that kind [T-WRITTEN-KIND-MISMATCH]
   |
 3 | impl Mappable (Tree Int) where
   |                ^
@@ -228,7 +228,7 @@ An `impl` defines every method that has no default, and nothing else. Leaving on
 out is an error that names it:
 
 ```
-error: shape.mdk:8:17: `impl Shape Box` is missing the method `name`; define `name` in the impl
+error: shape.mdk:8:17: `impl Shape Box` is missing the method `name`; define `name` in the impl [T-INCOMPLETE-IMPL]
   |
 8 |   area (Box w) = w
   |                  ^
@@ -237,7 +237,7 @@ error: shape.mdk:8:17: `impl Shape Box` is missing the method `name`; define `na
 So is defining something the interface does not declare:
 
 ```
-error: shape.mdk:8:22: interface `Shape` has no method `perimeter`
+error: shape.mdk:8:22: interface `Shape` has no method `perimeter` [R-METHOD-NOT-IN-INTERFACE]
   |
 8 |   perimeter (Box w) = 4.0 * w
   |                       ^
@@ -311,7 +311,7 @@ For the implementer, `impl Solid Box` is accepted only because `impl Shape Box`
 exists. Without it:
 
 ```
-error: solid.mdk:9:5: `impl Solid Box` requires the superinterface `Shape Box`, which no impl covers; add an `impl Shape Box` covering it, or add `requires Shape Box` to the impl
+error: solid.mdk:9:5: `impl Solid Box` requires the superinterface `Shape Box`, which no impl covers; add an `impl Shape Box` covering it, or add `requires Shape Box` to the impl [T-MISSING-SUPER-IMPL]
   |
 9 | impl Solid Box where
   |      ^

@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/project_evalrun/main.mdk:4:0: the built-in `runCommand` is reached via `main → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+error: <fixtures>/project_evalrun/main.mdk:4:0: the built-in `runCommand` is reached via `main → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`) [T-TARGET-NOT-PROVIDED]
   |
 4 | main = match runCommandOk "true" []
   | ^

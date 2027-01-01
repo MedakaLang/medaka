@@ -17,6 +17,7 @@ import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{outputPathFault, couldNotWrite}
 import driver.kept_ir.{effectiveKeepIr, keepIrOutcome, labelledIr, keptIrPath}
 import driver.link_inputs.{EntryPlace(..), linkInputsOf}
+import driver.link_libraries.{shownNote}
 import driver.builder_probe.{
   BuilderProbe(..), builderBuildEnv, builderProbe, builderOf, probeTarget
 }
@@ -250,7 +251,9 @@ runBuildNativeRootsGo run builder =
       -- A note goes to stderr before the emitter's own lines on the plain
       -- route; the `--json` route keeps stderr empty and carries it on the
       -- report.
-      each ePutStrLn (if options.boQuietEmit then [] else plan.lpNotes)
+      each
+        (note => ePutStrLn (shownNote note))
+        (if options.boQuietEmit then [] else plan.lpNotes)
       let planNotes =
         if options.boQuietEmit then
           map (n => mkDiag SevWarning WFfiLibDirUnused n None) plan.lpNotes

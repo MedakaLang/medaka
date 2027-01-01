@@ -1,7 +1,7 @@
 -- compiler/driver/main_shape.mdk — whether a program's `main` is one a verb can run.
 
 import driver.diag_text.{ppSeverity, ppDiagCliSrc, displayPath}
-import driver.diagnostic_value.{Severity(..), Diag(..), mkDiag, messageText}
+import driver.diagnostic_value.{Severity(..), Diag(..), headText, mkDiag}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   Decl(..), Expr(..), Loc(..), Pat, UsePath(..), UseMember(..), useMemberLocal
@@ -141,5 +141,5 @@ useMemberLoc (UseMember _ _ l _) = l
 export
 ppMainEntryError : String -> String -> Diag -> String
 ppMainEntryError _ file (d@(Diag sev _ _ None _ _ _)) =
-  "\{ppSeverity sev}: \{displayPath file}: \{messageText d}"
+  "\{ppSeverity sev}: \{displayPath file}: \{headText d}"
 ppMainEntryError src file d = ppDiagCliSrc src file d
