@@ -1,7 +1,7 @@
 -- How often a search answers questions nobody tuned it on.
 --
 -- The queries are the left column of the idiom table in
--- `docs/guide/11-writing-scripts.md`, what an agent types in Python or shell,
+-- `docs/guide/from-python.md`, what an agent types in Python or shell,
 -- the task prompt of `scripts/mcp_bench/tasks.json`'s `stdlib-filter`, and the
 -- names #4269 reports as hand-rolled.  The answers come from the table's right
 -- column.  The idiom entries, which hold both columns, are left out of the

@@ -61,7 +61,10 @@ Tutorial-style onboarding, not a spec. Not yet cross-linked into this index's st
 | [`10-tooling-and-workflow.md`](guide/10-tooling-and-workflow.md) | Tooling & Workflow | — |
 | [`11-writing-scripts.md`](guide/11-writing-scripts.md) | Writing a script in Medaka | — |
 | [`OUTLINE.md`](guide/OUTLINE.md) | Medaka Guide — Outline | — |
+| [`from-python.md`](guide/from-python.md) | Coming from Python | — |
 | [`haskell-ocaml-delta.md`](guide/haskell-ocaml-delta.md) | For Haskell and OCaml Readers | — |
+| [`install.md`](guide/install.md) | Installing Medaka | — |
+| [`one-page.md`](guide/one-page.md) | Medaka in one page | — |
 
 ### advanced — one topic at a time, in depth
 
