@@ -4,13 +4,13 @@
 -- command runs in the project, each topic of `medaka docs` is there, and each
 -- form they recommend checks where the one they warn against does not.
 
-import fs.{canonicalizePath, isFile}
+import fs.{canonicalizePath}
 import string as Str
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectTrue,
   fail, pass
 }
-import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
 import tools.new_cmd.{agentsTemplate, readmeTemplate}
 
 agents : String
@@ -78,13 +78,10 @@ test "the documentation has each topic AGENTS.md names" =
 
 -- A search answers `one-page` too, so a page that is missing would not fail the
 -- test above.
-test "`medaka docs one-page` is the page, where the guide has it" = match (
-  isFile (underRoot "docs/guide/one-page.md"),
-  inDir "." "medaka docs one-page",
-)
-  (Err _, _) => pass
-  (Ok _, Ok (0, out, _)) => expectTrue (Str.startsWith "# " out)
-  other => fail (debug other)
+test "`medaka docs one-page` is the page" =
+  match inDir "." "medaka docs one-page"
+    Ok (0, out, _) => expectTrue (Str.startsWith "# Medaka in one page\n" out)
+    other => fail (debug other)
 
 test "AGENTS.md is short enough to stay in an agent's context" =
   expectAtMost 60 (length (Str.lines agents))
