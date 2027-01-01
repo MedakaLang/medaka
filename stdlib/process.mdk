@@ -9,12 +9,21 @@
    ```medaka
    import process.{inheritOptions, run}
 
-   showStatus : Unit -> <Exec "git", Clock, Env, Stdout> Unit
-   showStatus () =
-     match run "git" { inheritOptions () | arguments = ["status", "--short"] }
-       Ok result => putStr result.out
-       Err e => println e
+   main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let opts = { inheritOptions () | arguments = ["status", "--short"] }
+     let result = resultOrPanic "git" (run "git" opts)
+     putStr result.out
+     ePutStr result.err
    ```
+
+   On Linux a program started by a built one can do only what the effect row of
+   the main function grants, and under `medaka run --policy` only what the
+   policy grants. Here git can read the repository because the row names
+   `FileRead`, which nothing in the program itself performs. Without it the
+   program still compiles, and git reports "not a git repository". Write the
+   signature of the main function with the `FileRead`, `FileWrite` and `Net`
+   that the child needs.
 
    `medaka run` refuses a program that starts another one, unless a policy
    grants it: `medaka run --policy <file>`, with the program to start under
@@ -138,12 +147,14 @@ ownDir _ = match currentDir ()
    ```medaka
    import process.{run, runOptions, workDirAt}
 
-   main = match workDirAt "/srv/site"
-     Err e => println "cannot work there: \{e}"
-     Ok dir =>
-       match run "git" { runOptions | workDir = dir, arguments = ["status"] }
-         Ok result => putStr result.out
-         Err e => println "git did not start: \{e}"
+   -- git may read files only because this row says so.
+   main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let dir = resultOrPanic "site" (workDirAt "/srv/site")
+     let opts = { runOptions | workDir = dir, arguments = ["status"] }
+     let result = resultOrPanic "git" (run "git" opts)
+     putStr result.out
+     ePutStr result.err
    ``` -}
 export
 workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
@@ -540,32 +551,7 @@ progressResult _ = panic "process: invalid launch progress ABI"
    The ticket stays the caller's to settle until one of them reports
    `LaunchStarted`, `LaunchFailed` or `LaunchAborted`. The queue is bounded,
    and an unsettled ticket holds its place in it, so a caller that stops
-   asking eventually sees `SubmissionQueueFull`.
-
-   This starts a program if it can be started within a second, and gives up
-   on it otherwise:
-
-   ```medaka
-   import process.{
-     LaunchProgress(..), abortStart, checkStart, spawnOptions, submit
-   }
-   import time.{sleep}
-   import time.duration.{millis}
-
-   settle : Int -> LaunchTicket p -> <Exec p, Clock> Option (Process p)
-   settle tries ticket =
-     match if tries > 0 then checkStart ticket else abortStart ticket
-       Ok (LaunchStarted child) => Some child
-       Ok LaunchPending =>
-         sleep (millis 10)
-         settle (tries - 1) ticket
-       _ => None
-
-   main = match submit "/usr/bin/make" spawnOptions
-     Ok ticket if isSome (settle 100 ticket) => println "started"
-     Ok _ => println "gave up"
-     Err e => println "could not ask: \{e}"
-   ``` -}
+   asking eventually sees `SubmissionQueueFull`. -}
 export
 submit : (program : String) ->
   SpawnOptions ->
@@ -592,14 +578,22 @@ submit program opts =
    program has finished starting up.
 
    ```medaka
-   import process.{PipeChoice(..), pid, spawnOptions, start}
+   import process.{inheritOptions, pid, spawnOptions, start}
 
+   -- The row names `FileRead` and `Net` for the server: it reads the files it
+   -- serves and opens a socket.
+   main : <Exec "/usr/bin/python3", FileRead, Net, Env, Stdout, Stderr> Unit
    main =
-     let opts = { spawnOptions | arguments = ["-m", "http.server"], stdout = Null }
+     let opts = { spawnOptions |
+       arguments = ["-m", "http.server", "--bind", "127.0.0.1", "8000"],
+       workDir = (inheritOptions ()).workDir,
+     }
      match start "/usr/bin/python3" opts
        Ok server =>
          println "serving as process \{resultOrPanic "pid" (pid server)}"
-       Err e => println "no server: \{e}"
+       Err e =>
+         ePutStrLn "no server: \{e}"
+         exit 1
    ``` -}
 export
 start : (program : String) ->
@@ -675,13 +669,12 @@ exitStatus _ = panic "process: invalid exit status ABI"
    Never waits. Once the child has exited, every later call gives the same
    status.
 
-   To wait for the child, ask again after a pause:
-
    ```medaka
    import process.{ExitStatus, ProcessError, pollExit}
    import time.{sleep}
    import time.duration.{millis}
 
+   -- Asks again after a pause, until the child has ended.
    waitFor : Process p -> <Exec p, Clock> Result ProcessError ExitStatus
    waitFor child = match pollExit child
      Err e => Err e
@@ -710,14 +703,13 @@ closeStdin p = mapErr rawError (processCloseStdinRaw p)
    `Err` when the child has already exited and been collected, or the handle
    has been disposed. Nothing is sent in that case.
 
-   To stop a child, ask it first, and kill it if it is still running two
-   seconds later:
-
    ```medaka
    import process.{ProcessError, ProcessSignal(..), pollExit, signal}
    import time.{sleep}
    import time.duration.{seconds}
 
+   -- Asks the child to exit, and kills it if it is still running two seconds
+   -- later.
    stop : Process p -> <Exec p, Clock> Result ProcessError Unit
    stop child = match signal child Terminate
      Err e => Err e
@@ -929,15 +921,15 @@ runOptions = RunOptions {
    When the current directory cannot be read, for instance because it has
    been removed, `workDir` stays the root.
 
-   Here the child gets this program's environment with one variable changed:
-
    ```medaka
    import env as Env
    import process.{RunOptions, inheritOptions}
 
+   -- This program's environment, with messages in English and dates and numbers
+   -- in the plain format.
    plainOutput : Unit -> <Env> RunOptions
    plainOutput () = { inheritOptions () |
-     environment = Env.override [("LANG", "C")] (environment ()),
+     environment = Env.override [("LC_ALL", "C")] (environment ()),
    }
    ``` -}
 export
@@ -1403,16 +1395,22 @@ pipedFd _ _ _ = Ok (0 - 1)
    unchanged.
 
    ```medaka
+   import bytes.{writeStderr}
    import fs.{writeFileBytes}
-   import process.{inheritOptions, runBytes}
+   import process.{ExitStatus(..), RunEnd(..), inheritOptions, runBytes}
 
+   -- git may read files only because this row says so.
+   main : <Exec "git", FileRead, FileWrite "source.zip", Clock, Env, Stderr> Unit
    main =
      let opts =
        { inheritOptions () | arguments = ["archive", "--format=zip", "HEAD"] }
-     match runBytes "git" opts
-       Ok result =>
-         resultOrPanic "source.zip" (writeFileBytes "source.zip" result.out)
-       Err e => println "git did not start: \{e}"
+     let result = resultOrPanic "git" (runBytes "git" opts)
+     match result.outcome
+       Ended (Exited 0) =>
+         resultOrPanic "archive" (writeFileBytes "source.zip" result.out)
+       _ =>
+         writeStderr result.err
+         exit 1
    ``` -}
 export
 runBytes : (program : String) ->
@@ -1446,19 +1444,20 @@ runBytes program opts =
    The effect is `Exec program` and `Clock`, with whatever `onOutput`
    performs.
 
-   The output of a long build can be shown while it runs:
-
    ```medaka
-   import bytes.{Bytes, decodeUtf8Lossy}
+   import bytes.{Bytes, writeStderr, writeStdout}
    import process.{OutputStream(..), inheritOptions, runStreaming}
 
+   -- Writes the bytes as they are, because a piece can end inside a character.
    show : OutputStream -> Bytes -> <Stdout, Stderr> Unit
-   show ChildStdout piece = putStr (decodeUtf8Lossy piece)
-   show ChildStderr piece = ePutStr (decodeUtf8Lossy piece)
+   show ChildStdout piece = writeStdout piece
+   show ChildStderr piece = writeStderr piece
 
-   main = match runStreaming "make" (inheritOptions ()) show
-     Ok end => println (debug end)
-     Err e => println "make did not start: \{e}"
+   -- make may read and write files only because this row says so.
+   main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
+   main =
+     let end = resultOrPanic "make" (runStreaming "make" (inheritOptions ()) show)
+     println (debug end)
    ``` -}
 export
 runStreaming : (program : String) ->
@@ -1503,15 +1502,20 @@ runStreaming program opts onOutput =
    ```medaka
    import process.{ExitStatus(..), RunEnd(..), inheritOptions, run}
 
+   -- make may read and write files only because this row says so.
+   main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
    main =
      let opts =
        { inheritOptions () | arguments = ["test"], timeoutMs = Some 60000 }
-     match run "make" opts
-       Err e => println "make did not start: \{e}"
-       Ok result => match result.outcome
-         Ended (Exited 0) => println "passed"
-         TimedOut _ => println "still running after a minute"
-         _ => putStr result.err
+     let result = resultOrPanic "make" (run "make" opts)
+     match result.outcome
+       Ended (Exited 0) => println "passed"
+       TimedOut _ =>
+         ePutStrLn "stopped after a minute"
+         exit 1
+       _ =>
+         ePutStr result.err
+         exit 1
    ``` -}
 export
 run : (program : String) ->
@@ -1546,11 +1550,15 @@ run program opts =
    import env as Env
    import process.{inheritOptions, runAttached}
 
+   -- The editor may read and write files only because this row says so.
+   main : <Exec, FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
    main =
      let editor = Env.getOr "EDITOR" "vi"
      match runAttached editor { inheritOptions () | arguments = ["notes.txt"] }
        Ok end => println "the editor ended: \{debug end}"
-       Err e => println "no editor: \{e}"
+       Err e =>
+         ePutStrLn "no editor: \{e}"
+         exit 1
    ``` -}
 export
 runAttached : (program : String) ->

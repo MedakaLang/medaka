@@ -84,20 +84,7 @@ Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Reader`](
 
 Opens a file for reading.
 
-`withReader` closes the file by itself. Open one by hand when it has to
-outlive a callback:
-
-```medaka
-import file as F
-
-main = match F.openReader "input.txt"
-  Err e => println e
-  Ok input =>
-    println (debug (F.readLine input))
-    resultOrPanic "input.txt" (F.closeReader input)
-```
-
-[Source of `openReader`](../../stdlib/file.mdk#L99)
+[Source of `openReader`](../../stdlib/file.mdk#L86)
 
 ## `openWriter`
 
@@ -110,7 +97,7 @@ Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Writer`](
 
 Opens a file for writing, creating it if needed and truncating its contents.
 
-[Source of `openWriter`](../../stdlib/file.mdk#L109)
+[Source of `openWriter`](../../stdlib/file.mdk#L96)
 
 ## `openAppender`
 
@@ -126,7 +113,7 @@ Opens a file for appending, creating it if needed.
 Every write goes to the end of the file, whatever offset `seekWriter` last
 set.
 
-[Source of `openAppender`](../../stdlib/file.mdk#L120)
+[Source of `openAppender`](../../stdlib/file.mdk#L107)
 
 ## `read`
 
@@ -141,21 +128,20 @@ Reads up to `count` bytes. A read may return fewer bytes than requested.
 An empty result means end of file when `count` is positive. A zero count
 returns empty bytes, and a negative count is an error.
 
-The first bytes of a file tell what kind it is:
-
 ```medaka
 import bytes as B
 import file as F
 import io_error.{IoError}
 import u8
 
+-- Whether the file begins as every PNG image does.
 isPng : (path : String) -> <FileRead path> Result IoError Bool
 isPng path =
   let signature = B.fromArrayAssumeByteDomain [|137, 80, 78, 71|]
   map (== signature) (F.withReader path (input => F.read input 4))
 ```
 
-[Source of `read`](../../stdlib/file.mdk#L144)
+[Source of `read`](../../stdlib/file.mdk#L130)
 
 ## `readUntil`
 
@@ -175,23 +161,30 @@ Memory usage grows with the record being read. On an I/O failure, bytes
 already consumed from the reader are not restored.
 
 `find -print0` ends each name with a zero byte, because a name can hold a
-newline. This reads such a list:
+newline:
 
 ```medaka
-import bytes.{decodeUtf8Lossy}
+import bytes as B
+import bytes.{Bytes}
 import file as F
 import file.{Reader}
 import io_error.{IoError}
-import u8 as U8
+import list.{reverse}
 
+-- The names in a list that `find -print0` wrote, after those in `found`,
+-- which holds the last one first.
 names : Reader p -> List String -> <FileRead p> Result IoError (List String)
-names input found = match F.readUntil input (U8.truncate 0)
+names input found = match F.readUntil input 0
   Err e => Err e
-  Ok None => Ok found
-  Ok (Some record) => names input (decodeUtf8Lossy record :: found)
+  Ok None => Ok (reverse found)
+  Ok (Some record) => names input (nameOf record :: found)
+
+-- Everything before the zero byte at the end.
+nameOf : Bytes -> String
+nameOf record = B.decodeUtf8Lossy (B.take (B.length record - 1) record)
 ```
 
-[Source of `readUntil`](../../stdlib/file.mdk#L208)
+[Source of `readUntil`](../../stdlib/file.mdk#L201)
 
 ## `readLine`
 
@@ -210,19 +203,18 @@ has no lines and a trailing LF does not add an extra line. Malformed UTF-8
 returns `io_error.InvalidData` after consuming the line, so reading may continue.
 The line and the reader's buffer occupy memory while the line is read.
 
-To skip a header and read the line after it:
-
 ```medaka
 import file as F
 import io_error.{IoError}
 
+-- The line after a header, or `None` in a file with no second line.
 secondLine : (path : String) -> <FileRead path> Result IoError (Option String)
 secondLine path = F.withReader path (input => do
   F.readLine input
   F.readLine input)
 ```
 
-[Source of `readLine`](../../stdlib/file.mdk#L277)
+[Source of `readLine`](../../stdlib/file.mdk#L269)
 
 ## `foldLines`
 
@@ -253,7 +245,7 @@ countErrors path =
   F.withReader path (input => F.foldLines input step 0)
 ```
 
-[Source of `foldLines`](../../stdlib/file.mdk#L313)
+[Source of `foldLines`](../../stdlib/file.mdk#L305)
 
 ## `write`
 
@@ -281,10 +273,10 @@ import file as F
 main =
   F.withWriter "squares.txt" (out =>
       forEach (n => F.write out (encodeUtf8 "\{n * n}\n")) [1..=1000])
-    |> resultOrPanic "squares.txt"
+    |> resultOrPanic "squares"
 ```
 
-[Source of `write`](../../stdlib/file.mdk#L395)
+[Source of `write`](../../stdlib/file.mdk#L387)
 
 ## `flush`
 
@@ -311,7 +303,7 @@ report out line = do
   F.flush out
 ```
 
-[Source of `flush`](../../stdlib/file.mdk#L439)
+[Source of `flush`](../../stdlib/file.mdk#L431)
 
 ## `seekReader`
 
@@ -324,23 +316,34 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Moves the reader to an absolute byte offset from the start of the file.
 
-To read the last `count` bytes of a file:
-
 ```medaka
+import bytes as B
 import bytes.{Bytes}
 import file as F
+import file.{Reader}
 import fs.{fileSize}
 import io_error.{IoError}
+import list.{reverse}
 
+-- The last `count` bytes of a file.
 lastBytes : (path : String) -> Int -> <FileRead path> Result IoError Bytes
 lastBytes path count = do
   size <- fileSize path
   F.withReader path (input => do
     F.seekReader input (max 0 (size - count))
-    F.read input count)
+    readRest input [])
+
+-- One `read` may stop short of the end, so this reads until nothing is left.
+readRest : Reader p -> List Bytes -> <FileRead p> Result IoError Bytes
+readRest input pieces = do
+  piece <- F.read input 65536
+  if B.isEmpty piece then
+    Ok (B.concat (reverse pieces))
+  else
+    readRest input (piece :: pieces)
 ```
 
-[Source of `seekReader`](../../stdlib/file.mdk#L464)
+[Source of `seekReader`](../../stdlib/file.mdk#L467)
 
 ## `seekWriter`
 
@@ -354,7 +357,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Flushes pending bytes, then moves the writer to an absolute byte offset
 from the start of the file.
 
-[Source of `seekWriter`](../../stdlib/file.mdk#L475)
+[Source of `seekWriter`](../../stdlib/file.mdk#L478)
 
 ## `closeReader`
 
@@ -366,7 +369,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the reader, reporting a close failure.
 
-[Source of `closeReader`](../../stdlib/file.mdk#L482)
+[Source of `closeReader`](../../stdlib/file.mdk#L485)
 
 ## `closeWriter`
 
@@ -379,7 +382,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the writer, reporting a close failure.
 
-[Source of `closeWriter`](../../stdlib/file.mdk#L488)
+[Source of `closeWriter`](../../stdlib/file.mdk#L491)
 
 ## `withReader`
 
@@ -393,7 +396,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a reader, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withReader`](../../stdlib/file.mdk#L499)
+[Source of `withReader`](../../stdlib/file.mdk#L502)
 
 ## `withWriter`
 
@@ -407,7 +410,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withWriter`](../../stdlib/file.mdk#L512)
+[Source of `withWriter`](../../stdlib/file.mdk#L515)
 
 ## `withAppender`
 
@@ -431,7 +434,7 @@ logAll entries = F.withAppender "run.log" (out =>
   forEach (entry => F.write out (encodeUtf8 "\{entry}\n")) entries)
 ```
 
-[Source of `withAppender`](../../stdlib/file.mdk#L535)
+[Source of `withAppender`](../../stdlib/file.mdk#L538)
 
 ## `sameContent`
 
@@ -467,5 +470,5 @@ update src dst = match sameContent src dst
   _ => copyFile src dst
 ```
 
-[Source of `sameContent`](../../stdlib/file.mdk#L570)
+[Source of `sameContent`](../../stdlib/file.mdk#L573)
 

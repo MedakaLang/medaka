@@ -1,5 +1,5 @@
 # META
-source_lines=220
+source_lines=222
 stages=DESUGAR,MARK
 # SOURCE
 {- | The process's environment: its variables, arguments, working directory
@@ -136,7 +136,9 @@ nonEmpty value = value
 
    main = match Env.args ()
      [name] => println "hello, \{name}"
-     _ => println "usage: greet <name>"
+     _ =>
+       ePutStrLn "usage: greet <name>"
+       exit 2
    ``` -}
 export
 args : Unit -> List String

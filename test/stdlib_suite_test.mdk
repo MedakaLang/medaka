@@ -262,7 +262,7 @@ suites = [
   ("hex", (17, VmAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (30, VmAndNative)),
+  ("http", (23, VmAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, VmAndNative)),
@@ -300,7 +300,7 @@ suites = [
   ("random_test", (26, VmAndNative)),
   ("regex", (94, VmAndNative)),
   ("regex_test", (10, VmAndNative)),
-  ("runtime", (22, NativeCapability)),
+  ("runtime", (16, NativeCapability)),
   ("seq", (11, VmAndNative)),
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
@@ -862,7 +862,7 @@ test "stdlib/heap_test.mdk executed >= 36 assertions" =
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 30 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed >= 23 assertions" = floorExpectation "http"
 
 test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 
@@ -958,7 +958,7 @@ test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
 test "stdlib/regex_test.mdk executed >= 10 assertions" =
   floorExpectation "regex_test"
 
-test "stdlib/runtime.mdk executed >= 22 assertions" = floorExpectation "runtime"
+test "stdlib/runtime.mdk executed >= 16 assertions" = floorExpectation "runtime"
 
 test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
 

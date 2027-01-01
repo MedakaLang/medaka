@@ -267,7 +267,7 @@ table ms =
    main =
      let found = Benchmark.run "sum" (_ => sum [1..=10000])
      resultOrPanic
-       "sum.json"
+       "result"
        (writeFile "sum.json" (render (Benchmark.json found)))
    ``` -}
 export

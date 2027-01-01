@@ -1,5 +1,5 @@
 # META
-source_lines=67
+source_lines=66
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host clock: the time now, intervals, and waiting.
@@ -30,10 +30,9 @@ import time.duration.{Duration, toMillis}
    import fs.{stat}
    import time as Time
 
-   main = match stat "backup.tar"
-     Ok found =>
-       println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
-     Err e => println "no backup: \{e}"
+   main =
+     let found = resultOrPanic "backup" (stat "backup.tar")
+     println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
    ``` -}
 export
 now : Unit -> <Clock> Float

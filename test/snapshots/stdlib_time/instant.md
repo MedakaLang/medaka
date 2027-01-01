@@ -1,5 +1,5 @@
 # META
-source_lines=78
+source_lines=76
 stages=DESUGAR,MARK
 # SOURCE
 {- | Readings of the monotonic clock, for measuring how long something took.
@@ -62,8 +62,6 @@ durationBetween (Instant start) (Instant end) = sub end start
    negative.
 
    `durationBetween i (shift d i)` is `d`.
-
-   A deadline is an instant some time from now:
 
    ```medaka
    import time.duration.{Duration, seconds}

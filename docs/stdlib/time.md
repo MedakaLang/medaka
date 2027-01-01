@@ -37,13 +37,12 @@ difference of the two is the age of a file:
 import fs.{stat}
 import time as Time
 
-main = match stat "backup.tar"
-  Ok found =>
-    println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
-  Err e => println "no backup: \{e}"
+main =
+  let found = resultOrPanic "backup" (stat "backup.tar")
+  println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
 ```
 
-[Source of `now`](../../stdlib/time.mdk#L34)
+[Source of `now`](../../stdlib/time.mdk#L33)
 
 ## `nowEpochSeconds`
 
@@ -54,7 +53,7 @@ nowEpochSeconds u
 
 The current wall-clock time in whole seconds since the Unix epoch.
 
-[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L39)
+[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L38)
 
 ## `nowEpochMillis`
 
@@ -65,7 +64,7 @@ nowEpochMillis u
 
 The current wall-clock time in whole milliseconds since the Unix epoch.
 
-[Source of `nowEpochMillis`](../../stdlib/time.mdk#L44)
+[Source of `nowEpochMillis`](../../stdlib/time.mdk#L43)
 
 ## `sleep`
 
@@ -94,5 +93,5 @@ retry tries attempt = match attempt ()
   result => result
 ```
 
-[Source of `sleep`](../../stdlib/time.mdk#L65)
+[Source of `sleep`](../../stdlib/time.mdk#L64)
 

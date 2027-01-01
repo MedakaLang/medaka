@@ -1,5 +1,5 @@
 # META
-source_lines=1179
+source_lines=1177
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -1075,9 +1075,7 @@ propBytes x n
    import fs.{readFileBytes}
 
    -- Copies an image to standard output, as it is.
-   main = match readFileBytes "logo.png"
-     Ok image => writeStdout image
-     Err e => println e
+   main = writeStdout (resultOrPanic "image" (readFileBytes "logo.png"))
    ``` -}
 export
 writeStdout : Bytes -> <Stdout> Unit

@@ -18,12 +18,21 @@ command and its arguments.
 ```medaka
 import process.{inheritOptions, run}
 
-showStatus : Unit -> <Exec "git", Clock, Env, Stdout> Unit
-showStatus () =
-  match run "git" { inheritOptions () | arguments = ["status", "--short"] }
-    Ok result => putStr result.out
-    Err e => println e
+main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+main =
+  let opts = { inheritOptions () | arguments = ["status", "--short"] }
+  let result = resultOrPanic "git" (run "git" opts)
+  putStr result.out
+  ePutStr result.err
 ```
+
+On Linux a program started by a built one can do only what the effect row of
+the main function grants, and under `medaka run --policy` only what the
+policy grants. Here git can read the repository because the row names
+`FileRead`, which nothing in the program itself performs. Without it the
+program still compiles, and git reports "not a git repository". Write the
+signature of the main function with the `FileRead`, `FileWrite` and `Net`
+that the child needs.
 
 `medaka run` refuses a program that starts another one, unless a policy
 grants it: `medaka run --policy <file>`, with the program to start under
@@ -76,7 +85,7 @@ the order the child writes them. It is refused with `InvalidSpawn` for
 
 Instances: `Eq`, `Debug`
 
-[Source of `PipeChoice`](../../stdlib/process.mdk#L62)
+[Source of `PipeChoice`](../../stdlib/process.mdk#L71)
 
 ### `GroupChoice`
 
@@ -99,7 +108,7 @@ covered.
 
 Instances: `Eq`, `Debug`
 
-[Source of `GroupChoice`](../../stdlib/process.mdk#L79)
+[Source of `GroupChoice`](../../stdlib/process.mdk#L88)
 
 ### `ProcessSignal`
 
@@ -114,7 +123,7 @@ and `Kill` ends it without asking.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ProcessSignal`](../../stdlib/process.mdk#L83)
+[Source of `ProcessSignal`](../../stdlib/process.mdk#L92)
 
 ### `WorkDir`
 
@@ -139,7 +148,7 @@ moved into that same path in between is the one entered. A `WorkDir` from
 
 Instances: `Eq`, `Debug`
 
-[Source of `WorkDir`](../../stdlib/process.mdk#L102)
+[Source of `WorkDir`](../../stdlib/process.mdk#L111)
 
 ### `rootDir`
 
@@ -156,7 +165,7 @@ The root directory, which every child can start in.
 "/"
 ```
 
-[Source of `rootDir`](../../stdlib/process.mdk#L108)
+[Source of `rootDir`](../../stdlib/process.mdk#L117)
 
 ### `ownDir`
 
@@ -177,7 +186,7 @@ byte that is not valid UTF-8 reads as U+FFFD.
 The value equals another answer of `ownDir` for the same path, and no
 `rootDir` or answer of `workDirAt`, which are paths.
 
-[Source of `ownDir`](../../stdlib/process.mdk#L122)
+[Source of `ownDir`](../../stdlib/process.mdk#L131)
 
 ### `workDirAt`
 
@@ -201,15 +210,17 @@ U+FFFD, unless `dir` is that path itself.
 ```medaka
 import process.{run, runOptions, workDirAt}
 
-main = match workDirAt "/srv/site"
-  Err e => println "cannot work there: \{e}"
-  Ok dir =>
-    match run "git" { runOptions | workDir = dir, arguments = ["status"] }
-      Ok result => putStr result.out
-      Err e => println "git did not start: \{e}"
+-- git may read files only because this row says so.
+main : <Exec "git", FileRead, Clock, Env, Stdout, Stderr> Unit
+main =
+  let dir = resultOrPanic "site" (workDirAt "/srv/site")
+  let opts = { runOptions | workDir = dir, arguments = ["status"] }
+  let result = resultOrPanic "git" (run "git" opts)
+  putStr result.out
+  ePutStr result.err
 ```
 
-[Source of `workDirAt`](../../stdlib/process.mdk#L148)
+[Source of `workDirAt`](../../stdlib/process.mdk#L159)
 
 ### `workDirPath`
 
@@ -226,7 +237,7 @@ The path of a `WorkDir`.
 "/"
 ```
 
-[Source of `workDirPath`](../../stdlib/process.mdk#L176)
+[Source of `workDirPath`](../../stdlib/process.mdk#L187)
 
 ### `SpawnOptions`
 
@@ -258,7 +269,7 @@ starting a child applies the same rules.
 
 Instances: `Eq`, `Debug`
 
-[Source of `SpawnOptions`](../../stdlib/process.mdk#L205)
+[Source of `SpawnOptions`](../../stdlib/process.mdk#L216)
 
 ### `spawnOptions`
 
@@ -282,7 +293,7 @@ True
 []
 ```
 
-[Source of `spawnOptions`](../../stdlib/process.mdk#L226)
+[Source of `spawnOptions`](../../stdlib/process.mdk#L237)
 
 ## Results
 
@@ -314,7 +325,7 @@ name the operation on a running child.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ProcessOperation`](../../stdlib/process.mdk#L248)
+[Source of `ProcessOperation`](../../stdlib/process.mdk#L259)
 
 ### `ProcessError`
 
@@ -365,7 +376,7 @@ pending.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-processerror)
 
-[Source of `ProcessError`](../../stdlib/process.mdk#L288)
+[Source of `ProcessError`](../../stdlib/process.mdk#L299)
 
 ### `OutputStream`
 
@@ -379,7 +390,7 @@ The two streams a child writes: its standard output and standard error.
 
 Instances: `Eq`, `Debug`
 
-[Source of `OutputStream`](../../stdlib/process.mdk#L304)
+[Source of `OutputStream`](../../stdlib/process.mdk#L315)
 
 ### `ExitStatus`
 
@@ -394,7 +405,7 @@ number of the signal that killed it and whether it left a core dump.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ExitStatus`](../../stdlib/process.mdk#L308)
+[Source of `ExitStatus`](../../stdlib/process.mdk#L319)
 
 ### `StartError`
 
@@ -415,7 +426,7 @@ that may still exist. Keep the ticket and pass it to `retryStart`,
 
 Instances: `Debug`, [`Display`](#display-starterror-ticket)
 
-[Source of `StartError`](../../stdlib/process.mdk#L319)
+[Source of `StartError`](../../stdlib/process.mdk#L330)
 
 ### `LaunchProgress`
 
@@ -437,7 +448,7 @@ and `LaunchAborted` are final, and leave nothing to clean up.
 
 Instances: `Debug`
 
-[Source of `LaunchProgress`](../../stdlib/process.mdk#L328)
+[Source of `LaunchProgress`](../../stdlib/process.mdk#L339)
 
 ### `launchPaths`
 
@@ -460,7 +471,7 @@ came from `checkStart`, which does not hold the options.
 "could not start the program: entering its working directory failed: /: no such file or directory"
 ```
 
-[Source of `launchPaths`](../../stdlib/process.mdk#L515)
+[Source of `launchPaths`](../../stdlib/process.mdk#L526)
 
 ## Starting a process
 
@@ -482,32 +493,7 @@ The ticket stays the caller's to settle until one of them reports
 and an unsettled ticket holds its place in it, so a caller that stops
 asking eventually sees `SubmissionQueueFull`.
 
-This starts a program if it can be started within a second, and gives up
-on it otherwise:
-
-```medaka
-import process.{
-  LaunchProgress(..), abortStart, checkStart, spawnOptions, submit
-}
-import time.{sleep}
-import time.duration.{millis}
-
-settle : Int -> LaunchTicket p -> <Exec p, Clock> Option (Process p)
-settle tries ticket =
-  match if tries > 0 then checkStart ticket else abortStart ticket
-    Ok (LaunchStarted child) => Some child
-    Ok LaunchPending =>
-      sleep (millis 10)
-      settle (tries - 1) ticket
-    _ => None
-
-main = match submit "/usr/bin/make" spawnOptions
-  Ok ticket if isSome (settle 100 ticket) => println "started"
-  Ok _ => println "gave up"
-  Err e => println "could not ask: \{e}"
-```
-
-[Source of `submit`](../../stdlib/process.mdk#L569)
+[Source of `submit`](../../stdlib/process.mdk#L555)
 
 ### `start`
 
@@ -527,17 +513,25 @@ form that does not wait. A running process says nothing about whether the
 program has finished starting up.
 
 ```medaka
-import process.{PipeChoice(..), pid, spawnOptions, start}
+import process.{inheritOptions, pid, spawnOptions, start}
 
+-- The row names `FileRead` and `Net` for the server: it reads the files it
+-- serves and opens a socket.
+main : <Exec "/usr/bin/python3", FileRead, Net, Env, Stdout, Stderr> Unit
 main =
-  let opts = { spawnOptions | arguments = ["-m", "http.server"], stdout = Null }
+  let opts = { spawnOptions |
+    arguments = ["-m", "http.server", "--bind", "127.0.0.1", "8000"],
+    workDir = (inheritOptions ()).workDir,
+  }
   match start "/usr/bin/python3" opts
     Ok server =>
       println "serving as process \{resultOrPanic "pid" (pid server)}"
-    Err e => println "no server: \{e}"
+    Err e =>
+      ePutStrLn "no server: \{e}"
+      exit 1
 ```
 
-[Source of `start`](../../stdlib/process.mdk#L604)
+[Source of `start`](../../stdlib/process.mdk#L598)
 
 ### `retryStart`
 
@@ -554,7 +548,7 @@ does.
 On a ticket whose launch was aborted the result is
 `StartRejected LaunchCancelled`.
 
-[Source of `retryStart`](../../stdlib/process.mdk#L641)
+[Source of `retryStart`](../../stdlib/process.mdk#L635)
 
 ### `checkStart`
 
@@ -570,7 +564,7 @@ Where the launch behind `ticket` stands, without waiting.
 `Err` reports a failure of the check itself. The launch is unchanged and
 the caller still holds the ticket.
 
-[Source of `checkStart`](../../stdlib/process.mdk#L650)
+[Source of `checkStart`](../../stdlib/process.mdk#L644)
 
 ### `abortStart`
 
@@ -588,7 +582,7 @@ The result is `LaunchPending` until the child has been collected, so ask
 again until it reports `LaunchAborted`. A launch that has already handed
 over its process cannot be aborted, and is an `Err`.
 
-[Source of `abortStart`](../../stdlib/process.mdk#L661)
+[Source of `abortStart`](../../stdlib/process.mdk#L655)
 
 ## A running process
 
@@ -606,13 +600,12 @@ The exit status of the child, or `None` while it is still running.
 Never waits. Once the child has exited, every later call gives the same
 status.
 
-To wait for the child, ask again after a pause:
-
 ```medaka
 import process.{ExitStatus, ProcessError, pollExit}
 import time.{sleep}
 import time.duration.{millis}
 
+-- Asks again after a pause, until the child has ended.
 waitFor : Process p -> <Exec p, Clock> Result ProcessError ExitStatus
 waitFor child = match pollExit child
   Err e => Err e
@@ -622,7 +615,7 @@ waitFor child = match pollExit child
     waitFor child
 ```
 
-[Source of `pollExit`](../../stdlib/process.mdk#L693)
+[Source of `pollExit`](../../stdlib/process.mdk#L686)
 
 ### `closeStdin`
 
@@ -638,7 +631,7 @@ of input.
 
 Closing it again is not an error.
 
-[Source of `closeStdin`](../../stdlib/process.mdk#L703)
+[Source of `closeStdin`](../../stdlib/process.mdk#L696)
 
 ### `signal`
 
@@ -655,14 +648,13 @@ started with `OwnGroup`.
 `Err` when the child has already exited and been collected, or the handle
 has been disposed. Nothing is sent in that case.
 
-To stop a child, ask it first, and kill it if it is still running two
-seconds later:
-
 ```medaka
 import process.{ProcessError, ProcessSignal(..), pollExit, signal}
 import time.{sleep}
 import time.duration.{seconds}
 
+-- Asks the child to exit, and kills it if it is still running two seconds
+-- later.
 stop : Process p -> <Exec p, Clock> Result ProcessError Unit
 stop child = match signal child Terminate
   Err e => Err e
@@ -674,7 +666,7 @@ stop child = match signal child Terminate
       Err e => Err e
 ```
 
-[Source of `signal`](../../stdlib/process.mdk#L731)
+[Source of `signal`](../../stdlib/process.mdk#L723)
 
 ### `dispose`
 
@@ -691,7 +683,7 @@ Releases a process that has exited, closing its remaining pipes.
 is unchanged. Disposing twice is not an error. After it, every other
 operation on the handle answers `ProcessClosed`.
 
-[Source of `dispose`](../../stdlib/process.mdk#L740)
+[Source of `dispose`](../../stdlib/process.mdk#L732)
 
 ## Pipes
 
@@ -706,7 +698,7 @@ Types: [`OutputStream`](#outputstream)
 The stream number `streamFd` takes for an output stream: `1` for
 `ChildStdout` and `2` for `ChildStderr`.
 
-[Source of `outputStreamCode`](../../stdlib/process.mdk#L748)
+[Source of `outputStreamCode`](../../stdlib/process.mdk#L740)
 
 ### `tryRead`
 
@@ -746,7 +738,7 @@ readAll child pieces = match tryRead child ChildStdout 65536
       readAll child (piece :: pieces)
 ```
 
-[Source of `tryRead`](../../stdlib/process.mdk#L781)
+[Source of `tryRead`](../../stdlib/process.mdk#L773)
 
 ### `tryWrite`
 
@@ -786,7 +778,7 @@ sendInput child input offset
       sendInput child input offset
 ```
 
-[Source of `tryWrite`](../../stdlib/process.mdk#L819)
+[Source of `tryWrite`](../../stdlib/process.mdk#L811)
 
 ### `streamFd`
 
@@ -804,7 +796,7 @@ and `async.waitWrite`.
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
 
-[Source of `streamFd`](../../stdlib/process.mdk#L836)
+[Source of `streamFd`](../../stdlib/process.mdk#L828)
 
 ### `exitFd`
 
@@ -821,7 +813,7 @@ The descriptor that reads as ready once the child has exited, for
 The number is only for waiting: `pollExit` collects the exit, and after
 that there is no descriptor and the answer is an `Err`.
 
-[Source of `exitFd`](../../stdlib/process.mdk#L851)
+[Source of `exitFd`](../../stdlib/process.mdk#L843)
 
 ### `pid`
 
@@ -838,7 +830,7 @@ The answer is `Ok` while the child's exit has not been collected. Once
 `pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
 because the number may by then name another process.
 
-[Source of `pid`](../../stdlib/process.mdk#L860)
+[Source of `pid`](../../stdlib/process.mdk#L852)
 
 ## Running to the end
 
@@ -878,7 +870,7 @@ its first byte of output.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunOptions`](../../stdlib/process.mdk#L890)
+[Source of `RunOptions`](../../stdlib/process.mdk#L882)
 
 ### `runOptions`
 
@@ -904,7 +896,7 @@ None
 []
 ```
 
-[Source of `runOptions`](../../stdlib/process.mdk#L913)
+[Source of `runOptions`](../../stdlib/process.mdk#L905)
 
 ### `inheritOptions`
 
@@ -921,19 +913,19 @@ is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 When the current directory cannot be read, for instance because it has
 been removed, `workDir` stays the root.
 
-Here the child gets this program's environment with one variable changed:
-
 ```medaka
 import env as Env
 import process.{RunOptions, inheritOptions}
 
+-- This program's environment, with messages in English and dates and numbers
+-- in the plain format.
 plainOutput : Unit -> <Env> RunOptions
 plainOutput () = { inheritOptions () |
-  environment = Env.override [("LANG", "C")] (environment ()),
+  environment = Env.override [("LC_ALL", "C")] (environment ()),
 }
 ```
 
-[Source of `inheritOptions`](../../stdlib/process.mdk#L943)
+[Source of `inheritOptions`](../../stdlib/process.mdk#L935)
 
 ### `RunEnd`
 
@@ -955,7 +947,7 @@ exited as the request arrived.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunEnd`](../../stdlib/process.mdk#L956)
+[Source of `RunEnd`](../../stdlib/process.mdk#L948)
 
 ### `RunResult`
 
@@ -973,7 +965,7 @@ two hold what was written before the child's group was ended, and after an
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunResult`](../../stdlib/process.mdk#L966)
+[Source of `RunResult`](../../stdlib/process.mdk#L958)
 
 ### `runBytes`
 
@@ -991,19 +983,25 @@ The same as `run`, except that `out` and `err` are the child's output
 unchanged.
 
 ```medaka
+import bytes.{writeStderr}
 import fs.{writeFileBytes}
-import process.{inheritOptions, runBytes}
+import process.{ExitStatus(..), RunEnd(..), inheritOptions, runBytes}
 
+-- git may read files only because this row says so.
+main : <Exec "git", FileRead, FileWrite "source.zip", Clock, Env, Stderr> Unit
 main =
   let opts =
     { inheritOptions () | arguments = ["archive", "--format=zip", "HEAD"] }
-  match runBytes "git" opts
-    Ok result =>
-      resultOrPanic "source.zip" (writeFileBytes "source.zip" result.out)
-    Err e => println "git did not start: \{e}"
+  let result = resultOrPanic "git" (runBytes "git" opts)
+  match result.outcome
+    Ended (Exited 0) =>
+      resultOrPanic "archive" (writeFileBytes "source.zip" result.out)
+    _ =>
+      writeStderr result.err
+      exit 1
 ```
 
-[Source of `runBytes`](../../stdlib/process.mdk#L1417)
+[Source of `runBytes`](../../stdlib/process.mdk#L1415)
 
 ### `runStreaming`
 
@@ -1033,22 +1031,23 @@ handed what the child wrote before its group was ended, and after an
 The effect is `Exec program` and `Clock`, with whatever `onOutput`
 performs.
 
-The output of a long build can be shown while it runs:
-
 ```medaka
-import bytes.{Bytes, decodeUtf8Lossy}
+import bytes.{Bytes, writeStderr, writeStdout}
 import process.{OutputStream(..), inheritOptions, runStreaming}
 
+-- Writes the bytes as they are, because a piece can end inside a character.
 show : OutputStream -> Bytes -> <Stdout, Stderr> Unit
-show ChildStdout piece = putStr (decodeUtf8Lossy piece)
-show ChildStderr piece = ePutStr (decodeUtf8Lossy piece)
+show ChildStdout piece = writeStdout piece
+show ChildStderr piece = writeStderr piece
 
-main = match runStreaming "make" (inheritOptions ()) show
-  Ok end => println (debug end)
-  Err e => println "make did not start: \{e}"
+-- make may read and write files only because this row says so.
+main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
+main =
+  let end = resultOrPanic "make" (runStreaming "make" (inheritOptions ()) show)
+  println (debug end)
 ```
 
-[Source of `runStreaming`](../../stdlib/process.mdk#L1463)
+[Source of `runStreaming`](../../stdlib/process.mdk#L1462)
 
 ### `run`
 
@@ -1094,18 +1093,23 @@ grants both.
 ```medaka
 import process.{ExitStatus(..), RunEnd(..), inheritOptions, run}
 
+-- make may read and write files only because this row says so.
+main : <Exec "make", FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
 main =
   let opts =
     { inheritOptions () | arguments = ["test"], timeoutMs = Some 60000 }
-  match run "make" opts
-    Err e => println "make did not start: \{e}"
-    Ok result => match result.outcome
-      Ended (Exited 0) => println "passed"
-      TimedOut _ => println "still running after a minute"
-      _ => putStr result.err
+  let result = resultOrPanic "make" (run "make" opts)
+  match result.outcome
+    Ended (Exited 0) => println "passed"
+    TimedOut _ =>
+      ePutStrLn "stopped after a minute"
+      exit 1
+    _ =>
+      ePutStr result.err
+      exit 1
 ```
 
-[Source of `run`](../../stdlib/process.mdk#L1516)
+[Source of `run`](../../stdlib/process.mdk#L1520)
 
 ### `runAttached`
 
@@ -1136,14 +1140,18 @@ The effect is `Exec program` and `Clock`.
 import env as Env
 import process.{inheritOptions, runAttached}
 
+-- The editor may read and write files only because this row says so.
+main : <Exec, FileRead, FileWrite, Clock, Env, Stdout, Stderr> Unit
 main =
   let editor = Env.getOr "EDITOR" "vi"
   match runAttached editor { inheritOptions () | arguments = ["notes.txt"] }
     Ok end => println "the editor ended: \{debug end}"
-    Err e => println "no editor: \{e}"
+    Err e =>
+      ePutStrLn "no editor: \{e}"
+      exit 1
 ```
 
-[Source of `runAttached`](../../stdlib/process.mdk#L1555)
+[Source of `runAttached`](../../stdlib/process.mdk#L1563)
 
 ## Instances
 
@@ -1165,7 +1173,7 @@ one, its reason.
 "another operation on this process is in progress"
 ```
 
-[Source of `Display ProcessError`](../../stdlib/process.mdk#L353)
+[Source of `Display ProcessError`](../../stdlib/process.mdk#L364)
 
 ### `Display (StartError ticket)`
 
@@ -1186,5 +1194,5 @@ settled yet.
 "the launch was cancelled; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"
 ```
 
-[Source of `Display (StartError ticket)`](../../stdlib/process.mdk#L377)
+[Source of `Display (StartError ticket)`](../../stdlib/process.mdk#L388)
 

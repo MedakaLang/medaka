@@ -1,5 +1,5 @@
 # META
-source_lines=1909
+source_lines=1906
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -311,12 +311,10 @@ liftIO act = Suspend (u => Done (act u))
    With no other task to run, it does nothing. A task that has been
    cancelled ends here, as it does where it waits.
 
-   A task with much to compute and nothing to wait for can let the others run
-   now and then:
-
    ```medaka
    import async.{Async, yield}
 
+   -- Lets the other tasks run after every thousand steps.
    sumTo : Int -> Int -> Async e Int
    sumTo n total
      | n == 0 = deferPure total
@@ -365,18 +363,20 @@ finish done cell a =
    look. An operation that another task completes by handing it something
    waits with `awaitHandOff` instead.
 
-   This waits for an event, and for no longer than five seconds:
-
    ```medaka
-   import async.{Async, Event, awaitAny, isEventSet, liftIO, waitAt, waitEvent}
-   import time.duration.{seconds}
+   import async.{
+     Async, Event, attempt, awaitAny, isEventSet, liftIO, waitAt, waitEvent
+   }
    import time.instant as Instant
+   import time.instant.{Instant}
 
-   happensSoon : Event -> Async <Clock | e> Bool
-   happensSoon event = defer
-     limit <- liftIO (_ => Instant.shift (seconds 5) (Instant.now ()))
+   -- Whether the event happens by the instant `limit`.
+   happensBy : Instant -> Event -> Async <Clock | e> Bool
+   happensBy limit event = defer
      awaitAny [waitEvent event, waitAt limit]
-     liftIO (_ => isEventSet event)
+     happened <- attempt (_ => isEventSet event)
+     now <- liftIO Instant.now
+     if happened || now >= limit then deferPure happened else happensBy limit event
    ``` -}
 export
 awaitAny : List (Wait e) -> Async e Unit
@@ -630,18 +630,7 @@ waitTask : Task a -> Wait e
 waitTask t = waitEvent (taskDone t)
 
 {- | The value of a spawned task that has finished, or `None` while it is
-   still running. It does not park.
-
-   ```medaka
-   import async.{Async, Task, awaitAny, finished, liftIO, waitAt, waitTask}
-   import time.instant.{Instant}
-
-   -- The task's value, if it has one by the instant `limit`.
-   valueBy : Instant -> Task a -> Async <Clock | e> (Option a)
-   valueBy limit task = defer
-     awaitAny [waitTask task, waitAt limit]
-     liftIO (_ => finished task)
-   ``` -}
+   still running. It does not park. -}
 export
 finished : Task a -> Option a
 finished (Task _ cell) = !cell
@@ -718,10 +707,10 @@ awaitAll acc (t :: rest) = deferThen (await t) (a => awaitAll (a :: acc) rest)
    import net_async as A
 
    -- Whether each host answers on port 443, asking ten of them at a time.
-   reachable : List String -> Async <Clock, Net> (List Bool)
+   reachable : List String -> Async <Clock, Net | e> (List Bool)
    reachable hosts = concurrentAtMost 10 (map answers hosts)
 
-   answers : String -> Async <Clock, Net> Bool
+   answers : String -> Async <Clock, Net | e> Bool
    answers host = defer
      found <- A.connect host 443
      match found
@@ -1337,12 +1326,20 @@ finally task cleanup = bracket (Done ()) (_ => cleanup) (_ => task)
    task has set up and would have undone itself further on.
 
    ```medaka
-   import async.{Async, liftIO, onCancel, sleep}
-   import time.duration.{seconds}
+   import async.{Async, liftIO, onCancel}
+   import fs.{removeFile}
 
-   slowStep : Async <Clock, Stdout> Unit
-   slowStep =
-     onCancel (sleep (seconds 10)) (liftIO (_ => putStrLn "stopped early"))
+   -- Runs `work`, which writes the file at `path`, and removes the unfinished
+   -- file if the task is cancelled.
+   writing : (path : String) ->
+     Async <FileWrite path, Stderr | e> a ->
+     Async <FileWrite path, Stderr | e> a
+   writing path work =
+     onCancel
+       work
+       (liftIO (_ => match removeFile path
+         Ok () => ()
+         Err e => ePutStrLn (display e)))
    ``` -}
 export
 onCancel : Async e a -> Async e Unit -> Async e a

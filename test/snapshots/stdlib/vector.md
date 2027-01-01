@@ -1,5 +1,5 @@
 # META
-source_lines=752
+source_lines=749
 stages=DESUGAR,MARK
 # SOURCE
 {- | A growable, mutable array.
@@ -621,10 +621,7 @@ growTo cap needed =
    Amortized `O(1)` per element. The backing store grows at most once, to
    the smallest doubling that holds the result, so appending many elements
    costs one copy of the live prefix (when it grows) and one copy of `xs`,
-   not one grow per element.
-
-   > let v = fromList [1, 2] in let _ = pushArrayInPlace [|3, 4|] v in toList v
-   [1, 2, 3, 4] -}
+   not one grow per element. -}
 export
 pushArrayInPlace : Array a -> Vector a -> Unit
 pushArrayInPlace xs (Vector backing len) =

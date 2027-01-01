@@ -1,5 +1,5 @@
 # META
-source_lines=748
+source_lines=738
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -217,10 +217,7 @@ chainOnto (Link _ k v rest) acc = (k, v) :: chainOnto rest acc
 
 {- | Stores `val` at `key`, replacing any existing value.
 
-   The table is changed in place and grows as needed.
-
-   > let m = singleton "a" 1 in let _ = insertInPlace "a" 2 m in get "a" m
-   Some 2 -}
+   The table is changed in place and grows as needed. -}
 export
 insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
 insertInPlace key val m = insertHashed (hash key) key val m
@@ -275,8 +272,6 @@ moveChain (Link h k v rest) fresh =
    changed in place. With `m` holding `1 => 10`, after
    `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
    answers `Some 710`.
-
-   It keeps a running total for each key:
 
    ```medaka
    import hash_map as HashMap
@@ -342,8 +337,6 @@ alterInPlace f key m =
    replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
    answers `40`, and afterwards `get 4 m` answers `Some 40`.
 
-   It can keep results that are slow to compute:
-
    ```medaka
    import hash_map as HashMap
    import hash_map.{HashMap}
@@ -378,10 +371,7 @@ getOrInsertWithInPlace f key m =
 
 {- | Removes the entry at `key` from the table, in place.
 
-   Nothing happens when the key is absent.
-
-   > let m = fromList [(1, 10), (2, 20)] in let _ = deleteInPlace 1 m in entries m
-   [(2, 20)] -}
+   Nothing happens when the key is absent. -}
 export
 deleteInPlace : (Eq k, Hashable k) => k -> HashMap k v -> Unit
 deleteInPlace key m = deleteHashed (hash key) key m

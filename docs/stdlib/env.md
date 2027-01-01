@@ -175,10 +175,12 @@ import env
 
 main = match Env.args ()
   [name] => println "hello, \{name}"
-  _ => println "usage: greet <name>"
+  _ =>
+    ePutStrLn "usage: greet <name>"
+    exit 2
 ```
 
-[Source of `args`](../../stdlib/env.mdk#L137)
+[Source of `args`](../../stdlib/env.mdk#L139)
 
 ### `currentDir`
 
@@ -193,7 +195,7 @@ The absolute path of the process's working directory.
 It is an `Err` when the directory cannot be read, for instance because it
 has been removed.
 
-[Source of `currentDir`](../../stdlib/env.mdk#L145)
+[Source of `currentDir`](../../stdlib/env.mdk#L147)
 
 ### `executablePath`
 
@@ -203,7 +205,7 @@ executablePath : Unit -> <Env> String
 
 The absolute path of the running executable.
 
-[Source of `executablePath`](../../stdlib/env.mdk#L150)
+[Source of `executablePath`](../../stdlib/env.mdk#L152)
 
 ### `pid`
 
@@ -213,7 +215,7 @@ pid : Unit -> <Env> Int
 
 The number the system knows this process by.
 
-[Source of `pid`](../../stdlib/env.mdk#L155)
+[Source of `pid`](../../stdlib/env.mdk#L157)
 
 ## The machine
 
@@ -231,7 +233,7 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Os`](../../stdlib/env.mdk#L163)
+[Source of `Os`](../../stdlib/env.mdk#L165)
 
 ### `Arch`
 
@@ -247,7 +249,7 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Arch`](../../stdlib/env.mdk#L167)
+[Source of `Arch`](../../stdlib/env.mdk#L169)
 
 ### `os`
 
@@ -269,7 +271,7 @@ openCommand = match Env.os
   _ => "xdg-open"
 ```
 
-[Source of `os`](../../stdlib/env.mdk#L180)
+[Source of `os`](../../stdlib/env.mdk#L182)
 
 ### `arch`
 
@@ -282,7 +284,7 @@ Types: [`Arch`](#arch)
 The processor type this program was built for. A program built for the
 browser has `OtherArch "wasm32"`.
 
-[Source of `arch`](../../stdlib/env.mdk#L189)
+[Source of `arch`](../../stdlib/env.mdk#L191)
 
 ### `hostName`
 
@@ -293,7 +295,7 @@ hostName : Unit -> <Env> String
 The name the system reports for this machine, or the empty text when it
 reports none.
 
-[Source of `hostName`](../../stdlib/env.mdk#L202)
+[Source of `hostName`](../../stdlib/env.mdk#L204)
 
 ### `cpuCount`
 
@@ -314,5 +316,5 @@ import env
 main = println "make -j\{max 1 (Env.cpuCount () - 1)}"
 ```
 
-[Source of `cpuCount`](../../stdlib/env.mdk#L218)
+[Source of `cpuCount`](../../stdlib/env.mdk#L220)
 

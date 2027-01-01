@@ -82,20 +82,7 @@ export data Reader (path : Authority FileRead) =
 export data Writer (path : Authority FileWrite) =
   Writer (String @path) Int (Ref (List Bytes, Int))
 
-{- | Opens a file for reading.
-
-   `withReader` closes the file by itself. Open one by hand when it has to
-   outlive a callback:
-
-   ```medaka
-   import file as F
-
-   main = match F.openReader "input.txt"
-     Err e => println e
-     Ok input =>
-       println (debug (F.readLine input))
-       resultOrPanic "input.txt" (F.closeReader input)
-   ``` -}
+-- | Opens a file for reading.
 export
 openReader : (path : String) -> <FileRead path> Result IoError (Reader path)
 openReader path =
@@ -128,14 +115,13 @@ openAppender path =
    An empty result means end of file when `count` is positive. A zero count
    returns empty bytes, and a negative count is an error.
 
-   The first bytes of a file tell what kind it is:
-
    ```medaka
    import bytes as B
    import file as F
    import io_error.{IoError}
    import u8
 
+   -- Whether the file begins as every PNG image does.
    isPng : (path : String) -> <FileRead path> Result IoError Bool
    isPng path =
      let signature = B.fromArrayAssumeByteDomain [|137, 80, 78, 71|]
@@ -190,20 +176,27 @@ refillReader path token buffer =
    already consumed from the reader are not restored.
 
    `find -print0` ends each name with a zero byte, because a name can hold a
-   newline. This reads such a list:
+   newline:
 
    ```medaka
-   import bytes.{decodeUtf8Lossy}
+   import bytes as B
+   import bytes.{Bytes}
    import file as F
    import file.{Reader}
    import io_error.{IoError}
-   import u8 as U8
+   import list.{reverse}
 
+   -- The names in a list that `find -print0` wrote, after those in `found`,
+   -- which holds the last one first.
    names : Reader p -> List String -> <FileRead p> Result IoError (List String)
-   names input found = match F.readUntil input (U8.truncate 0)
+   names input found = match F.readUntil input 0
      Err e => Err e
-     Ok None => Ok found
-     Ok (Some record) => names input (decodeUtf8Lossy record :: found)
+     Ok None => Ok (reverse found)
+     Ok (Some record) => names input (nameOf record :: found)
+
+   -- Everything before the zero byte at the end.
+   nameOf : Bytes -> String
+   nameOf record = B.decodeUtf8Lossy (B.take (B.length record - 1) record)
    ``` -}
 export
 readUntil : Reader p -> U8 -> <FileRead p> Result IoError (Option Bytes)
@@ -263,12 +256,11 @@ readUntilStep path token buffer delimiter out _ = do
    returns `io_error.InvalidData` after consuming the line, so reading may continue.
    The line and the reader's buffer occupy memory while the line is read.
 
-   To skip a header and read the line after it:
-
    ```medaka
    import file as F
    import io_error.{IoError}
 
+   -- The line after a header, or `None` in a file with no second line.
    secondLine : (path : String) -> <FileRead path> Result IoError (Option String)
    secondLine path = F.withReader path (input => do
      F.readLine input
@@ -390,7 +382,7 @@ boundedLeaf step initial count0 = go initial count0
    main =
      F.withWriter "squares.txt" (out =>
          forEach (n => F.write out (encodeUtf8 "\{n * n}\n")) [1..=1000])
-       |> resultOrPanic "squares.txt"
+       |> resultOrPanic "squares"
    ``` -}
 export
 write : Writer p -> Bytes -> <FileWrite p> Result IoError Unit
@@ -446,20 +438,31 @@ flush (Writer path token buffer) =
 
 {- | Moves the reader to an absolute byte offset from the start of the file.
 
-   To read the last `count` bytes of a file:
-
    ```medaka
+   import bytes as B
    import bytes.{Bytes}
    import file as F
+   import file.{Reader}
    import fs.{fileSize}
    import io_error.{IoError}
+   import list.{reverse}
 
+   -- The last `count` bytes of a file.
    lastBytes : (path : String) -> Int -> <FileRead path> Result IoError Bytes
    lastBytes path count = do
      size <- fileSize path
      F.withReader path (input => do
        F.seekReader input (max 0 (size - count))
-       F.read input count)
+       readRest input [])
+
+   -- One `read` may stop short of the end, so this reads until nothing is left.
+   readRest : Reader p -> List Bytes -> <FileRead p> Result IoError Bytes
+   readRest input pieces = do
+     piece <- F.read input 65536
+     if B.isEmpty piece then
+       Ok (B.concat (reverse pieces))
+     else
+       readRest input (piece :: pieces)
    ``` -}
 export
 seekReader : Reader p -> Int -> <FileRead p> Result IoError Unit

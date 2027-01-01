@@ -96,8 +96,6 @@ negative.
 
 `durationBetween i (shift d i)` is `d`.
 
-A deadline is an instant some time from now:
-
 ```medaka
 import time.duration.{Duration, seconds}
 import time.instant as Instant
@@ -111,5 +109,5 @@ remaining : Instant -> <Clock> Duration
 remaining end = Instant.durationBetween (Instant.now ()) end
 ```
 
-[Source of `shift`](../../stdlib/time/instant.mdk#L76)
+[Source of `shift`](../../stdlib/time/instant.mdk#L74)
 

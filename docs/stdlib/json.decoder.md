@@ -92,7 +92,7 @@ Types: [`DecodeError`](#decodeerror)
 Renders the location and reason for a failed decode.
 
 ```medaka
-> let doc = JObject [|("age", JString "six")|] in mapErr errorMessage (decode (field "age" int) doc)
+> mapErr errorMessage (decode (field "age" int) (JObject [|("age", JString "six")|]))
 Err "$[\"age\"]: expected integer, found string"
 ```
 
@@ -153,13 +153,11 @@ Types: [`DecoderE`](#decodere), [`Json`](json.md#json-1)
 
 Decodes any JSON value unchanged.
 
-It keeps a part of a document for later, such as a payload whose shape
-depends on another field:
-
 ```medaka
 import json.{Json}
 import json.decoder.{Decoder, field, string, value}
 
+-- The payload is kept as it is, because its shape depends on the kind.
 event : Decoder (String, Json)
 event = defer
   kind <- field "kind" string
@@ -167,7 +165,7 @@ event = defer
   deferPure (kind, payload)
 ```
 
-[Source of `value`](../../stdlib/json/decoder.mdk#L159)
+[Source of `value`](../../stdlib/json/decoder.mdk#L157)
 
 ## `string`
 
@@ -179,7 +177,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON string.
 
-[Source of `string`](../../stdlib/json/decoder.mdk#L164)
+[Source of `string`](../../stdlib/json/decoder.mdk#L162)
 
 ## `int`
 
@@ -191,7 +189,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON integer.
 
-[Source of `int`](../../stdlib/json/decoder.mdk#L173)
+[Source of `int`](../../stdlib/json/decoder.mdk#L171)
 
 ## `float`
 
@@ -208,7 +206,7 @@ Decodes a JSON float, preserving the JSON integer/float distinction.
 True
 ```
 
-[Source of `float`](../../stdlib/json/decoder.mdk#L185)
+[Source of `float`](../../stdlib/json/decoder.mdk#L183)
 
 ## `number`
 
@@ -225,7 +223,7 @@ Decodes a JSON integer or float as a float.
 Ok [3.0, 0.5]
 ```
 
-[Source of `number`](../../stdlib/json/decoder.mdk#L197)
+[Source of `number`](../../stdlib/json/decoder.mdk#L195)
 
 ## `bool`
 
@@ -237,7 +235,7 @@ Types: [`DecoderE`](#decodere)
 
 Decodes a JSON boolean.
 
-[Source of `bool`](../../stdlib/json/decoder.mdk#L207)
+[Source of `bool`](../../stdlib/json/decoder.mdk#L205)
 
 ## `nullable`
 
@@ -255,7 +253,7 @@ Succeeds on null or decodes a non-null value.
 Ok [Some 1, None]
 ```
 
-[Source of `nullable`](../../stdlib/json/decoder.mdk#L219)
+[Source of `nullable`](../../stdlib/json/decoder.mdk#L217)
 
 ## `field`
 
@@ -273,7 +271,7 @@ Decodes a required field of an object.
 Ok "ada"
 ```
 
-[Source of `field`](../../stdlib/json/decoder.mdk#L231)
+[Source of `field`](../../stdlib/json/decoder.mdk#L229)
 
 ## `optionalField`
 
@@ -296,7 +294,7 @@ True
 For a field that may be absent or null, decode `optionalField` with
 `nullable` inside it.
 
-[Source of `optionalField`](../../stdlib/json/decoder.mdk#L250)
+[Source of `optionalField`](../../stdlib/json/decoder.mdk#L248)
 
 ## `index`
 
@@ -321,7 +319,7 @@ pair = defer
   deferPure (name, age)
 ```
 
-[Source of `index`](../../stdlib/json/decoder.mdk#L276)
+[Source of `index`](../../stdlib/json/decoder.mdk#L274)
 
 ## `list`
 
@@ -339,7 +337,7 @@ Decodes each element of a JSON array, in order.
 Ok ["a", "b"]
 ```
 
-[Source of `list`](../../stdlib/json/decoder.mdk#L292)
+[Source of `list`](../../stdlib/json/decoder.mdk#L290)
 
 ## `members`
 
@@ -358,7 +356,7 @@ decoded value.
 Ok [("a", 1), ("b", 2)]
 ```
 
-[Source of `members`](../../stdlib/json/decoder.mdk#L306)
+[Source of `members`](../../stdlib/json/decoder.mdk#L304)
 
 ## `oneOf`
 
@@ -376,7 +374,7 @@ Tries each decoder until one succeeds. If all fail, returns the first error.
 Ok ["7", "x"]
 ```
 
-[Source of `oneOf`](../../stdlib/json/decoder.mdk#L369)
+[Source of `oneOf`](../../stdlib/json/decoder.mdk#L367)
 
 ## `failWith`
 
@@ -389,8 +387,6 @@ Types: [`DecoderE`](#decodere)
 
 Returns a decoder that fails with a custom message at the current path.
 
-It rejects a value that has the right type and a wrong content:
-
 ```medaka
 import json.decoder.{Decoder, failWith, int}
 
@@ -400,7 +396,7 @@ port = defer
   if n > 0 && n < 65536 then deferPure n else failWith "expected a port"
 ```
 
-[Source of `failWith`](../../stdlib/json/decoder.mdk#L402)
+[Source of `failWith`](../../stdlib/json/decoder.mdk#L398)
 
 ## Instances
 

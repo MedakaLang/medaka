@@ -117,10 +117,12 @@ import net.{resolve}
 
 main = match resolve "example.com"
   Ok addresses => each println addresses
-  Err e => println "no address: \{e}"
+  Err e =>
+    ePutStrLn "no address: \{e}"
+    exit 1
 ```
 
-[Source of `resolve`](../../stdlib/net.mdk#L92)
+[Source of `resolve`](../../stdlib/net.mdk#L94)
 
 ### `connect`
 
@@ -140,13 +142,15 @@ closes the connection for you.
 import net as Net
 
 main = match Net.connect "localhost" 5432
-  Err e => println "the database is not reachable: \{e}"
   Ok conn =>
     println "the database answers"
     resultOrPanic "close" (Net.close conn)
+  Err e =>
+    ePutStrLn "the database is not reachable: \{e}"
+    exit 1
 ```
 
-[Source of `connect`](../../stdlib/net.mdk#L122)
+[Source of `connect`](../../stdlib/net.mdk#L126)
 
 ## Servers
 
@@ -163,7 +167,7 @@ A listener bound to `addr` on `port`.
 
 Port `0` lets the system pick a free port; `listenPort` reports which.
 
-[Source of `listen`](../../stdlib/net.mdk#L132)
+[Source of `listen`](../../stdlib/net.mdk#L136)
 
 ### `listenPort`
 
@@ -187,7 +191,7 @@ main =
     |> resultOrPanic "listen"
 ```
 
-[Source of `listenPort`](../../stdlib/net.mdk#L149)
+[Source of `listenPort`](../../stdlib/net.mdk#L153)
 
 ### `accept`
 
@@ -203,11 +207,10 @@ Waits for the next connection to a listener.
 The connection is at the listener's authority: it is reached through the
 address the listener was granted.
 
-This answers one client and stops. `serve` goes on to the next:
-
 ```medaka
 import net as Net
 
+-- Answers one client and stops.
 main =
   Net.withListener "127.0.0.1" 7000 (listener => do
       conn <- Net.accept listener
@@ -216,7 +219,7 @@ main =
     |> resultOrPanic "greeter"
 ```
 
-[Source of `accept`](../../stdlib/net.mdk#L170)
+[Source of `accept`](../../stdlib/net.mdk#L173)
 
 ## Transfer
 
@@ -234,7 +237,7 @@ which may be fewer than given.
 
 `sendAll` is the form that sends everything.
 
-[Source of `send`](../../stdlib/net.mdk#L180)
+[Source of `send`](../../stdlib/net.mdk#L183)
 
 ### `recv`
 
@@ -268,7 +271,7 @@ echo conn = do
     echo conn
 ```
 
-[Source of `recv`](../../stdlib/net.mdk#L209)
+[Source of `recv`](../../stdlib/net.mdk#L212)
 
 ### `sendAll`
 
@@ -284,7 +287,7 @@ Sends every byte, looping over `send` as needed.
 `Err` on the first failed send, or when a send writes nothing, which is
 treated as a stalled connection.
 
-[Source of `sendAll`](../../stdlib/net.mdk#L218)
+[Source of `sendAll`](../../stdlib/net.mdk#L221)
 
 ### `recvAll`
 
@@ -300,7 +303,7 @@ Receives everything until the peer closes the connection.
 `Err` on the first failed receive; whatever was read before it is
 discarded.
 
-[Source of `recvAll`](../../stdlib/net.mdk#L321)
+[Source of `recvAll`](../../stdlib/net.mdk#L324)
 
 ## Text
 
@@ -315,7 +318,7 @@ Types: [`Connection`](#connection), [`Result`](core.md#result), [`IoError`](io_e
 
 Sends a string as UTF-8, every byte of it.
 
-[Source of `sendString`](../../stdlib/net.mdk#L328)
+[Source of `sendString`](../../stdlib/net.mdk#L331)
 
 ### `recvString`
 
@@ -332,7 +335,7 @@ UTF-8.
 For a connection that stays open, read a line at a time with `recvLine`
 or a bounded amount with `recv`.
 
-[Source of `recvString`](../../stdlib/net.mdk#L337)
+[Source of `recvString`](../../stdlib/net.mdk#L340)
 
 ### `sendLine`
 
@@ -345,7 +348,7 @@ Types: [`Connection`](#connection), [`Result`](core.md#result), [`IoError`](io_e
 
 Sends a string as UTF-8 followed by a newline.
 
-[Source of `sendLine`](../../stdlib/net.mdk#L342)
+[Source of `sendLine`](../../stdlib/net.mdk#L345)
 
 ### `recvLine`
 
@@ -376,7 +379,7 @@ ask host port command = Net.withConnection host port (conn => do
   Net.recvLine conn)
 ```
 
-[Source of `recvLine`](../../stdlib/net.mdk#L385)
+[Source of `recvLine`](../../stdlib/net.mdk#L388)
 
 ## Lifecycle
 
@@ -406,7 +409,7 @@ request conn text = do
   Net.recvString conn
 ```
 
-[Source of `shutdown`](../../stdlib/net.mdk#L407)
+[Source of `shutdown`](../../stdlib/net.mdk#L410)
 
 ### `close`
 
@@ -423,7 +426,7 @@ Closing twice is not an error. Every other operation on a closed
 connection is one, of kind `io_error.Closed`. `withConnection` closes for
 you.
 
-[Source of `close`](../../stdlib/net.mdk#L421)
+[Source of `close`](../../stdlib/net.mdk#L424)
 
 ### `closeListener`
 
@@ -437,7 +440,7 @@ Types: [`Listener`](#listener), [`Result`](core.md#result), [`IoError`](io_error
 Closes a listener. Closing twice is not an error; every other operation
 on a closed listener is one, of kind `io_error.Closed`.
 
-[Source of `closeListener`](../../stdlib/net.mdk#L427)
+[Source of `closeListener`](../../stdlib/net.mdk#L430)
 
 ### `setTimeout`
 
@@ -460,14 +463,15 @@ import io_error.{IoError}
 import net as Net
 import time.duration.{seconds}
 
--- The first line a server sends, if it sends one within five seconds.
+-- The first line a server sends. Gives up once the server has sent nothing
+-- for five seconds.
 banner : (host : String) -> Int -> <Net host> Result IoError (Option String)
 banner host port = Net.withConnection host port (conn => do
   Net.setTimeout conn (seconds 5)
   Net.recvLine conn)
 ```
 
-[Source of `setTimeout`](../../stdlib/net.mdk#L449)
+[Source of `setTimeout`](../../stdlib/net.mdk#L453)
 
 ### `withConnection`
 
@@ -486,7 +490,7 @@ fails, in which case `body` does not run.
 
 `withConnection "127.0.0.1" 9000 (conn => sendString conn "hi")`
 
-[Source of `withConnection`](../../stdlib/net.mdk#L484)
+[Source of `withConnection`](../../stdlib/net.mdk#L488)
 
 ### `withListener`
 
@@ -502,7 +506,7 @@ it whatever `body` returns.
 
 The result is `body`'s result, or the error when listening fails.
 
-[Source of `withListener`](../../stdlib/net.mdk#L502)
+[Source of `withListener`](../../stdlib/net.mdk#L506)
 
 ### `serve`
 
@@ -530,5 +534,5 @@ main =
     |> resultOrPanic "greeter"
 ```
 
-[Source of `serve`](../../stdlib/net.mdk#L532)
+[Source of `serve`](../../stdlib/net.mdk#L536)
 

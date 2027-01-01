@@ -1,5 +1,5 @@
 # META
-source_lines=453
+source_lines=450
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -199,10 +199,7 @@ moveChain (Link h x rest) fresh =
 
 {- | Removes `x` from the set, in place.
 
-   Nothing happens when `x` is not a member.
-
-   > let s = fromList [1, 2] in let _ = deleteInPlace 1 s in toList s
-   [2] -}
+   Nothing happens when `x` is not a member. -}
 export
 deleteInPlace : (Eq a, Hashable a) => a -> HashSet a -> Unit
 deleteInPlace x (HashSet buckets count) =

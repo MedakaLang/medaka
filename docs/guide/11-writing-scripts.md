@@ -377,6 +377,12 @@ kernel what its own `main` performs.
 [The Kernel Backstop on Linux](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)
 says exactly what the kernel admits.
 
+A manifest lists only what the script itself performs, and a command such as `git status`
+or `make` also reads files. Add `FileRead`, `FileWrite` or `Net` to the policy by hand for
+what the commands need, and for a built script write them in the signature of `main`:
+`main : <Exec "git", FileRead, Stdout> Unit`. Without `FileRead`, git answers "not a git
+repository".
+
 
 ```medaka
 import diff.{unified}

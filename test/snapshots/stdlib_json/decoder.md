@@ -1,5 +1,5 @@
 # META
-source_lines=404
+source_lines=400
 stages=DESUGAR,MARK
 # SOURCE
 {- | Composable decoders from JSON values to application types.
@@ -56,7 +56,7 @@ public export data DecodeError =
 
 {- | Renders the location and reason for a failed decode.
 
-   > let doc = JObject [|("age", JString "six")|] in mapErr errorMessage (decode (field "age" int) doc)
+   > mapErr errorMessage (decode (field "age" int) (JObject [|("age", JString "six")|]))
    Err "$[\"age\"]: expected integer, found string" -}
 export
 errorMessage : DecodeError -> String
@@ -147,13 +147,11 @@ onDecoded (Ok value) f = f value
 
 {- | Decodes any JSON value unchanged.
 
-   It keeps a part of a document for later, such as a payload whose shape
-   depends on another field:
-
    ```medaka
    import json.{Json}
    import json.decoder.{Decoder, field, string, value}
 
+   -- The payload is kept as it is, because its shape depends on the kind.
    event : Decoder (String, Json)
    event = defer
      kind <- field "kind" string
@@ -392,8 +390,6 @@ tryChoices choices firstError j = go choices
       Err _ => go rest
 
 {- | Returns a decoder that fails with a custom message at the current path.
-
-   It rejects a value that has the right type and a wrong content:
 
    ```medaka
    import json.decoder.{Decoder, failWith, int}

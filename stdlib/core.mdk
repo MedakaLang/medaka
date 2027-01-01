@@ -1289,12 +1289,10 @@ flat x = andThen x identity
 
 {- | Runs an action only when the condition holds.
 
-   It fits a check in a `do` block that is made only sometimes:
-
    ```medaka
    checkName : Bool -> String -> Result String String
    checkName strict name = do
-     when strict (if name == "" then Err "no name" else Ok ())
+     when (strict && name == "") (Err "no name")
      Ok name
    ``` -}
 export
@@ -1348,18 +1346,9 @@ export
 deferFlatMap : DeferredThenable m => (a -> <e> m e b) -> m e a -> m e b
 deferFlatMap f ma = deferThen ma f
 
-{- | `when` for the deferred family: runs the action only when the condition
-   holds. `when` itself does not apply, since its type cannot describe an
-   `Effect`-indexed container.
-
-   ```medaka
-   import async.{Async, liftIO}
-
-   greet : Bool -> Async <Stdout> Unit
-   greet loud = defer
-     liftIO (_ => putStrLn "hello")
-     deferWhen loud (liftIO (_ => putStrLn "HELLO"))
-   ``` -}
+-- | `when` for the deferred family: runs the action only when the condition
+-- holds. `when` itself does not apply, since its type cannot describe an
+-- `Effect`-indexed container.
 export
 deferWhen : DeferredApplicative m => Bool -> m e Unit -> m e Unit
 deferWhen b m = if b then m else deferPure ()

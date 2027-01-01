@@ -167,13 +167,13 @@ import io_error.{IoError}
 import signal.{Signal(..), Watch, next, withWatch}
 
 -- Runs an action each time the program is sent a hangup signal.
-reloadOnHangup : Async <Clock, Signal> Unit ->
-  Async <Clock, Signal> (Result IoError Unit)
+reloadOnHangup : Async <Clock, Signal | e> Unit ->
+  Async <Clock, Signal | e> (Result IoError Unit)
 reloadOnHangup reload = withWatch [Hangup] (go reload)
 
-go : Async <Clock, Signal> Unit ->
+go : Async <Clock, Signal | e> Unit ->
   Watch ->
-  Async <Clock, Signal> (Result IoError Unit)
+  Async <Clock, Signal | e> (Result IoError Unit)
 go reload watch = defer
   got <- next watch
   match got

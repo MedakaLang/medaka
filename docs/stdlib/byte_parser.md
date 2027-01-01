@@ -358,12 +358,7 @@ between open close p
 
 The result of `p` parsed between `open` and `close`.
 
-```medaka
-> run (between (byte 40) (byte 41) (byte 65)) (fromU8Array [|40, 65, 41|])
-Ok 65
-```
-
-[Source of `between`](../../stdlib/byte_parser.mdk#L290)
+[Source of `between`](../../stdlib/byte_parser.mdk#L287)
 
 ### `choice`
 
@@ -379,7 +374,7 @@ the list is empty or every parser fails.
 Ok [2, 1]
 ```
 
-[Source of `choice`](../../stdlib/byte_parser.mdk#L305)
+[Source of `choice`](../../stdlib/byte_parser.mdk#L302)
 
 ### `chainl1`
 
@@ -393,8 +388,6 @@ One or more `p` separated by `op`, combined from the left.
 `op` yields a binary function, and each one is applied to the value so
 far and the next `p`.
 
-This reads digits joined by minus signs, so `9-2-3` is `4`:
-
 ```medaka
 import byte_parser.{ByteParser, byte, chainl1, satisfy}
 import u8 as U8
@@ -402,11 +395,12 @@ import u8 as U8
 digit : ByteParser Int
 digit = deferMap (b => U8.toInt b - 48) (satisfy (b => b >= 48 && b <= 57))
 
+-- Digits joined by minus signs: "9-2-3" is 4.
 difference : ByteParser Int
 difference = chainl1 digit (deferMap (_ => (-)) (byte 45))
 ```
 
-[Source of `chainl1`](../../stdlib/byte_parser.mdk#L327)
+[Source of `chainl1`](../../stdlib/byte_parser.mdk#L323)
 
 ### `takeBytes`
 
@@ -429,7 +423,7 @@ Ok (Bytes "0a141e")
 Err "unexpected end of input at byte 4"
 ```
 
-[Source of `takeBytes`](../../stdlib/byte_parser.mdk#L358)
+[Source of `takeBytes`](../../stdlib/byte_parser.mdk#L354)
 
 ## Integers and floats
 
@@ -456,7 +450,7 @@ Ok 256
 Err "integer does not fit Int (read a U64 with beU64 or leU64) at byte 7"
 ```
 
-[Source of `beUint`](../../stdlib/byte_parser.mdk#L387)
+[Source of `beUint`](../../stdlib/byte_parser.mdk#L383)
 
 ### `beSint`
 
@@ -481,7 +475,7 @@ Ok 1
 Ok (-2)
 ```
 
-[Source of `beSint`](../../stdlib/byte_parser.mdk#L418)
+[Source of `beSint`](../../stdlib/byte_parser.mdk#L414)
 
 ### `beFloat64`
 
@@ -498,7 +492,7 @@ Ok 1.5
 Ok (-2.0)
 ```
 
-[Source of `beFloat64`](../../stdlib/byte_parser.mdk#L458)
+[Source of `beFloat64`](../../stdlib/byte_parser.mdk#L454)
 
 ### `leUint`
 
@@ -521,7 +515,7 @@ Ok 255
 Ok 256
 ```
 
-[Source of `leUint`](../../stdlib/byte_parser.mdk#L475)
+[Source of `leUint`](../../stdlib/byte_parser.mdk#L471)
 
 ### `leSint`
 
@@ -544,7 +538,7 @@ Ok (-1)
 Ok 1
 ```
 
-[Source of `leSint`](../../stdlib/byte_parser.mdk#L507)
+[Source of `leSint`](../../stdlib/byte_parser.mdk#L503)
 
 ### `leFloat64`
 
@@ -561,7 +555,7 @@ Ok 1.5
 Ok (-2.0)
 ```
 
-[Source of `leFloat64`](../../stdlib/byte_parser.mdk#L526)
+[Source of `leFloat64`](../../stdlib/byte_parser.mdk#L522)
 
 ## Fixed-width unsigned readers
 
@@ -579,7 +573,7 @@ A `U16` from two bytes, most significant byte first. The inverse of
 Ok 258
 ```
 
-[Source of `beU16`](../../stdlib/byte_parser.mdk#L539)
+[Source of `beU16`](../../stdlib/byte_parser.mdk#L535)
 
 ### `beU32`
 
@@ -595,7 +589,7 @@ A `U32` from four bytes, most significant byte first. The inverse of
 Ok 4294967295
 ```
 
-[Source of `beU32`](../../stdlib/byte_parser.mdk#L550)
+[Source of `beU32`](../../stdlib/byte_parser.mdk#L546)
 
 ### `beU64`
 
@@ -612,7 +606,7 @@ fails for want of range.
 Ok 18446744073709551615
 ```
 
-[Source of `beU64`](../../stdlib/byte_parser.mdk#L562)
+[Source of `beU64`](../../stdlib/byte_parser.mdk#L558)
 
 ### `uvarint`
 
@@ -648,7 +642,7 @@ Err "uvarint: non-minimal at byte 1"
 Err "uvarint: over-long at byte 9"
 ```
 
-[Source of `uvarint`](../../stdlib/byte_parser.mdk#L599)
+[Source of `uvarint`](../../stdlib/byte_parser.mdk#L595)
 
 ### `leU16`
 
@@ -664,7 +658,7 @@ A `U16` from two bytes, least significant byte first. The inverse of
 Ok 258
 ```
 
-[Source of `leU16`](../../stdlib/byte_parser.mdk#L625)
+[Source of `leU16`](../../stdlib/byte_parser.mdk#L621)
 
 ### `leU32`
 
@@ -680,7 +674,7 @@ A `U32` from four bytes, least significant byte first. The inverse of
 Ok 16909060
 ```
 
-[Source of `leU32`](../../stdlib/byte_parser.mdk#L636)
+[Source of `leU32`](../../stdlib/byte_parser.mdk#L632)
 
 ### `leU64`
 
@@ -696,7 +690,7 @@ A `U64` from eight bytes, least significant byte first. The inverse of
 Ok 11400714819323198485
 ```
 
-[Source of `leU64`](../../stdlib/byte_parser.mdk#L647)
+[Source of `leU64`](../../stdlib/byte_parser.mdk#L643)
 
 ## Running a parser
 
@@ -722,7 +716,7 @@ Ok 42
 Err "unexpected byte at byte 0"
 ```
 
-[Source of `run`](../../stdlib/byte_parser.mdk#L673)
+[Source of `run`](../../stdlib/byte_parser.mdk#L669)
 
 ### `runWithin`
 
@@ -754,5 +748,5 @@ Err "unexpected end of input at byte 1"
 Err "invalid range [2, 1) for input of length 3"
 ```
 
-[Source of `runWithin`](../../stdlib/byte_parser.mdk#L697)
+[Source of `runWithin`](../../stdlib/byte_parser.mdk#L693)
 

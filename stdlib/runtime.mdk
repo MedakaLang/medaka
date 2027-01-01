@@ -369,9 +369,9 @@ extern args : Unit -> List String
    Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 
    ```medaka
-   main = match getEnv "HOME"
-     Some home => println home
-     None => println "HOME is not set"
+   main = match getEnv "EDITOR"
+     Some editor => println "editing with \{editor}"
+     None => println "EDITOR is not set, using vi"
    ``` -}
 extern getEnv : (name : String) -> <Env name> Option String
 
@@ -436,10 +436,14 @@ extern buildDate : Unit -> String
    data does not come back unchanged.
 
    ```medaka
-   main = match runCommand "git" ["rev-parse", "HEAD"]
-     Ok (0, out, _) => putStr out
-     Ok (code, _, err) => putStr "git ended with \{code}: \{err}"
-     Err message => println "git did not start: \{message}"
+   -- git may read files only because this row says so.
+   main : <Exec "git", FileRead, Stdout, Stderr> Unit
+   main =
+     let (code, out, err) =
+       resultOrPanic "git" (runCommand "git" ["rev-parse", "HEAD"])
+     putStr out
+     ePutStr err
+     exit code
    ``` -}
 extern runCommand : (program : String) ->
   List String ->
@@ -988,22 +992,13 @@ extern floatRem : Float -> Float -> Float
 -- shifts never trap: an amount of 63 or more shifts every bit out, and a
 -- negative amount panics (runtime/medaka_rt.c, mdk_shift_left/mdk_shift_right).
 
-{- | Bitwise and.
-
-   > bitAnd 12 10
-   8 -}
+-- | Bitwise and.
 extern bitAnd : Int -> Int -> Int
 
-{- | Bitwise or.
-
-   > bitOr 12 10
-   14 -}
+-- | Bitwise or.
 extern bitOr : Int -> Int -> Int
 
-{- | Bitwise exclusive or.
-
-   > bitXor 12 10
-   6 -}
+-- | Bitwise exclusive or.
 export
 extern bitXor : Int -> Int -> Int
 
@@ -1403,10 +1398,7 @@ extern stringFromUtf8Bytes : Array Int -> String
 export
 extern charToStr : Char -> String
 
-{- | A character's codepoint.
-
-   > charCode 'a'
-   97 -}
+-- | A character's codepoint.
 extern charCode : Char -> Int
 
 {- | The character with a codepoint, or `None` when the codepoint is not a
@@ -1449,10 +1441,7 @@ extern stringCodepointAtByte : String -> Int -> Int
 -- ordered, and on codepoint boundaries. Internal primitive for `string.mdk`.
 extern stringSliceBytes : Int -> Int -> String -> String
 
-{- | The strings joined end to end.
-
-   > stringConcat ["a", "b", "c"]
-   "abc" -}
+-- | The strings joined end to end.
 extern stringConcat : List String -> String
 
 {- | The position of the first occurrence of the first string in the second,
@@ -1499,10 +1488,7 @@ extern stringToInt : String -> Option Int
 export
 extern stringJoin : String -> List String -> String
 
-{- | The string with its codepoints in reverse order.
-
-   > stringReverse "stop"
-   "pots" -}
+-- | The string with its codepoints in reverse order.
 export
 extern stringReverse : String -> String
 

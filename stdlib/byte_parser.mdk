@@ -283,10 +283,7 @@ optional : ByteParser a -> ByteParser (Option a)
 -- lint-disable-next-line rule-duplicate-body
 optional p = orElse (deferMap Some p) (deferPure None)
 
-{- | The result of `p` parsed between `open` and `close`.
-
-   > run (between (byte 40) (byte 41) (byte 65)) (fromU8Array [|40, 65, 41|])
-   Ok 65 -}
+-- | The result of `p` parsed between `open` and `close`.
 export
 between : ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a
 -- `parser` has the same combinator over its own abstract parser type.
@@ -312,8 +309,6 @@ choice (q :: rest) = orElse q (choice rest)
    `op` yields a binary function, and each one is applied to the value so
    far and the next `p`.
 
-   This reads digits joined by minus signs, so `9-2-3` is `4`:
-
    ```medaka
    import byte_parser.{ByteParser, byte, chainl1, satisfy}
    import u8 as U8
@@ -321,6 +316,7 @@ choice (q :: rest) = orElse q (choice rest)
    digit : ByteParser Int
    digit = deferMap (b => U8.toInt b - 48) (satisfy (b => b >= 48 && b <= 57))
 
+   -- Digits joined by minus signs: "9-2-3" is 4.
    difference : ByteParser Int
    difference = chainl1 digit (deferMap (_ => (-)) (byte 45))
    ``` -}

@@ -66,7 +66,7 @@ import async.{Async, liftIO, timeout}
 import net_async as A
 import time.duration.{seconds}
 
-main : Async <Clock, Net "example.com", Stdout> Unit
+main : Async <Clock, Net "example.com", Stdout, Stderr> Unit
 main = defer
   found <- timeout (seconds 5) (A.connect "example.com" 80)
   match found
@@ -74,11 +74,16 @@ main = defer
       liftIO (_ => putStrLn "connected")
       A.close conn
       deferPure ()
-    Some (Err e) => liftIO (_ => putStrLn (display e))
-    None => liftIO (_ => putStrLn "no answer in five seconds")
+    Some (Err e) => liftIO (_ => fail (display e))
+    None => liftIO (_ => fail "no answer in five seconds")
+
+fail : String -> <Stderr> a
+fail message =
+  ePutStrLn message
+  exit 1
 ```
 
-[Source of `connect`](../../stdlib/net_async.mdk#L103)
+[Source of `connect`](../../stdlib/net_async.mdk#L108)
 
 ## `accept`
 
@@ -94,7 +99,7 @@ Accepts the next connection, parking until one arrives.
 The connection is at the listener's authority: it is reached through the
 address the listener was granted.
 
-[Source of `accept`](../../stdlib/net_async.mdk#L158)
+[Source of `accept`](../../stdlib/net_async.mdk#L163)
 
 ## `recv`
 
@@ -112,7 +117,7 @@ empty result means the peer has closed the connection, unless `n` is zero:
 that asks for nothing, and the answer is empty at once. A negative `n` is
 an error.
 
-[Source of `recv`](../../stdlib/net_async.mdk#L185)
+[Source of `recv`](../../stdlib/net_async.mdk#L190)
 
 ## `send`
 
@@ -127,7 +132,7 @@ Sends as much of `bytes` as the socket takes at once, parking until it
 takes some. The result is the number of bytes sent, which may be fewer
 than given; `sendAll` is the form that sends everything.
 
-[Source of `send`](../../stdlib/net_async.mdk#L220)
+[Source of `send`](../../stdlib/net_async.mdk#L225)
 
 ## `sendAll`
 
@@ -140,7 +145,7 @@ Types: [`Connection`](net.md#connection), [`Bytes`](bytes.md#bytes-1), [`Async`]
 
 Sends every byte, parking as needed.
 
-[Source of `sendAll`](../../stdlib/net_async.mdk#L258)
+[Source of `sendAll`](../../stdlib/net_async.mdk#L263)
 
 ## `sendString`
 
@@ -153,7 +158,7 @@ Types: [`Connection`](net.md#connection), [`Async`](async.md#async-1), [`Result`
 
 Sends a string as UTF-8, parking as needed.
 
-[Source of `sendString`](../../stdlib/net_async.mdk#L295)
+[Source of `sendString`](../../stdlib/net_async.mdk#L300)
 
 ## `close`
 
@@ -167,7 +172,7 @@ Types: [`Connection`](net.md#connection), [`Async`](async.md#async-1), [`Result`
 Closes a connection. A task parked on it wakes with an error of kind
 `io_error.Closed`, which any later operation but a second `close` gives too.
 
-[Source of `close`](../../stdlib/net_async.mdk#L303)
+[Source of `close`](../../stdlib/net_async.mdk#L308)
 
 ## `closeListener`
 
@@ -181,7 +186,7 @@ Types: [`Listener`](net.md#listener), [`Async`](async.md#async-1), [`Result`](co
 Closes a listener. A task parked in `accept` on it wakes with an error,
 which ends a `serve` loop.
 
-[Source of `closeListener`](../../stdlib/net_async.mdk#L309)
+[Source of `closeListener`](../../stdlib/net_async.mdk#L314)
 
 ## `serve`
 
@@ -210,8 +215,6 @@ no new connection, and says so only when the last open one has ended.
 `serveIn` says so at once. Cancelling the task that called `serve` cancels
 the handlers with it.
 
-This sends back what each client sends, to many clients at once:
-
 ```medaka
 import async.{Async, liftIO}
 import bytes as B
@@ -220,6 +223,7 @@ import net as Net
 import net.{Connection}
 import net_async as A
 
+-- Sends back what the client sends.
 echo : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
 echo conn = defer
   got <- A.recv conn 4096
@@ -232,13 +236,14 @@ echo conn = defer
         Ok () => echo conn
         Err e => deferPure (Err e)
 
-main : Async <Clock, Net "127.0.0.1", Stdout> Unit
-main = match Net.listen "127.0.0.1" 7000
-  Err e => liftIO (_ => putStrLn (display e))
-  Ok listener => deferMap (_ => ()) (A.serve listener echo)
+main : Async <Clock, Net "127.0.0.1"> Unit
+main = defer
+  let listener = resultOrPanic "listen" (Net.listen "127.0.0.1" 7000)
+  ended <- A.serve listener echo
+  liftIO (_ => resultOrPanic "serve" ended)
 ```
 
-[Source of `serve`](../../stdlib/net_async.mdk#L358)
+[Source of `serve`](../../stdlib/net_async.mdk#L363)
 
 ## `serveIn`
 
@@ -259,5 +264,5 @@ hears its listener has failed decides what becomes of the open
 connections, where `serve` lets every one of them end first. Cancelling
 the task that runs the loop stops the loop and not the handlers.
 
-[Source of `serveIn`](../../stdlib/net_async.mdk#L373)
+[Source of `serveIn`](../../stdlib/net_async.mdk#L378)
 

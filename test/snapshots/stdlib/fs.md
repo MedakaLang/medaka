@@ -1,5 +1,5 @@
 # META
-source_lines=1816
+source_lines=1814
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, copying, listing, searching and
@@ -112,9 +112,7 @@ export import file_mode.{writeFilePrivate}
    ```medaka
    import fs.{writeFile}
 
-   main = match writeFile "report.txt" "total 42\n"
-     Ok () => println "wrote report.txt"
-     Err e => println "no report: \{e}"
+   main = resultOrPanic "report" (writeFile "report.txt" "total 42\n")
    ``` -}
 export
 writeFile : (path : String) -> String -> <FileWrite path> Result IoError Unit
@@ -163,10 +161,7 @@ listDir path = mapErr (fromHostTextAt path) (Host.listDirRaw path)
 
    The parent must exist, and a path that exists already is an `Err` of kind
    `io_error.AlreadyExists`. `makeDirAll` makes the parents too and accepts a
-   directory that is already there.
-
-   > mapErr (e => e.kind) (makeDir "stdlib")
-   Err AlreadyExists -}
+   directory that is already there. -}
 export
 makeDir : (path : String) -> <FileWrite path> Result IoError Unit
 makeDir path = mapErr (fromHostTextAt path) (Host.makeDirRaw path)
@@ -208,12 +203,11 @@ removeDir path = mapErr (fromHostTextAt path) (Host.removeDirRaw path)
    `renameLink` does that. A failure is about the source path, and a
    destination that the granted authority refuses is about the destination.
 
-   This keeps the last log of an earlier run under a second name:
-
    ```medaka
    import fs.{rename}
    import io_error.{IoError}
 
+   -- Keeps the log of the last run under a second name.
    rotate : Unit ->
      <FileWrite "run.log", FileWrite "run.log.old"> Result IoError Unit
    rotate () = rename "run.log" "run.log.old"
@@ -434,10 +428,12 @@ isFile p = map (st => st.isFile) (stat p)
    ```medaka
    import fs.{fileSize}
 
-   main = match fileSize "data.csv"
-     Ok size if size > 100000000 => println "too large to read at once"
-     Ok size => println "\{size} bytes"
-     Err e => println "no data: \{e}"
+   main =
+     let size = resultOrPanic "data" (fileSize "data.csv")
+     if size > 100000000 then
+       println "too large to read at once"
+     else
+       println "\{size} bytes"
    ``` -}
 export
 fileSize : (path : String) -> <FileRead path> Result IoError Int
@@ -507,7 +503,9 @@ kindOfStat st
 
    main = match findProgram "git"
      Some path => println "using \{path}"
-     None => println "install git first"
+     None =>
+       ePutStrLn "install git first"
+       exit 1
    ``` -}
 export
 findProgram : String -> <Env, FileRead> Option String
@@ -564,9 +562,11 @@ absoluteDir dir =
    main = match createNew "job.lock"
      Ok True =>
        println "working"
-       resultOrPanic "job.lock" (removeFile "job.lock")
+       resultOrPanic "unlock" (removeFile "job.lock")
      Ok False => println "another run has the lock"
-     Err e => println "cannot lock: \{e}"
+     Err e =>
+       ePutStrLn "cannot lock: \{e}"
+       exit 1
    ``` -}
 export
 createNew : (path : String) -> <FileWrite path> Result IoError Bool
@@ -587,9 +587,9 @@ createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
    ```medaka
    import fs.{copyFile}
 
-   main = match copyFile "settings.toml" "settings.toml.bak"
-     Ok () => println "saved a copy"
-     Err e => println "no copy: \{e}"
+   main =
+     copyFile "settings.toml" "settings.toml.bak"
+       |> resultOrPanic "backup"
    ``` -}
 export
 copyFile : (src : String) ->
@@ -1070,9 +1070,7 @@ durableWalk path =
    ```medaka
    import fs.{walkDir}
 
-   main = match walkDir "site"
-     Ok paths => each println paths
-     Err e => println "could not list site: \{e}"
+   main = each println (resultOrPanic "walk" (walkDir "site"))
    ``` -}
 export
 walkDir : (root : String @FileRead*) ->

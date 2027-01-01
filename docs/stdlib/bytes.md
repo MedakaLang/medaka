@@ -754,12 +754,10 @@ import bytes.{writeStdout}
 import fs.{readFileBytes}
 
 -- Copies an image to standard output, as it is.
-main = match readFileBytes "logo.png"
-  Ok image => writeStdout image
-  Err e => println e
+main = writeStdout (resultOrPanic "image" (readFileBytes "logo.png"))
 ```
 
-[Source of `writeStdout`](../../stdlib/bytes.mdk#L1078)
+[Source of `writeStdout`](../../stdlib/bytes.mdk#L1076)
 
 ### `writeStderr`
 
@@ -778,7 +776,7 @@ write that fails is not reported, as for `ePutStr`. The tree evaluator
 (`medaka run --engine eval`) holds the text a program printed until it
 ends, so there the bytes come first, as `ePutStr`'s do.
 
-[Source of `writeStderr`](../../stdlib/bytes.mdk#L1092)
+[Source of `writeStderr`](../../stdlib/bytes.mdk#L1090)
 
 ## Runtime interop
 
@@ -802,7 +800,7 @@ Panics when `n` is negative or greater than the block's length.
 [|104, 105|]
 ```
 
-[Source of `fromByteBlockPrefix`](../../stdlib/bytes.mdk#L1120)
+[Source of `fromByteBlockPrefix`](../../stdlib/bytes.mdk#L1118)
 
 ### `adoptByteBlockUnsafe`
 
@@ -823,7 +821,7 @@ larger buffer use `fromByteBlockPrefix`.
 [|104, 105|]
 ```
 
-[Source of `adoptByteBlockUnsafe`](../../stdlib/bytes.mdk#L1137)
+[Source of `adoptByteBlockUnsafe`](../../stdlib/bytes.mdk#L1135)
 
 ### `lendByteBlockUnsafe`
 
@@ -843,7 +841,7 @@ to be immutable. Read it; do not write it.
 6
 ```
 
-[Source of `lendByteBlockUnsafe`](../../stdlib/bytes.mdk#L1150)
+[Source of `lendByteBlockUnsafe`](../../stdlib/bytes.mdk#L1148)
 
 ## Instances
 

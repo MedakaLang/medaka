@@ -282,8 +282,13 @@ write `n := !n + 1`.
 ```toml
 [agent.capabilities]
 Exec = ["git"]
+FileRead = true
 Stdout = true
 ```
+
+On Linux the policy also holds the programs that are started: without `FileRead`, git could
+not read the repository. A built program holds them to the effect row of `main`, so there
+the signature of `main` has to name `FileRead`.
 
 ## Tests
 

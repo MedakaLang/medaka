@@ -59,8 +59,6 @@ durationBetween (Instant start) (Instant end) = sub end start
 
    `durationBetween i (shift d i)` is `d`.
 
-   A deadline is an instant some time from now:
-
    ```medaka
    import time.duration.{Duration, seconds}
    import time.instant as Instant

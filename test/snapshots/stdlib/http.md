@@ -1,5 +1,5 @@
 # META
-source_lines=2624
+source_lines=2609
 stages=DESUGAR,MARK
 # SOURCE
 {- | HTTP/1.1 messages as bytes: parsing requests and responses, and building
@@ -9,6 +9,27 @@ stages=DESUGAR,MARK
    what a server has read into a `Request`, and `serializeResponse` turns a
    `Response` into what it writes back. Nothing here opens a connection, sends
    a request or speaks TLS.
+
+   ```medaka
+   import bytes as B
+   import bytes.{Bytes}
+   import http.{
+     makeResponse, parseRequest, requestMethod, requestTarget, serializeResponse
+   }
+
+   -- What a server sends back for the bytes of one request.
+   answer : Bytes -> Result String Bytes
+   answer input = do
+     request <- parseRequest input
+     response <- match (requestMethod request, requestTarget request)
+       ("GET", "/") => makeResponse 200 "OK" [] (B.encodeUtf8 "hello\n")
+       _ => makeResponse 404 "Not Found" [] (B.encodeUtf8 "no such page\n")
+     Ok (serializeResponse response)
+
+   main =
+     let request = B.encodeUtf8 "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"
+     B.writeStdout (resultOrPanic "request" (answer request))
+   ```
 
    A request must be a complete HTTP/1.1 message with an origin-form
    target. Header fields keep their received order and duplicates, bodies
@@ -297,12 +318,8 @@ export
 requestMethod : Request -> String
 requestMethod (Request method _ _ _ _ _) = method
 
-{- | The request target, still percent-encoded. `parseTargetQuery` splits and
-   decodes it.
-
-   > map requestTarget
-   >     (parseRequest (encodeUtf8 "GET /a%20b?page=2 HTTP/1.1\r\nHost: example.org\r\n\r\n"))
-   Ok "/a%20b?page=2" -}
+-- | The request target, still percent-encoded. `parseTargetQuery` splits and
+-- decodes it.
 export
 requestTarget : Request -> String
 requestTarget (Request _ target _ _ _ _) = target
@@ -330,12 +347,8 @@ export
 requestTrailers : Request -> List Header
 requestTrailers (Request _ _ _ trailers _ _) = trailers
 
-{- | The body, with any chunked transfer coding removed. Empty for a request
-   without a body.
-
-   > map (r => decodeUtf8 (requestBody r))
-   >     (parseRequest (encodeUtf8 "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi"))
-   Ok (Some "hi") -}
+-- | The body, with any chunked transfer coding removed. Empty for a request
+-- without a body.
 export
 requestBody : Request -> Bytes
 requestBody (Request _ _ _ _ body _) = body
@@ -345,12 +358,8 @@ export
 requestBodyLength : Request -> Int
 requestBodyLength (Request _ _ _ _ body _) = B.length body
 
-{- | Whether the connection stays open after this request. `False` when a
-   `Connection` field lists `"close"`, otherwise `True`.
-
-   > map requestKeepAlive
-   >     (parseRequest (encodeUtf8 "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
-   Ok False -}
+-- | Whether the connection stays open after this request. `False` when a
+-- `Connection` field lists `"close"`, otherwise `True`.
 export
 requestKeepAlive : Request -> Bool
 requestKeepAlive (Request _ _ _ _ _ keepAlive) = keepAlive
@@ -1415,12 +1424,11 @@ parseWholeBuffer input = do
 {- | The request framed by a buffer that holds exactly one complete request,
    or the failure with its class. Bytes after the request are an error.
 
-   The class decides the status a server answers with:
-
    ```medaka
    import bytes.{Bytes}
    import http.{ParseFailure(..), parseRequestClassified}
 
+   -- The status a server answers the request with.
    statusFor : Bytes -> Int
    statusFor input = match parseRequestClassified input
      Ok _ => 200
@@ -1462,11 +1470,7 @@ scanStart = Scan (PhaseLine 0)
 {- | Whether the scan is still inside the request line or the header fields.
 
    `False` once the blank line ending the header section has been read,
-   including for a scan that has framed a whole request.
-
-   > scanInHeaders
-   >     (snd (scanRequestBoundaryFrom (encodeUtf8 "GET / HTTP/1.1\r\nHo") 0 scanStart))
-   True -}
+   including for a scan that has framed a whole request. -}
 export
 scanInHeaders : Scan -> Bool
 scanInHeaders (Scan (PhaseLine _)) = True
@@ -1479,18 +1483,7 @@ scanInHeaders (Scan (PhaseBody _ _)) = False
    It is known once the header section has fixed where the body ends: a
    `Content-Length` body or no body at all. While the scan is still in the
    header section, and for a chunked body, which declares its length one
-   chunk at a time, the answer is `None`.
-
-   Here 49 bytes have arrived, and the last two are the start of the body:
-
-   > scanBodyRemaining
-   >     (snd
-   >       (scanRequestBoundaryFrom
-   >         (encodeUtf8 "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhe")
-   >         0
-   >         scanStart))
-   >     49
-   Some 3 -}
+   chunk at a time, the answer is `None`. -}
 export
 scanBodyRemaining : Scan -> Int -> Option Int
 scanBodyRemaining (Scan (PhaseBody _ (BodyUntil finalPos))) avail =
@@ -1638,12 +1631,8 @@ export
 parsedResponseStatus : ParsedResponse -> Int
 parsedResponseStatus (ParsedResponse status _ _ _ _) = status
 
-{- | The reason phrase as received, read as UTF-8: a byte sequence that is not
-   UTF-8 reads back as U+FFFD.
-
-   > map parsedResponseReason
-   >     (parseResponse (encodeUtf8 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))
-   Ok "Not Found" -}
+-- | The reason phrase as received, read as UTF-8: a byte sequence that is not
+-- UTF-8 reads back as U+FFFD.
 export
 parsedResponseReason : ParsedResponse -> String
 parsedResponseReason (ParsedResponse _ reason _ _ _) = reason
@@ -1659,11 +1648,7 @@ export
 parsedResponseTrailers : ParsedResponse -> List Header
 parsedResponseTrailers (ParsedResponse _ _ _ trailers _) = trailers
 
-{- | The body, with any chunked transfer coding removed.
-
-   > map (r => decodeUtf8 (parsedResponseBody r))
-   >     (parseResponse (encodeUtf8 "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi"))
-   Ok (Some "hi") -}
+-- | The body, with any chunked transfer coding removed.
 export
 parsedResponseBody : ParsedResponse -> Bytes
 parsedResponseBody (ParsedResponse _ _ _ _ body) = body

@@ -1,5 +1,5 @@
 # META
-source_lines=400
+source_lines=405
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -93,7 +93,7 @@ about _ ok = ok
    import net_async as A
    import time.duration.{seconds}
 
-   main : Async <Clock, Net "example.com", Stdout> Unit
+   main : Async <Clock, Net "example.com", Stdout, Stderr> Unit
    main = defer
      found <- timeout (seconds 5) (A.connect "example.com" 80)
      match found
@@ -101,8 +101,13 @@ about _ ok = ok
          liftIO (_ => putStrLn "connected")
          A.close conn
          deferPure ()
-       Some (Err e) => liftIO (_ => putStrLn (display e))
-       None => liftIO (_ => putStrLn "no answer in five seconds")
+       Some (Err e) => liftIO (_ => fail (display e))
+       None => liftIO (_ => fail "no answer in five seconds")
+
+   fail : String -> <Stderr> a
+   fail message =
+     ePutStrLn message
+     exit 1
    ``` -}
 export
 connect : (host : String) ->
@@ -332,8 +337,6 @@ closeListener lis = liftIO (u => N.closeListener lis)
    `serveIn` says so at once. Cancelling the task that called `serve` cancels
    the handlers with it.
 
-   This sends back what each client sends, to many clients at once:
-
    ```medaka
    import async.{Async, liftIO}
    import bytes as B
@@ -342,6 +345,7 @@ closeListener lis = liftIO (u => N.closeListener lis)
    import net.{Connection}
    import net_async as A
 
+   -- Sends back what the client sends.
    echo : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
    echo conn = defer
      got <- A.recv conn 4096
@@ -354,10 +358,11 @@ closeListener lis = liftIO (u => N.closeListener lis)
            Ok () => echo conn
            Err e => deferPure (Err e)
 
-   main : Async <Clock, Net "127.0.0.1", Stdout> Unit
-   main = match Net.listen "127.0.0.1" 7000
-     Err e => liftIO (_ => putStrLn (display e))
-     Ok listener => deferMap (_ => ()) (A.serve listener echo)
+   main : Async <Clock, Net "127.0.0.1"> Unit
+   main = defer
+     let listener = resultOrPanic "listen" (Net.listen "127.0.0.1" 7000)
+     ended <- A.serve listener echo
+     liftIO (_ => resultOrPanic "serve" ended)
    ``` -}
 export
 serve : Listener a ->

@@ -87,7 +87,9 @@ joinHostPort host port =
 
    main = match resolve "example.com"
      Ok addresses => each println addresses
-     Err e => println "no address: \{e}"
+     Err e =>
+       ePutStrLn "no address: \{e}"
+       exit 1
    ``` -}
 export
 resolve : (host : String) -> <Net host> Result IoError (List IpAddr)
@@ -114,10 +116,12 @@ addressesOf host texts = match traverse IpAddr.parse texts
    import net as Net
 
    main = match Net.connect "localhost" 5432
-     Err e => println "the database is not reachable: \{e}"
      Ok conn =>
        println "the database answers"
        resultOrPanic "close" (Net.close conn)
+     Err e =>
+       ePutStrLn "the database is not reachable: \{e}"
+       exit 1
    ``` -}
 export
 connect : (host : String) -> Int -> <Net host> Result IoError (Connection host)
@@ -155,11 +159,10 @@ listenPort lis = mapErr fromHostText (netListenPort lis)
    The connection is at the listener's authority: it is reached through the
    address the listener was granted.
 
-   This answers one client and stops. `serve` goes on to the next:
-
    ```medaka
    import net as Net
 
+   -- Answers one client and stops.
    main =
      Net.withListener "127.0.0.1" 7000 (listener => do
          conn <- Net.accept listener
@@ -440,7 +443,8 @@ closeListener lis = mapErr fromHostText (netCloseListener lis)
    import net as Net
    import time.duration.{seconds}
 
-   -- The first line a server sends, if it sends one within five seconds.
+   -- The first line a server sends. Gives up once the server has sent nothing
+   -- for five seconds.
    banner : (host : String) -> Int -> <Net host> Result IoError (Option String)
    banner host port = Net.withConnection host port (conn => do
      Net.setTimeout conn (seconds 5)

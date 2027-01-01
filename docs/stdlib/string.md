@@ -1568,7 +1568,7 @@ The character at a codepoint position: `s[i]`.
 Panics with an index error when the position is out of range. Positions
 count codepoints, matching `string.toChars`.
 
-[Source of `Index String Int Char`](../../stdlib/core.mdk#L1687)
+[Source of `Index String Int Char`](../../stdlib/core.mdk#L1676)
 
 ### `Slice String`
 
@@ -1588,5 +1588,5 @@ Panics with a slice error when the range runs outside the string;
 "ell"
 ```
 
-[Source of `Slice String`](../../stdlib/core.mdk#L1729)
+[Source of `Slice String`](../../stdlib/core.mdk#L1718)
 
