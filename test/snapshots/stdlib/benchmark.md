@@ -1,5 +1,5 @@
 # META
-source_lines=311
+source_lines=341
 stages=DESUGAR,MARK
 # SOURCE
 {- | Measures how long a function takes to run and how much it allocates.
@@ -80,7 +80,16 @@ public export data Measurement = Measurement {
 
 {- | Times `f` under the default `options`.
 
-   See `runWith` for how the runs are chosen. -}
+   See `runWith` for how the runs are chosen.
+
+   ```medaka
+   import benchmark as Benchmark
+   import list.{reverse, sort}
+
+   main =
+     let input = reverse [1..=10000]
+     println (Benchmark.run "sort" (_ => sort input))
+   ``` -}
 export
 run : String ->
   (Unit -> <e> a) ->
@@ -93,7 +102,16 @@ run label f = runWith options label f
    divided by the number of samples. The function then runs that many times
    per sample, for the given number of samples. Sampling stops early, after
    at least one sample, once it has taken twice the budget. When a single
-   run already takes the whole budget, that run is the only sample. -}
+   run already takes the whole budget, that run is the only sample.
+
+   ```medaka
+   import benchmark as Benchmark
+   import time.duration.{millis}
+
+   main =
+     let quick = { Benchmark.options | budget = millis 200, samples = 5 }
+     println (Benchmark.runWith quick "sum" (_ => sum [1..=10000]))
+   ``` -}
 export
 runWith : Options ->
   String ->
@@ -239,7 +257,19 @@ table ms =
   join "\n" (map (row widths) rows)
 
 {- | The measurement as a JSON object whose members are the record's fields,
-   with `sampleNanos` as an array. -}
+   with `sampleNanos` as an array.
+
+   ```medaka
+   import benchmark as Benchmark
+   import fs.{writeFile}
+   import json.{render}
+
+   main =
+     let found = Benchmark.run "sum" (_ => sum [1..=10000])
+     resultOrPanic
+       "result"
+       (writeFile "sum.json" (render (Benchmark.json found)))
+   ``` -}
 export
 json : Measurement -> Json
 json m = jObject [

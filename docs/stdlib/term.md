@@ -101,7 +101,15 @@ pipe or nothing.
 A program compiled to WebAssembly hands its output to its host and has no
 terminal, so there the answer is always `False`.
 
-[Source of `connected`](../../stdlib/term.mdk#L58)
+```medaka
+import term
+
+main =
+  if Term.connected Term.stdin then println "type a name, then Enter"
+  println "hello, \{readLine ()}"
+```
+
+[Source of `connected`](../../stdlib/term.mdk#L66)
 
 ### `Size`
 
@@ -114,7 +122,7 @@ The visible area of a terminal, in character cells.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Size`](../../stdlib/term.mdk#L63)
+[Source of `Size`](../../stdlib/term.mdk#L71)
 
 ### `size`
 
@@ -131,10 +139,15 @@ terminal does not know its size. The user can resize a terminal while the
 program runs, so each call asks again.
 
 ```medaka
-let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
+import list.{replicate}
+import term
+
+main =
+  let columns = optionOr 80 (map (s => s.width) (Term.size Term.stdout))
+  println (stringConcat (replicate columns "-"))
 ```
 
-[Source of `size`](../../stdlib/term.mdk#L78)
+[Source of `size`](../../stdlib/term.mdk#L90)
 
 ## Color
 
@@ -160,5 +173,14 @@ color, even when the stream is a file or a pipe.
 A program with an option of its own for color uses that in place of this
 answer when the option is given.
 
-[Source of `colorEnabled`](../../stdlib/term.mdk#L102)
+```medaka
+import term
+import term.style.{Color(..), color, paint}
+
+main =
+  let on = Term.colorEnabled Term.stdout
+  println (paint on (color Green) "passed")
+```
+
+[Source of `colorEnabled`](../../stdlib/term.mdk#L123)
 

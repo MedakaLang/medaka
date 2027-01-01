@@ -126,7 +126,23 @@ Types: [`Async`](async.md#async-1)
 
 Whether the token has been cancelled, read as a step of a task.
 
-[Source of `isCancelled`](../../stdlib/async/cancel_token.mdk#L86)
+```medaka
+import async.{Async}
+import async.cancel_token.{CancelToken, isCancelled}
+
+-- Runs the steps in turn, and stops between two of them when asked to.
+steps : CancelToken -> List (Async e Unit) -> Async e Unit
+steps _ [] = deferPure ()
+steps token (step :: rest) = defer
+  stop <- isCancelled token
+  if stop then
+    deferPure ()
+  else defer
+    step
+    steps token rest
+```
+
+[Source of `isCancelled`](../../stdlib/async/cancel_token.mdk#L102)
 
 ## `isCancelledNow`
 
@@ -140,7 +156,7 @@ A check written where a list of tasks is built runs once, then: put a
 check that should see a later `cancel` inside the task with
 `isCancelled`, or park on the token with `wait`.
 
-[Source of `isCancelledNow`](../../stdlib/async/cancel_token.mdk#L95)
+[Source of `isCancelledNow`](../../stdlib/async/cancel_token.mdk#L111)
 
 ## `wait`
 
@@ -153,5 +169,16 @@ Types: [`Wait`](async.md#wait)
 A wait that is satisfied once the token is cancelled, for
 `async.awaitAny`. The wait of `never` is not satisfied.
 
-[Source of `wait`](../../stdlib/async/cancel_token.mdk#L102)
+```medaka
+import async.{Async, awaitAny, waitAt}
+import async.cancel_token as CancelToken
+import async.cancel_token.{CancelToken}
+import time.instant.{Instant}
+
+-- Waits until `next`, or less when the program is asked to stop.
+pause : CancelToken -> Instant -> Async <Clock | e> Unit
+pause token next = awaitAny [CancelToken.wait token, waitAt next]
+```
+
+[Source of `wait`](../../stdlib/async/cancel_token.mdk#L129)
 

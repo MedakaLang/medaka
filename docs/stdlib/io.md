@@ -51,7 +51,17 @@ Writes a value to standard error, followed by a newline.
 The value is rendered with `display`, like `println`. Use it for
 diagnostics and errors so they do not mix with standard output.
 
-[Source of `eprintln`](../../stdlib/io.mdk#L39)
+```medaka
+import io.{eprintln}
+
+main = match args ()
+  [] =>
+    eprintln "usage: count <file>..."
+    exit 2
+  files => println (length files)
+```
+
+[Source of `eprintln`](../../stdlib/io.mdk#L49)
 
 ## Debug output
 
@@ -71,7 +81,18 @@ Unlike `println`, strings and characters are quoted and constructors are
 shown by name, so the output reads as Medaka source. Use it to trace
 values without writing a `Display` instance.
 
-[Source of `inspect`](../../stdlib/io.mdk#L52)
+```medaka
+import io.{inspect}
+
+main =
+  println "1"
+  inspect "1"
+  inspect (Some "a b")
+```
+
+This prints `1`, then `"1"`, then `Some "a b"`.
+
+[Source of `inspect`](../../stdlib/io.mdk#L73)
 
 ## Commands
 
@@ -96,7 +117,7 @@ exit code and captured stderr on a nonzero exit.
 Ok ("", "")
 ```
 
-[Source of `runCommandOk`](../../stdlib/io.mdk#L67)
+[Source of `runCommandOk`](../../stdlib/io.mdk#L88)
 
 ### `runVerb`
 
@@ -122,7 +143,7 @@ Ok (0, "", "")
 Ok (3, "", "err")
 ```
 
-[Source of `runVerb`](../../stdlib/io.mdk#L103)
+[Source of `runVerb`](../../stdlib/io.mdk#L124)
 
 ## File permissions
 

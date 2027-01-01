@@ -22,7 +22,17 @@
    ``` -}
 
 import async.{Async, Task, cancelScope, joinScope, spawnIn, spawnTaskIn}
-export import async.{Scope, scope}
+
+-- | The owner of the tasks started through it. `scope` makes one and hands it
+-- to its body.
+export import async.{Scope}
+
+{- | Runs a body with a scope of its own, and answers the body's value once
+   every task started through the scope has ended.
+
+   The section [Scopes](async.md#scopes) of `async` says what happens when a
+   task is cancelled. -}
+export import async.{scope}
 
 {- | Starts `child` as a task of the scope and continues at once.
 

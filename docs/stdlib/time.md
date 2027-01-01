@@ -30,7 +30,19 @@ now u
 
 The current wall-clock time in seconds since the Unix epoch.
 
-[Source of `now`](../../stdlib/time.mdk#L21)
+The modification time in `fs.FileStat` is on the same scale, so the
+difference of the two is the age of a file:
+
+```medaka
+import fs.{stat}
+import time as Time
+
+main =
+  let found = resultOrPanic "backup" (stat "backup.tar")
+  println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
+```
+
+[Source of `now`](../../stdlib/time.mdk#L33)
 
 ## `nowEpochSeconds`
 
@@ -41,7 +53,7 @@ nowEpochSeconds u
 
 The current wall-clock time in whole seconds since the Unix epoch.
 
-[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L26)
+[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L38)
 
 ## `nowEpochMillis`
 
@@ -52,7 +64,7 @@ nowEpochMillis u
 
 The current wall-clock time in whole milliseconds since the Unix epoch.
 
-[Source of `nowEpochMillis`](../../stdlib/time.mdk#L31)
+[Source of `nowEpochMillis`](../../stdlib/time.mdk#L43)
 
 ## `sleep`
 
@@ -68,5 +80,18 @@ Pauses the program for a duration.
 `sleep (seconds 5)` and `sleep (millis 5)` say their unit. The wait is in
 whole milliseconds: a finer part of the duration is dropped.
 
-[Source of `sleep`](../../stdlib/time.mdk#L39)
+```medaka
+import time.{sleep}
+import time.duration.{seconds}
+
+-- Calls `attempt` until it succeeds, with a pause between two calls.
+retry : Int -> (Unit -> <e> Result err a) -> <Clock | e> Result err a
+retry tries attempt = match attempt ()
+  Err _ if tries > 1 =>
+    sleep (seconds 1)
+    retry (tries - 1) attempt
+  result => result
+```
+
+[Source of `sleep`](../../stdlib/time.mdk#L64)
 

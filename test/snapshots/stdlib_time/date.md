@@ -1,5 +1,5 @@
 # META
-source_lines=363
+source_lines=369
 stages=DESUGAR,MARK
 # SOURCE
 {- | A calendar date, with no time of day.
@@ -361,7 +361,13 @@ parseIso s = do
 export impl Display Date where
   display d = formatIso d
 
--- | Today's date in UTC.
+{- | Today's date in UTC.
+
+   ```medaka
+   import time.date.{addDays, formatIso, today}
+
+   main = println "due on \{formatIso (addDays 14 (today ()))}"
+   ``` -}
 export
 today : Unit -> <Clock> Date
 today u = fromEpochDays (floorDiv (floatToInt (wallTimeSec u)) 86400)

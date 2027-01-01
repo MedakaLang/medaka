@@ -128,7 +128,20 @@ Reads up to `count` bytes. A read may return fewer bytes than requested.
 An empty result means end of file when `count` is positive. A zero count
 returns empty bytes, and a negative count is an error.
 
-[Source of `read`](../../stdlib/file.mdk#L117)
+```medaka
+import bytes as B
+import file as F
+import io_error.{IoError}
+import u8
+
+-- Whether the file begins as every PNG image does.
+isPng : (path : String) -> <FileRead path> Result IoError Bool
+isPng path =
+  let signature = B.fromArrayAssumeByteDomain [|137, 80, 78, 71|]
+  map (== signature) (F.withReader path (input => F.read input 4))
+```
+
+[Source of `read`](../../stdlib/file.mdk#L130)
 
 ## `readUntil`
 
@@ -147,7 +160,31 @@ the next operation, so this can be mixed with `read` and `seekReader`.
 Memory usage grows with the record being read. On an I/O failure, bytes
 already consumed from the reader are not restored.
 
-[Source of `readUntil`](../../stdlib/file.mdk#L164)
+`find -print0` ends each name with a zero byte, because a name can hold a
+newline:
+
+```medaka
+import bytes as B
+import bytes.{Bytes}
+import file as F
+import file.{Reader}
+import io_error.{IoError}
+import list.{reverse}
+
+-- The names in a list that `find -print0` wrote, after those in `found`,
+-- which holds the last one first.
+names : Reader p -> List String -> <FileRead p> Result IoError (List String)
+names input found = match F.readUntil input 0
+  Err e => Err e
+  Ok None => Ok (reverse found)
+  Ok (Some record) => names input (nameOf record :: found)
+
+-- Everything before the zero byte at the end.
+nameOf : Bytes -> String
+nameOf record = B.decodeUtf8Lossy (B.take (B.length record - 1) record)
+```
+
+[Source of `readUntil`](../../stdlib/file.mdk#L201)
 
 ## `readLine`
 
@@ -166,7 +203,18 @@ has no lines and a trailing LF does not add an extra line. Malformed UTF-8
 returns `io_error.InvalidData` after consuming the line, so reading may continue.
 The line and the reader's buffer occupy memory while the line is read.
 
-[Source of `readLine`](../../stdlib/file.mdk#L221)
+```medaka
+import file as F
+import io_error.{IoError}
+
+-- The line after a header, or `None` in a file with no second line.
+secondLine : (path : String) -> <FileRead path> Result IoError (Option String)
+secondLine path = F.withReader path (input => do
+  F.readLine input
+  F.readLine input)
+```
+
+[Source of `readLine`](../../stdlib/file.mdk#L269)
 
 ## `foldLines`
 
@@ -186,7 +234,18 @@ is returned immediately, leaving the reader positioned after that line.
 Each line is read and released before the next one is requested, apart from
 values retained by the callback in its accumulator.
 
-[Source of `foldLines`](../../stdlib/file.mdk#L246)
+```medaka
+import file as F
+import io_error.{IoError}
+import string.{contains}
+
+countErrors : (path : String) -> <FileRead path> Result IoError Int
+countErrors path =
+  let step = n line => Ok (if contains "ERROR" line then n + 1 else n)
+  F.withReader path (input => F.foldLines input step 0)
+```
+
+[Source of `foldLines`](../../stdlib/file.mdk#L305)
 
 ## `write`
 
@@ -207,7 +266,17 @@ write, together with whatever was buffered before them or on their own. So
 on a writer from `openAppender`, the bytes of one call land at the end of
 the file in one piece even while another process appends to it.
 
-[Source of `write`](../../stdlib/file.mdk#L318)
+```medaka
+import bytes.{encodeUtf8}
+import file as F
+
+main =
+  F.withWriter "squares.txt" (out =>
+      forEach (n => F.write out (encodeUtf8 "\{n * n}\n")) [1..=1000])
+    |> resultOrPanic "squares"
+```
+
+[Source of `write`](../../stdlib/file.mdk#L387)
 
 ## `flush`
 
@@ -219,7 +288,22 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Writes buffered bytes to the file, reporting any failure. Does not call `fsync`.
 
-[Source of `flush`](../../stdlib/file.mdk#L347)
+A writer keeps up to one buffer of bytes to itself. Flush it when another
+program should see what has been written so far:
+
+```medaka
+import bytes.{encodeUtf8}
+import file as F
+import file.{Writer}
+import io_error.{IoError}
+
+report : Writer p -> String -> <FileWrite p> Result IoError Unit
+report out line = do
+  F.write out (encodeUtf8 "\{line}\n")
+  F.flush out
+```
+
+[Source of `flush`](../../stdlib/file.mdk#L431)
 
 ## `seekReader`
 
@@ -232,7 +316,34 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Moves the reader to an absolute byte offset from the start of the file.
 
-[Source of `seekReader`](../../stdlib/file.mdk#L356)
+```medaka
+import bytes as B
+import bytes.{Bytes}
+import file as F
+import file.{Reader}
+import fs.{fileSize}
+import io_error.{IoError}
+import list.{reverse}
+
+-- The last `count` bytes of a file.
+lastBytes : (path : String) -> Int -> <FileRead path> Result IoError Bytes
+lastBytes path count = do
+  size <- fileSize path
+  F.withReader path (input => do
+    F.seekReader input (max 0 (size - count))
+    readRest input [])
+
+-- One `read` may stop short of the end, so this reads until nothing is left.
+readRest : Reader p -> List Bytes -> <FileRead p> Result IoError Bytes
+readRest input pieces = do
+  piece <- F.read input 65536
+  if B.isEmpty piece then
+    Ok (B.concat (reverse pieces))
+  else
+    readRest input (piece :: pieces)
+```
+
+[Source of `seekReader`](../../stdlib/file.mdk#L467)
 
 ## `seekWriter`
 
@@ -246,7 +357,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Flushes pending bytes, then moves the writer to an absolute byte offset
 from the start of the file.
 
-[Source of `seekWriter`](../../stdlib/file.mdk#L367)
+[Source of `seekWriter`](../../stdlib/file.mdk#L478)
 
 ## `closeReader`
 
@@ -258,7 +369,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the reader, reporting a close failure.
 
-[Source of `closeReader`](../../stdlib/file.mdk#L374)
+[Source of `closeReader`](../../stdlib/file.mdk#L485)
 
 ## `closeWriter`
 
@@ -271,7 +382,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the writer, reporting a close failure.
 
-[Source of `closeWriter`](../../stdlib/file.mdk#L380)
+[Source of `closeWriter`](../../stdlib/file.mdk#L491)
 
 ## `withReader`
 
@@ -285,7 +396,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a reader, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withReader`](../../stdlib/file.mdk#L391)
+[Source of `withReader`](../../stdlib/file.mdk#L502)
 
 ## `withWriter`
 
@@ -299,7 +410,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withWriter`](../../stdlib/file.mdk#L404)
+[Source of `withWriter`](../../stdlib/file.mdk#L515)
 
 ## `withAppender`
 
@@ -313,7 +424,17 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens an appender, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withAppender`](../../stdlib/file.mdk#L417)
+```medaka
+import bytes.{encodeUtf8}
+import file as F
+import io_error.{IoError}
+
+logAll : List String -> <FileWrite "run.log"> Result IoError Unit
+logAll entries = F.withAppender "run.log" (out =>
+  forEach (entry => F.write out (encodeUtf8 "\{entry}\n")) entries)
+```
+
+[Source of `withAppender`](../../stdlib/file.mdk#L538)
 
 ## `sameContent`
 
@@ -335,5 +456,19 @@ kind `io_error.IsADirectory`, any other path that is not a regular file is
 one of kind `io_error.InvalidInput`, and a missing path is one of kind
 `io_error.NotFound`. Both files are closed on every path.
 
-[Source of `sameContent`](../../stdlib/file.mdk#L438)
+```medaka
+import file.{sameContent}
+import fs.{copyFile}
+import io_error.{IoError}
+
+-- Copies `src` over `dst` only where that changes `dst`.
+update : (src : String) ->
+  (dst : String) ->
+  <FileRead, FileWrite> Result IoError Unit
+update src dst = match sameContent src dst
+  Ok True => Ok ()
+  _ => copyFile src dst
+```
+
+[Source of `sameContent`](../../stdlib/file.mdk#L573)
 

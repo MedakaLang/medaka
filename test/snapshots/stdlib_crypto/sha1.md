@@ -1,5 +1,5 @@
 # META
-source_lines=228
+source_lines=231
 stages=DESUGAR,MARK
 # SOURCE
 {- | SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
@@ -220,7 +220,10 @@ digestBytes (h0, h1, h2, h3, h4) = B.concat [
 
 -- ── Public entry point ───────────────────────────────────────────────
 
-{- | The 20-byte SHA-1 digest of `msg`. -}
+{- | The 20-byte SHA-1 digest of `msg`.
+
+   > digest (B.encodeUtf8 "abc")
+   Bytes "a9993e364706816aba3e25717850c26c9cd0d89d" -}
 export
 digest : Bytes -> Bytes
 digest msg =

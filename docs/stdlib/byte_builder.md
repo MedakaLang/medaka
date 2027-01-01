@@ -147,7 +147,28 @@ Types: [`Builder`](#builder)
 Appends a `U16` as two bytes, most significant byte first. The inverse
 of `byte_parser.beU16`.
 
-[Source of `emitU16BE`](../../stdlib/byte_builder.mdk#L148)
+```medaka
+import byte_builder as Builder
+import bytes as B
+import bytes.{Bytes}
+import u16 as U16
+
+-- The length of the text in two bytes, and then the text. `None` for a text
+-- that is too long for two bytes to count.
+lengthPrefixed : String -> Option Bytes
+lengthPrefixed text =
+  let body = B.encodeUtf8 text
+  map (withLength body) (U16.tryFromInt (B.length body))
+
+withLength : Bytes -> U16 -> Bytes
+withLength body size =
+  let buf = Builder.new ()
+  Builder.emitU16BE size buf
+  Builder.emitBytes body buf
+  Builder.buildBytes buf
+```
+
+[Source of `emitU16BE`](../../stdlib/byte_builder.mdk#L169)
 
 ### `emitU24BE`
 
@@ -161,7 +182,7 @@ Types: [`Builder`](#builder)
 Appends a three-byte unsigned integer, most significant byte first.
 The inverse of `beUint 3`.
 
-[Source of `emitU24BE`](../../stdlib/byte_builder.mdk#L157)
+[Source of `emitU24BE`](../../stdlib/byte_builder.mdk#L178)
 
 ### `emitU32BE`
 
@@ -175,7 +196,7 @@ Types: [`Builder`](#builder)
 Appends a `U32` as four bytes, most significant byte first. The inverse
 of `byte_parser.beU32`.
 
-[Source of `emitU32BE`](../../stdlib/byte_builder.mdk#L166)
+[Source of `emitU32BE`](../../stdlib/byte_builder.mdk#L187)
 
 ### `emitU64BE`
 
@@ -189,7 +210,7 @@ Types: [`Builder`](#builder)
 Appends a `U64` as eight bytes, most significant byte first. The inverse
 of `byte_parser.beU64`.
 
-[Source of `emitU64BE`](../../stdlib/byte_builder.mdk#L177)
+[Source of `emitU64BE`](../../stdlib/byte_builder.mdk#L198)
 
 ### `emitUvarint`
 
@@ -212,7 +233,7 @@ The inverse of `byte_parser.uvarint`.
 "Bytes \"00\""
 ```
 
-[Source of `emitUvarint`](../../stdlib/byte_builder.mdk#L192)
+[Source of `emitUvarint`](../../stdlib/byte_builder.mdk#L213)
 
 ### `emitU16LE`
 
@@ -226,7 +247,7 @@ Types: [`Builder`](#builder)
 Appends a `U16` as two bytes, least significant byte first. The inverse
 of `byte_parser.leU16`.
 
-[Source of `emitU16LE`](../../stdlib/byte_builder.mdk#L202)
+[Source of `emitU16LE`](../../stdlib/byte_builder.mdk#L223)
 
 ### `emitU24LE`
 
@@ -240,7 +261,7 @@ Types: [`Builder`](#builder)
 Appends a three-byte unsigned integer, least significant byte first.
 The inverse of `leUint 3`.
 
-[Source of `emitU24LE`](../../stdlib/byte_builder.mdk#L211)
+[Source of `emitU24LE`](../../stdlib/byte_builder.mdk#L232)
 
 ### `emitU32LE`
 
@@ -254,7 +275,7 @@ Types: [`Builder`](#builder)
 Appends a `U32` as four bytes, least significant byte first. The inverse
 of `byte_parser.leU32`.
 
-[Source of `emitU32LE`](../../stdlib/byte_builder.mdk#L220)
+[Source of `emitU32LE`](../../stdlib/byte_builder.mdk#L241)
 
 ### `emitU64LE`
 
@@ -268,7 +289,7 @@ Types: [`Builder`](#builder)
 Appends a `U64` as eight bytes, least significant byte first. The inverse
 of `byte_parser.leU64`.
 
-[Source of `emitU64LE`](../../stdlib/byte_builder.mdk#L231)
+[Source of `emitU64LE`](../../stdlib/byte_builder.mdk#L252)
 
 ### `emitBeSint`
 
@@ -282,7 +303,7 @@ Types: [`Builder`](#builder)
 Appends a signed integer as `nbytes` bytes in two's complement, most
 significant byte first. The inverse of `beSint nbytes`.
 
-[Source of `emitBeSint`](../../stdlib/byte_builder.mdk#L244)
+[Source of `emitBeSint`](../../stdlib/byte_builder.mdk#L265)
 
 ### `emitBeUint`
 
@@ -296,7 +317,7 @@ Types: [`Builder`](#builder)
 Appends a non-negative integer as `nbytes` bytes, most significant
 byte first. The inverse of `beUint nbytes`.
 
-[Source of `emitBeUint`](../../stdlib/byte_builder.mdk#L269)
+[Source of `emitBeUint`](../../stdlib/byte_builder.mdk#L290)
 
 ### `emitLeSint`
 
@@ -310,7 +331,7 @@ Types: [`Builder`](#builder)
 Appends a signed integer as `nbytes` bytes in two's complement, least
 significant byte first. The inverse of `leSint nbytes`.
 
-[Source of `emitLeSint`](../../stdlib/byte_builder.mdk#L279)
+[Source of `emitLeSint`](../../stdlib/byte_builder.mdk#L300)
 
 ### `emitLeUint`
 
@@ -324,5 +345,5 @@ Types: [`Builder`](#builder)
 Appends a non-negative integer as `nbytes` bytes, least significant
 byte first. The inverse of `leUint nbytes`.
 
-[Source of `emitLeUint`](../../stdlib/byte_builder.mdk#L291)
+[Source of `emitLeUint`](../../stdlib/byte_builder.mdk#L312)
 

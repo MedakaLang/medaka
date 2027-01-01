@@ -140,18 +140,20 @@ data RowAtom = RowAtom {
 } deriving (Eq, Debug)
 
 -- Each `extern` declaration of [src] as its name and the text of its
--- signature, continuation lines joined.
+-- signature, continuation lines joined.  The first line that is not indented
+-- ends a signature, so the text of a later comment is no part of it.
 externSignatures : String -> List (String, String)
-externSignatures src = reverse (fold step [] (lines src))
+externSignatures src = reverse (snd (fold step (False, []) (lines src)))
   where
-    step acc line = match (startsWith "extern " line, acc)
+    step (open, acc) line = match (startsWith "extern " line, acc)
       (True, _) =>
         match splitOnce " : " (stringSlice 7 (stringLength line) line)
-          Some (name, sig) => (trim name, sig) :: acc
-          None => acc
-      (False, (name, sig) :: rest) if startsWith " " line && trim line /= "" =>
-        (name, "\{sig} \{trim line}") :: rest
-      _ => acc
+          Some (name, sig) => (True, (trim name, sig) :: acc)
+          None => (False, acc)
+      (False, (name, sig) :: rest) if open
+        && startsWith " " line
+        && trim line /= "" => (True, (name, "\{sig} \{trim line}") :: rest)
+      _ => (False, acc)
 
 -- The atoms written in [sig]'s effect annotations, as (label, parameter name).
 -- An annotation is a `<` followed by a capital; `<e>` is a row variable.
@@ -1712,6 +1714,20 @@ sampleHooks =
   mdk_performed_extern("copyFileRaw", 2, src, dst);
   mdk_performed_extern("netSend", 0);
   """
+
+test "a signature ends before the comment of the next extern" =
+  expectEqual
+    [("buildDate", "Unit -> String"), ("runIt", "String -> <Exec> Unit")]
+    (externSignatures
+      """
+      extern buildDate : Unit -> String
+
+      {- | Runs a program.
+
+         main : <Exec "git"> Unit -}
+      extern runIt : String ->
+        <Exec> Unit
+      """)
 
 test "hook leg: a complete set of hooks has no findings" =
   hookRed [] sampleHooks []

@@ -791,7 +791,19 @@ Runs a list of named tests, printing each result and a summary.
 Each test is a name and a function from `Unit` to an `Expectation`.
 Returns `True` when every test passes.
 
-[Source of `run`](../../stdlib/test.mdk#L704)
+```medaka
+import test as Test
+import test.{expectEqual}
+
+main =
+  let passed = Test.run [
+    ("adds", _ => expectEqual 5 (2 + 3)),
+    ("joins", _ => expectEqual "ab" ("a" ++ "b")),
+  ]
+  exit (if passed then 0 else 1)
+```
+
+[Source of `run`](../../stdlib/test.mdk#L716)
 
 ## Golden files
 
@@ -815,5 +827,5 @@ that does not exist yet, is a `Fail` naming the path.
 Fail "expected golden: ENOENT: stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello"
 ```
 
-[Source of `expectGolden`](../../stdlib/test.mdk#L718)
+[Source of `expectGolden`](../../stdlib/test.mdk#L730)
 

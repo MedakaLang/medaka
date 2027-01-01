@@ -33,7 +33,17 @@ eprint x = ePutStr (display x)
 {- | Writes a value to standard error, followed by a newline.
 
    The value is rendered with `display`, like `println`. Use it for
-   diagnostics and errors so they do not mix with standard output. -}
+   diagnostics and errors so they do not mix with standard output.
+
+   ```medaka
+   import io.{eprintln}
+
+   main = match args ()
+     [] =>
+       eprintln "usage: count <file>..."
+       exit 2
+     files => println (length files)
+   ``` -}
 -- The same shape as `core.println` on a different stream (`<Stderr>` via
 -- `ePutStrLn` vs. stdout via `putStrLn`) — not a real duplicate.
 export
@@ -48,7 +58,18 @@ eprintln x = ePutStrLn (display x)
 
    Unlike `println`, strings and characters are quoted and constructors are
    shown by name, so the output reads as Medaka source. Use it to trace
-   values without writing a `Display` instance. -}
+   values without writing a `Display` instance.
+
+   ```medaka
+   import io.{inspect}
+
+   main =
+     println "1"
+     inspect "1"
+     inspect (Some "a b")
+   ```
+
+   This prints `1`, then `"1"`, then `Some "a b"`. -}
 export
 inspect : Debug a => a -> <Stdout> Unit
 inspect x = putStrLn (debug x)

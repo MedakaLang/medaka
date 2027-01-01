@@ -82,7 +82,29 @@ about _ ok = ok
 
    Looking up `host` parks the task too, so a slow name server holds up no
    other task, and the addresses it resolves to are tried in turn. When the result is an `Err`, the socket has already
-   been closed, so the caller has nothing to release. -}
+   been closed, so the caller has nothing to release.
+
+   ```medaka
+   import async.{Async, liftIO, timeout}
+   import net_async as A
+   import time.duration.{seconds}
+
+   main : Async <Clock, Net "example.com", Stdout, Stderr> Unit
+   main = defer
+     found <- timeout (seconds 5) (A.connect "example.com" 80)
+     match found
+       Some (Ok conn) => defer
+         liftIO (_ => putStrLn "connected")
+         A.close conn
+         deferPure ()
+       Some (Err e) => liftIO (_ => fail (display e))
+       None => liftIO (_ => fail "no answer in five seconds")
+
+   fail : String -> <Stderr> a
+   fail message =
+     ePutStrLn message
+     exit 1
+   ``` -}
 export
 connect : (host : String) ->
   Int ->
@@ -309,7 +331,35 @@ closeListener lis = liftIO (u => N.closeListener lis)
    error that ends the loop: after a failure of `accept` the server takes
    no new connection, and says so only when the last open one has ended.
    `serveIn` says so at once. Cancelling the task that called `serve` cancels
-   the handlers with it. -}
+   the handlers with it.
+
+   ```medaka
+   import async.{Async, liftIO}
+   import bytes as B
+   import io_error.{IoError}
+   import net as Net
+   import net.{Connection}
+   import net_async as A
+
+   -- Sends back what the client sends.
+   echo : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
+   echo conn = defer
+     got <- A.recv conn 4096
+     match got
+       Err e => deferPure (Err e)
+       Ok piece if B.isEmpty piece => deferPure (Ok ())
+       Ok piece => defer
+         sent <- A.sendAll conn piece
+         match sent
+           Ok () => echo conn
+           Err e => deferPure (Err e)
+
+   main : Async <Clock, Net "127.0.0.1"> Unit
+   main = defer
+     let listener = resultOrPanic "listen" (Net.listen "127.0.0.1" 7000)
+     ended <- A.serve listener echo
+     liftIO (_ => resultOrPanic "serve" ended)
+   ``` -}
 export
 serve : Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->

@@ -79,7 +79,16 @@ system lists them.
 A value may contain `=`. An entry the system lists without `=` is left
 out.
 
-[Source of `vars`](../../stdlib/env.mdk#L53)
+```medaka
+import env
+import string.{startsWith}
+
+main =
+  let ours = filter ((name, _) => startsWith "GIT_" name) (Env.vars ())
+  each ((name, value) => println "\{name}=\{value}") ours
+```
+
+[Source of `vars`](../../stdlib/env.mdk#L62)
 
 ### `override`
 
@@ -114,7 +123,7 @@ main =
 [("HOME", "/srv"), ("PATH", "/bin"), ("LANG", "C")]
 ```
 
-[Source of `override`](../../stdlib/env.mdk#L80)
+[Source of `override`](../../stdlib/env.mdk#L89)
 
 ### `homeDir`
 
@@ -127,7 +136,16 @@ Types: [`Option`](core.md#option)
 The user's home directory: the value of `HOME`, or `None` when it is unset
 or empty.
 
-[Source of `homeDir`](../../stdlib/env.mdk#L92)
+```medaka
+import env
+import path as Path
+
+settingsPath : Unit -> <Env "HOME"> Option String
+settingsPath () =
+  map (home => Path.join home ".config/notes.toml") (Env.homeDir ())
+```
+
+[Source of `homeDir`](../../stdlib/env.mdk#L110)
 
 ### `tempDir`
 
@@ -140,7 +158,7 @@ is unset or empty.
 
 `temp.createFileIn` makes a file there that no other program can guess.
 
-[Source of `tempDir`](../../stdlib/env.mdk#L100)
+[Source of `tempDir`](../../stdlib/env.mdk#L118)
 
 ## The process
 
@@ -152,7 +170,17 @@ args : Unit -> List String
 
 The command-line arguments after the program name.
 
-[Source of `args`](../../stdlib/env.mdk#L111)
+```medaka
+import env
+
+main = match Env.args ()
+  [name] => println "hello, \{name}"
+  _ =>
+    ePutStrLn "usage: greet <name>"
+    exit 2
+```
+
+[Source of `args`](../../stdlib/env.mdk#L139)
 
 ### `currentDir`
 
@@ -167,7 +195,7 @@ The absolute path of the process's working directory.
 It is an `Err` when the directory cannot be read, for instance because it
 has been removed.
 
-[Source of `currentDir`](../../stdlib/env.mdk#L119)
+[Source of `currentDir`](../../stdlib/env.mdk#L147)
 
 ### `executablePath`
 
@@ -177,7 +205,7 @@ executablePath : Unit -> <Env> String
 
 The absolute path of the running executable.
 
-[Source of `executablePath`](../../stdlib/env.mdk#L124)
+[Source of `executablePath`](../../stdlib/env.mdk#L152)
 
 ### `pid`
 
@@ -187,7 +215,7 @@ pid : Unit -> <Env> Int
 
 The number the system knows this process by.
 
-[Source of `pid`](../../stdlib/env.mdk#L129)
+[Source of `pid`](../../stdlib/env.mdk#L157)
 
 ## The machine
 
@@ -205,7 +233,7 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Os`](../../stdlib/env.mdk#L137)
+[Source of `Os`](../../stdlib/env.mdk#L165)
 
 ### `Arch`
 
@@ -221,7 +249,7 @@ constructor of its own.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Arch`](../../stdlib/env.mdk#L141)
+[Source of `Arch`](../../stdlib/env.mdk#L169)
 
 ### `os`
 
@@ -234,7 +262,16 @@ Types: [`Os`](#os)
 The operating system this program was built for. A program built for the
 browser has `OtherOs "wasm"`.
 
-[Source of `os`](../../stdlib/env.mdk#L145)
+```medaka
+import env.{Os(..)}
+
+openCommand : String
+openCommand = match Env.os
+  MacOs => "open"
+  _ => "xdg-open"
+```
+
+[Source of `os`](../../stdlib/env.mdk#L182)
 
 ### `arch`
 
@@ -247,7 +284,7 @@ Types: [`Arch`](#arch)
 The processor type this program was built for. A program built for the
 browser has `OtherArch "wasm32"`.
 
-[Source of `arch`](../../stdlib/env.mdk#L154)
+[Source of `arch`](../../stdlib/env.mdk#L191)
 
 ### `hostName`
 
@@ -258,7 +295,7 @@ hostName : Unit -> <Env> String
 The name the system reports for this machine, or the empty text when it
 reports none.
 
-[Source of `hostName`](../../stdlib/env.mdk#L167)
+[Source of `hostName`](../../stdlib/env.mdk#L204)
 
 ### `cpuCount`
 
@@ -272,5 +309,12 @@ On Linux it counts the processors the process is allowed to run on, which can
 be fewer than the machine has. It does not see a limit on processor time,
 such as a container's CPU quota.
 
-[Source of `cpuCount`](../../stdlib/env.mdk#L176)
+```medaka
+import env
+
+-- One job for each processor, with one left for other work.
+main = println "make -j\{max 1 (Env.cpuCount () - 1)}"
+```
+
+[Source of `cpuCount`](../../stdlib/env.mdk#L220)
 

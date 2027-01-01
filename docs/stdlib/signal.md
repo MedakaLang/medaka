@@ -110,7 +110,24 @@ not kept waiting by a `body` that is slow to stop. When `body` has
 finished, the signals have their earlier effect again. The result is that
 of `body`, or the error that kept the signals from being watched.
 
-[Source of `withCancel`](../../stdlib/signal.mdk#L95)
+```medaka
+import async.{Async, awaitAny, liftIO}
+import async.cancel_token as CancelToken
+import io_error.{IoError}
+import signal.{Signal(..), withCancel}
+
+-- Runs until Ctrl-C, and then says goodbye.
+untilStopped : Async <Clock, Signal, Stdout> (Result IoError Unit)
+untilStopped =
+  withCancel
+    [Interrupt, Terminate]
+    (token => defer
+      awaitAny [CancelToken.wait token]
+      liftIO (_ => putStrLn "stopping")
+      deferPure (Ok ()))
+```
+
+[Source of `withCancel`](../../stdlib/signal.mdk#L112)
 
 ## `withWatch`
 
@@ -128,7 +145,7 @@ effect again, and `next` answers `None` to a task that is still asking. A
 signal that was not taken by then is dropped. The result is that of `body`,
 or the error that kept the signals from being watched.
 
-[Source of `withWatch`](../../stdlib/signal.mdk#L118)
+[Source of `withWatch`](../../stdlib/signal.mdk#L135)
 
 ## `next`
 
@@ -144,5 +161,27 @@ The next signal `watch` was asked for, or `None` once the watch is over.
 The task parks until one arrives. When two tasks ask, each signal goes to
 one of them.
 
-[Source of `next`](../../stdlib/signal.mdk#L135)
+```medaka
+import async.{Async}
+import io_error.{IoError}
+import signal.{Signal(..), Watch, next, withWatch}
+
+-- Runs an action each time the program is sent a hangup signal.
+reloadOnHangup : Async <Clock, Signal | e> Unit ->
+  Async <Clock, Signal | e> (Result IoError Unit)
+reloadOnHangup reload = withWatch [Hangup] (go reload)
+
+go : Async <Clock, Signal | e> Unit ->
+  Watch ->
+  Async <Clock, Signal | e> (Result IoError Unit)
+go reload watch = defer
+  got <- next watch
+  match got
+    None => deferPure (Ok ())
+    Some _ => defer
+      reload
+      go reload watch
+```
+
+[Source of `next`](../../stdlib/signal.mdk#L174)
 
