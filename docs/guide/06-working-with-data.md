@@ -323,18 +323,18 @@ statement throw away a non-`Unit` value silently.
 
 | To do this | Use this |
 |---|---|
-| turn every element into something else | `map f xs` |
-| keep some elements | `filter p xs` (`list.partition` keeps both halves) |
-| combine into one value | `fold f start xs` |
-| find the first match | `list.findMap`, `array.find`, `list.findIndex` |
-| sort | `list.sort`, `list.sortOn f`, `array.sortInPlace` |
-| remove duplicates | `list.unique`, or `set.fromList` |
-| pair two sequences | `list.zip`, `list.zipWith f` |
-| chop into pieces | `list.chunks n`, `list.split`, `string.split` |
-| drop the `None`s from a `List (Option a)` | `list.somes` |
-| split a `List (Result e a)` | `list.partitionResults` |
-| build a `Map` from pairs | `map.fromList`, or the `Map { k => v }` literal |
-| count occurrences | `list.tally` |
+| turn every element into something else | [`map f xs`](../stdlib/core.md#mappable) |
+| keep some elements | [`filter p xs`](../stdlib/core.md#filterable) ([`list.partition`](../stdlib/list.md#partition) keeps both halves) |
+| combine into one value | [`fold f start xs`](../stdlib/core.md#foldable) |
+| find the first match | [`list.findMap`](../stdlib/list.md#findmap), [`array.find`](../stdlib/array.md#find), [`list.findIndex`](../stdlib/list.md#findindex) |
+| sort | [`list.sort`](../stdlib/list.md#sort), [`list.sortOn f`](../stdlib/list.md#sorton), [`array.sortInPlace`](../stdlib/array.md#sortinplace) |
+| remove duplicates | [`list.unique`](../stdlib/list.md#unique), or [`set.fromList`](../stdlib/set.md#fromlist) |
+| pair two sequences | [`list.zip`](../stdlib/list.md#zip), [`list.zipWith f`](../stdlib/list.md#zipwith) |
+| chop into pieces | [`list.chunks n`](../stdlib/list.md#chunks), [`list.split`](../stdlib/list.md#split), [`string.split`](../stdlib/string.md#split) |
+| drop the `None`s from a `List (Option a)` | [`list.somes`](../stdlib/list.md#somes) |
+| split a `List (Result e a)` | [`list.partitionResults`](../stdlib/list.md#partitionresults) |
+| build a `Map` from pairs | [`map.fromList`](../stdlib/map.md#fromlist), or the `Map { k => v }` literal |
+| count occurrences | [`list.tally`](../stdlib/list.md#tally) |
 
 The [stdlib reference](../stdlib/index.md) lists every module and function. Before
 you hand-roll a parser, look at `json`, `byte_parser`, and `byte_builder` there.

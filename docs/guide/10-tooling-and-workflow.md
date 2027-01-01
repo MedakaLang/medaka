@@ -83,9 +83,10 @@ warning: file.mdk:1:0: [rule-missing-signature] top-level 'double' has no type s
   | ^
 ```
 
-`lint` runs more than thirty rules over your source: missing signatures, dead code,
-hand-written logic that a standard library function already does, a `match` that
-could be a lookup, and so on. Each rule can be turned off with `--disable` or
+`lint` checks your source for missing signatures, dead code, hand-written logic that a
+standard library function already does, a `match` on an `Option` that `map` or
+`optionOr` would replace, and so on.
+`medaka lint --list-rules` prints every rule with a description. Each rule can be turned off with `--disable` or
 promoted to an error with `--deny`. `--fix` rewrites what it safely can. Unlike
 `check`, `lint` has no type information. Its rules look at the shape of the code and
 the names in it.
