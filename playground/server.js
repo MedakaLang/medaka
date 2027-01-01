@@ -5,6 +5,8 @@
 // Serves the playground/ directory as static files.  No backend compilation —
 // the Medaka compiler runs fully client-side as a WasmGC module (dist/playground.wasm).
 // See playground/compiler-worker.js and playground/compile.mjs for the client-side flow.
+// The dev tree's index.html and 404.html are templates; fill() does here what
+// build_site.sh does for the deploy.
 //
 // Before starting, build the dist assets (once, gitignored):
 //   bash playground/build_playground_wasm.sh
@@ -71,6 +73,16 @@ const MIME = {
   '.md':   'text/markdown; charset=utf-8',
 };
 
+// ── Page templates ────────────────────────────────────────────────────────────
+// A hand-written page with its <!-- site-… --> comments still in it gets the
+// header, footer and stylesheets of the site. The deployed layout has none left.
+async function fill(filePath, data) {
+  const html = data.toString('utf8');
+  if (!html.includes('<!-- site-')) return data;
+  const { fillTemplate } = await import('./render_docs.mjs');
+  return Buffer.from(fillTemplate(html, path.basename(filePath), path.resolve(__dirname, '..')));
+}
+
 // ── Static file handler ───────────────────────────────────────────────────────
 function handleStatic(req, res) {
   // Strip query string first, then resolve a directory URL to its index.html —
@@ -94,13 +106,20 @@ function handleStatic(req, res) {
   // whether the file is there.
   if (!fs.existsSync(filePath) && fs.existsSync(filePath + '.html')) filePath += '.html';
 
-  fs.readFile(filePath, (err, data) => {
+  fs.readFile(filePath, async (err, bytes) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not found: ' + cleanPath);
       return;
     }
     const ext = path.extname(filePath);
+    let data = bytes;
+    try { if (ext === '.html') data = await fill(filePath, bytes); }
+    catch (error) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end(String(error));
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       ...Object.fromEntries(extraHeaders(req.url.split('?')[0])),

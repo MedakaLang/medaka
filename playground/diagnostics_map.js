@@ -40,7 +40,7 @@ export function diagnosticsFromFiles(src, files) {
         from,
         to,
         severity: d.severity === 2 ? 'warning' : 'error',
-        message: d.message || '',
+        message: (d.message || '') + (d.help ? '\nhelp: ' + d.help : ''),
         source: d.source || 'medaka',
       });
     }
@@ -48,4 +48,37 @@ export function diagnosticsFromFiles(src, files) {
   // CM6 requires diagnostics sorted by `from`.
   out.sort((a, b) => a.from - b.from || a.to - b.to);
   return out;
+}
+
+// The same diagnostics as the page lists them: one entry for each mistake, in
+// source order, with its 1-based place, its message and its help line ('' when the
+// compiler gave none).  Another place of a mistake already listed (`repeatOf`) is
+// left to the editor, which marks it.
+export function problemList(src, files) {
+  const starts = lineStarts(src);
+  const out = [];
+  for (const f of files || []) {
+    for (const d of f.diagnostics || []) {
+      if (d.repeatOf) continue;
+      const s = d.range && d.range.start;
+      const e = (d.range && d.range.end) || s;
+      out.push({
+        severity: d.severity === 2 ? 'warning' : 'error',
+        line: s ? s.line + 1 : null,
+        column: s ? s.character + 1 : null,
+        from: s ? lcToOffset(src, starts, s.line, s.character) : 0,
+        to: s ? lcToOffset(src, starts, e.line, e.character) : 0,
+        message: d.message || '',
+        help: d.help || '',
+      });
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+// "1 error, 2 warnings", or 'no problems'.
+export function problemCount(problems) {
+  const count = (severity) => problems.filter((p) => p.severity === severity).length;
+  const part = (n, word) => (n ? [n + ' ' + word + (n === 1 ? '' : 's')] : []);
+  return [...part(count('error'), 'error'), ...part(count('warning'), 'warning')].join(', ') || 'no problems';
 }

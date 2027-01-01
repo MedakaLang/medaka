@@ -63,7 +63,7 @@ async function run(page, text = scene) {
 async function still(page) { return page.locator('#animation-canvas').screenshot(); }
 async function waitCanvas(page) {
   await page.waitForSelector('#canvas-pane:not([hidden])', { timeout: 60000 });
-  await page.waitForFunction(() => !document.getElementById('run-btn').disabled);
+  await page.waitForFunction(() => document.getElementById('run-btn').ariaDisabled !== 'true');
 }
 async function open(browser, options = {}) {
   const page = await browser.newPage(options);
@@ -242,7 +242,7 @@ try {
   const page = await open(browser);
   await geometryProof(page);
   await run(page, staticPicture); await waitCanvas(page);
-  assert.match(await page.locator('#status').textContent(), /no problems/);
+  assert.equal(await page.locator('#status').textContent(), 'finished');
   console.log('PASS one-shot drawing sends polygon commands through the Medaka canvas bridge');
   await run(page, ANIMATION_EXAMPLES.cube); await waitCanvas(page);
   await mkdir(screenshotDir, { recursive: true });
@@ -340,7 +340,7 @@ try {
   console.log('PASS runtime errors permit a fresh animation Run');
   await run(page, runaway);
   await page.waitForFunction(() => document.getElementById('console').textContent.includes('time limit'), null, { timeout: 60000 });
-  assert.equal(await page.evaluate(() => !document.getElementById('run-btn').disabled), true);
+  assert.equal(await page.evaluate(() => document.getElementById('run-btn').ariaDisabled !== 'true'), true);
   await run(page); await waitCanvas(page); await page.click('#stop-btn');
   console.log('PASS runaway termination and subsequent Run recovery');
 
