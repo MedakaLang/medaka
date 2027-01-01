@@ -363,6 +363,10 @@ scripts/ci_shard_cost          derives ci.yml's per-job wall-clock table from re
                                Asserts nothing about the compiler; a `cost-status: findings`
                                line is data for that job, not a suite failure.
 scripts/docker-dev             runs the build inside a Linux container. A dev wrapper.
+scripts/fetch_toolchain        downloads and trims the clang and lld a Linux release package carries
+scripts/check_release_tag      release.yml's refusal of a tag that is not the version the binary reports
+scripts/try_package            tries a release package on a clean system. It installs software, so
+                               release.yml runs it in containers; it is not for a gate shard.
 scripts/make_dist              packages a relocatable install tree into a dist tarball
                                (#74 D3, S-1-dist-tarball). A dev/release packaging tool, not
                                a gate — the assertion that the tarball it produces actually

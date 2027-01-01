@@ -26,6 +26,11 @@
 #endif
 #include <sys/syscall.h>
 #include <limits.h>
+/* waitid's id type for a pidfd. glibc's headers name it from 2.36; the kernel
+   has it from 5.4. */
+#if defined(__GLIBC__) && !__GLIBC_PREREQ(2, 36)
+#define P_PIDFD 3
+#endif
 #endif
 
 typedef struct { int operation, error; const char *message; } MdkProcessError;
