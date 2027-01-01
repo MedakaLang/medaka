@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
 # build_site.sh — assemble a deployable static site folder for the Medaka playground.
 #
+#   bash playground/build_site.sh             # the site to deploy
+#   bash playground/build_site.sh --preview   # any tree: CI, a branch, a look at an edit
+#
+# Every page names the commit it was built from, so without --preview the tree has
+# to BE that commit, and the commit has to be on main: the script refuses a dirty
+# tree, and a HEAD that is not an ancestor of origin/main. site/build.json records
+# which of the two it was, and deploy_cloudflare.sh publishes a preview only to a
+# preview address.
+#
 # Produces playground/site/ containing exactly what a static CDN needs:
 #   index.html
+#   404.html          with the site header filled in
 #   favicon.svg  og-card.png
+#   theme.css  docs.js   shared by every rendered page
+#   sitemap.xml  build.json
 #   main.js
 #   editor.js  medaka_lang.js  medaka_tokenizer.js  diagnostics_map.js
 #   language-worker.js
@@ -21,13 +33,16 @@
 #   dist/stdlib_modules.json  stdlib ids
 #   dist/playground_modules.json  playground-local ids
 #   guide/<chapter>.html  one page per docs/guide/*.md (OUTLINE.md excluded)
+#   guide/<chapter>.md    the page's Markdown, links resolved (every doc set has these)
 #   guide/guide.css
 #   advanced/<chapter>.html  one page per docs/advanced/*.md
 #   advanced/guide.css
 #   stdlib/<module>.html  one page per docs/stdlib/*.md (the three design notes
 #                         build_stdlib_docs.sh excludes are not published)
 #   stdlib/guide.css
-#   _headers          Cloudflare Pages header rules (compresses /dist/*.mdk)
+#   reference/<page>.html  docs/reference/*.md and the --page lines of build_reference_docs.sh
+#   blog/<post>.html  one page per docs/blog/*.md
+#   _headers          Cloudflare Pages header rules
 #
 # Runs build_playground_wasm.sh first if dist/playground.wasm is missing.
 # Runs build_guide.sh to render the guide straight into site/guide/,
@@ -43,6 +58,29 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SITE="$SCRIPT_DIR/site"
 DIST="$SCRIPT_DIR/dist"
+
+PREVIEW=false
+case "${1:-}" in
+  "") ;;
+  --preview) PREVIEW=true ;;
+  *) echo "usage: build_site.sh [--preview]" >&2; exit 2 ;;
+esac
+
+COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
+if [ "$PREVIEW" = false ]; then
+  dirty="$(git -C "$ROOT" status --porcelain)"
+  if [ -n "$dirty" ]; then
+    echo "FAIL: the tree has changes that no commit holds:" >&2
+    printf '%s\n' "$dirty" | head -20 >&2
+    echo "Commit them and land them, or pass --preview to build a site that will not be deployed." >&2
+    exit 1
+  fi
+  if ! git -C "$ROOT" merge-base --is-ancestor HEAD origin/main; then
+    echo "FAIL: $COMMIT is not on origin/main (as of the last fetch; run: git fetch origin main)." >&2
+    echo "Deploy from main, or pass --preview to build a site that will not be deployed." >&2
+    exit 1
+  fi
+fi
 
 # ── Build dist artifacts if missing ─────────────────────────────────────────
 if [ ! -f "$DIST/playground.wasm" ] || [ ! -f "$DIST/stdlib_modules.json" ] || [ ! -f "$DIST/playground_modules.json" ] || [ ! -f "$DIST/UNICODE-LICENSE.txt" ]; then
@@ -65,7 +103,9 @@ mkdir -p "$SITE/vendor/wat2wasm" "$SITE/vendor/codemirror" "$SITE/dist"
 
 # Static page + JS glue (editor modules included)
 cp "$SCRIPT_DIR/index.html"          "$SITE/"
-cp "$SCRIPT_DIR/404.html"            "$SITE/"
+node "$SCRIPT_DIR/render_docs.mjs" --fill "$SCRIPT_DIR/404.html" "$SITE/404.html"
+cp "$SCRIPT_DIR/theme.css"           "$SITE/"
+cp "$SCRIPT_DIR/docs.js"             "$SITE/"
 cp "$SCRIPT_DIR/favicon.svg"         "$SITE/"
 cp "$SCRIPT_DIR/og-card.png"         "$SITE/"
 cp "$SCRIPT_DIR/main.js"             "$SITE/"
@@ -117,8 +157,8 @@ cp "$SCRIPT_DIR/_headers" "$SITE/"
 #
 # Rendered STRAIGHT INTO the deploy tree rather than into the playground/site-guide
 # staging dir and copied: one output location means there is no second copy to go
-# stale, and the renderer's default --playground-url ("../index.html") is already
-# correct for this layout — site/guide/x.html reaching site/index.html.
+# stale, and the renderer's default --root-url ("../") is already correct for this
+# layout.
 #
 # build_guide.sh (and render_docs.mjs under it) needs only `node` and the
 # committed marked bundle; no network, no npm install.
@@ -135,7 +175,7 @@ bash "$SCRIPT_DIR/build_guide.sh" "$ROOT/docs/guide" "$SITE/guide" "$SITE/dist"
 #
 # Same shape as the guide block above, same reasons: rendered straight into the
 # deploy tree, one directory below site/index.html so the renderer's default
-# --playground-url is already right, $DIST passed for the ▶-button check.
+# --root-url is already right, $DIST passed for the ▶-button check.
 echo "[build_site] rendering docs/advanced -> $SITE/advanced ..."
 bash "$SCRIPT_DIR/build_advanced_docs.sh" "$ROOT/docs/advanced" "$SITE/advanced" "$SITE/dist"
 
@@ -146,9 +186,8 @@ bash "$SCRIPT_DIR/build_advanced_docs.sh" "$ROOT/docs/advanced" "$SITE/advanced"
 # ▶-button unshipped-import check.
 #
 # site/stdlib/*.html sits exactly one directory below site/index.html, the same
-# depth as site/guide/*.html, so render_docs.mjs's default --playground-url
-# ("../index.html") is already correct here and is deliberately not overridden —
-# the pages' "← Playground" nav resolves to this site's own index.html.
+# depth as site/guide/*.html, so render_docs.mjs's default --root-url ("../") is
+# already correct here and is deliberately not overridden.
 #
 # The published set is the GENERATED reference (docs/stdlib/index.md and its
 # per-module pages). build_stdlib_docs.sh excludes the three hand-written design
@@ -156,6 +195,10 @@ bash "$SCRIPT_DIR/build_advanced_docs.sh" "$ROOT/docs/advanced" "$SITE/advanced"
 # below reads it back out rather than restating it.
 echo "[build_site] rendering docs/stdlib -> $SITE/stdlib ..."
 bash "$SCRIPT_DIR/build_stdlib_docs.sh" "$ROOT/docs/stdlib" "$SITE/stdlib" "$SITE/dist"
+
+# ── The reference section (docs/reference/*.md -> site/reference/*.html) ─────
+echo "[build_site] rendering docs/reference -> $SITE/reference ..."
+bash "$SCRIPT_DIR/build_reference_docs.sh" "$ROOT/docs/reference" "$SITE/reference"
 
 # ── The blog (docs/blog/*.md -> site/blog/*.html) ────────────────────────────
 #
@@ -176,10 +219,6 @@ node "$SCRIPT_DIR/render_docs.mjs" \
   --no-run-links \
   --no-pager \
   --no-toc \
-  --nav-link "Guide=../guide/index.html" \
-  --nav-link "Advanced=../advanced/index.html" \
-  --nav-link "Stdlib=../stdlib/index.html" \
-  --nav-link "GitHub=https://github.com/MedakaLang/medaka" \
   --site-url "https://medaka-lang.dev/blog" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language."
@@ -313,6 +352,14 @@ if [ -n "$missing_blog" ]; then
   echo "FAIL: docs/blog and playground/blog-cards name these but they are not in site/blog:$missing_blog" >&2
   exit 1
 fi
+
+# ── What the finished tree says about itself ────────────────────────────────
+node "$SCRIPT_DIR/build_sitemap.mjs" "$SITE"
+printf '{"commit":"%s","date":"%s","preview":%s}\n' \
+  "$COMMIT" "$(git -C "$ROOT" log -1 --format=%cs)" "$PREVIEW" > "$SITE/build.json"
+
+# Links between the doc sets, page structure, titles, Markdown copies, sitemap.
+node "$SCRIPT_DIR/site_check.mjs" "$SITE" --complete
 
 # ── Report ───────────────────────────────────────────────────────────────────
 echo

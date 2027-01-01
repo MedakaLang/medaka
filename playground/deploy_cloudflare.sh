@@ -52,6 +52,17 @@ if [ ! -f "$SITE/index.html" ] || [ ! -f "$SITE/dist/playground.wasm" ] || [ ! -
   bash "$SCRIPT_DIR/build_site.sh" >/dev/null
 fi
 
+# site/ may be left over from an earlier build. Production takes only one that
+# build_site.sh made from a commit on main, and only the commit checked out here.
+if [ "${CF_PAGES_BRANCH:-main}" = main ]; then
+  head_commit="$(git -C "$ROOT" rev-parse HEAD)"
+  if ! grep -q "^{\"commit\":\"$head_commit\",.*\"preview\":false}$" "$SITE/build.json" 2>/dev/null; then
+    echo "FAIL: site/ is a preview build, or was not built from $head_commit." >&2
+    echo "Remove playground/site and deploy again; build_site.sh says what it needs." >&2
+    exit 1
+  fi
+fi
+
 # build_site.sh already verifies every asset main.js fetches; re-assert the
 # count here so a hand-edited site/ cannot be published half-populated. DERIVED
 # from the generated module lists main.js fetches from.
