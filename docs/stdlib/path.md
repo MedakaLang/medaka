@@ -1,10 +1,18 @@
 # path
 
-Manipulation of `/`-separated paths as text.
+File paths as text: joining them, taking them apart and simplifying them.
 
-Nothing here touches the filesystem. A path is split, joined, and
-simplified by its text alone, so `normalize` cannot tell a directory
-from a symbolic link. `fs` is the module that reads the filesystem.
+Import it in either form:
+
+```
+import path            -- Path.extname
+import path.{extname}  -- extname
+```
+
+A path is a string whose parts are separated by `/`. Nothing here touches
+the filesystem, so a path need not exist, and `normalize` cannot tell a
+directory from a symbolic link. `fs` is the module that reads the
+filesystem.
 
 An extension includes its leading dot: `extname "a.txt"` is `".txt"`.
 A name that starts with a dot and has no other dot, such as `.bashrc`,
@@ -35,6 +43,8 @@ when that segment should be dropped as well.
 "/"
 ```
 
+[Source of `dirname`](../../stdlib/path.mdk#L45)
+
 ### `basename`
 
 ```
@@ -53,6 +63,8 @@ The whole path when it has no `/`, and `""` when it ends in `/`. Apply
 > basename "a/b/"
 ""
 ```
+
+[Source of `basename`](../../stdlib/path.mdk#L62)
 
 ### `extname`
 
@@ -75,6 +87,8 @@ dot and for the parent directory `..`.
 ""
 ```
 
+[Source of `extname`](../../stdlib/path.mdk#L82)
+
 ### `stem`
 
 ```
@@ -90,6 +104,8 @@ The last component without its extension.
 > stem ".bashrc"
 ".bashrc"
 ```
+
+[Source of `stem`](../../stdlib/path.mdk#L100)
 
 ### `hasExtension`
 
@@ -109,6 +125,8 @@ True
 False
 ```
 
+[Source of `hasExtension`](../../stdlib/path.mdk#L115)
+
 ### `withExtension`
 
 ```
@@ -127,6 +145,8 @@ The leading dot on `ext` is optional. When the path has no extension,
 > withExtension "md" "a/b"
 "a/b.md"
 ```
+
+[Source of `withExtension`](../../stdlib/path.mdk#L131)
 
 ## Joining and splitting
 
@@ -149,6 +169,8 @@ skipped.
 "a/b/c.txt"
 ```
 
+[Source of `join`](../../stdlib/path.mdk#L155)
+
 ### `joinAll`
 
 ```
@@ -165,6 +187,8 @@ The segments joined in order with `join`.
 > joinAll ["a/", "/b", "", "/", "c"]
 "a/b/c"
 ```
+
+[Source of `joinAll`](../../stdlib/path.mdk#L187)
 
 ### `segments`
 
@@ -183,6 +207,8 @@ The non-empty components of a path, split on `/`.
 > segments "/a//b/"
 ["a", "b"]
 ```
+
+[Source of `segments`](../../stdlib/path.mdk#L240)
 
 ## Glob patterns
 
@@ -289,6 +315,8 @@ True
 True
 ```
 
+[Source of `matchGlob`](../../stdlib/path.mdk#L339)
+
 ## Predicates
 
 ### `isAbsolute`
@@ -307,12 +335,16 @@ True
 False
 ```
 
+[Source of `isAbsolute`](../../stdlib/path.mdk#L491)
+
 ### `stripPrefix`
 
 ```
 stripPrefix : String -> String -> Option String
 stripPrefix prefix path
 ```
+
+Types: [`Option`](core.md#option)
 
 The path with `prefix` removed from its front, or `None` when the path
 does not start with `prefix` at a component boundary.
@@ -331,6 +363,8 @@ None
 > stripPrefix "." "./a/b"
 Some "a/b"
 ```
+
+[Source of `stripPrefix`](../../stdlib/path.mdk#L510)
 
 ## Normalization
 
@@ -354,4 +388,6 @@ dropped. The empty path becomes `"."`.
 > normalize "../a/../../b"
 "../../b"
 ```
+
+[Source of `normalize`](../../stdlib/path.mdk#L547)
 

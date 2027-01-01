@@ -1,6 +1,13 @@
 # temp
 
-Private temporary files and directories in a caller-selected directory.
+Private temporary files and directories, made in a directory you choose.
+
+Import it in either form:
+
+```
+import temp               -- Temp.withFileIn
+import temp.{withFileIn}  -- withFileIn
+```
 
 `createFileIn` and `createDirIn` create an entry and return its path.
 The caller owns the entry and removes it when finished. Use `withFileIn`
@@ -19,6 +26,8 @@ createFileIn : String -> <Rand, FileWrite> Result IoError String
 createFileIn directory
 ```
 
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
+
 Creates an empty file in `directory` and returns its path.
 The new file grants at most owner read and write permissions (`0600`).
 If a candidate name already exists, another name is tried without
@@ -29,12 +38,16 @@ modifying the existing entry. The caller is responsible for removal.
 Ok (Ok ())
 ```
 
+[Source of `createFileIn`](../../stdlib/temp.mdk#L50)
+
 ## `createDirIn`
 
 ```
 createDirIn : String -> <Rand, FileWrite> Result IoError String
 createDirIn directory
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Creates an empty directory in `directory` and returns its path.
 The new directory grants at most owner read, write, and search permissions
@@ -45,12 +58,16 @@ The new directory grants at most owner read, write, and search permissions
 Ok (Ok ())
 ```
 
+[Source of `createDirIn`](../../stdlib/temp.mdk#L61)
+
 ## `withFileIn`
 
 ```
 withFileIn : String -> (String -> <e> Result IoError a) -> <Rand, FileWrite | e> Result IoError a
 withFileIn directory body
 ```
+
+Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 Creates a private temporary file, passes its path to `body`, and removes
 it when `body` returns. Leave the file at that path for cleanup.
@@ -61,4 +78,6 @@ succeeds and removal fails, the result is the removal error.
 > withFileIn "." (path => Ok (fileExists path))
 Ok True
 ```
+
+[Source of `withFileIn`](../../stdlib/temp.mdk#L73)
 

@@ -2,6 +2,13 @@
 
 Waiting for a spawned task that may have been cancelled.
 
+Import it in either form:
+
+```
+import async.task         -- Task.join
+import async.task.{join}  -- join
+```
+
 `join` waits for the value of a `Task` of the `async` module, and answers
 `None` for a task that was cancelled, where `async.await` panics.
 
@@ -24,6 +31,8 @@ join : Task a -> Async e (Option a)
 join task
 ```
 
+Types: [`Async`](async.md#async-1), [`Option`](core.md#option)
+
 The value of a spawned task once it has finished, or `None` when the
 task was cancelled before it did.
 
@@ -37,4 +46,6 @@ on a cancelled task.
 > Async.run (Async.scope (owner => deferThen (Async.spawnTaskIn owner (deferPure 7)) join))
 Some 7
 ```
+
+[Source of `join`](../../stdlib/async/task.mdk#L31)
 

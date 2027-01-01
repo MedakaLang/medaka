@@ -1,12 +1,19 @@
 # json
 
-A JSON value type with a parser and a serializer.
+Reading, building and writing JSON.
+
+Import it in either form:
+
+```
+import json                    -- Json.parse
+import json.{Json(..), parse}  -- parse
+```
 
 `parse` turns JSON text into a `Json` value and `render` turns a value
 back into compact text. Arrays and objects are stored in arrays, so
 indexing is `O(1)` and an object keeps its keys in source order. The
 accessors (`get`, `at`, `asString`, and the rest) take a value apart
-without pattern matching.
+without pattern matching. `json.decoder` reads JSON into your own types.
 
 Integers and floats are kept apart, so `3` parses as `JInt 3` and
 `3.0` as `JFloat 3.0`. Object equality is positional: two objects with the
@@ -34,6 +41,8 @@ an array of key and value pairs, in source order.
 
 Instances: [`Eq`](#eq-json), [`Debug`](#debug-json), [`Display`](#display-json)
 
+[Source of `Json`](../../stdlib/json.mdk#L40)
+
 ## Construction
 
 ### `jArray`
@@ -50,6 +59,8 @@ A `JArray` holding the elements of a list.
 "[1,2,3]"
 ```
 
+[Source of `jArray`](../../stdlib/json.mdk#L55)
+
 ### `jObject`
 
 ```
@@ -64,6 +75,8 @@ order.
 > render (jObject [("a", JInt 1), ("b", JBool True)])
 "{\"a\":1,\"b\":true}"
 ```
+
+[Source of `jObject`](../../stdlib/json.mdk#L67)
 
 ## Serialization
 
@@ -91,6 +104,8 @@ as null, since JSON has no number for it.
 "{\"a\":[1,{}],\"b\":null}"
 ```
 
+[Source of `render`](../../stdlib/json.mdk#L334)
+
 ## Parsing
 
 ### `parse`
@@ -99,6 +114,8 @@ as null, since JSON has no number for it.
 parse : String -> Result String Json
 parse s
 ```
+
+Types: [`Result`](core.md#result)
 
 The value written in JSON text, or `Err` with a message when the text
 is not valid JSON.
@@ -125,6 +142,8 @@ Err "line 1, column 1: unexpected word 'nope'"
 Err "line 2, column 4: expected ',' or ']' in array"
 ```
 
+[Source of `parse`](../../stdlib/json.mdk#L992)
+
 ## Accessors
 
 ### `get`
@@ -133,6 +152,8 @@ Err "line 2, column 4: expected ',' or ']' in array"
 get : String -> Json -> Option Json
 get key _
 ```
+
+Types: [`Option`](core.md#option)
 
 The value at `key` in a `JObject`, or `None` when the key is absent or
 the value is not an object.
@@ -146,12 +167,16 @@ Some 2
 None
 ```
 
+[Source of `get`](../../stdlib/json.mdk#L1072)
+
 ### `at`
 
 ```
 at : Int -> Json -> Option Json
 at k _
 ```
+
+Types: [`Option`](core.md#option)
 
 The element at index `k` of a `JArray`, or `None` when `k` is out of
 range or the value is not an array.
@@ -163,11 +188,15 @@ Some 20
 None
 ```
 
+[Source of `at`](../../stdlib/json.mdk#L1095)
+
 ### `asString`
 
 ```
 asString : Json -> Option String
 ```
+
+Types: [`Option`](core.md#option)
 
 The string inside a `JString`, or `None` for any other value.
 
@@ -178,11 +207,15 @@ Some "hi"
 None
 ```
 
+[Source of `asString`](../../stdlib/json.mdk#L1111)
+
 ### `asInt`
 
 ```
 asInt : Json -> Option Int
 ```
+
+Types: [`Option`](core.md#option)
 
 The integer inside a `JInt`, or `None` for any other value.
 
@@ -193,11 +226,15 @@ Some 7
 None
 ```
 
+[Source of `asInt`](../../stdlib/json.mdk#L1122)
+
 ### `asFloat`
 
 ```
 asFloat : Json -> Option Float
 ```
+
+Types: [`Option`](core.md#option)
 
 The float inside a `JFloat`, or `None` for any other value.
 
@@ -208,11 +245,15 @@ Some 1.5
 None
 ```
 
+[Source of `asFloat`](../../stdlib/json.mdk#L1133)
+
 ### `asBool`
 
 ```
 asBool : Json -> Option Bool
 ```
+
+Types: [`Option`](core.md#option)
 
 The boolean inside a `JBool`, or `None` for any other value.
 
@@ -223,11 +264,15 @@ Some True
 None
 ```
 
+[Source of `asBool`](../../stdlib/json.mdk#L1144)
+
 ### `asArray`
 
 ```
 asArray : Json -> Option (Array Json)
 ```
+
+Types: [`Option`](core.md#option)
 
 The elements of a `JArray`, or `None` for any other value.
 
@@ -238,11 +283,15 @@ Some 2
 None
 ```
 
+[Source of `asArray`](../../stdlib/json.mdk#L1155)
+
 ### `asObject`
 
 ```
 asObject : Json -> Option (Array (String, Json))
 ```
+
+Types: [`Option`](core.md#option)
 
 The members of a `JObject` as key and value pairs, or `None` for any
 other value.
@@ -254,6 +303,8 @@ Some 1
 None
 ```
 
+[Source of `asObject`](../../stdlib/json.mdk#L1170)
+
 ## Paths and numbers
 
 ### `asNumber`
@@ -261,6 +312,8 @@ None
 ```
 asNumber : Json -> Option Float
 ```
+
+Types: [`Option`](core.md#option)
 
 The float inside a `JFloat` or `JInt`, or `None` for any other value.
 
@@ -275,12 +328,16 @@ Some 1.5
 None
 ```
 
+[Source of `asNumber`](../../stdlib/json.mdk#L1190)
+
 ### `atPath`
 
 ```
 atPath : List String -> Json -> Result String Json
 atPath steps j
 ```
+
+Types: [`Result`](core.md#result)
 
 The value reached by following `steps` from the root, or `Err` saying
 which step failed.
@@ -308,6 +365,8 @@ Err "at \"a.b\": no key \"c\""
 Err "at \"\": no key \"c\""
 ```
 
+[Source of `atPath`](../../stdlib/json.mdk#L1291)
+
 ## Pretty printing
 
 ### `pretty`
@@ -332,6 +391,8 @@ and `999999999999.0` stay plain.
 "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}"
 ```
 
+[Source of `pretty`](../../stdlib/json.mdk#L1430)
+
 ## Lines of JSON
 
 ### `parseLines`
@@ -340,6 +401,8 @@ and `999999999999.0` stay plain.
 parseLines : String -> List (Result String Json)
 parseLines s
 ```
+
+Types: [`Result`](core.md#result)
 
 One result per non-blank line of `s`, in order: the value on that line,
 or `Err` with the line number (counting from 1, blank lines included).
@@ -353,6 +416,8 @@ gives an `Err`, not a missing row. A line with `[` and `{` nested more than
 > parseLines "{\"a\": 1}\n\n[2,\n"
 [Ok {"a":1}, Err "line 3, column 4: unexpected end of input"]
 ```
+
+[Source of `parseLines`](../../stdlib/json.mdk#L1492)
 
 ### `renderLines`
 
@@ -369,6 +434,8 @@ gives `""`. `parseLines` reads the text back.
 "1\n[null]\n"
 ```
 
+[Source of `renderLines`](../../stdlib/json.mdk#L1504)
+
 ## Instances
 
 ### `Eq Json`
@@ -376,6 +443,8 @@ gives `""`. `parseLines` reads the text back.
 ```
 impl Eq Json
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Values are equal when they have the same structure. Objects compare
 member by member in order, so the same members in a different order are
@@ -386,13 +455,19 @@ not equal.
 True
 ```
 
+[Source of `Eq Json`](../../stdlib/json.mdk#L1614)
+
 ### `Debug Json`
 
 ```
 impl Debug Json
 ```
 
+Types: [`Debug`](core.md#debug)
+
 `debug` renders a value as compact JSON text, the same as `render`.
+
+[Source of `Debug Json`](../../stdlib/json.mdk#L1625)
 
 ### `Display Json`
 
@@ -400,5 +475,9 @@ impl Debug Json
 impl Display Json
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders a value as compact JSON text, the same as `render`.
+
+[Source of `Display Json`](../../stdlib/json.mdk#L1629)
 

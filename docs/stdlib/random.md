@@ -4,6 +4,13 @@ Random values: integers and floats in a range, choices, shuffles and
 samples from the seeded stream, and bytes from the operating system's
 entropy.
 
+Import it in either form:
+
+```
+import random            -- Random.shuffle
+import random.{shuffle}  -- shuffle
+```
+
 Every function but `secureBytes` and `secureToken` draws from the seeded
 stream that `setSeed`, `randomState` and `restoreRandomState` control: the
 same seed gives the same values on every engine, and without a seed each
@@ -37,6 +44,8 @@ seeded stream and exactly uniform over the range. A range with
 6
 ```
 
+[Source of `intBetween`](../../stdlib/random.mdk#L64)
+
 ## `float`
 
 ```
@@ -51,6 +60,8 @@ the seeded stream. This is not the prelude's `randomFloat`, whose range is
 > (_ => float ()) (setSeed 42)
 0.7248717246943267
 ```
+
+[Source of `float`](../../stdlib/random.mdk#L83)
 
 ## `floatBetween`
 
@@ -71,6 +82,8 @@ answers `lo` and draws nothing. A range wider than the largest finite
 1.7248717246943266
 ```
 
+[Source of `floatBetween`](../../stdlib/random.mdk#L96)
+
 ## `bool`
 
 ```
@@ -84,12 +97,16 @@ A fair coin, drawn from the seeded stream.
 True
 ```
 
+[Source of `bool`](../../stdlib/random.mdk#L111)
+
 ## `choice`
 
 ```
 choice : List a -> <Rand> Option a
 choice xs
 ```
+
+Types: [`Option`](core.md#option)
 
 A uniformly chosen element of the list, or `None` for the empty list.
 Draws from the seeded stream, and draws nothing from an empty list.
@@ -100,6 +117,8 @@ None
 > choice [7]
 Some 7
 ```
+
+[Source of `choice`](../../stdlib/random.mdk#L122)
 
 ## `shuffle`
 
@@ -117,6 +136,8 @@ drawn from the seeded stream.
 > shuffle [7]
 [7]
 ```
+
+[Source of `shuffle`](../../stdlib/random.mdk#L188)
 
 ## `sample`
 
@@ -136,12 +157,16 @@ gives `[]` and `k` of at least the length gives the whole list shuffled.
 [7]
 ```
 
+[Source of `sample`](../../stdlib/random.mdk#L200)
+
 ## `bytes`
 
 ```
 bytes : Int -> <Rand> Bytes
 bytes n
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 `n` bytes drawn uniformly from the seeded stream, so the same seed gives
 the same bytes on every engine. For a secret, use `secureBytes`, which
@@ -153,12 +178,16 @@ reads the operating system's entropy instead. `n <= 0` gives empty
 Bytes "d71c02cb"
 ```
 
+[Source of `bytes`](../../stdlib/random.mdk#L211)
+
 ## `secureBytes`
 
 ```
 secureBytes : Int -> <Rand> Bytes
 secureBytes n
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 `n` bytes from the operating system's entropy source. This reads the host
 and never the seeded stream: `setSeed` does not repeat it, and a call
@@ -169,6 +198,8 @@ empty `Bytes`. Panics when the host's entropy source fails.
 > secureBytes 0
 Bytes ""
 ```
+
+[Source of `secureBytes`](../../stdlib/random.mdk#L227)
 
 ## `secureToken`
 
@@ -185,4 +216,6 @@ Panics when the host's entropy source fails.
 > secureToken 0
 ""
 ```
+
+[Source of `secureToken`](../../stdlib/random.mdk#L241)
 

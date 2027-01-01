@@ -1,6 +1,13 @@
 # string
 
-Operations on `String`.
+Operations on text: splitting, joining, searching, replacing and trimming.
+
+Import it in either form:
+
+```
+import string          -- String.split
+import string.{split}  -- split
+```
 
 A string is an immutable sequence of Unicode codepoints, and a `Char` is
 one codepoint. Positions and lengths count codepoints, not bytes and not
@@ -26,6 +33,8 @@ fromChar c
 
 A string holding one character.
 
+[Source of `fromChar`](../../stdlib/string.mdk#L45)
+
 ### `toChars`
 
 ```
@@ -41,6 +50,8 @@ The prelude's `toList` turns the result into a `List Char` when one is needed.
 > arrayLength (toChars "héllo→")
 6
 ```
+
+[Source of `toChars`](../../stdlib/string.mdk#L55)
 
 ### `fromChars`
 
@@ -59,6 +70,8 @@ For an `Array Char`, such as the result of `toChars`, use
 "hi"
 ```
 
+[Source of `fromChars`](../../stdlib/string.mdk#L66)
+
 ### `toUtf8`
 
 ```
@@ -75,6 +88,8 @@ codepoints instead.
 > arrayLength (toUtf8 "héllo")
 6
 ```
+
+[Source of `toUtf8`](../../stdlib/string.mdk#L77)
 
 ### `fromUtf8`
 
@@ -98,6 +113,8 @@ a `bytes.Bytes`.
 "héllo→"
 ```
 
+[Source of `fromUtf8`](../../stdlib/string.mdk#L93)
+
 ### `length`
 
 ```
@@ -113,6 +130,8 @@ The number of Unicode codepoints in `s`.
 > length ""
 0
 ```
+
+[Source of `length`](../../stdlib/string.mdk#L103)
 
 ### `byteLength`
 
@@ -130,6 +149,8 @@ characters.
 > byteLength "héllo"
 6
 ```
+
+[Source of `byteLength`](../../stdlib/string.mdk#L114)
 
 ## Searching
 
@@ -149,6 +170,8 @@ True
 False
 ```
 
+[Source of `startsWith`](../../stdlib/string.mdk#L126)
+
 ### `endsWith`
 
 ```
@@ -163,12 +186,16 @@ Whether `s` ends with `suffix`.
 True
 ```
 
+[Source of `endsWith`](../../stdlib/string.mdk#L134)
+
 ### `stripPrefix`
 
 ```
 stripPrefix : String -> String -> Option String
 stripPrefix prefix s
 ```
+
+Types: [`Option`](core.md#option)
 
 `s` without its leading `prefix`, or `None` when `s` does not begin
 with it.
@@ -182,12 +209,16 @@ Some "llo"
 None
 ```
 
+[Source of `stripPrefix`](../../stdlib/string.mdk#L147)
+
 ### `stripSuffix`
 
 ```
 stripSuffix : String -> String -> Option String
 stripSuffix suffix s
 ```
+
+Types: [`Option`](core.md#option)
 
 `s` without its trailing `suffix`, or `None` when `s` does not end with
 it.
@@ -198,6 +229,8 @@ Some "hel"
 > stripSuffix "xy" "hello"
 None
 ```
+
+[Source of `stripSuffix`](../../stdlib/string.mdk#L167)
 
 ### `contains`
 
@@ -217,12 +250,16 @@ True
 False
 ```
 
+[Source of `contains`](../../stdlib/string.mdk#L186)
+
 ### `indexOf`
 
 ```
 indexOf : String -> String -> Option Int
 indexOf needle haystack
 ```
+
+Types: [`Option`](core.md#option)
 
 The position of the first occurrence of `needle` in `haystack`, or
 `None`.
@@ -234,12 +271,16 @@ Some 3
 None
 ```
 
+[Source of `indexOf`](../../stdlib/string.mdk#L197)
+
 ### `lastIndexOf`
 
 ```
 lastIndexOf : String -> String -> Option Int
 lastIndexOf needle haystack
 ```
+
+Types: [`Option`](core.md#option)
 
 The position of the last occurrence of `needle` in `haystack`, or
 `None`.
@@ -253,6 +294,8 @@ Some 3
 > lastIndexOf "z" "hello"
 None
 ```
+
+[Source of `lastIndexOf`](../../stdlib/string.mdk#L211)
 
 ### `countOccurrences`
 
@@ -272,12 +315,16 @@ The number of non-overlapping occurrences of `needle` in `haystack`.
 2
 ```
 
+[Source of `countOccurrences`](../../stdlib/string.mdk#L223)
+
 ### `indexOfFrom`
 
 ```
 indexOfFrom : Int -> String -> String -> Option Int
 indexOfFrom from needle haystack
 ```
+
+Types: [`Option`](core.md#option)
 
 The position of the first occurrence of `needle` in `haystack` at or
 after position `from`, or `None`.
@@ -296,6 +343,8 @@ Some 3
 > indexOfFrom 4 "l" "hello"
 None
 ```
+
+[Source of `indexOfFrom`](../../stdlib/string.mdk#L242)
 
 ### `indicesOf`
 
@@ -320,6 +369,8 @@ An empty needle has none.
 []
 ```
 
+[Source of `indicesOf`](../../stdlib/string.mdk#L265)
+
 ## Building
 
 ### `prepend`
@@ -336,6 +387,8 @@ prepend pre s
 "undo"
 ```
 
+[Source of `prepend`](../../stdlib/string.mdk#L320)
+
 ### `concat`
 
 ```
@@ -350,6 +403,8 @@ The strings joined end to end.
 "abcd"
 ```
 
+[Source of `concat`](../../stdlib/string.mdk#L328)
+
 ### `join`
 
 ```
@@ -363,6 +418,8 @@ The strings joined with `sep` between each adjacent pair.
 > join ", " ["a", "b", "c"]
 "a, b, c"
 ```
+
+[Source of `join`](../../stdlib/string.mdk#L336)
 
 ### `repeat`
 
@@ -381,6 +438,8 @@ Empty when `n <= 0`. Safe for large `n`: the call depth grows with
 "ababab"
 ```
 
+[Source of `repeat`](../../stdlib/string.mdk#L347)
+
 ## Transformation
 
 ### `reverse`
@@ -397,6 +456,8 @@ The string with its characters in reverse order.
 "cba"
 ```
 
+[Source of `reverse`](../../stdlib/string.mdk#L376)
+
 ### `trimLeft`
 
 ```
@@ -411,6 +472,8 @@ The string without its leading whitespace.
 "hi  "
 ```
 
+[Source of `trimLeft`](../../stdlib/string.mdk#L384)
+
 ### `trimRight`
 
 ```
@@ -424,6 +487,8 @@ The string without its trailing whitespace.
 > trimRight "  hi  "
 "  hi"
 ```
+
+[Source of `trimRight`](../../stdlib/string.mdk#L394)
 
 ### `trim`
 
@@ -443,6 +508,8 @@ The string without leading or trailing whitespace.
 > trim "\u{00A0}hi\u{3000}"
 "hi"
 ```
+
+[Source of `trim`](../../stdlib/string.mdk#L406)
 
 ### `trimAscii`
 
@@ -469,6 +536,8 @@ which strips them, is wrong for those formats.
 [160, 120]
 ```
 
+[Source of `trimAscii`](../../stdlib/string.mdk#L426)
+
 ### `toUpper`
 
 ```
@@ -489,6 +558,8 @@ The mapping does not depend on locale, and one letter can become several:
 "HÉLLO"
 ```
 
+[Source of `toUpper`](../../stdlib/string.mdk#L489)
+
 ### `toUpperAscii`
 
 ```
@@ -504,6 +575,8 @@ Every other code point is unchanged, so `ß` stays `ß`.
 > toUpperAscii "straße"
 "STRAßE"
 ```
+
+[Source of `toUpperAscii`](../../stdlib/string.mdk#L499)
 
 ### `toLower`
 
@@ -526,6 +599,8 @@ unchanged. Use `toLowerAscii` to change only the ASCII letters.
 "héllo"
 ```
 
+[Source of `toLower`](../../stdlib/string.mdk#L514)
+
 ### `toLowerAscii`
 
 ```
@@ -541,6 +616,8 @@ Every other code point is unchanged, so `É` stays `É`.
 > toLowerAscii "HÉllo"
 "hÉllo"
 ```
+
+[Source of `toLowerAscii`](../../stdlib/string.mdk#L524)
 
 ### `equalsIgnoreCaseAscii`
 
@@ -561,6 +638,8 @@ True
 False
 ```
 
+[Source of `equalsIgnoreCaseAscii`](../../stdlib/string.mdk#L537)
+
 ### `asciiLowerCode`
 
 ```
@@ -578,6 +657,8 @@ is returned unchanged.
 > asciiLowerCode 201
 201
 ```
+
+[Source of `asciiLowerCode`](../../stdlib/string.mdk#L576)
 
 ### `capitalize`
 
@@ -599,6 +680,8 @@ one character can become several, as `ß` does.
 "ǅungla"
 ```
 
+[Source of `capitalize`](../../stdlib/string.mdk#L590)
+
 ### `replaceFirst`
 
 ```
@@ -615,12 +698,16 @@ Unchanged when `old` is absent or empty.
 "heLlo"
 ```
 
+[Source of `replaceFirst`](../../stdlib/string.mdk#L604)
+
 ### `replaceOnce`
 
 ```
 replaceOnce : String -> String -> String -> Result String String
 replaceOnce old new s
 ```
+
+Types: [`Result`](core.md#result)
 
 The string with `old` replaced by `new`, provided `old` occurs exactly
 once.
@@ -660,12 +747,16 @@ Err "expected 1 occurrence of `l`, found 2"
 Err "expected 1 occurrence of ``, found 0"
 ```
 
+[Source of `replaceOnce`](../../stdlib/string.mdk#L653)
+
 ### `replaceExactly`
 
 ```
 replaceExactly : Int -> String -> String -> String -> Result String String
 replaceExactly count old new s
 ```
+
+Types: [`Result`](core.md#result)
 
 The string with every occurrence of `old` replaced by `new`, provided
 `old` occurs exactly `count` times.
@@ -683,12 +774,16 @@ Err "expected 2 occurrences of `l`, found 1"
 Ok "hello"
 ```
 
+[Source of `replaceExactly`](../../stdlib/string.mdk#L670)
+
 ### `replaceEach`
 
 ```
 replaceEach : List (String, String) -> String -> Result String String
 replaceEach pairs s
 ```
+
+Types: [`Result`](core.md#result)
 
 The string after every pair's replacement, made in order: each pair is
 an `old` text and the `new` text that takes its place.
@@ -709,12 +804,16 @@ Err "replacement 2: expected 1 occurrence of `z`, found 0"
 Ok "a c"
 ```
 
+[Source of `replaceEach`](../../stdlib/string.mdk#L695)
+
 ### `insertAfter`
 
 ```
 insertAfter : String -> String -> String -> Result String String
 insertAfter anchor new s
 ```
+
+Types: [`Result`](core.md#result)
 
 The string with `new` put straight after `anchor`, provided `anchor`
 occurs exactly once.
@@ -728,12 +827,16 @@ Ok "a\nb\nc\n"
 Err "expected 1 occurrence of `z`, found 0"
 ```
 
+[Source of `insertAfter`](../../stdlib/string.mdk#L713)
+
 ### `insertBefore`
 
 ```
 insertBefore : String -> String -> String -> Result String String
 insertBefore anchor new s
 ```
+
+Types: [`Result`](core.md#result)
 
 The string with `new` put straight before `anchor`, provided `anchor`
 occurs exactly once.
@@ -747,12 +850,16 @@ Ok "a\nb\nc\n"
 Err "expected 1 occurrence of `a`, found 2"
 ```
 
+[Source of `insertBefore`](../../stdlib/string.mdk#L726)
+
 ### `cutBetween`
 
 ```
 cutBetween : String -> String -> String -> Result String (String, String, String)
 cutBetween start end s
 ```
+
+Types: [`Result`](core.md#result)
 
 Splits `s` at the first `start` and the first `end` after it, giving
 the text before `start`, the text between the two, and the text after
@@ -772,12 +879,16 @@ Err "start anchor `[` not found"
 Err "end anchor `]` not found after start"
 ```
 
+[Source of `cutBetween`](../../stdlib/string.mdk#L956)
+
 ### `splitOnce`
 
 ```
 splitOnce : String -> String -> Option (String, String)
 splitOnce sep s
 ```
+
+Types: [`Option`](core.md#option)
 
 Splits `s` at the first `sep`, giving the text before it and the text
 after it, or `None` when `sep` does not occur. An empty `sep` splits at
@@ -789,6 +900,8 @@ Some ("key", "a=b")
 > splitOnce "=" "key"
 None
 ```
+
+[Source of `splitOnce`](../../stdlib/string.mdk#L981)
 
 ### `replaceAll`
 
@@ -806,6 +919,8 @@ Unchanged when `old` is empty.
 > replaceAll "l" "L" "hello"
 "heLLo"
 ```
+
+[Source of `replaceAll`](../../stdlib/string.mdk#L993)
 
 ## Slicing and splitting
 
@@ -826,6 +941,8 @@ rather than a panic. `s.[lo..hi]` is the panicking form.
 "ell"
 ```
 
+[Source of `sliceClamped`](../../stdlib/string.mdk#L1048)
+
 ### `take`
 
 ```
@@ -839,6 +956,8 @@ The first `n` characters, or the whole string when it is shorter.
 > take 3 "hello"
 "hel"
 ```
+
+[Source of `take`](../../stdlib/string.mdk#L1062)
 
 ### `drop`
 
@@ -854,6 +973,8 @@ Everything after the first `n` characters.
 "lo"
 ```
 
+[Source of `drop`](../../stdlib/string.mdk#L1070)
+
 ### `splitAt`
 
 ```
@@ -867,6 +988,8 @@ The first `n` characters, and the rest.
 > splitAt 2 "hello"
 ("he", "llo")
 ```
+
+[Source of `splitAt`](../../stdlib/string.mdk#L1078)
 
 ### `split`
 
@@ -886,6 +1009,8 @@ An empty separator yields the whole string as the only piece.
 > split "," "abc"
 ["abc"]
 ```
+
+[Source of `split`](../../stdlib/string.mdk#L1091)
 
 ### `lines`
 
@@ -910,6 +1035,8 @@ a newline, so it counts one line too many for the text of a file;
 [""]
 ```
 
+[Source of `lines`](../../stdlib/string.mdk#L1135)
+
 ### `splitLines`
 
 ```
@@ -932,6 +1059,8 @@ string has no lines. `lines` keeps that final empty line.
 []
 ```
 
+[Source of `splitLines`](../../stdlib/string.mdk#L1153)
+
 ### `stripCR`
 
 ```
@@ -949,6 +1078,8 @@ Unchanged when there is none.
 > stripCR "ab"
 "ab"
 ```
+
+[Source of `stripCR`](../../stdlib/string.mdk#L1192)
 
 ### `words`
 
@@ -971,6 +1102,8 @@ Leading, trailing, and repeated whitespace produce no empty words.
 ["a", "b", "c"]
 ```
 
+[Source of `words`](../../stdlib/string.mdk#L1209)
+
 ### `unlines`
 
 ```
@@ -984,6 +1117,8 @@ The lines joined with `\n`, with a newline after each one.
 > unlines ["a", "b"]
 "a\nb\n"
 ```
+
+[Source of `unlines`](../../stdlib/string.mdk#L1228)
 
 ### `unwords`
 
@@ -999,6 +1134,8 @@ The words joined with single spaces.
 "a b c"
 ```
 
+[Source of `unwords`](../../stdlib/string.mdk#L1245)
+
 ### `dedent`
 
 ```
@@ -1008,25 +1145,27 @@ dedent s
 
 The text with the indentation its lines share removed.
 
-Drops one leading `\n` first, so a raw block whose text starts on the line
-after its opening quotes reads naturally. Then, as Python's
-`dedent`: a line of spaces and tabs only becomes empty, and the
-longest run of leading spaces and tabs that every other line starts with is
-removed. A tab is not a space, so a margin that mixes the two removes
-nothing. Lines end at `\n` alone, so a `\r` before it is ordinary content.
+Drops one leading `\n` first. Then, as Python's `dedent`: a line of spaces
+and tabs only becomes empty, and the longest run of leading spaces and tabs
+that every other line starts with is removed. A tab is not a space, so a
+margin that mixes the two removes nothing. Lines end at `\n` alone, so a
+`\r` before it is ordinary content.
 
-That leading newline is what lets a raw block be indented under its
-opening quotes:
+A raw block can start on the line after its opening quotes, indented:
 
+```medaka
 dedent r"""
-foo = 1
-bar = 2
-"""
+    foo = 1
+    bar = 2
+    """
+```
 
 ```medaka
 > dedent "\n    foo = 1\n    bar = 2\n"
 "foo = 1\nbar = 2\n"
 ```
+
+[Source of `dedent`](../../stdlib/string.mdk#L1268)
 
 ### `indent`
 
@@ -1054,6 +1193,8 @@ a last line without one stays without one.
 "> a\r> b"
 ```
 
+[Source of `indent`](../../stdlib/string.mdk#L1291)
+
 ## Padding
 
 ### `padLeft`
@@ -1073,6 +1214,8 @@ codepoints; `grapheme.padLeft` pads to terminal columns instead.
 "...ab"
 ```
 
+[Source of `padLeft`](../../stdlib/string.mdk#L1408)
+
 ### `padRight`
 
 ```
@@ -1090,6 +1233,8 @@ codepoints; `grapheme.padRight` pads to terminal columns instead.
 "ab..."
 ```
 
+[Source of `padRight`](../../stdlib/string.mdk#L1423)
+
 ### `center`
 
 ```
@@ -1106,6 +1251,8 @@ Unchanged when the string is already at least `n` long.
 > center 5 '.' "ab"
 ".ab.."
 ```
+
+[Source of `center`](../../stdlib/string.mdk#L1438)
 
 ## Characters by predicate
 
@@ -1125,6 +1272,8 @@ The longest prefix of `s` whose characters all satisfy `p`.
 ""
 ```
 
+[Source of `takeWhile`](../../stdlib/string.mdk#L1459)
+
 ### `dropWhile`
 
 ```
@@ -1141,6 +1290,8 @@ What is left of `s` after `takeWhile p s`.
 ""
 ```
 
+[Source of `dropWhile`](../../stdlib/string.mdk#L1469)
+
 ### `span`
 
 ```
@@ -1154,6 +1305,8 @@ span p s
 > span isDigit "123abc"
 ("123", "abc")
 ```
+
+[Source of `span`](../../stdlib/string.mdk#L1477)
 
 ### `takeWhileEnd`
 
@@ -1171,6 +1324,8 @@ The longest suffix of `s` whose characters all satisfy `p`.
 ""
 ```
 
+[Source of `takeWhileEnd`](../../stdlib/string.mdk#L1489)
+
 ### `dropWhileEnd`
 
 ```
@@ -1184,6 +1339,8 @@ What is left of `s` after `takeWhileEnd p s`.
 > dropWhileEnd isSpace "hi  \n"
 "hi"
 ```
+
+[Source of `dropWhileEnd`](../../stdlib/string.mdk#L1497)
 
 ### `all`
 
@@ -1203,6 +1360,8 @@ True
 False
 ```
 
+[Source of `all`](../../stdlib/string.mdk#L1509)
+
 ### `any`
 
 ```
@@ -1221,12 +1380,16 @@ True
 False
 ```
 
+[Source of `any`](../../stdlib/string.mdk#L1521)
+
 ### `find`
 
 ```
 find : (Char -> <e> Bool) -> String -> <e> Option Char
 find p s
 ```
+
+Types: [`Option`](core.md#option)
 
 The first character of `s` that satisfies `p`, or `None`.
 
@@ -1237,12 +1400,16 @@ Some 'C'
 None
 ```
 
+[Source of `find`](../../stdlib/string.mdk#L1531)
+
 ### `findIndex`
 
 ```
 findIndex : (Char -> <e> Bool) -> String -> <e> Option Int
 findIndex p s
 ```
+
+Types: [`Option`](core.md#option)
 
 The position of the first character of `s` that satisfies `p`, or
 `None`.
@@ -1255,6 +1422,8 @@ Some 2
 > findIndex isDigit "abc"
 None
 ```
+
+[Source of `findIndex`](../../stdlib/string.mdk#L1552)
 
 ### `countWhere`
 
@@ -1269,6 +1438,8 @@ The number of characters of `s` that satisfy `p`.
 > countWhere isDigit "a1b22"
 3
 ```
+
+[Source of `countWhere`](../../stdlib/string.mdk#L1570)
 
 ### `chars`
 
@@ -1286,6 +1457,8 @@ The characters of `s` in order.
 []
 ```
 
+[Source of `chars`](../../stdlib/string.mdk#L1587)
+
 ## Cursors
 
 ### `StrCursor`
@@ -1301,6 +1474,8 @@ The position is a UTF-8 byte offset, so a step costs the width of one
 character however long the string is. A cursor can only come from
 `startCursor` and `nextChar`, never from a number.
 
+[Source of `StrCursor`](../../stdlib/string.mdk#L1643)
+
 ### `startCursor`
 
 ```
@@ -1308,13 +1483,19 @@ startCursor : String -> StrCursor
 startCursor s
 ```
 
+Types: [`StrCursor`](#strcursor)
+
 A cursor at the start of the string.
+
+[Source of `startCursor`](../../stdlib/string.mdk#L1646)
 
 ### `nextChar`
 
 ```
 nextChar : StrCursor -> Option (Char, StrCursor)
 ```
+
+Types: [`StrCursor`](#strcursor), [`Option`](core.md#option)
 
 The character at the cursor and the cursor after it, or `None` at the
 end of the string.
@@ -1324,12 +1505,16 @@ end of the string.
 True
 ```
 
+[Source of `nextChar`](../../stdlib/string.mdk#L1655)
+
 ### `toSeq`
 
 ```
 toSeq : String -> Seq Char
 toSeq s
 ```
+
+Types: [`Seq`](seq.md#seq-1)
 
 The code points of a string in order, produced on demand.
 
@@ -1338,11 +1523,15 @@ The code points of a string in order, produced on demand.
 ['h', 'é', 'l', 'l', 'o']
 ```
 
+[Source of `toSeq`](../../stdlib/string.mdk#L1668)
+
 ### `sliceBetween`
 
 ```
 sliceBetween : StrCursor -> StrCursor -> String
 ```
+
+Types: [`StrCursor`](#strcursor)
 
 The text between two cursors, from the first up to the second.
 
@@ -1355,6 +1544,8 @@ otherwise this panics, and the result is never an invalid string.
 ""
 ```
 
+[Source of `sliceBetween`](../../stdlib/string.mdk#L1690)
+
 ## Instances
 
 - `String`: `Eq`, `Semigroup`, `Monoid`, `Ord`, `Debug`, `Display`, `Hashable`, [`Index`](#index-string-int-char), [`Slice`](#slice-string), `Arbitrary`, `Generic`
@@ -1365,16 +1556,22 @@ otherwise this panics, and the result is never an invalid string.
 impl Index String Int Char
 ```
 
+Types: [`Index`](core.md#index)
+
 The character at a codepoint position: `s[i]`.
 
 Panics with an index error when the position is out of range. Positions
 count codepoints, matching `string.toChars`.
+
+[Source of `Index String Int Char`](../../stdlib/core.mdk#L1656)
 
 ### `Slice String`
 
 ```
 impl Slice String
 ```
+
+Types: [`Slice`](core.md#slice)
 
 The substring over codepoint positions `[lo, hi)`.
 
@@ -1385,4 +1582,6 @@ Panics with a slice error when the range runs outside the string;
 > slice "hello" 1 4
 "ell"
 ```
+
+[Source of `Slice String`](../../stdlib/core.mdk#L1698)
 

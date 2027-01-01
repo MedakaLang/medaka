@@ -19,5 +19,7 @@ First element, or 0 for an empty array.
 impl Sizeish (Array Int)
 ```
 
+Types: [`Sizeish`](gamma.md#sizeish)
+
 Moves to `array`: `Array` has no declaring module in the set.
 

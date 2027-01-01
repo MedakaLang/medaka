@@ -34,3 +34,5 @@ data Two
 unbox : Box a -> a
 ```
 
+Types: [`Box`](#box)
+

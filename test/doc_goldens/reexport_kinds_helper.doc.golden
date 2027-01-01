@@ -40,5 +40,7 @@ An open pair.
 unbox : Box a -> a
 ```
 
+Types: [`Box`](#box)
+
 Unwraps a box.
 

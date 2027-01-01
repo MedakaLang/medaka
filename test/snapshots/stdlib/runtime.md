@@ -2,7 +2,7 @@
 source_lines=1586
 stages=DESUGAR,MARK
 # SOURCE
-{- | The host primitives.
+{- | The functions built into the runtime: output, input, files, text and math.
 
    Every name here is an `extern`: a function the runtime implements, where
    the rest of the library is written in Medaka. A name that ends in Raw is

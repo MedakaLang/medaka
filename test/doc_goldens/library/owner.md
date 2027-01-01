@@ -28,5 +28,7 @@ Make a `Gadget`.  Private return type, so the entry renders the name.
 impl Countish Gadget
 ```
 
+Types: [`Countish`](#countish)
+
 Must stay on `owner`: `owner` DECLARES `Gadget`, privately.
 

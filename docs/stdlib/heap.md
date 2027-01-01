@@ -2,6 +2,13 @@
 
 A persistent priority queue, smallest element first.
 
+Import it in either form:
+
+```
+import heap               -- Heap.push
+import heap.{Heap, push}  -- push
+```
+
 `Heap a` holds elements ordered by `Ord`. `peek` and `size` take `O(1)`;
 `push`, `pop` and `merge` take `O(log n)` in the worst case, for every
 version of a heap; `fromList` takes `O(n)`. The `Foldable` instance
@@ -28,12 +35,16 @@ The heap type. Build one with `fromList`, `empty` or `push`.
 
 Instances: [`Foldable`](#foldable-heap), [`Eq`](#eq-heap-a), [`Debug`](#debug-heap-a), [`Display`](#display-heap-a), [`Semigroup`](#semigroup-heap-a), [`Monoid`](#monoid-heap-a)
 
+[Source of `Heap`](../../stdlib/heap.mdk#L34)
+
 ## `fromList`
 
 ```
 fromList : Ord a => List a -> Heap a
 fromList xs
 ```
+
+Types: [`Ord`](core.md#ord)
 
 A heap holding the elements of a list, in `O(n)`.
 
@@ -42,12 +53,16 @@ A heap holding the elements of a list, in `O(n)`.
 [1, 2, 3]
 ```
 
+[Source of `fromList`](../../stdlib/heap.mdk#L188)
+
 ## `fromListBy`
 
 ```
 fromListBy : (a -> a -> Ordering) -> List a -> Heap a
 fromListBy cmp xs
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 A heap holding the elements of a list, smallest first by `cmp`, in `O(n)`.
 
@@ -59,6 +74,8 @@ unspecified order.
 [3, 2, 1]
 ```
 
+[Source of `fromListBy`](../../stdlib/heap.mdk#L201)
+
 ## `emptyBy`
 
 ```
@@ -66,12 +83,16 @@ emptyBy : (a -> a -> Ordering) -> Heap a
 emptyBy cmp
 ```
 
+Types: [`Ordering`](core.md#ordering)
+
 The empty heap ordered by `cmp`, smallest first.
 
 ```medaka
 > toList (push "bb" (push "a" (emptyBy (a b => compare (stringLength b) (stringLength a)))))
 ["bb", "a"]
 ```
+
+[Source of `emptyBy`](../../stdlib/heap.mdk#L211)
 
 ## `push`
 
@@ -87,11 +108,15 @@ Add an element, in `O(log n)`.
 [0, 1, 2, 3]
 ```
 
+[Source of `push`](../../stdlib/heap.mdk#L219)
+
 ## `pop`
 
 ```
 pop : Heap a -> Option (a, Heap a)
 ```
+
+Types: [`Option`](core.md#option)
 
 The smallest element and the heap without it, or `None` when empty, in
 `O(log n)`.
@@ -103,11 +128,15 @@ Some 1
 Some [2, 3]
 ```
 
+[Source of `pop`](../../stdlib/heap.mdk#L231)
+
 ## `peek`
 
 ```
 peek : Heap a -> Option a
 ```
+
+Types: [`Option`](core.md#option)
 
 The smallest element, or `None` when empty, in `O(1)`.
 
@@ -115,6 +144,8 @@ The smallest element, or `None` when empty, in `O(1)`.
 > peek (fromList [3, 1, 2])
 Some 1
 ```
+
+[Source of `peek`](../../stdlib/heap.mdk#L241)
 
 ## `merge`
 
@@ -134,6 +165,8 @@ the second heap's elements are pushed one at a time, in `O(m log n)`.
 [1, 2, 3, 4]
 ```
 
+[Source of `merge`](../../stdlib/heap.mdk#L255)
+
 ## `size`
 
 ```
@@ -147,6 +180,8 @@ The number of elements, in `O(1)`.
 3
 ```
 
+[Source of `size`](../../stdlib/heap.mdk#L267)
+
 ## Instances
 
 ### `Foldable Heap`
@@ -154,6 +189,8 @@ The number of elements, in `O(1)`.
 ```
 impl Foldable Heap
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 `fold` and `toList` visit the elements from smallest to largest, and
 `foldRight` combines from the largest down. `foldUntil` walks upward and
@@ -166,11 +203,15 @@ stops at the first `Break`. `length` is `size`.
 321
 ```
 
+[Source of `Foldable Heap`](../../stdlib/heap.mdk#L279)
+
 ### `Eq (Heap a)`
 
 ```
 impl Eq (Heap a) requires Eq a
 ```
+
+Types: [`Eq`](core.md#eq)
 
 Two heaps are equal when they hold equal elements, whatever the shape of
 their trees. The comparison walks the two ascending sequences, so it
@@ -183,11 +224,15 @@ compare unequal.
 True
 ```
 
+[Source of `Eq (Heap a)`](../../stdlib/heap.mdk#L301)
+
 ### `Debug (Heap a)`
 
 ```
 impl Debug (Heap a) requires Debug a
 ```
+
+Types: [`Debug`](core.md#debug)
 
 `debug` renders a heap as `fromList [x, ...]`, smallest first.
 
@@ -196,11 +241,15 @@ impl Debug (Heap a) requires Debug a
 "fromList [1, 2, 3]"
 ```
 
+[Source of `Debug (Heap a)`](../../stdlib/heap.mdk#L308)
+
 ### `Display (Heap a)`
 
 ```
 impl Display (Heap a) requires Display a
 ```
+
+Types: [`Display`](core.md#display)
 
 `display` renders a heap as `fromList [x, ...]`, smallest first, with the
 elements in their own `display` form.
@@ -210,11 +259,15 @@ elements in their own `display` form.
 "fromList [a, b]"
 ```
 
+[Source of `Display (Heap a)`](../../stdlib/heap.mdk#L316)
+
 ### `Semigroup (Heap a)`
 
 ```
 impl Semigroup (Heap a) requires Ord a
 ```
+
+Types: [`Semigroup`](core.md#semigroup), [`Ord`](core.md#ord)
 
 `append` is `merge`.
 
@@ -223,11 +276,15 @@ impl Semigroup (Heap a) requires Ord a
 [1, 2, 3]
 ```
 
+[Source of `Semigroup (Heap a)`](../../stdlib/heap.mdk#L323)
+
 ### `Monoid (Heap a)`
 
 ```
 impl Monoid (Heap a) requires Ord a
 ```
+
+Types: [`Monoid`](core.md#monoid), [`Ord`](core.md#ord)
 
 The empty heap is the identity for `append`.
 
@@ -235,4 +292,6 @@ The empty heap is the identity for `append`.
 > size (empty : Heap Int)
 0
 ```
+
+[Source of `Monoid (Heap a)`](../../stdlib/heap.mdk#L330)
 

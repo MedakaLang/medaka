@@ -2,6 +2,13 @@
 
 Lazy, reusable sequences of values.
 
+Import it in either form:
+
+```
+import seq                -- Seq.unfold
+import seq.{Seq, unfold}  -- unfold
+```
+
 A sequence computes each step when `next` requests it. Steps are not
 memoized, so observing the same sequence twice recomputes its steps.
 Generators and transformations are pure. Consumers such as `fold` and
@@ -23,6 +30,8 @@ A sequence whose elements are produced on demand.
 
 Instances: [`Foldable`](#foldable-seq), [`Semigroup`](#semigroup-seq-a), `Monoid`
 
+[Source of `Seq`](../../stdlib/seq.mdk#L17)
+
 ## Construction
 
 ### `unfold`
@@ -31,6 +40,8 @@ Instances: [`Foldable`](#foldable-seq), [`Semigroup`](#semigroup-seq-a), `Monoid
 unfold : (s -> Option (a, s)) -> s -> Seq a
 unfold step state
 ```
+
+Types: [`Option`](core.md#option)
 
 A sequence generated from an initial state.
 
@@ -41,6 +52,8 @@ and the next state, or `None` to end the sequence.
 > toList (unfold (n => if n > 3 then None else Some (n, n + 1)) 1)
 [1, 2, 3]
 ```
+
+[Source of `unfold`](../../stdlib/seq.mdk#L28)
 
 ### `fromList`
 
@@ -54,6 +67,8 @@ A sequence containing the elements of a list in order.
 > toList (fromList [1, 2, 3])
 [1, 2, 3]
 ```
+
+[Source of `fromList`](../../stdlib/seq.mdk#L37)
 
 ## Generators
 
@@ -73,6 +88,8 @@ It is empty when `lo` is not below `hi`.
 [2, 3, 4]
 ```
 
+[Source of `range`](../../stdlib/seq.mdk#L50)
+
 ### `iterate`
 
 ```
@@ -90,6 +107,8 @@ early-exit consumer such as `find`.
 [1, 2, 4, 8]
 ```
 
+[Source of `iterate`](../../stdlib/seq.mdk#L61)
+
 ### `repeat`
 
 ```
@@ -105,6 +124,8 @@ The sequence is infinite, so take a prefix with `take` before consuming it.
 > toList (take 3 (repeat 'x'))
 ['x', 'x', 'x']
 ```
+
+[Source of `repeat`](../../stdlib/seq.mdk#L71)
 
 ### `cycle`
 
@@ -123,6 +144,8 @@ take a prefix with `take` before consuming it.
 [1, 2, 1, 2, 1]
 ```
 
+[Source of `cycle`](../../stdlib/seq.mdk#L82)
+
 ## Observation
 
 ### `next`
@@ -131,12 +154,16 @@ take a prefix with `take` before consuming it.
 next : Seq a -> Option (a, Seq a)
 ```
 
+Types: [`Option`](core.md#option)
+
 The next element and the remaining sequence, or `None` at the end.
 
 ```medaka
 > Core.map fst (next (fromList [4, 5]))
 Some 4
 ```
+
+[Source of `next`](../../stdlib/seq.mdk#L92)
 
 ## Transformations
 
@@ -156,6 +183,8 @@ The function runs only when the corresponding element is requested.
 [2, 4, 6]
 ```
 
+[Source of `map`](../../stdlib/seq.mdk#L104)
+
 ### `filter`
 
 ```
@@ -172,6 +201,8 @@ Elements are examined as they are requested.
 [3, 4]
 ```
 
+[Source of `filter`](../../stdlib/seq.mdk#L115)
+
 ### `take`
 
 ```
@@ -187,6 +218,8 @@ A non-positive `n` produces an empty sequence without examining the source.
 > toList (take 3 (unfold (n => Some (n, n + 1)) 10))
 [10, 11, 12]
 ```
+
+[Source of `take`](../../stdlib/seq.mdk#L131)
 
 ### `drop`
 
@@ -206,6 +239,8 @@ of the result is requested.
 [3, 4, 5]
 ```
 
+[Source of `drop`](../../stdlib/seq.mdk#L148)
+
 ### `takeWhile`
 
 ```
@@ -223,6 +258,8 @@ source.
 [1, 2]
 ```
 
+[Source of `takeWhile`](../../stdlib/seq.mdk#L175)
+
 ### `dropWhile`
 
 ```
@@ -238,6 +275,8 @@ The prefix is examined when the first element of the result is requested.
 > toList (dropWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
 [3, 4, 1]
 ```
+
+[Source of `dropWhile`](../../stdlib/seq.mdk#L187)
 
 ### `zip`
 
@@ -255,6 +294,8 @@ It is as long as the shorter sequence, so one side may be infinite.
 [(1, "a"), (2, "b")]
 ```
 
+[Source of `zip`](../../stdlib/seq.mdk#L198)
+
 ### `indexed`
 
 ```
@@ -268,6 +309,8 @@ A sequence of each element paired with its position, counting from `0`.
 > toList (indexed (fromList ["a", "b"]))
 [(0, "a"), (1, "b")]
 ```
+
+[Source of `indexed`](../../stdlib/seq.mdk#L209)
 
 ### `scan`
 
@@ -285,6 +328,8 @@ one. The function runs only when the corresponding element is requested.
 > toList (scan (acc n => acc + n) 0 (fromList [1, 2, 3]))
 [0, 1, 3, 6]
 ```
+
+[Source of `scan`](../../stdlib/seq.mdk#L220)
 
 ### `chunks`
 
@@ -304,6 +349,8 @@ requested.
 [[1, 2], [3, 4], [5]]
 ```
 
+[Source of `chunks`](../../stdlib/seq.mdk#L240)
+
 ### `flatMap`
 
 ```
@@ -321,6 +368,8 @@ the elements it produces are requested.
 > toList (flatMap (n => fromList [n, n * 10]) (fromList [1, 2]))
 [1, 10, 2, 20]
 ```
+
+[Source of `flatMap`](../../stdlib/seq.mdk#L274)
 
 ## Consumption
 
@@ -341,6 +390,8 @@ sequence.
 [1, 2]
 ```
 
+[Source of `toList`](../../stdlib/seq.mdk#L292)
+
 ### `fold`
 
 ```
@@ -358,12 +409,16 @@ the entire sequence.
 6
 ```
 
+[Source of `fold`](../../stdlib/seq.mdk#L321)
+
 ### `find`
 
 ```
 find : (a -> <e> Bool) -> Seq a -> <e> Option a
 find predicate source
 ```
+
+Types: [`Option`](core.md#option)
 
 The first element satisfying a predicate, or `None` at the end.
 
@@ -374,6 +429,8 @@ Stops as soon as the predicate succeeds.
 Some 3
 ```
 
+[Source of `find`](../../stdlib/seq.mdk#L423)
+
 ## Instances
 
 ### `Foldable Seq`
@@ -381,6 +438,8 @@ Some 3
 ```
 impl Foldable Seq
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 `find`, `any`, `all`, `elem`, `foldUntil` and `isEmpty` stop at the first
 decisive element, so they return on an infinite sequence. `length`, `sum`,
@@ -391,15 +450,21 @@ decisive element, so they return on an infinite sequence. `length`, `sum`,
 Some 16
 ```
 
+[Source of `Foldable Seq`](../../stdlib/seq.mdk#L433)
+
 ### `Semigroup (Seq a)`
 
 ```
 impl Semigroup (Seq a)
 ```
 
+Types: [`Semigroup`](core.md#semigroup)
+
 Neither argument is stepped until the result is.
 
 Each `++` adds a step for every element of its left side, so build a long
 sequence by appending on the right, or with `flatMap`, and not by folding
 `acc ++ next` from the left.
+
+[Source of `Semigroup (Seq a)`](../../stdlib/seq.mdk#L495)
 

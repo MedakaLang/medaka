@@ -68,7 +68,9 @@ Do NOT follow the old advice in stale comments/docs that says otherwise.
    blocks render, unmarked `--` comments never do; first sentence stands
    alone; no history, issue numbers, or implementation notes; no em-dashes).
    Then `./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk` and commit the
-   regenerated pages — `diff_compiler_doc_stdlib_reference.sh` reds on drift.
+   regenerated pages — `diff_compiler_doc_stdlib_reference` reds on drift. Each
+   entry links to its source line, so an edit that only moves lines regenerates
+   the page too. A new module needs a row in `compiler/tools/doc_groups.mdk`.
    Probes: `main = println …` (a zero-arg value, NOT `main () = …`).
 
 ## Doctest harness traps (all-or-nothing)

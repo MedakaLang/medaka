@@ -3,8 +3,15 @@
 Time limits for tasks: a `Deadline` is a moment after which an
 operation gives up.
 
+Import it in either form:
+
+```
+import async.deadline                    -- Deadline.after
+import async.deadline.{Deadline, after}  -- after
+```
+
 Make one with `after`, or with `at` from a reading of the monotonic
-clock. To bound a task by it, write `async.until (wait deadline) task`:
+clock. `Async.until (Deadline.wait deadline) task` bounds a task by it:
 the task is cancelled once the deadline has passed, and the answer is
 then `None`. One deadline can bound several tasks in turn. It does not
 start over, so together they stop at the same moment. The operations of
@@ -31,12 +38,16 @@ A moment after which an operation gives up, or `never`.
 
 Instances: `Eq`, `Ord`, `Debug`
 
+[Source of `Deadline`](../../stdlib/async/deadline.mdk#L31)
+
 ## `after`
 
 ```
 after : Duration -> Async <Clock | e> Deadline
 after duration
 ```
+
+Types: [`Duration`](time.duration.md#duration), [`Async`](async.md#async-1)
 
 The deadline `duration` from the moment this step runs.
 
@@ -45,6 +56,8 @@ The deadline `duration` from the moment this step runs.
 True
 ```
 
+[Source of `after`](../../stdlib/async/deadline.mdk#L37)
+
 ## `at`
 
 ```
@@ -52,7 +65,11 @@ at : Instant -> Deadline
 at instant
 ```
 
+Types: [`Instant`](time.instant.md#instant)
+
 The deadline at a reading of the monotonic clock.
+
+[Source of `at`](../../stdlib/async/deadline.mdk#L42)
 
 ## `never`
 
@@ -69,14 +86,20 @@ False
 False
 ```
 
+[Source of `never`](../../stdlib/async/deadline.mdk#L52)
+
 ## `wait`
 
 ```
 wait : Deadline -> Wait <Clock | e>
 ```
 
+Types: [`Wait`](async.md#wait)
+
 A wait that is satisfied once the deadline has passed, for
 `async.awaitAny`. The wait of `never` is not satisfied.
+
+[Source of `wait`](../../stdlib/async/deadline.mdk#L58)
 
 ## `expired`
 
@@ -85,7 +108,11 @@ expired : Deadline -> Async <Clock | e> Bool
 expired deadline
 ```
 
+Types: [`Async`](async.md#async-1)
+
 Whether the deadline has passed, read as a step of a task.
+
+[Source of `expired`](../../stdlib/async/deadline.mdk#L64)
 
 ## `expiredNow`
 
@@ -101,11 +128,15 @@ a task.
 False
 ```
 
+[Source of `expiredNow`](../../stdlib/async/deadline.mdk#L73)
+
 ## `remaining`
 
 ```
 remaining : Deadline -> <Clock> Option Duration
 ```
+
+Types: [`Option`](core.md#option), [`Duration`](time.duration.md#duration)
 
 The time left until the deadline: `None` for `never`, and a zero
 duration once the deadline has passed.
@@ -114,4 +145,6 @@ duration once the deadline has passed.
 > remaining never
 None
 ```
+
+[Source of `remaining`](../../stdlib/async/deadline.mdk#L83)
 

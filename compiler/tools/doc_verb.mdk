@@ -19,7 +19,7 @@ import driver.search_roots.{targetSearchRoots}
 import driver.front_gate.{entryParseErrorText}
 import tools.doc.{
   runDoc, docArgSpec, ModuleDoc, computeModuleDoc, docParseError, mdName,
-  renderModulePage, renderIndex, renderInventory, rebucketLibraryImpls
+  renderLibrary
 }
 
 -- ── doc ───────────────────────────────────────────────────────────────────
@@ -92,19 +92,13 @@ runDocLibraryTargets outDir targets =
       prelude.pnCoreSrc
       stdlibDir
       (filter (t => not (endsWith testFileSuffix t)) targets)
-    -- `rebucketLibraryImpls` runs at the `List ModuleDoc` level, after
-    -- every module is computed and before ANY output is written, so the
-    -- pages, the index and the inventory all read the same (already
-    -- re-filed) entry lists — an impl cannot be on one page and indexed
-    -- under another.
-    --
     -- `targets` arrives in whatever order the shell/CLI handed it
     -- (`stdlib/*.mdk` glob expansion), which is locale-dependent —
     -- collation of `.` vs `_` differs across LC_COLLATE settings, so
     -- e.g. `net.mdk`/`net_async.mdk` can swap places between machines.
     -- Sort by module name here so index.md/inventory.json are
     -- byte-identical regardless of invocation order.
-    Ok (writeLibraryOutputs outDir (rebucketLibraryImpls (sortOn mdName mds)))
+    Ok (writeLibraryOutputs outDir (sortOn mdName mds))
   match r
     Err msg => dieMsg msg
     Ok v => v
@@ -159,15 +153,8 @@ checkDistinctGo (md :: rest) seen =
 writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
 writeLibraryOutputs outDir mds =
   checkDistinctModuleNames mds
-  let page = md => ("\{mdName md}.md", renderModulePage md)
   let outputs =
-    map
-      ((name, text) => (joinPath outDir name, text))
-      (map page mds
-        ++ [
-          ("index.md", renderIndex mds),
-          ("inventory.json", renderInventory mds),
-        ])
+    map ((name, text) => (joinPath outDir name, text)) (renderLibrary mds)
   match placePages outputs
     Ok _ => ()
     Err (path, why) => dieMsg (pathFailure "medaka doc:" path why)
