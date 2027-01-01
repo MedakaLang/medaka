@@ -67,7 +67,12 @@ DIST="$ROOT/playground/dist"
 # copy beside every rendered page (1,598,037 bytes over 138 pages, fetched only when
 # asked for) and the /reference section (296,716 bytes of HTML). The total measured
 # 15,020,483 bytes. Same ~16% headroom: 15,020,483 * 1.16 ≈ 17,423,000, rounded down.
-SITE_BYTES_CEIL=17420000
+# RETUNED again (epic #6302, search): a new asset class, the search index (568,000
+# bytes, fetched by /search alone), on top of the front page (#6309) and the source
+# links and summaries of the library pages (#6311), which landed inside the headroom.
+# The total measured 17,641,319 bytes (CI run 53088996205). Same ~16% headroom:
+# 17,641,319 * 1.16 ≈ 20,463,000, rounded down.
+SITE_BYTES_CEIL=20460000
 
 NODE=node
 major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)

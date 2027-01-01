@@ -12,7 +12,7 @@
 //   node render_docs.mjs --src <dir> --out <dir> [options]
 //   node render_docs.mjs --fill <template.html> <out.html>
 //                      fill the <!-- site-… --> comments of a hand-written
-//                      page, index.html or 404.html
+//                      page, index.html, 404.html or search.html
 //
 // Options
 //   --src <dir>        input directory to enumerate `*.md` from   (required)
@@ -123,7 +123,7 @@ import { fileURLToPath } from 'node:url';
 import { Marked, marked } from './vendor/marked/marked.js';
 import { highlightMedaka } from './highlight_medaka.mjs';
 import { withheldExterns, WASM_GAP_EXTERNS } from './medaka_host.mjs';
-import { REPO, buildStamp, escapeHtml, headLinks, siteFooter, siteHeader } from './site_shell.mjs';
+import { BUILT_FROM, REPO, buildStamp, escapeHtml, headLinks, siteFooter, siteHeader } from './site_shell.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -170,9 +170,10 @@ const SCROLLS_OVER = 28;
 //      never hardcoded; with no `--dist` this conjunct is skipped (a caller that
 //      does not know which modules its page ships cannot be asked to assert
 //      anything about them — see parseArgs).
-// Everything outside that partition gets a deliberate, visible "not runnable"
-// note instead of a link — never a silently absent one. See playground/NOTES.md
-// for the corpus counts this partition currently produces.
+// A whole program outside that partition (a project of several files, or one that
+// fails conjunct 2 or 4) gets a note that says why it has no link. A fragment gets
+// neither: it is `medaka-nocheck`, or has no `main`. See playground/NOTES.md for
+// the corpus counts this partition currently produces.
 //
 // ⚠️ Conjuncts 3 and 4 are also stated, INDEPENDENTLY, by
 // playground/guide_wasm_differential.mjs (`ruleSaysRunnable` there, plus its
@@ -212,28 +213,19 @@ export function shippedModules(distDir) {
     : new Set(readdirSync(distDir).filter((f) => f.endsWith('.mdk')).map((f) => f.replace(/\.mdk$/, '')));
 }
 
+// `note` is the HTML a reader sees in place of the link, or null for a fragment.
 export function classifyRunnable(label, text, shipped) {
-  if (label === 'medaka-project') {
-    return { runnable: false, reason: 'multi-file project — the playground runs a single source buffer' };
-  }
-  if (label === 'medaka-nocheck') {
-    return { runnable: false, reason: 'a fragment, not a standalone program' };
-  }
+  const not = (note) => ({ runnable: false, note });
+  const code = (name) => `<code>${escapeHtml(name)}</code>`;
+  if (label === 'medaka-project') return not('This example has several files, and the playground runs one.');
+  if (label === 'medaka-nocheck' || !definesMain(text)) return not(null);
   const m = text.match(UNSUPPORTED_CALL_RE);
-  if (m) {
-    return { runnable: false, reason: `uses \`${m[1]}\`, which the browser playground has no host support for` };
+  if (m) return not(`This example uses ${code(m[1])}, which does not work in the browser.`);
+  const missing = shipped ? unshippedImports(text, shipped) : [];
+  if (missing.length) {
+    return not(`This example imports ${missing.map(code).join(', ')}, which the playground does not include.`);
   }
-  if (!definesMain(text)) {
-    return { runnable: false, reason: 'defines no top-level `main`, so there is no program to run' };
-  }
-  if (shipped) {
-    const missing = unshippedImports(text, shipped);
-    if (missing.length) {
-      return { runnable: false,
-        reason: `imports \`${missing.join('`, `')}\`, which the playground does not ship` };
-    }
-  }
-  return { runnable: true };
+  return { runnable: true, note: null };
 }
 
 // Mirrors playground/main.js `encodeProgram` byte-for-byte: UTF-8 bytes -> base64
@@ -256,13 +248,9 @@ function encodeProgram(src) {
 // the identical construct anywhere else it appears).
 //
 // Val ruling (#2384): a doctest gets NO runnability footer at all — neither a
-// ▶ link nor a "not runnable" note. It is a transcript of an expression and its
+// ▶ link nor a note that there is none. It is a transcript of an expression and its
 // value (`> range 2 5` / `[2, 3, 4]`), verified on every `medaka test` run; it
-// was never a program, so "not runnable in the playground" is noise, and the
-// prose already says what runs it. This suppresses the footer ELEMENT only —
-// `classifyRunnable` still classifies these fences exactly as before (they
-// define no top-level `main`), and every other not-runnable fence, the guide's
-// 67 `medaka` fragments included, keeps its note.
+// was never a program, and the prose already says what runs it.
 export const DOCTEST_PROMPT = /^> /;
 
 // Mark each top-level `code` token that is a doctest transcript. Run as
@@ -285,9 +273,8 @@ function runnableFooter(status, text, playgroundUrl, name) {
       + `<span aria-hidden="true">&#9654; </span>Open in Playground</a>`
       + `</div>`;
   }
-  return `<div class="codeblock-actions">`
-    + `<span class="pg-not-runnable">Not runnable in the playground: ${escapeHtml(status.reason)}</span>`
-    + `</div>`;
+  return status.note === null ? ''
+    : `<div class="codeblock-actions"><span class="pg-not-runnable">${status.note}</span></div>`;
 }
 
 // The inverse of `escapeHtml`, plus the handful of named entities an author may
@@ -691,7 +678,8 @@ export function pageDescription(markdown) {
 //   - a page of this set                          → that page
 //   - a file another set renders (--route)        → that page
 //   - a page of a --sibling doc set               → that set's rendered page
-//   - any other repo-relative path                → repoUrl + the repo-relative path
+//   - any other repo-relative path                → repoUrl + the repo-relative path;
+//     with a line number, at the commit the site is built from, where that line is right
 //   - anything else (absolute URL, bare #anchor)  → untouched
 // each with its #fragment kept. Pages are linked without `.html` (ADDRESSES, above).
 //
@@ -737,7 +725,8 @@ function rewriteHref(href, set, page, errors) {
   if (!set.repoUrl) return href;
   const rel = relative(set.repoRoot, abs);
   if (rel.startsWith('..')) return href;   // escapes the repo — leave it alone
-  return `${set.repoUrl}/${rel.split(/[\\/]/).join(posix.sep)}${frag}`;
+  const base = set.stamp && /^#L\d/.test(frag) ? set.repoUrl.replace(/\/blob\/main$/, `/blob/${set.stamp.commit}`) : set.repoUrl;
+  return `${base}/${rel.split(/[\\/]/).join(posix.sep)}${frag}`;
 }
 
 // ── the Markdown copy ───────────────────────────────────────────────────────
@@ -783,6 +772,41 @@ function markdownFooter({ siteUrl, stamp }, name) {
   return `\n---\n\n${built}Web page: ${siteUrl}/${name === 'index' ? '' : name}\n`;
 }
 
+// ── contents ────────────────────────────────────────────────────────────────
+const tocEntry = (h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`;
+
+// The stage a diagnostic code's first letter stands for
+// (compiler/DIAGNOSTIC-CODES-DESIGN.md).
+const CODE_FAMILIES = { L: 'Token errors', P: 'Syntax errors', R: 'Name and module errors', T: 'Type errors',
+  W: 'Warnings', E: 'Run-time errors', B: 'Build errors' };
+const LONG_CONTENTS = 40;
+
+// "On this page", as list items. A catalog such as the diagnostic codes has one
+// `##` heading per entry and about two hundred of them; past LONG_CONTENTS those
+// are put in closed groups, by the family of the code, or else by the first letter
+// after whatever all the names share (`rule-`). A heading that is no catalog entry,
+// being more than one word, stays on its own.
+export function contentsList(toc) {
+  const top = toc.filter((h) => h.depth === 2);
+  const isEntry = (h) => h.depth === 2 && !/\s/.test(h.text);
+  const names = top.filter(isEntry).map((h) => h.text);
+  if (names.length <= LONG_CONTENTS) return toc.map(tocEntry).join('\n');
+  let shared = names[0].match(/^[^-]*-/)?.[0] ?? '';
+  if (!names.every((n) => n.startsWith(shared))) shared = '';
+  const groups = new Map();   // label → entries
+  const items = [];
+  for (const h of top) {
+    if (!isEntry(h)) { items.push(tocEntry(h)); continue; }
+    const code = h.text.match(/^([A-Z])-[A-Z]/)?.[1];
+    const label = code ? `${CODE_FAMILIES[code] ?? 'Other codes'} (${code}-)` : `${shared}${h.text[shared.length]}…`;
+    if (!groups.has(label)) { groups.set(label, []); items.push(label); }
+    groups.get(label).push(h);
+  }
+  return items.map((item) => (!groups.has(item) ? item
+    : `<li><details class="toc-group">\n<summary>${item}: ${groups.get(item).length}</summary>\n<ul>\n`
+      + `${groups.get(item).map(tocEntry).join('\n')}\n</ul>\n</details></li>`)).join('\n');
+}
+
 // ── page shell ──────────────────────────────────────────────────────────────
 function pageShell(set, { name, title, body, toc, ogImage, ogImageAlt, description, source }) {
   const at = set.sequence.findIndex((p) => p.name === name);
@@ -815,7 +839,7 @@ function pageShell(set, { name, title, body, toc, ogImage, ogImageAlt, descripti
   // "On this page" is there twice and the stylesheet shows one: a closed
   // <details> under the title, or the same list in the right margin of a wide
   // window. One entry is no list.
-  const entries = toc.map((h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`).join('\n');
+  const entries = contentsList(toc);
   const hasToc = toc.length > 1;
   const tocInline = `<details class="toc">\n<summary>On this page</summary>\n<ul>\n${entries}\n</ul>\n</details>\n`;
   const tocSide = `<nav class="toc toc-side" aria-labelledby="toc-title">\n`
@@ -856,7 +880,7 @@ ${hasToc ? tocSide : ''}<nav class="chapters" id="pages" tabindex="-1" aria-labe
 <p class="nav-title" id="pages-title"><a href="./"${name === 'index' ? ' aria-current="page"' : ''}>${escapeHtml(set.title)}</a></p>
 ${pageList}</nav>
 </div>
-${siteFooter({ stamp: set.stamp, sourceUrl: source && `${REPO}/${source}`, markdownHref: `${name}.md` })}
+${siteFooter({ stamp: set.stamp, about: set.section === 'blog' ? BUILT_FROM : undefined, sourceUrl: source && `${REPO}/${source}`, markdownHref: `${name}.md` })}
 <div class="visually-hidden" role="status" id="page-status"></div>
 </body>
 </html>
@@ -903,6 +927,11 @@ export const TEMPLATES = {
   '404.html': (repoRoot) => ({
     '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
     '<!-- site-header -->': siteHeader({ root: '/', repoRoot }),
+  }),
+  // The page is a search field, so its header has none.
+  'search.html': (repoRoot) => ({
+    '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
+    '<!-- site-header -->': siteHeader({ root: '/', repoRoot, search: false }),
   }),
 };
 

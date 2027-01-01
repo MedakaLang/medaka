@@ -2,13 +2,12 @@
 
 What the current `medaka` compiler accepts, with a small example of each
 construct. The examples are checked against the compiler before a change to this
-page can merge ([Verification](#verification) says how), so where another document
-disagrees with this one, this one is right. The
-[design document](language-design.md) in particular describes some features that do
-not exist yet.
+page can merge, so where another document disagrees with this one, this one is
+right. The [design document](language-design.md) in particular describes some
+features that do not exist yet.
 
-If a construct here fails to parse, the grammar is in
-`compiler/frontend/parser.mdk`, and this page needs the fix.
+If a construct here fails to parse,
+[please report it](https://github.com/MedakaLang/medaka/issues).
 
 ## Literals
 
@@ -2016,23 +2015,6 @@ None of these spellings can be redefined or shadowed as a name in any of the
 three groups; group is only about *how clear the resulting error is*, not
 whether the word is usable.
 
----
-
-## Verification
-
-Every ` ```medaka ` (single-file) and ` ```medaka-project ` (multi-file, using
-`-- file: name.mdk` markers and one or more `main*.mdk` entry points) fenced
-block in this file is extracted and run through `medaka check` by
-`test/check_syntax_examples.sh`. A block tagged plain ` ``` ` (no language) or
-` ```sh ` is prose/shell and is not checked; a block that is genuinely
-grammar-illustration-only (not a full example) would be tagged
-` ```medaka-nocheck: reason ` — none currently are. Run after any grammar
-change:
-
-```sh
-make medaka                              # in a worktree
-sh test/check_syntax_examples.sh         # POSIX sh; dash-compatible
-```
-
-Constructs are additionally exercised end-to-end by the `test/diff_compiler_*.sh`
-gate suite (see AGENTS.md "Build & test").
+<!-- For maintainers: test/check_syntax_examples.sh checks the `medaka` and
+`medaka-project` blocks of this page, and its header explains the fence labels.
+Run it after a change to the grammar (compiler/frontend/parser.mdk). -->

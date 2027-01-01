@@ -14,7 +14,8 @@
 #   index.html  404.html  with the site's header filled in
 #   favicon.svg  og-card.png
 #   theme.css  site.css  docs.js  shared by every page
-#   sitemap.xml  build.json
+#   search.html  search.js  search_rank.mjs  search-index.json   /search
+#   sitemap.xml  llms.txt  build.json
 #   main.js
 #   editor.js  medaka_lang.js  medaka_tokenizer.js  diagnostics_map.js
 #   language-worker.js
@@ -103,6 +104,9 @@ mkdir -p "$SITE/vendor/wat2wasm" "$SITE/vendor/codemirror" "$SITE/dist"
 # Static page + JS glue (editor modules included)
 node "$SCRIPT_DIR/render_docs.mjs" --fill "$SCRIPT_DIR/index.html" "$SITE/index.html"
 node "$SCRIPT_DIR/render_docs.mjs" --fill "$SCRIPT_DIR/404.html" "$SITE/404.html"
+node "$SCRIPT_DIR/render_docs.mjs" --fill "$SCRIPT_DIR/search.html" "$SITE/search.html"
+cp "$SCRIPT_DIR/search.js"           "$SITE/"
+cp "$SCRIPT_DIR/search_rank.mjs"     "$SITE/"
 cp "$SCRIPT_DIR/theme.css"           "$SITE/"
 cp "$SCRIPT_DIR/site.css"            "$SITE/"
 cp "$SCRIPT_DIR/docs.js"             "$SITE/"
@@ -355,6 +359,8 @@ fi
 
 # ── What the finished tree says about itself ────────────────────────────────
 node "$SCRIPT_DIR/build_sitemap.mjs" "$SITE"
+node "$SCRIPT_DIR/build_search_index.mjs" "$SITE"
+node "$SCRIPT_DIR/build_llms.mjs" "$SITE"
 printf '{"commit":"%s","date":"%s","preview":%s}\n' \
   "$COMMIT" "$(git -C "$ROOT" log -1 --format=%cs)" "$PREVIEW" > "$SITE/build.json"
 

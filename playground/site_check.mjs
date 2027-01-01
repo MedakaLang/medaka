@@ -87,7 +87,11 @@ function navFaults(html, navLabels) {
   const navs = [...html.matchAll(/<nav[^>]*aria-label="Site">([\s\S]*?)<\/nav>/g)];
   const wrong = navs.map(([, nav]) => [...nav.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]))
     .filter((labels) => labels.join() !== navLabels.join()).map((labels) => `has the site navigation ${labels.join(', ')}`);
-  return navs.length === 2 ? wrong : [`has ${navs.length} copies of the site navigation, not 2`, ...wrong];
+  if (navs.length !== 2) wrong.push(`has ${navs.length} copies of the site navigation, not 2`);
+  // The search form, in the header and in the menu, each field with its own label.
+  const forms = [...html.matchAll(/<form class="site-search" role="search" action="(?:\.\.)?\/search" method="get">\n<label [^>]*for="([^"]+)">[^<]+<\/label>\n<input type="search" id="([^"]+)" name="q"/g)];
+  if (forms.length !== 2 || !forms.every(([, label, id]) => label === id)) wrong.push(`has ${forms.length} labelled search form(s), not 2`);
+  return wrong;
 }
 
 // The faults of the front page, index.html with its site comments filled in.
@@ -183,6 +187,9 @@ export function siteFaults(site, { complete = false } = {}) {
     if (/<!-- site-/.test(notFound)) report('/404.html', 'was not filled in');
     for (const [, href] of notFound.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
       if (!/^(?:https:\/\/|\/|#)/.test(href)) report('/404.html', `has the relative address ${href}; it is served at any depth`);
+    }
+    for (const f of ['search.html', 'search.js', 'search_rank.mjs', 'search-index.json', 'llms.txt']) {
+      if (!existsSync(join(site, f))) faults.push(`/${f}: is missing`);
     }
     const map = readFileSync(join(site, 'sitemap.xml'), 'utf8');
     for (const [path, page] of pages) {

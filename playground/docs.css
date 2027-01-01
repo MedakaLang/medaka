@@ -28,6 +28,8 @@ main { grid-area: main; min-width: 0; max-width: 44rem; }
 .chapters li a[aria-current] { border-left: 3px solid var(--accent); margin-left: -.75rem; padding-left: calc(.75rem - 3px); }
 .toc { font-size: .88rem; }
 .toc .toc-h3 { padding-left: 1rem; }
+.toc-group > summary { cursor: pointer; padding: .25rem 0; color: var(--muted); }
+.toc-group > ul { padding-left: 1rem; overflow-wrap: anywhere; }
 details.toc { border: 1px solid var(--line); background: var(--panel); border-radius: 8px;
   padding: 0 1rem; margin: 0 0 1.5rem; }
 details.toc summary { cursor: pointer; padding: .55rem 0; font-weight: 600; }
@@ -108,6 +110,19 @@ blockquote > :last-child { margin-bottom: 0; }
   border-top: 1px solid var(--line); background: var(--panel); padding: .4rem 1.1rem; font: 500 .8rem var(--ui); }
 .pg-run { display: inline-block; padding: .3rem 0; }
 .pg-not-runnable { color: var(--faint); overflow-wrap: anywhere; }
+/* ── /search ────────────────────────────────────────────────────────────── */
+.search-form label { display: block; margin-bottom: .35rem; }
+.search-form div { display: flex; gap: .5rem; }
+.search-form input { flex: 1; font-size: 1rem; }
+.search-form input, .search-form button { padding: .5rem .75rem; }
+#search-count { margin: 1rem 0; }
+#search-count:empty { margin: 0; }
+#search-results { padding-left: 2rem; overflow-wrap: anywhere; }
+#search-results li { margin-bottom: 1.1rem; }
+#search-results li::marker { color: var(--faint); font-size: .85rem; }
+#search-results a { font-weight: 600; }
+#search-results p { margin: .15rem 0 0; }
+.result-where { color: var(--muted); font-size: .88rem; }
 .copy-code { font: 500 .8rem var(--ui); color: var(--ink); background: var(--bg); cursor: pointer;
   border: 1px solid var(--control-line); border-radius: 6px; padding: .3rem .55rem;
   margin-left: auto; min-width: 4.5rem; min-height: 1.75rem; }
@@ -128,7 +143,7 @@ blockquote > :last-child { margin-bottom: 0; }
   :not(pre) > code { border: 1px solid GrayText; }
 }
 @media print {
-  .chapters, .toc, .pager, .codeblock-actions, .anchor { display: none !important; }
+  .search-form, .chapters, .toc, .pager, .codeblock-actions, .anchor { display: none !important; }
   .layout { display: block; max-width: none; padding: 0; }
   main { max-width: none; }
   .codeblock { break-inside: avoid; }

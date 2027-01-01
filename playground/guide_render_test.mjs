@@ -34,8 +34,9 @@
 //   6. every fenced block became a `.codeblock` with a KNOWN `data-lang` and a
 //      recoverable non-empty `data-source` — one per fence in the source
 //   7. an unknown fence label is REFUSED, not silently rendered as prose
-//   8. every `kind-medaka` codeblock carries a footer with EXACTLY ONE of the
-//      `pg-run` / `pg-not-runnable` classes, and the split the render produced
+//   8. every `kind-medaka` codeblock that is a whole program carries a footer with
+//      EXACTLY ONE of the `pg-run` / `pg-not-runnable` classes, a fragment (a
+//      `medaka-nocheck` block, or one with no `main`) has none, and the split
 //      equals `classifyRunnable` recomputed independently over each block's
 //      recovered `data-source` (§7.4's ▶-button promise, asserted at PR time)
 //   9. every internal `href="X#frag"` resolves to a real heading id on the
@@ -50,7 +51,7 @@
 //      Markdown independently of how render_docs.mjs decides it
 //  13. that suppression is keyed on the FENCE, not on the doc set: a synthetic
 //      third doc set holding a runnable program, a `medaka-nocheck` fragment
-//      and a doctest gets ▶ / not-runnable / no footer respectively
+//      and a doctest gets ▶ / no footer / no footer respectively
 //  12. the doc set's OWN `index.md`, where it has one, IS the emitted
 //      `index.html` — byte for byte, not overwritten by the synthetic
 //      chapter-list index; where it has none, the synthetic index is present
@@ -74,7 +75,7 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { renderDocSet, classifyRunnable, decodeEntities, fillTemplate, shippedModules, TEMPLATES } from './render_docs.mjs';
+import { contentsList, renderDocSet, classifyRunnable, decodeEntities, fillTemplate, shippedModules, TEMPLATES } from './render_docs.mjs';
 import { frontPageFaults, pageFaults } from './site_check.mjs';
 import { THEME_INIT, siteNav } from './site_shell.mjs';
 import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds } from './docs.js';
@@ -175,7 +176,7 @@ function pageListAndRoutes(dir) {
   write('docs/set/b.md', '# B\n\nText.\n');
   write('docs/set/c.md', '# C\n\nText.\n');
   write('docs/set/inner.md', '# Inner\n\nText.\n');
-  write('elsewhere/SPEC.md', '# Spec\n\n## Cut — here\n\nSee [a](../docs/set/a.md) and [next door](OTHER.md).\n');
+  write('elsewhere/SPEC.md', '# Spec\n\n## Cut — here\n\nSee [a](../docs/set/a.md) and [next door](OTHER.md), [line 3](OTHER.md#L3).\n');
   write('elsewhere/OTHER.md', '# Other\n');
   const base = { src: set, out: join(dir, 'out'), title: 'Set', repoUrl: 'https://repo', repoRoot: dir,
     siteUrl: 'https://example.com/set', runLinks: false };
@@ -194,6 +195,13 @@ function pageListAndRoutes(dir) {
   check(a.includes('href="spec#cut-here"'), '--page: a link to the file goes to its page, with a GitHub-style #a--b anchor made ours');
   check(read('spec.html').includes('id="cut-here"'), '--page: and that anchor is there');
   check(a.includes('href="https://repo/elsewhere/OTHER.md"'), 'a file no set renders goes to the repository');
+  renderDocSet({ ...base, out: join(dir, 'out3'), siteUrl: 'https://example.com/blog', repoUrl: 'https://repo/blob/main',
+    extraPages: [{ name: 'spec', path: 'elsewhere/SPEC.md' }], stamp: { version: '9.9', commit: 'c0ffee', date: '2026-01-02' } });
+  const pinned = readFileSync(join(dir, 'out3', 'spec.html'), 'utf8');
+  check(pinned.includes('href="https://repo/blob/c0ffee/elsewhere/OTHER.md#L3"') && pinned.includes('href="https://repo/blob/main/elsewhere/OTHER.md"'),
+    'a repository link with a line number names the commit the site was built from, and any other names main');
+  check(readFileSync(join(dir, 'out3', 'spec.md'), 'utf8').includes('https://repo/blob/c0ffee/elsewhere/OTHER.md#L3'), 'the Markdown copy pins it too');
+  check(pinned.includes('Site built from version 9.9') && !pinned.includes('This page describes'), 'a blog post is not said to describe the version of the build');
   check(read('spec.html').includes('href="a"') && read('spec.html').includes('href="https://repo/elsewhere/OTHER.md"'),
     '--page: links in the page are read from where its source is');
   check(/<a href="https:\/\/github\.com\/MedakaLang\/medaka\/blob\/main\/elsewhere\/SPEC\.md">View source/.test(read('spec.html')),
@@ -243,6 +251,7 @@ function pageStructure(dir) {
   plant('rel="icon"', 'rel="other"', 'icon');
   plant('type="text/markdown"', 'type="x"', 'Markdown copy');
   plant('<li><a href="../blog/">Blog</a></li>', '', 'site navigation');
+  plant('<label class="visually-hidden" for="site-search">', '<label class="visually-hidden" for="site">', 'labelled search form');
   plant('</article>', '<iframe src="x"></iframe></article>', 'iframe with no title');
   plant(THEME_INIT, '', 'theme before its stylesheets');
   check(html.includes('id="one-thing">One <code>thing</code></h2><a class="anchor" href="#one-thing" aria-label="Link to section One thing">'),
@@ -253,6 +262,19 @@ function pageStructure(dir) {
     'structure: the footer names the version, the commit and its date');
   check(/guide\/" aria-current="true"/.test(html) && /<a href="p" aria-current="page"/.test(html), 'structure: the page marks its section and itself as current');
   note('page structure: a rendered page is clean, and each planted fault is reported');
+
+  // A catalog page, such as the diagnostic codes, has too many headings to list flat.
+  const heading = (text) => ({ id: text.toLowerCase(), depth: 2, text });
+  const codes = ['How to read a code', ...['R', 'T'].flatMap((f) => Array.from({ length: 100 }, (_, i) => `${f}-CODE-${i}`))].map(heading);
+  const list = contentsList(codes);
+  const flat = list.replace(/<details[\s\S]*?<\/details>/g, '<details>');
+  check((list.match(/<a /g) ?? []).length === 201 && (flat.match(/<a /g) ?? []).length === 1 && (flat.match(/<details>/g) ?? []).length === 2,
+    'contents: 200 codes are in two closed groups, and a heading that is no code stays outside them');
+  check(list.includes('<summary>Name and module errors (R-): 100</summary>'), 'contents: a group says which codes it has and how many');
+  const rules = contentsList(Array.from({ length: 60 }, (_, i) => heading(`rule-${'abc'[i % 3]}x-${i}`)));
+  check((rules.match(/<details/g) ?? []).length === 3 && rules.includes('<summary>rule-a…: 20</summary>'), 'contents: other names are grouped by the first letter that differs');
+  check(!contentsList(codes.slice(0, 30)).includes('<details'), 'contents: a page of ordinary length is listed flat');
+  note('contents: a catalog page lists its headings in closed groups');
 
   const blocks = [...html.matchAll(/<div class="codeblock kind-(\w+)"[^>]*?(?: data-copy="([^"]*)")?>(?:<p[^>]*>Output<\/p>)?<pre([^>]*)>/g)];
   const copies = blocks.map(([, kind, name]) => `${kind}:${name ?? '-'}`).join(' ');
@@ -399,6 +421,7 @@ function templates() {
   plant('<h1>', '<h2>', 'exactly one h1');
   plant('href="#editor"', 'href="#gone"', 'skip link');
   plant('<li><a href="/blog/">Blog</a></li>', '', 'site navigation');
+  plant('<label class="visually-hidden" for="site-search">', '<label class="visually-hidden" for="site">', 'labelled search form');
   plant('<script type="importmap">', '<script type="module" src="x"></script><script type="importmap">', 'import map');
   plant(/\/commit\/[0-9a-f]{40}/, '/commit/', 'commit');
   note('index.html and 404.html take the shared header, and each fault planted in the front page is reported');
@@ -531,12 +554,11 @@ try {
     totalCodeblocks += blocks.length;
 
     // 8. §7.4's promise: every runnable block's u25b6 button leads to a program
-    //    that actually runs, and every non-runnable one says so VISIBLY. Two
+    //    that actually runs, and a whole program without one says why. Two
     //    conjuncts, both of which a regression could break silently:
-    //      (a) STRUCTURAL — a `kind-medaka` block carries a footer with exactly
-    //          one of `pg-run` / `pg-not-runnable`. Never both (incoherent),
-    //          never neither (a dropped footer is a silently absent button,
-    //          which NOTES.md calls out as worse than a wrong one).
+    //      (a) STRUCTURAL — a `kind-medaka` block has `pg-run`, or
+    //          `pg-not-runnable`, or, when it is a fragment (`medaka-nocheck`, or
+    //          no `main`), neither. Never both.
     //      (b) CLASSIFICATION — the split the render produced equals
     //          `classifyRunnable` recomputed here, independently, over each
     //          block's recovered `data-source`. This mirrors the MISCLASSIFIED
@@ -576,17 +598,18 @@ try {
       }
       const hasRun = /class="pg-run"/.test(footer);
       const hasNot = /class="pg-not-runnable"/.test(footer);
-      check(hasRun !== hasNot,
-        `${where}: kind-medaka codeblock (${lang}) footer carries exactly one of ` +
-        `pg-run / pg-not-runnable (pg-run=${hasRun}, pg-not-runnable=${hasNot})`);
       // `data-source` is `escapeHtml(text)`; `decodeEntities` is its inverse, and
       // is the renderer's own, so the two cannot drift apart.
       const source = decodeEntities(rawSource);
+      const fragment = lang === 'medaka-nocheck' || (lang === 'medaka' && !/^main\b/m.test(source));
+      check(fragment ? footer === '' : hasRun !== hasNot,
+        `${where}: kind-medaka codeblock (${lang}) ${fragment ? 'is a fragment and carries no footer' : 'footer carries exactly one of pg-run / pg-not-runnable'} ` +
+        `(pg-run=${hasRun}, pg-not-runnable=${hasNot})`);
       const want = classifyRunnable(lang, source, shipped);
       check(hasRun === want.runnable,
         `${where}: kind-medaka codeblock (${lang}) rendered ` +
-        `${hasRun ? 'pg-run' : 'pg-not-runnable'} but the rule says ` +
-        `${want.runnable ? 'runnable' : `not runnable (${want.reason})`}`);
+        `${hasRun ? 'with' : 'without'} a link but the rule says ` +
+        `${want.runnable ? 'runnable' : `not runnable (${want.note ?? 'a fragment'})`}`);
       if (want.runnable) totalRunnable++; else totalNotRunnable++;
     }
     check(doctestBlocksSeen === doctestBodies.length,
@@ -627,7 +650,7 @@ try {
   note(`${totalHighlighted} kind-medaka block(s) carry ${spanCount} token span(s); `
     + `every code body strips back to its data-source exactly`);
   note(`${totalRunnable} runnable / ${totalNotRunnable} not-runnable medaka block(s), `
-    + `each with exactly one footer class matching the recomputed rule`
+    + `each with the footer, or none, that the recomputed rule gives`
     + `${shipped === null ? ' (no --dist: the unshipped-import conjunct is skipped on BOTH sides)' : ''}`);
   note(`${totalDoctests} doctest block(s) carry no runnability footer at all`);
 
@@ -754,18 +777,22 @@ try {
   mkdirSync(probe, { recursive: true });
   writeFileSync(join(probe, 'a.md'),
     '# Probe\n\n## S\n\n```medaka\nmain = println 1\n```\n\n'
-    + '```medaka-nocheck\nf x = x + 1\n```\n\n'
+    + '```medaka-nocheck\nmain = 1 + "a"\n```\n\n'
+    + '```medaka\nf x = x + 1\n```\n\n'
+    + '```medaka\nmain = println (args ())\n```\n\n'
     + '```medaka\n> f 1\n2\n```\n');
   const probeOut = join(scratch, 'probeout');
   renderDocSet({ src: probe, out: probeOut, exclude: [], title: 'Probe', repoUrl: '', repoRoot: REPO_ROOT });
   const probeHtml = readFileSync(join(probeOut, 'a.html'), 'utf8');
   const probeBlocks = [...probeHtml.matchAll(BLOCK_RE)].map((b) => b[6]);
-  check(probeBlocks.length === 3, `probe doc set rendered 3 codeblocks (got ${probeBlocks.length})`);
+  check(probeBlocks.length === 5, `probe doc set rendered 5 codeblocks (got ${probeBlocks.length})`);
   check(/class="pg-run"/.test(probeBlocks[0] ?? ''),
     'probe: a complete `medaka` program keeps its ▶ footer');
-  check(/class="pg-not-runnable"/.test(probeBlocks[1] ?? ''),
-    'probe: a `medaka-nocheck` fragment keeps its not-runnable footer');
-  check((probeBlocks[2] ?? 'x') === '',
+  check(probeBlocks[1] === '' && probeBlocks[2] === '',
+    'probe: neither a `medaka-nocheck` block nor one without `main` has a footer');
+  check((probeBlocks[3] ?? '').includes('This example uses <code>args</code>, which does not work in the browser.'),
+    'probe: a whole program the browser cannot run says why');
+  check((probeBlocks[4] ?? 'x') === '',
     'probe: a `> `-prompt doctest transcript gets NO footer — in a doc set that is neither the guide nor the stdlib');
   note('doctest footer suppression is keyed on the fence, not on --src');
 

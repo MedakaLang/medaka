@@ -130,8 +130,9 @@ test "a code the compiler does not report says so" =
 
 test "a code is explained by its section of the errors page, when it has one" =
   let page = Str.join "\n" [
-    "# Errors", "", "## `E-A`", "", "What it means.", "", "### Fix", "",
-    "Do this.", "", "## `E-C`", "", "Not asked for."
+    "# Errors", "", "## One", "", "### `E-A`", "", "What it means.", "",
+    "#### Fix", "", "Do this.", "", "## Two", "", "Of a group.", "", "### `E-C`",
+    "", "Not asked for."
   ]
   let rows = ["| `E-A` | live | a thing |", "| `E-B` | live | old |"]
   let shown e = (e.id, e.file, e.line, e.body)
@@ -140,7 +141,7 @@ test "a code is explained by its section of the errors page, when it has one" =
     Ok entries =>
       expectEqual
         [
-          ("E-A", "errors.md", 3, "What it means.\n\n### Fix\n\nDo this."),
+          ("E-A", "errors.md", 5, "What it means.\n\n#### Fix\n\nDo this."),
           ("E-B", "codes.md", 6, "old"),
         ]
         (map shown (explained "errors.md" page entries))

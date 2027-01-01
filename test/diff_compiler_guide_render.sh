@@ -18,7 +18,7 @@
 #
 # It also makes the renderer's inputs DERIVABLE by preflight: this file's live
 # references to playground/guide_render_test.mjs, playground/render_docs.mjs,
-# playground/site_check.mjs, playground/build_guide.sh,
+# playground/site_check.mjs, playground/search_test.mjs, playground/build_guide.sh,
 # playground/build_advanced_docs.sh, playground/build_stdlib_docs.sh and
 # playground/build_reference_docs.sh are what test/preflight.sh's `_consumes` scan
 # reads to map a change in any of those back to this gate. Do not demote those
@@ -37,8 +37,9 @@
 # ungated. The three link to each other (`--sibling`), and each arm below passes
 # the pairs its builder passes, read out of the builder.
 #
-# Node only — it grades the RENDERER, not the compiler, so it needs no ./medaka
-# and no oracle binary.
+# It grades the RENDERER, not the compiler, so it needs no ./medaka and no oracle
+# binary. Node is enough for all of it but the last arm, which opens one page of each
+# template in Chrome (playground/e2e/docs_quick.mjs).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,6 +51,7 @@ ADVANCED_BUILDER="$ROOT/playground/build_advanced_docs.sh"
 STDLIB_BUILDER="$ROOT/playground/build_stdlib_docs.sh"
 REFERENCE_BUILDER="$ROOT/playground/build_reference_docs.sh"
 SITE_CHECK="$ROOT/playground/site_check.mjs"
+SEARCH_TEST="$ROOT/playground/search_test.mjs"
 MARKED="$ROOT/playground/vendor/marked/marked.js"
 SRC="$ROOT/docs/guide"
 ADVANCED_SRC="$ROOT/docs/advanced"
@@ -61,7 +63,7 @@ REFERENCE_SRC="$ROOT/docs/reference"
 STDLIB_EXCLUDE="$(sed -n 's/^  --exclude \(.*\) \\$/\1/p' "$STDLIB_BUILDER")"
 
 fail=0
-for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER" "$SITE_CHECK" "$MARKED"; do
+for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER" "$SITE_CHECK" "$SEARCH_TEST" "$MARKED"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: missing ${f#"$ROOT"/}" >&2
     fail=1
@@ -256,4 +258,23 @@ done
 # the structure of every page.
 echo "-- site_check.mjs over the four rendered sets"
 node "$SITE_CHECK" "$OUT" || exit 1
+
+echo "-- search over the four rendered sets"
+node "$SEARCH_TEST" "$OUT" || exit 1
+
+# axe, sideways scrolling and tab stops need a browser. GitHub's runner has Chrome, so
+# the packages are installed there; elsewhere this arm runs when they already are. An
+# install that fails is the registry's fault and not the change's: it is a warning, and
+# the nightly playground-e2e job runs the whole spec.
+E2E="$ROOT/playground/e2e"
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ ! -d "$E2E/node_modules/playwright" ]; then
+  (cd "$E2E" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund) ||
+    echo "::warning::playground/e2e packages did not install, so no documentation page was opened in Chrome"
+fi
+if [ -d "$E2E/node_modules/playwright" ] && [ -d "$E2E/node_modules/axe-core" ]; then
+  echo "-- one page of each template in Chrome (playground/e2e/docs_quick.mjs)"
+  node "$E2E/docs_quick.mjs" "$OUT" || exit 1
+else
+  echo "-- NOT RUN: the Chrome arm needs \`npm ci\` in playground/e2e"
+fi
 echo "PASS: diff_compiler_guide_render"
