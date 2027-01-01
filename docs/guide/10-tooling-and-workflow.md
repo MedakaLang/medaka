@@ -17,6 +17,9 @@ error: file.mdk:1:16: no impl of Num for String [T-NO-IMPL]
   help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`
 ```
 
+The code in brackets has an entry in [Error messages](../reference/errors.md), with
+the usual causes and what to change.
+
 `check` reports every error it finds in the file, not only the first, and exits 1 if
 there were any. Warnings, such as a non-exhaustive match, are printed but do not
 change the exit code.
@@ -67,9 +70,10 @@ warning: file.mdk:1:0: [rule-missing-signature] top-level 'double' has no type s
   | ^
 ```
 
-`lint` runs more than thirty rules over your source: missing signatures, dead code,
-hand-written logic that a standard library function already does, a `match` that
-could be a lookup, and so on. Each rule can be turned off with `--disable` or
+`lint` checks your source for missing signatures, dead code, hand-written logic that a
+standard library function already does, a `match` on an `Option` that `map` or
+`optionOr` would replace, and so on.
+`medaka lint --list-rules` prints every rule with a description. Each rule can be turned off with `--disable` or
 promoted to an error with `--deny`. `--fix` rewrites what it safely can. Unlike
 `check`, `lint` has no type information. Its rules look at the shape of the code and
 the names in it.
