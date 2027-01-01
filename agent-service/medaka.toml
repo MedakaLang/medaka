@@ -2,3 +2,7 @@
 name = "agent-service"
 version = "0.1.0"
 entry = "main.mdk"
+
+# For the documentation catalog and search, which `medaka docs` uses too.
+[dependencies]
+compiler = "../compiler"

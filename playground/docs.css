@@ -1,65 +1,12 @@
 /* docs.css — the stylesheet of the rendered documentation pages and 404.html.
- * render_docs.mjs copies it into each doc set (as guide.css); colours come from
- * theme.css, which the page links first. */
-*, *::before, *::after { box-sizing: border-box; }
-html { background: var(--page-edge); scroll-padding-top: 4.5rem; } /* clears the sticky header on #anchor jumps */
-body { margin: 0; color: var(--ink); background: var(--bg); font: 16px/1.65 var(--ui); }
-::selection { background: var(--selection); }
-a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
-a:hover { color: var(--accent-bright); text-decoration: underline; }
-/* Prose links are underlined so that colour is not the only thing marking them. */
-article a:not(.pg-run):not(.anchor), .site-footer a {
-  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+ * render_docs.mjs copies it into each doc set (as guide.css). The page links
+ * theme.css (the colours) and site.css (the base type, header and footer) first. */
+
 /* The skip links' targets take focus from a link; the page moving is the cue. */
 #content:focus, #pages:focus { outline: none; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap; }
-[hidden] { display: none !important; }
-.skip-link { position: absolute; left: -999px; top: .5rem; z-index: 30; padding: .5rem .75rem;
-  background: var(--panel); color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; }
-.skip-link:focus { left: .75rem; }
-
-/* ── header ─────────────────────────────────────────────────────────────── */
-.site-nav { display: flex; align-items: center; gap: 1.25rem; padding: .6rem 1.25rem;
-  background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
-.site-home { display: flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 600;
-  white-space: nowrap; padding: .3rem 0; }
-.site-home:hover { color: var(--ink); }
-.site-home img { border-radius: 50%; box-shadow: 0 0 0 1px var(--control-line); }
-.site-nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 1.1rem; }
-.site-nav li a { display: block; color: var(--muted); font-size: .88rem; padding: .3rem 0; white-space: nowrap; }
-.site-nav li a:hover { color: var(--accent); }
-.site-nav li a[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
-/* Pushed to the right edge. The space before it is where a search box goes. */
-.site-nav-tools { margin-left: auto; display: flex; align-items: center; gap: .6rem; }
-#theme-select, .site-nav-menu summary, .copy-code {
-  font: 500 .85rem var(--ui); color: var(--ink); background: var(--bg);
-  border: 1px solid var(--control-line); border-radius: 6px; padding: .3rem .55rem; cursor: pointer; }
-.site-nav-menu { display: none; position: relative; }
-.site-nav-menu summary { list-style: none; }
-.site-nav-menu summary::-webkit-details-marker { display: none; }
-.site-nav-menu nav { position: absolute; right: 0; top: calc(100% + .5rem); min-width: 12rem; padding: .6rem 1rem;
-  background: var(--panel); border: 1px solid var(--control-line); border-radius: 8px;
-  max-height: calc(100vh - 5rem); overflow-y: auto; z-index: 20; }
-.site-nav-menu ul { flex-direction: column; gap: .2rem; }
-.site-nav-menu li a { font-size: 1rem; padding: .35rem 0; }
-.site-nav-menu li a[aria-current] { box-shadow: none; text-decoration: underline; }
-@media (max-width: 62em) {
-  .site-nav { gap: .75rem; padding: .6rem 1rem; }
-  .site-nav-links { display: none; }
-  .site-nav-menu { display: block; }
-  /* iOS Safari zooms the page when a focused control's text is under 16px. */
-  #theme-select { font-size: 16px; }
-}
-@media (max-width: 22em) {
-  .site-home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
-/* At 400% zoom a sticky header would take a fifth of the window. */
-@media (max-height: 30em) {
-  .site-nav { position: static; }
-  html { scroll-padding-top: .5rem; }
-}
+/* Prose links are underlined so that colour is not the only thing marking them. */
+article a:not(.pg-run):not(.anchor) {
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
 
 /* ── page layout ────────────────────────────────────────────────────────────
    In the source the article comes first and the two lists follow it, so that a
@@ -81,6 +28,8 @@ main { grid-area: main; min-width: 0; max-width: 44rem; }
 .chapters li a[aria-current] { border-left: 3px solid var(--accent); margin-left: -.75rem; padding-left: calc(.75rem - 3px); }
 .toc { font-size: .88rem; }
 .toc .toc-h3 { padding-left: 1rem; }
+.toc-group > summary { cursor: pointer; padding: .25rem 0; color: var(--muted); }
+.toc-group > ul { padding-left: 1rem; overflow-wrap: anywhere; }
 details.toc { border: 1px solid var(--line); background: var(--panel); border-radius: 8px;
   padding: 0 1rem; margin: 0 0 1.5rem; }
 details.toc summary { cursor: pointer; padding: .55rem 0; font-weight: 600; }
@@ -161,8 +110,23 @@ blockquote > :last-child { margin-bottom: 0; }
   border-top: 1px solid var(--line); background: var(--panel); padding: .4rem 1.1rem; font: 500 .8rem var(--ui); }
 .pg-run { display: inline-block; padding: .3rem 0; }
 .pg-not-runnable { color: var(--faint); overflow-wrap: anywhere; }
-.copy-code { margin-left: auto; min-width: 4.5rem; min-height: 1.75rem; font-size: .8rem; }
-.copy-code:hover, #theme-select:hover, .site-nav-menu summary:hover { border-color: var(--accent); }
+/* ── /search ────────────────────────────────────────────────────────────── */
+.search-form label { display: block; margin-bottom: .35rem; }
+.search-form div { display: flex; gap: .5rem; }
+.search-form input { flex: 1; font-size: 1rem; }
+.search-form input, .search-form button { padding: .5rem .75rem; }
+#search-count { margin: 1rem 0; }
+#search-count:empty { margin: 0; }
+#search-results { padding-left: 2rem; overflow-wrap: anywhere; }
+#search-results li { margin-bottom: 1.1rem; }
+#search-results li::marker { color: var(--faint); font-size: .85rem; }
+#search-results a { font-weight: 600; }
+#search-results p { margin: .15rem 0 0; }
+.result-where { color: var(--muted); font-size: .88rem; }
+.copy-code { font: 500 .8rem var(--ui); color: var(--ink); background: var(--bg); cursor: pointer;
+  border: 1px solid var(--control-line); border-radius: 6px; padding: .3rem .55rem;
+  margin-left: auto; min-width: 4.5rem; min-height: 1.75rem; }
+.copy-code:hover { border-color: var(--accent); }
 
 /* ── foot of the page ───────────────────────────────────────────────────── */
 .pager { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
@@ -171,23 +135,15 @@ blockquote > :last-child { margin-bottom: 0; }
 .pager a:hover { border-color: var(--accent); text-decoration: none; }
 .pager-next { text-align: right; }
 .pager-label { font-size: .8rem; color: var(--muted); }
-.site-footer { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted);
-  font-size: .85rem; padding: 1.25rem; }
-.site-footer > div { max-width: 73.5rem; margin: 0 auto; }
-.site-footer p { margin: 0 0 .3rem; }
 
 /* ── other ways of looking at it ────────────────────────────────────────── */
 /* Forced colours drop backgrounds and shadows, so state shown by them gets a line. */
 @media (forced-colors: active) {
-  .site-nav li a[aria-current] { box-shadow: none; text-decoration: underline; text-decoration-thickness: 3px; }
-  :focus-visible { outline-color: Highlight; }
   .codeblock.kind-output { border-left: 4px double CanvasText; }
   :not(pre) > code { border: 1px solid GrayText; }
 }
 @media print {
-  html, body { background: none; }
-  body { font-size: 11pt; }
-  .site-nav, .skip-link, .chapters, .toc, .pager, .codeblock-actions, .anchor { display: none !important; }
+  .search-form, .chapters, .toc, .pager, .codeblock-actions, .anchor { display: none !important; }
   .layout { display: block; max-width: none; padding: 0; }
   main { max-width: none; }
   .codeblock { break-inside: avoid; }

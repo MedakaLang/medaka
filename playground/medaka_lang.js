@@ -1,6 +1,5 @@
 // medaka_lang.js — wires the hand-written Medaka tokenizer (medaka_tokenizer.js)
-// into a CodeMirror 6 StreamLanguage, and defines a dark HighlightStyle matching
-// the playground palette (bg #0e1320 / text #d6dde8, accents #5fd38f / #8ab4ff).
+// into a CodeMirror 6 StreamLanguage, and colours its classes from theme.css.
 //
 // Imports CodeMirror through the `codemirror` bare specifier resolved by the
 // import-map in index.html to the vendored single-ESM bundle
@@ -48,30 +47,11 @@ const medakaStream = StreamLanguage.define({
   tokenTable,
 });
 
-// Dark highlight style — cohesive with the two named UI accents.
-export const medakaHighlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: '#5fd38f' },
-  { tag: tags.comment, color: '#8a94a6', fontStyle: 'italic' },
-  { tag: tags.string, color: '#f0c674' },
-  { tag: tags.character, color: '#f0c674' },
-  { tag: tags.special(tags.string), color: '#ffb86c' },
-  { tag: tags.escape, color: '#ffb86c' },
-  { tag: tags.number, color: '#79c0ff' },
-  { tag: tags.bool, color: '#8ab4ff' },
-  { tag: tags.typeName, color: '#8ab4ff' },
-  { tag: tags.className, color: '#d29cf5' },
-  { tag: tags.variableName, color: '#d6dde8' },
-  { tag: tags.operator, color: '#a9b1ba' },
-  { tag: tags.punctuation, color: '#8b949e' },
-  { tag: tags.local(tags.typeName), color: '#6fc7d9' },
-  { tag: tags.namespace, color: '#f58fb0' },
-  { tag: tags.atom, color: '#b8c97a' },
-  { tag: tags.definitionKeyword, color: '#3fc1a5' },
-  { tag: tags.standard(tags.typeName), color: '#a8a4ff' },
-  { tag: tags.special(tags.variableName), color: '#9fb3c8' },
-  { tag: tags.propertyName, color: '#e3b9a0' },
-  { tag: tags.meta, color: '#ff9e80' },
-]);
+// Each class takes its colour from theme.css, which has a light and a dark one.
+export const medakaHighlightStyle = HighlightStyle.define(
+  Object.entries(tokenTable).map(([name, tag]) => ({
+    tag, color: `var(--tok-${name})`, fontStyle: name === 'comment' ? 'italic' : undefined,
+  })));
 
 export function medaka() {
   return new LanguageSupport(medakaStream, [syntaxHighlighting(medakaHighlightStyle)]);

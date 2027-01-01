@@ -1,6 +1,6 @@
-// docs.js — what the rendered documentation pages do with script: the theme
-// control, copy buttons, and tab stops for the blocks that scroll. Every page
-// reads and navigates without it. playground/guide_render_test.mjs imports the
+// docs.js — what every page does with script: the theme control and the menu of
+// the header; and on a rendered documentation page copy buttons and tab stops for
+// the blocks that scroll. Every page reads and navigates without it. playground/guide_render_test.mjs imports the
 // functions below; the last line starts them in a browser.
 
 export const THEME_KEY = 'medaka-theme';   // THEME_INIT in site_shell.mjs reads it
@@ -81,7 +81,7 @@ function copyButtons(doc) {
     let timer;
     button.addEventListener('click', async () => {
       const copied = await copyBlock(block, doc.defaultView.navigator.clipboard);
-      button.textContent = copied ? 'Copied' : 'Not copied';
+      button.textContent = copied ? 'Copied' : 'Select and copy';
       announce(doc, copied ? `Copied ${name}` : 'The browser refused to copy. Select the code and copy it from there.');
       clearTimeout(timer);
       timer = setTimeout(() => { button.textContent = 'Copy'; }, 2000);
@@ -118,11 +118,14 @@ export function titleEmbeds(doc) {
 
 function start(doc) {
   themeControl(doc);
+  siteMenu(doc);
+  // The front page has none of the rest, and its editor and console change often.
+  const article = doc.querySelector('article');
+  if (!article) return;
   copyButtons(doc);
   scrollStops(doc);
-  siteMenu(doc);
   titleEmbeds(doc);
-  new MutationObserver(() => titleEmbeds(doc)).observe(doc.body, { childList: true, subtree: true });
+  new MutationObserver(() => titleEmbeds(doc)).observe(article, { childList: true, subtree: true });
 }
 
 if (typeof document !== 'undefined') start(document);

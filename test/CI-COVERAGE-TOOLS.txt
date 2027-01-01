@@ -372,6 +372,8 @@ scripts/fetch_toolchain        downloads and trims the clang and lld a Linux rel
 scripts/check_release_tag      release.yml's refusal of a tag that is not the version the binary reports
 scripts/install                installs a release package for one user (the `curl | sh` script).
                                Tested by test/dist_install_smoke_test.mdk.
+scripts/release_section        prints a release's section of CHANGELOG.md, for release.yml.
+                               Tested by scripts/release_notes_test.mdk.
 scripts/try_package            tries a release package on a clean system. It installs software, so
                                release.yml runs it in containers; it is not for a gate shard.
 scripts/make_dist              packages a relocatable install tree into a dist tarball
@@ -657,7 +659,7 @@ test/stdlib_suite_test.mdk     the floor gate for the whole stdlib/ suite (#3214
                                yet), which reds the required ci-gen-drift context. Its behavior IS
                                asserted: the Makefile `test:` target names it explicitly, so
                                `make test` runs it, and CI's `inlang` job runs `make test`.
-test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, from-python.md and one-page.md,
+test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, from-*.md, one-page.md and recipes.md,
                                run against their recorded output, and the check that the
                                pages hold each one verbatim.
                                Deliberately not a test/gates.toml `run` target, for the same

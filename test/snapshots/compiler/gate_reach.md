@@ -1,5 +1,5 @@
 # META
-source_lines=377
+source_lines=387
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka gate reach`: the projects whose gates a set of changed paths calls for.
@@ -50,7 +50,9 @@ import support.util.{
 --   2. A selected project selects every project that declares it as a dependency, transitively.
 --      The edges are read from the manifests with the loader's `readDeps`, not from imports: an
 --      imported name may be a module of the stdlib.  Two manifests may name one directory by
---      different paths, so directories are compared canonically.
+--      different paths, so directories are compared canonically.  A dependency on `compiler`
+--      itself is no edge: a compiler change runs no library project's gates, and a project that
+--      imports one of its modules names that module in its gate's `sources`.
 --   3. A gate whose `corpus` names a project reads that project's tree, so a selected project
 --      selects the project that owns such a gate.
 --
@@ -207,6 +209,14 @@ closeGo fuel0 deps ces sel0 = go fuel0 sel0
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [("sqlite", ["parsec"])] [] ["stdlib/list.mdk", "parsec/src/x.mdk"]
    ["compiler", "parsec", "sqlite"]
 
+   A project that depends on `compiler` is not reached by a compiler change:
+
+   > reachProjects ["agent-service", "compiler", "gzip"] [("agent-service", ["compiler", "gzip"])] [] ["compiler/frontend/lexer.mdk"]
+   ["compiler"]
+
+   > reachProjects ["agent-service", "compiler", "gzip"] [("agent-service", ["compiler", "gzip"])] [] ["gzip/src/x.mdk"]
+   ["agent-service", "gzip"]
+
    Fail-open: an empty list, malformed input and a path that decides the
    scoping all select the whole universe rather than erroring or selecting
    nothing.
@@ -231,7 +241,7 @@ reachProjects univ deps ces paths =
   else
     closeGo
       (listLen all + 1)
-      deps
+      (map ((p, ds) => (p, filterList (/= compilerProject) ds)) deps)
       ces
       (sortUniqS (flatMap (selectedBy all) paths))
 
@@ -409,7 +419,7 @@ reachCmdBody argv = emit (do
 (DTypeSig false "closeGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "closeGo" ((PVar "fuel0") (PVar "deps") (PVar "ces") (PVar "sel0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "sel")) (EIf (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EVar "sel") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "nxt") (EApp (EVar "sortUniqS") (EBinOp "++" (EBinOp "++" (EVar "sel") (EApp (EApp (EVar "edgeAdds") (EVar "deps")) (EVar "sel"))) (EApp (EApp (EVar "edgeAdds") (EVar "ces")) (EVar "sel"))))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "nxt")) (EApp (EVar "listLen") (EVar "sel"))) (EVar "sel") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "nxt"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "sel0"))))
 (DTypeSig false "reachProjects" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "reachProjects" ((PVar "univ") (PVar "deps") (PVar "ces") (PVar "paths")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "sortUniqS") (EVar "univ"))) (DoExpr (EIf (EApp (EVar "reachIsFailOpen") (EVar "paths")) (EVar "all") (EApp (EApp (EApp (EApp (EVar "closeGo") (EBinOp "+" (EApp (EVar "listLen") (EVar "all")) (ELit (LInt 1)))) (EVar "deps")) (EVar "ces")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EVar "selectedBy") (EVar "all"))) (EVar "paths"))))))))
+(DFunDef false "reachProjects" ((PVar "univ") (PVar "deps") (PVar "ces") (PVar "paths")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "sortUniqS") (EVar "univ"))) (DoExpr (EIf (EApp (EVar "reachIsFailOpen") (EVar "paths")) (EVar "all") (EApp (EApp (EApp (EApp (EVar "closeGo") (EBinOp "+" (EApp (EVar "listLen") (EVar "all")) (ELit (LInt 1)))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "p") (PVar "ds"))) (ETuple (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "compilerProject")))) (EVar "ds"))))) (EVar "deps"))) (EVar "ces")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EApp (EVar "selectedBy") (EVar "all"))) (EVar "paths"))))))))
 (DTypeSig false "projectUniverse" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "projectUniverse" ((PVar "gs")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "project"))) (EVar "gs"))))
 (DTypeSig false "corpusProjectEdges" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -469,7 +479,7 @@ reachCmdBody argv = emit (do
 (DTypeSig false "closeGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "closeGo" ((PVar "fuel0") (PVar "deps") (PVar "ces") (PVar "sel0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "sel")) (EIf (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EVar "sel") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "nxt") (EApp (EVar "sortUniqS") (EBinOp "++" (EBinOp "++" (EVar "sel") (EApp (EApp (EVar "edgeAdds") (EVar "deps")) (EVar "sel"))) (EApp (EApp (EVar "edgeAdds") (EVar "ces")) (EVar "sel"))))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "nxt")) (EApp (EVar "listLen") (EVar "sel"))) (EVar "sel") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "nxt"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "sel0"))))
 (DTypeSig false "reachProjects" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "reachProjects" ((PVar "univ") (PVar "deps") (PVar "ces") (PVar "paths")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "sortUniqS") (EVar "univ"))) (DoExpr (EIf (EApp (EVar "reachIsFailOpen") (EVar "paths")) (EDictApp "all") (EApp (EApp (EApp (EApp (EVar "closeGo") (EBinOp "+" (EApp (EVar "listLen") (EDictApp "all")) (ELit (LInt 1)))) (EVar "deps")) (EVar "ces")) (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "selectedBy") (EDictApp "all"))) (EVar "paths"))))))))
+(DFunDef false "reachProjects" ((PVar "univ") (PVar "deps") (PVar "ces") (PVar "paths")) (EBlock (DoLet false false (PVar "all") (EApp (EVar "sortUniqS") (EVar "univ"))) (DoExpr (EIf (EApp (EVar "reachIsFailOpen") (EVar "paths")) (EDictApp "all") (EApp (EApp (EApp (EApp (EVar "closeGo") (EBinOp "+" (EApp (EVar "listLen") (EDictApp "all")) (ELit (LInt 1)))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "p") (PVar "ds"))) (ETuple (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "compilerProject")))) (EVar "ds"))))) (EVar "deps"))) (EVar "ces")) (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "selectedBy") (EDictApp "all"))) (EVar "paths"))))))))
 (DTypeSig false "projectUniverse" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "projectUniverse" ((PVar "gs")) (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "project"))) (EVar "gs"))))
 (DTypeSig false "corpusProjectEdges" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))

@@ -11,8 +11,7 @@
 #
 # ADDING A PAGE. A page written for the site is a docs/reference/*.md file and
 # appears by existing. A page whose source belongs somewhere else gets a --page
-# line below, as the syntax reference does; the generated lint rules and a set of
-# diagnostic pages join the same way. Then link it from docs/reference/index.md,
+# line below, as the syntax reference does. Then link it from docs/reference/index.md,
 # and give the other builders a --route line if their pages link to its source, so
 # that those links stay on the site.
 #

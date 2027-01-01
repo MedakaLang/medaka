@@ -1,0 +1,166 @@
+-- Sibling test module for `compiler/tools/new_cmd.mdk`.
+--
+-- What the documents of a new project tell a reader to type works: each
+-- command runs in the project, each topic of `medaka docs` is there, and each
+-- form they recommend checks where the one they warn against does not.
+
+import fs.{canonicalizePath}
+import string as Str
+import test.{
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectTrue,
+  fail, pass
+}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+import tools.new_cmd.{agentsTemplate, readmeTemplate}
+
+agents : String
+agents = agentsTemplate "demo"
+
+-- The lines inside the blocks of [text] that a line [fence] opens.
+fencedLines : String -> String -> List String
+fencedLines fence text = go False (Str.lines text)
+  where
+    go _ [] = []
+    go inside (line :: rest)
+      | line == fence = go True rest
+      | line == "```" = go False rest
+      | inside = line :: go True rest
+      | otherwise = go False rest
+
+-- The commands a document lists, without what it says of them.
+commandsOf : String -> List String
+commandsOf text =
+  map
+    (line => Str.trim (option line fst (Str.splitOnce " # " line)))
+    (fencedLines "```sh" text)
+
+-- Runs a command line in [dir], with `medaka` the compiler under test.
+inDir : String ->
+  String ->
+  <Env, Exec, FileRead> Result String (Int, String, String)
+inDir dir command =
+  let medaka =
+    resultOrElse (_ => medakaBin ()) (canonicalizePath (medakaBin ()))
+  let script = "medaka() { \"$0\" \"$@\"; }; cd \"$1\" && eval \"$2\""
+  boundedVerb "sh" ["-c", script, medaka, dir, command]
+
+succeeds : String -> String -> <Env, Exec, FileRead> Expectation
+succeeds dir command = match inDir dir command
+  Ok (0, _, _) => pass
+  Ok (code, out, err) => fail "exit \{code}: \{out}\{err}"
+  Err why => fail why
+
+test "a new project holds the two documents, and their commands run in it" = withScratchDir
+  (dir =>
+    let made = succeeds dir "medaka new demo"
+    let project = "\{dir}/demo"
+    let commands = commandsOf (readmeTemplate "demo")
+    expectAll [
+      made,
+      expectEqual (Ok agents) (readFile "\{project}/AGENTS.md"),
+      expectEqual
+        (Ok (readmeTemplate "demo"))
+        (readFile "\{project}/README.md"),
+      expectEqual 4 (length commands),
+      expectEach (map (c => (c, succeeds project c)) commands),
+    ])
+
+test "AGENTS.md lists the same commands as the README" =
+  expectEqual
+    (commandsOf (readmeTemplate "demo"))
+    (filter (not << Str.startsWith "medaka docs ") (commandsOf agents))
+
+test "the documentation has each topic AGENTS.md names" =
+  let topics = filterMap (Str.stripPrefix "medaka docs ") (commandsOf agents)
+  expectAll
+    (expectEqual 4 (length topics)
+      :: map (topic => succeeds "." "medaka docs \{topic}") topics)
+
+-- A search answers `one-page` too, so a page that is missing would not fail the
+-- test above.
+test "`medaka docs one-page` is the page" =
+  match inDir "." "medaka docs one-page"
+    Ok (0, out, _) => expectTrue (Str.startsWith "# Medaka in one page\n" out)
+    other => fail (debug other)
+
+test "AGENTS.md is short enough to stay in an agent's context" =
+  expectAtMost 60 (length (Str.lines agents))
+
+-- A form AGENTS.md shows, a program written with it, and the same program
+-- written the way it warns against.
+data Advice = Advice { form : String, right : String, wrong : String }
+
+advice : List Advice
+advice = [
+  Advice {
+    form = "max 3 4",
+    right = "main = println (max 3 4)",
+    wrong = "main = println (max(3, 4))",
+  },
+  Advice {
+    form = "x => x + 1",
+    right = "main = println (map (x => x + 1) [1])",
+    wrong = "main = println (map (\\x -> x + 1) [1])",
+  },
+  Advice {
+    form = "\"total: \\{n}\"",
+    right = "main =\n  let n = 1\n  println \"total: \\{n}\"",
+    wrong = "main =\n  let n = 1\n  println (\"total: \" + n)",
+  },
+  Advice {
+    form = "++",
+    right = "main = println (\"a\" ++ \"b\")",
+    wrong = "main = println (\"a\" + \"b\")",
+  },
+  Advice {
+    form = "a /= b",
+    right = "differ a b = a /= b\nmain = println (differ 1 2)",
+    wrong = "differ a b = a != b\nmain = println (differ 1 2)",
+  },
+  Advice {
+    form = "not ok",
+    right = "main =\n  let ok = True\n  println (not ok)",
+    wrong = "main =\n  let ok = True\n  println (!ok)",
+  },
+  Advice {
+    form = "Json.parse",
+    right = "import json\nmain = println (debug (Json.parse \"1\"))",
+    wrong = "import json\nmain = println (debug (json.parse \"1\"))",
+  },
+  Advice {
+    form = "Some x => x",
+    right = "main = println (match Some 1\n  Some x => x\n  None => 0)",
+    wrong = "main = println (match Some 1\n  | Some x => x\n  | None => 0)",
+  },
+  Advice {
+    form = "<-",
+    right =
+      "sum2 : Option Int\nsum2 = do\n  a <- Some 1\n  pure (a + 1)\nmain = println sum2",
+    wrong = "main =\n  a <- Some 1\n  println a",
+  },
+  Advice {
+    form = "println",
+    right = "\{example}\nmain = println (double 2)",
+    wrong =
+      "double : Int -> Int\ndouble n =\n  println n\n  n * 2\nmain = println (double 2)",
+  },
+]
+
+-- The program AGENTS.md shows.
+example : String
+example = Str.join "\n" (fencedLines "```medaka" agents)
+
+judged : String -> String -> <Env, Exec, FileRead, FileWrite> Result String Int
+judged dir program = do
+  writeFile "\{dir}/p.mdk" "\{program}\n"
+  (code, _, _) <- inDir dir "medaka check p.mdk"
+  Ok code
+
+test "each form AGENTS.md recommends checks, and what it warns against does not" = withScratchDir
+  (dir =>
+    let verdict a = expectAll [
+      expectTrue (Str.contains a.form agents),
+      expectEqual (Ok 0) (judged dir a.right),
+      expectEqual (Ok 1) (judged dir a.wrong),
+    ]
+    expectEach (map (a => (a.form, verdict a)) advice))

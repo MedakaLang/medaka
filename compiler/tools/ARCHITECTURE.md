@@ -61,6 +61,10 @@ set of entries (#4141).
 | `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
+| `docs_cmd.mdk` | `medaka docs`: what a topic selects in the installed documentation, and how it is printed | `docsHelpText`, `runDocsCmd` |
+| `docs_catalog.mdk` | The documentation read from a directory as entries: library names, guide and syntax sections, diagnostic codes, idioms. `medaka docs` and `agent-service/` both read it here | `Catalog`, `DocEntry`, `loadInstalled` |
+| `docs_search.mdk` | The ranked search over those entries | `search`, `Hit`, `namesOf` |
+| `docs_text.mdk` | One entry as Markdown | `entryText`, `importLine` |
 | `lsp.mdk` | The language server `medaka lsp`: the capabilities it advertises, the dispatch of each request and notification, the code actions of a document, and the session loop | `runServer` |
 | `lsp_message.mdk` | The JSON-RPC messages of the server: framing, envelopes, field access, cancellation, and the session log | `writeMessage`, `waitingMessages` |
 | `lsp_documents.mdk` | What the server holds between messages (`Docs`), and the source and parse caches its project loads read | `Docs`, `docsGet`, `bufferDecls` |
@@ -134,7 +138,7 @@ set of entries (#4141).
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
 | `vm_run.mdk` | Compiles and executes checked run trees, closed or linked against the package in the binary. The linker normally lowers only user modules. For stdlib modules served from interfaces, it uses declaration identities from the same typecheck drive. Named whole-program cases request a full drive. | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareExternalVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `prepareRunVm`, `runPreparedReporting`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
-| `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
+| `new_cmd.mdk` | `medaka new`: project scaffolding, and the README and `AGENTS.md` a project starts with | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |
 | `add_cmd.mdk` | `medaka add`: pins one git dependency of the working directory's project, fetching it and what it needs | `runAdd` |
 | `regions_cmd.mdk` | `medaka regions`: runs a program built with no region site, and built with every function one, chooses the functions whose regions hold much and copy out little, and writes them as the placement `medaka build` reads | `runRegions`, `chosenSites`, `limitsFor` |

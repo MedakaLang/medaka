@@ -1,0 +1,87 @@
+/* site.css — what every page of the site looks like before its own stylesheet:
+ * the base type, the focus ring, the skip links, the header and the footer that
+ * site_shell.mjs writes. headLinks there links it after theme.css, which has the
+ * colours, and before the page's own (docs.css, or the <style> of index.html). */
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--page-edge); scroll-padding-top: 4.5rem; } /* clears the sticky header on #anchor jumps */
+body { margin: 0; color: var(--ink); background: var(--bg); font: 16px/1.65 var(--ui); }
+::selection { background: var(--selection); }
+a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+a:hover { color: var(--accent-bright); text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
+.skip-link { position: absolute; left: -999px; top: .5rem; z-index: 30; padding: .5rem .75rem;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; }
+.skip-link:focus { left: .75rem; }
+
+/* ── header ─────────────────────────────────────────────────────────────── */
+.site-nav { display: flex; align-items: center; gap: 1.25rem; padding: .6rem 1.25rem;
+  background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+.site-home { display: flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 600;
+  white-space: nowrap; padding: .3rem 0; }
+.site-home:hover { color: var(--ink); }
+.site-home img { border-radius: 50%; box-shadow: 0 0 0 1px var(--control-line); }
+.site-nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 1.1rem; }
+.site-nav li a { display: block; color: var(--muted); font-size: .88rem; padding: .3rem 0; white-space: nowrap; }
+.site-nav li a:hover { color: var(--accent); }
+.site-nav li a[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+/* Pushed to the right edge. */
+.site-nav-tools { margin-left: auto; display: flex; align-items: center; gap: .6rem; }
+#theme-select, .site-nav-menu summary, [role=search] input, [role=search] button {
+  font: 500 .85rem var(--ui); color: var(--ink); background: var(--bg);
+  border: 1px solid var(--control-line); border-radius: 6px; padding: .3rem .55rem; cursor: pointer; }
+[role=search] input { cursor: text; min-width: 0; }
+.site-search { display: flex; gap: .35rem; }
+.site-search input { width: 11rem; }
+.site-menu-panel .site-search { display: none; }
+.site-nav-menu { display: none; position: relative; }
+.site-nav-menu summary { list-style: none; }
+.site-nav-menu summary::-webkit-details-marker { display: none; }
+.site-menu-panel { position: absolute; right: 0; top: calc(100% + .5rem); min-width: 12rem; padding: .6rem 1rem;
+  background: var(--panel); border: 1px solid var(--control-line); border-radius: 8px;
+  max-height: calc(100vh - 5rem); overflow-y: auto; z-index: 20; }
+.site-nav-menu ul { flex-direction: column; gap: .2rem; }
+.site-nav-menu li a { font-size: 1rem; padding: .35rem 0; }
+.site-nav-menu li a[aria-current] { box-shadow: none; text-decoration: underline; }
+@media (max-width: 75em) {
+  .site-nav { gap: .75rem; padding: .6rem 1rem; }
+  .site-nav-links { display: none; }
+  .site-nav-menu { display: block; }
+  /* iOS Safari zooms the page when a focused control's text is under 16px. */
+  #theme-select, [role=search] input { font-size: 16px; }
+}
+/* No room for the field beside the theme control, so it heads the menu. */
+@media (max-width: 44em) {
+  .site-nav-tools > .site-search { display: none; }
+  .site-menu-panel .site-search { display: flex; margin-bottom: .6rem; }
+}
+@media (max-width: 22em) {
+  .site-home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* At 400% zoom a sticky header would take a fifth of the window. */
+@media (max-height: 30em) {
+  .site-nav { position: static; }
+  html { scroll-padding-top: .5rem; }
+}
+#theme-select:hover, .site-nav-menu summary:hover, [role=search] button:hover { border-color: var(--accent); }
+
+/* ── footer ─────────────────────────────────────────────────────────────── */
+.site-footer { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  font-size: .85rem; padding: 1.25rem; }
+.site-footer > div { max-width: 73.5rem; margin: 0 auto; }
+.site-footer p { margin: 0 0 .3rem; }
+.site-footer a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+
+/* ── other ways of looking at it ────────────────────────────────────────── */
+/* Forced colours drop backgrounds and shadows, so state shown by them gets a line. */
+@media (forced-colors: active) {
+  .site-nav li a[aria-current] { box-shadow: none; text-decoration: underline; text-decoration-thickness: 3px; }
+  :focus-visible { outline-color: Highlight; }
+}
+@media print {
+  html, body { background: none; }
+  body { font-size: 11pt; }
+  .site-nav, .skip-link { display: none !important; }
+}

@@ -19,7 +19,6 @@ import test_process.{
 
 unitTests : List String
 unitTests = [
-  "docs_catalog_test.mdk", "docs_ranking_test.mdk", "docs_search_test.mdk",
   "docs_tools_test.mdk", "framing_test.mdk", "request_id_test.mdk",
   "supervisor_test.mdk", "test_jobs_test.mdk", "test_report_test.mdk",
   "worker_test.mdk", "workspace_test.mdk"

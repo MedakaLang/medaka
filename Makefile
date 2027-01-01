@@ -351,8 +351,8 @@ inlang-backend-llvm-native-tests:
 inlang-tools-target-native-tests:
 	./medaka test --native compiler/tools/engine_table_test.mdk compiler/tools/target_check_test.mdk
 
-## The programs on docs/guide/11-writing-scripts.md, from-python.md and
-## one-page.md live under test/guide_scripts/; no entry imports the test that
+## Programs on docs/guide/11-writing-scripts.md, from-python.md, from-rust.md,
+## from-typescript.md, one-page.md and recipes.md live under test/guide_scripts/; no entry imports the test that
 ## runs them and checks the pages against them. Native: it spawns `medaka` and `sh`.
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
@@ -460,7 +460,7 @@ inlang-tools-gate-cmd:
 ##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-command-tests:
-	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/doc_groups_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
+	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/doc_groups_test.mdk compiler/tools/docs_catalog_test.mdk compiler/tools/docs_cmd_test.mdk compiler/tools/docs_ranking_test.mdk compiler/tools/docs_search_test.mdk compiler/tools/new_cmd_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk

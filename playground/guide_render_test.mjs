@@ -34,8 +34,9 @@
 //   6. every fenced block became a `.codeblock` with a KNOWN `data-lang` and a
 //      recoverable non-empty `data-source` — one per fence in the source
 //   7. an unknown fence label is REFUSED, not silently rendered as prose
-//   8. every `kind-medaka` codeblock carries a footer with EXACTLY ONE of the
-//      `pg-run` / `pg-not-runnable` classes, and the split the render produced
+//   8. every `kind-medaka` codeblock that is a whole program carries a footer with
+//      EXACTLY ONE of the `pg-run` / `pg-not-runnable` classes, a fragment (a
+//      `medaka-nocheck` block, or one with no `main`) has none, and the split
 //      equals `classifyRunnable` recomputed independently over each block's
 //      recovered `data-source` (§7.4's ▶-button promise, asserted at PR time)
 //   9. every internal `href="X#frag"` resolves to a real heading id on the
@@ -50,7 +51,7 @@
 //      Markdown independently of how render_docs.mjs decides it
 //  13. that suppression is keyed on the FENCE, not on the doc set: a synthetic
 //      third doc set holding a runnable program, a `medaka-nocheck` fragment
-//      and a doctest gets ▶ / not-runnable / no footer respectively
+//      and a doctest gets ▶ / no footer / no footer respectively
 //  12. the doc set's OWN `index.md`, where it has one, IS the emitted
 //      `index.html` — byte for byte, not overwritten by the synthetic
 //      chapter-list index; where it has none, the synthetic index is present
@@ -64,16 +65,18 @@
 //      site_check.mjs runs over every real page), with a fault planted for each
 //  17. which blocks are tab stops and which get copy buttons, and under what name
 //  18. the Markdown copy beside each page
-//  19. every colour of theme.css, by arithmetic, on each background it is put on
+//  19. every colour of theme.css, by arithmetic, on each background it is put on,
+//      the editor's included; and no other file of the site's look names a colour
 //  20. docs.js: a stored theme, storage switched off, a refused copy, scrolling
+//  21. index.html and 404.html with the shared parts filled in
 
 import { readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { renderDocSet, classifyRunnable, decodeEntities, shippedModules } from './render_docs.mjs';
-import { pageFaults } from './site_check.mjs';
+import { contentsList, renderDocSet, classifyRunnable, decodeEntities, fillTemplate, shippedModules, TEMPLATES } from './render_docs.mjs';
+import { frontPageFaults, pageFaults } from './site_check.mjs';
 import { THEME_INIT, siteNav } from './site_shell.mjs';
 import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds } from './docs.js';
 
@@ -173,7 +176,7 @@ function pageListAndRoutes(dir) {
   write('docs/set/b.md', '# B\n\nText.\n');
   write('docs/set/c.md', '# C\n\nText.\n');
   write('docs/set/inner.md', '# Inner\n\nText.\n');
-  write('elsewhere/SPEC.md', '# Spec\n\n## Cut — here\n\nSee [a](../docs/set/a.md) and [next door](OTHER.md).\n');
+  write('elsewhere/SPEC.md', '# Spec\n\n## Cut — here\n\nSee [a](../docs/set/a.md) and [next door](OTHER.md), [line 3](OTHER.md#L3).\n');
   write('elsewhere/OTHER.md', '# Other\n');
   const base = { src: set, out: join(dir, 'out'), title: 'Set', repoUrl: 'https://repo', repoRoot: dir,
     siteUrl: 'https://example.com/set', runLinks: false };
@@ -192,6 +195,13 @@ function pageListAndRoutes(dir) {
   check(a.includes('href="spec#cut-here"'), '--page: a link to the file goes to its page, with a GitHub-style #a--b anchor made ours');
   check(read('spec.html').includes('id="cut-here"'), '--page: and that anchor is there');
   check(a.includes('href="https://repo/elsewhere/OTHER.md"'), 'a file no set renders goes to the repository');
+  renderDocSet({ ...base, out: join(dir, 'out3'), siteUrl: 'https://example.com/blog', repoUrl: 'https://repo/blob/main',
+    extraPages: [{ name: 'spec', path: 'elsewhere/SPEC.md' }], stamp: { version: '9.9', commit: 'c0ffee', date: '2026-01-02' } });
+  const pinned = readFileSync(join(dir, 'out3', 'spec.html'), 'utf8');
+  check(pinned.includes('href="https://repo/blob/c0ffee/elsewhere/OTHER.md#L3"') && pinned.includes('href="https://repo/blob/main/elsewhere/OTHER.md"'),
+    'a repository link with a line number names the commit the site was built from, and any other names main');
+  check(readFileSync(join(dir, 'out3', 'spec.md'), 'utf8').includes('https://repo/blob/c0ffee/elsewhere/OTHER.md#L3'), 'the Markdown copy pins it too');
+  check(pinned.includes('Site built from version 9.9') && !pinned.includes('This page describes'), 'a blog post is not said to describe the version of the build');
   check(read('spec.html').includes('href="a"') && read('spec.html').includes('href="https://repo/elsewhere/OTHER.md"'),
     '--page: links in the page are read from where its source is');
   check(/<a href="https:\/\/github\.com\/MedakaLang\/medaka\/blob\/main\/elsewhere\/SPEC\.md">View source/.test(read('spec.html')),
@@ -241,6 +251,7 @@ function pageStructure(dir) {
   plant('rel="icon"', 'rel="other"', 'icon');
   plant('type="text/markdown"', 'type="x"', 'Markdown copy');
   plant('<li><a href="../blog/">Blog</a></li>', '', 'site navigation');
+  plant('<label class="visually-hidden" for="site-search">', '<label class="visually-hidden" for="site">', 'labelled search form');
   plant('</article>', '<iframe src="x"></iframe></article>', 'iframe with no title');
   plant(THEME_INIT, '', 'theme before its stylesheets');
   check(html.includes('id="one-thing">One <code>thing</code></h2><a class="anchor" href="#one-thing" aria-label="Link to section One thing">'),
@@ -251,6 +262,19 @@ function pageStructure(dir) {
     'structure: the footer names the version, the commit and its date');
   check(/guide\/" aria-current="true"/.test(html) && /<a href="p" aria-current="page"/.test(html), 'structure: the page marks its section and itself as current');
   note('page structure: a rendered page is clean, and each planted fault is reported');
+
+  // A catalog page, such as the diagnostic codes, has too many headings to list flat.
+  const heading = (text) => ({ id: text.toLowerCase(), depth: 2, text });
+  const codes = ['How to read a code', ...['R', 'T'].flatMap((f) => Array.from({ length: 100 }, (_, i) => `${f}-CODE-${i}`))].map(heading);
+  const list = contentsList(codes);
+  const flat = list.replace(/<details[\s\S]*?<\/details>/g, '<details>');
+  check((list.match(/<a /g) ?? []).length === 201 && (flat.match(/<a /g) ?? []).length === 1 && (flat.match(/<details>/g) ?? []).length === 2,
+    'contents: 200 codes are in two closed groups, and a heading that is no code stays outside them');
+  check(list.includes('<summary>Name and module errors (R-): 100</summary>'), 'contents: a group says which codes it has and how many');
+  const rules = contentsList(Array.from({ length: 60 }, (_, i) => heading(`rule-${'abc'[i % 3]}x-${i}`)));
+  check((rules.match(/<details/g) ?? []).length === 3 && rules.includes('<summary>rule-a…: 20</summary>'), 'contents: other names are grouped by the first letter that differs');
+  check(!contentsList(codes.slice(0, 30)).includes('<details'), 'contents: a page of ordinary length is listed flat');
+  note('contents: a catalog page lists its headings in closed groups');
 
   const blocks = [...html.matchAll(/<div class="codeblock kind-(\w+)"[^>]*?(?: data-copy="([^"]*)")?>(?:<p[^>]*>Output<\/p>)?<pre([^>]*)>/g)];
   const copies = blocks.map(([, kind, name]) => `${kind}:${name ?? '-'}`).join(' ');
@@ -294,30 +318,44 @@ function themeContrast() {
   const surfaces = ['bg', 'panel', 'panel-2', 'code-bg'];
   // `--ink` is also the colour of code no token class covers.
   const code = ['ink', ...[...colours.keys()].filter((n) => n.startsWith('tok-'))];
-  for (const fg of code) need(fg, ['code-bg', 'code-active', 'selection'], 4.5);
-  for (const fg of ['ink', 'muted', 'faint', 'accent', 'accent-bright', 'ok', 'err']) need(fg, surfaces, 4.5);
+  const editor = ['code-bg', 'code-active', 'code-match', 'selection'];
+  for (const fg of code) need(fg, editor, 4.5);
+  for (const fg of ['ink', 'muted', 'faint', 'accent', 'accent-bright', 'ok', 'warn', 'err']) need(fg, surfaces, 4.5);
   need('accent', ['selection'], 4.5);
-  need('on-accent', ['accent-deep'], 4.5);
+  need('muted', ['code-active', 'selection'], 4.5);   // its line number; a completion's type
+  need('on-accent', ['accent-deep', 'accent-bright'], 4.5);
   for (const fg of ['control-line', 'accent']) need(fg, surfaces, 3);
+  // The squiggle under a problem and the outline of a bracket, where a line is current or selected.
+  for (const fg of ['warn', 'err', 'accent']) need(fg, editor, 3);
 
   // A class the highlighter emits and the page does not colour shows as plain text.
   const sheet = readFileSync(join(HERE, 'docs.css'), 'utf8');
   const classes = [...readFileSync(join(HERE, 'highlight_medaka.mjs'), 'utf8').match(/TOKEN_CLASSES = new Set\(\[([\s\S]*?)\]\)/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
   check(classes.length > 10, `theme: read ${classes.length} token classes out of highlight_medaka.mjs`);
   for (const c of classes) check(colours.has(`tok-${c}`) && sheet.includes(`.tok-${c} {`), `theme: token class ${c} has a colour and a rule`);
-  // The dark column is what the editor paints.
-  const editor = readFileSync(join(HERE, 'medaka_lang.js'), 'utf8').toLowerCase();
-  const inEditor = (hex) => editor.includes(hex);
-  const darkOnly = classes.filter((c) => !inEditor(colours.get(`tok-${c}`)[1].toLowerCase()));
-  const adopted = editor.includes('var(--tok-');
-  check(adopted || darkOnly.length === 0, `theme: the dark syntax colours are the editor's (not so: ${darkOnly.join(', ')})`);
+  // The editor gives each class of its table the colour of that name.
+  const lang = readFileSync(join(HERE, 'medaka_lang.js'), 'utf8');
+  const table = [...lang.match(/const tokenTable = \{([\s\S]*?)\n\};/)[1].matchAll(/^  (\w+):/gm)].map((m) => m[1]);
+  check(table.slice().sort().join() === classes.slice().sort().join() && lang.includes('color: `var(--tok-${name})`'),
+    `theme: the editor colours the same token classes from theme.css (it has ${table.join(', ')})`);
 
   check(/pre code \{ font-size: inherit; \}/.test(sheet), 'styles: code in a block is not made smaller twice');
   for (const rule of [/@media \(forced-colors: active\)/, /@media print/, /overflow-wrap: anywhere/, /\.anchor:focus \{ opacity: 1; \}/]) {
     check(rule.test(sheet), `styles: docs.css has ${rule.source}`);
   }
-  check(!/:[^;{}]*(?:#[0-9a-f]{3,8}\b|rgba?\()/i.test(noComments(sheet)),
-    'styles: docs.css names no colour of its own');
+  const front = readFileSync(join(HERE, 'index.html'), 'utf8');
+  const looks = {
+    'docs.css': sheet, 'site.css': readFileSync(join(HERE, 'site.css'), 'utf8'),
+    'index.html': front.match(/<style>([\s\S]*?)<\/style>/)[1],
+    'editor.js': readFileSync(join(HERE, 'editor.js'), 'utf8'), 'medaka_lang.js': lang,
+  };
+  for (const [name, text] of Object.entries(looks)) {
+    const own = noComments(text).match(/:[^;{}\n]*?(#[0-9a-f]{3,8}\b|%23[0-9a-f]{3,6}|\b(?:rgb|hsl)a?\()/i);
+    check(!own, `styles: ${name} names a colour of its own, ${own?.[1]}`);
+    for (const [, used] of text.matchAll(/var\(--([\w-]+)\)/g)) {
+      check(colours.has(used) || ['mono', 'ui'].includes(used), `styles: ${name} uses --${used}, which theme.css does not have`);
+    }
+  }
   note(`theme: ${pairs} colour pairs meet their minimum; the lowest for text is ${lowest.toFixed(2)}:1`);
 }
 
@@ -358,6 +396,35 @@ async function pageScript() {
   titleEmbeds({ querySelectorAll: (q) => (q === 'iframe:not([title])' ? [frame] : []) });
   check(frame.attrs.get('title')?.length > 0, 'docs.js: an embed\'s iframe is given a title');
   note('docs.js: theme, copy, scrolling and embeds behave as documented');
+}
+
+// ── 21. the pages written by hand ───────────────────────────────────────────
+function templates() {
+  const filled = (name, html) => fillTemplate(html ?? readFileSync(join(HERE, name), 'utf8'), name, REPO_ROOT);
+  const nav = siteNav(REPO_ROOT).map((i) => i.label);
+  for (const name of Object.keys(TEMPLATES)) {
+    const html = filled(name);
+    check(!html.includes('<!-- site-') && html.includes('<header class="site-nav">') && html.includes('href="/site.css"'),
+      `templates: ${name} is given the shared header and stylesheets`);
+    check(refuses(() => filled(name, html), /must contain/), `templates: ${name} without its comments is refused`);
+  }
+  check(refuses(() => filled('other.html', ''), /no template/), 'templates: an unknown page is refused');
+  const html = filled('index.html');
+  const clean = frontPageFaults(html, nav);
+  check(clean.length === 0, `templates: the front page has no fault (${clean.join('; ')})`);
+  const plant = (from, to, want) => {
+    const broken = html.replace(from, to);
+    check(broken !== html && frontPageFaults(broken, nav).some((f) => f.includes(want)), `templates: a front page broken by ${from} is reported ("${want}")`);
+  };
+  plant('<!-- Filled by', '<!-- site-footer --><!-- Filled by', 'was not filled in');
+  plant(THEME_INIT, '', 'theme before its stylesheets');
+  plant('<h1>', '<h2>', 'exactly one h1');
+  plant('href="#editor"', 'href="#gone"', 'skip link');
+  plant('<li><a href="/blog/">Blog</a></li>', '', 'site navigation');
+  plant('<label class="visually-hidden" for="site-search">', '<label class="visually-hidden" for="site">', 'labelled search form');
+  plant('<script type="importmap">', '<script type="module" src="x"></script><script type="importmap">', 'import map');
+  plant(/\/commit\/[0-9a-f]{40}/, '/commit/', 'commit');
+  note('index.html and 404.html take the shared header, and each fault planted in the front page is reported');
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'guide-render-'));
@@ -487,12 +554,11 @@ try {
     totalCodeblocks += blocks.length;
 
     // 8. §7.4's promise: every runnable block's u25b6 button leads to a program
-    //    that actually runs, and every non-runnable one says so VISIBLY. Two
+    //    that actually runs, and a whole program without one says why. Two
     //    conjuncts, both of which a regression could break silently:
-    //      (a) STRUCTURAL — a `kind-medaka` block carries a footer with exactly
-    //          one of `pg-run` / `pg-not-runnable`. Never both (incoherent),
-    //          never neither (a dropped footer is a silently absent button,
-    //          which NOTES.md calls out as worse than a wrong one).
+    //      (a) STRUCTURAL — a `kind-medaka` block has `pg-run`, or
+    //          `pg-not-runnable`, or, when it is a fragment (`medaka-nocheck`, or
+    //          no `main`), neither. Never both.
     //      (b) CLASSIFICATION — the split the render produced equals
     //          `classifyRunnable` recomputed here, independently, over each
     //          block's recovered `data-source`. This mirrors the MISCLASSIFIED
@@ -532,17 +598,18 @@ try {
       }
       const hasRun = /class="pg-run"/.test(footer);
       const hasNot = /class="pg-not-runnable"/.test(footer);
-      check(hasRun !== hasNot,
-        `${where}: kind-medaka codeblock (${lang}) footer carries exactly one of ` +
-        `pg-run / pg-not-runnable (pg-run=${hasRun}, pg-not-runnable=${hasNot})`);
       // `data-source` is `escapeHtml(text)`; `decodeEntities` is its inverse, and
       // is the renderer's own, so the two cannot drift apart.
       const source = decodeEntities(rawSource);
+      const fragment = lang === 'medaka-nocheck' || (lang === 'medaka' && !/^main\b/m.test(source));
+      check(fragment ? footer === '' : hasRun !== hasNot,
+        `${where}: kind-medaka codeblock (${lang}) ${fragment ? 'is a fragment and carries no footer' : 'footer carries exactly one of pg-run / pg-not-runnable'} ` +
+        `(pg-run=${hasRun}, pg-not-runnable=${hasNot})`);
       const want = classifyRunnable(lang, source, shipped);
       check(hasRun === want.runnable,
         `${where}: kind-medaka codeblock (${lang}) rendered ` +
-        `${hasRun ? 'pg-run' : 'pg-not-runnable'} but the rule says ` +
-        `${want.runnable ? 'runnable' : `not runnable (${want.reason})`}`);
+        `${hasRun ? 'with' : 'without'} a link but the rule says ` +
+        `${want.runnable ? 'runnable' : `not runnable (${want.note ?? 'a fragment'})`}`);
       if (want.runnable) totalRunnable++; else totalNotRunnable++;
     }
     check(doctestBlocksSeen === doctestBodies.length,
@@ -583,7 +650,7 @@ try {
   note(`${totalHighlighted} kind-medaka block(s) carry ${spanCount} token span(s); `
     + `every code body strips back to its data-source exactly`);
   note(`${totalRunnable} runnable / ${totalNotRunnable} not-runnable medaka block(s), `
-    + `each with exactly one footer class matching the recomputed rule`
+    + `each with the footer, or none, that the recomputed rule gives`
     + `${shipped === null ? ' (no --dist: the unshipped-import conjunct is skipped on BOTH sides)' : ''}`);
   note(`${totalDoctests} doctest block(s) carry no runnability footer at all`);
 
@@ -710,18 +777,22 @@ try {
   mkdirSync(probe, { recursive: true });
   writeFileSync(join(probe, 'a.md'),
     '# Probe\n\n## S\n\n```medaka\nmain = println 1\n```\n\n'
-    + '```medaka-nocheck\nf x = x + 1\n```\n\n'
+    + '```medaka-nocheck\nmain = 1 + "a"\n```\n\n'
+    + '```medaka\nf x = x + 1\n```\n\n'
+    + '```medaka\nmain = println (args ())\n```\n\n'
     + '```medaka\n> f 1\n2\n```\n');
   const probeOut = join(scratch, 'probeout');
   renderDocSet({ src: probe, out: probeOut, exclude: [], title: 'Probe', repoUrl: '', repoRoot: REPO_ROOT });
   const probeHtml = readFileSync(join(probeOut, 'a.html'), 'utf8');
   const probeBlocks = [...probeHtml.matchAll(BLOCK_RE)].map((b) => b[6]);
-  check(probeBlocks.length === 3, `probe doc set rendered 3 codeblocks (got ${probeBlocks.length})`);
+  check(probeBlocks.length === 5, `probe doc set rendered 5 codeblocks (got ${probeBlocks.length})`);
   check(/class="pg-run"/.test(probeBlocks[0] ?? ''),
     'probe: a complete `medaka` program keeps its ▶ footer');
-  check(/class="pg-not-runnable"/.test(probeBlocks[1] ?? ''),
-    'probe: a `medaka-nocheck` fragment keeps its not-runnable footer');
-  check((probeBlocks[2] ?? 'x') === '',
+  check(probeBlocks[1] === '' && probeBlocks[2] === '',
+    'probe: neither a `medaka-nocheck` block nor one without `main` has a footer');
+  check((probeBlocks[3] ?? '').includes('This example uses <code>args</code>, which does not work in the browser.'),
+    'probe: a whole program the browser cannot run says why');
+  check((probeBlocks[4] ?? 'x') === '',
     'probe: a `> `-prompt doctest transcript gets NO footer — in a doc set that is neither the guide nor the stdlib');
   note('doctest footer suppression is keyed on the fence, not on --src');
 
@@ -772,6 +843,7 @@ try {
   pageStructure(join(scratch, 'page'));
   themeContrast();
   await pageScript();
+  templates();
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

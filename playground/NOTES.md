@@ -13,11 +13,18 @@ handoff contract for the slices that build on top of it.
 | `vendor/marked/marked.js` | The committed 43 KB single-ESM bundle. **Do not edit by hand.** |
 | `render_docs.mjs` | The renderer. Doc-set-agnostic: `--src <dir> --out <dir>`. |
 | `site_shell.mjs` | What every page shares: the site navigation, the theme start-up script, the footer. |
-| `theme.css` | The colours, light and dark, as custom properties. Any page of the site may link it. |
+| `theme.css` | The colours, light and dark, as custom properties, for every page and the editor. |
+| `site.css` | The base type, focus ring, skip links, header and footer of every page. |
 | `docs.css`, `docs.js` | The stylesheet and the script of the rendered pages and 404.html. |
 | `build_{guide,advanced_docs,stdlib_docs,reference_docs}.sh` | One entry point per doc set: `docs/guide` → `playground/site-guide/`, and so on. |
 | `guide_render_test.mjs` | Assertions over one doc set's render, the palette, and `docs.js`. |
 | `site_check.mjs` | Static checks over the rendered sets together: links between them, page structure. `build_site.sh` runs it too. |
+| `search.html`, `search.js` | The `/search` page. |
+| `search_rank.mjs` | What a query finds, best first: a pure function of the index and the query. |
+| `search_answers.mjs` | Queries no word match answers: symbols, and words from other languages. Hand-written. |
+| `build_search_index.mjs` | Writes `site/search-index.json` from `docs/stdlib/inventory.json` and the rendered pages. |
+| `search_test.mjs` | The queries with the first result each must have, and that the index misses no library name. |
+| `build_llms.mjs` | Writes `site/llms.txt`. |
 | `build_sitemap.mjs` | Writes `site/sitemap.xml` from the pages' canonical links. |
 
 Everything except `build_marked.sh` runs offline: `bash playground/build_guide.sh`
@@ -68,9 +75,10 @@ out of reach.
 
 **Themes.** The system setting decides unless the reader picks Light or Dark, which
 is kept in `localStorage` under `medaka-theme` and set as `data-theme` on `<html>`
-by a script in `<head>`. To give another page the same themes, link `theme.css` and
-put `THEME_INIT` (`site_shell.mjs`) before it. `guide_render_test.mjs` computes the
-contrast of every text and syntax colour on every background it can appear on.
+by a script in `<head>`. To give another hand-written page the same header and
+themes, add it to `TEMPLATES` in `render_docs.mjs`, as `index.html` and `404.html`
+are. `guide_render_test.mjs` computes the contrast of every text and syntax colour on
+every background it can appear on.
 
 ## Link rewriting
 
@@ -95,17 +103,33 @@ An anchor written for GitHub (`#removed--do-not-use`) becomes ours
 Each page has a Markdown copy beside it (`/guide/foo.md`): the source with its links
 made absolute, those to pages of the site going to their Markdown copies.
 
+## Search
+
+The field in every header is an ordinary form that requests `/search?q=…`. That page
+fetches the index (about 150 KB compressed; `search_test.mjs` holds the limit) and lists
+what `search_rank.mjs` finds; no other page fetches it. The header comment of
+`search_rank.mjs` gives the order of the classes of match.
+
+When a query finds the wrong thing, add it to `QUERIES` in `search_test.mjs` with the
+result it should have. If the answer is a page that uses none of the query's words, add a
+row to `search_answers.mjs`. The index build stops when a row names a section that is no
+longer there.
+
+There is no keyboard shortcut for the field: a single-key one needs a way to switch it
+off (WCAG 2.1.4).
+
 ## Adding a reference page
 
 `/reference/` is `docs/reference/*.md` plus the `--page` lines of
 `build_reference_docs.sh`, for pages whose source lives elsewhere. The header of that
-script says how a page joins.
+script says how a page joins. On a page with more than forty one-word `##` headings,
+such as a list of diagnostic codes, "On this page" puts them in closed groups.
 
 ## Where it runs
 
 - The staging dirs (`playground/site-guide/` and its siblings) are gitignored, like
-  `playground/site/`. A staged page links `../theme.css`, `../docs.js` and
-  `../favicon.svg`, which only `build_site.sh` puts in place.
+  `playground/site/`. A staged page links `../theme.css`, `../site.css`, `../docs.js`
+  and `../favicon.svg`, which only `build_site.sh` puts in place.
 - The `build_*.sh` scripts are registered in `test/CI-COVERAGE-TOOLS.txt`. Without
   those entries `_gate_candidates()` in `test/preflight.sh` would treat them as gates
   and **execute** them — for `build_marked.sh` that means a live `npm install`.
@@ -150,11 +174,12 @@ A **rule gap** is a different animal: a block on which native and browser AGREE
 that the program cannot run, so the runnable partition should never offer a ▶
 button. The differential reports none now, because `classifyRunnable` in
 `render_docs.mjs` asks four questions — is the fence label exactly `medaka`, does
-the source call a stubbed capability, and the two below:
+the source call a stubbed capability, and the two below. A whole program that fails
+one has a note with the reason; a fragment (`medaka-nocheck`, or no `main`) has none.
 
 1. **does the block define a top-level `main`?** Five blocks do not
    (`02-expressions#7/#8/#14`, `04-data-modeling#1`, `09-modules-and-projects#12`).
-   They are fragments; native `build`/`run` refuse them with one located error
+   They are fragments, and get no note; native `build`/`run` refuse them with one located error
    (`W-MAIN-MISSING`) and the browser answers the same code.
 2. **does it import only modules the page SHIPS?** `10-tooling-and-workflow#5`
    does `import test`, which the page does not ship. The shipped set is derived

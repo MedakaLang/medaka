@@ -25,10 +25,12 @@ programming from scratch, so it moves quickly and skips the parts you already kn
 > rules differ, and you can skim the rest of the guide.
 >
 > **Coming from Python?** The [table of idioms](from-python.md) puts common Python and
-> shell lines beside their Medaka form.
+> shell lines beside their Medaka form. There are pages for [Rust](from-rust.md) and
+> [TypeScript](from-typescript.md) too.
 
 [Medaka in one page](one-page.md) has the syntax, the everyday library names and the
 effect labels together, to keep open while you write your first programs.
+[Recipes](recipes.md) has complete programs for common jobs.
 
 ## A first look
 
