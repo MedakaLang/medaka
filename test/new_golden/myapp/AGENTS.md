@@ -39,8 +39,8 @@ medaka docs remove duplicates      # a search
 
 ## Effects
 
-A signature says what a function may do outside the program. `double` can only
-compute, and `save` can also write files:
+A signature lists the I/O a function may do. `double` does none, and `save` can
+write files:
 
 ```medaka
 double : Int -> Int
@@ -50,6 +50,6 @@ save : String -> <FileWrite> Result String Unit
 save text = writeFile "out.txt" text
 ```
 
-A `println` inside `double` would be an error. `<IO>`, on `main`, allows nearly
-everything. For a function with no signature, `medaka check main.mdk` prints
-one you can paste in.
+A `println` inside `double` would be an error. `<IO>`, on `main`, allows all
+I/O except foreign calls, such as calls to C, which need `FFI` as well. For a
+function with no signature, `medaka check main.mdk` prints one you can paste in.

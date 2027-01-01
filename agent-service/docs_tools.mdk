@@ -10,12 +10,12 @@ import compiler.tools.docs_catalog.{
 }
 import compiler.tools.docs_text.{entryText, importLine}
 import compiler.tools.docs_search.{
-  Hit(..), Index, Matched(..), Page(..), Query(..), largestPage, newIndex,
-  qualifierOf, search
+  Hit(..), Index, Matched(..), Page(..), Query(..), editDistance, largestPage,
+  newIndex, qualifierOf, search
 }
 import int as Int
 import json.{Json(..), jArray, jObject, asArray, asInt, asString, get, render}
-import list.{last, reverse, sortOn, take}
+import list.{sortOn, take}
 import string as Str
 import supervisor.{
   Route(..), Supervisor, documented, route, structured, textArgument
@@ -294,6 +294,7 @@ citation e = jObject [
 matchedName : Matched -> String
 matchedName Exact = "exact"
 matchedName (ForeignName name) = "foreign name `\{name}`"
+matchedName NearName = "near spelling"
 matchedName InName = "name"
 matchedName InSummary = "summary"
 matchedName InText = "text"
@@ -443,23 +444,6 @@ distanceTo name module_ =
 -- A name without what tells `HashMap` from `hash_map`.
 plain : String -> String
 plain name = Str.toLower (Str.replaceAll "_" "" name)
-
--- How many letters have to be added, dropped or changed to make one of the
--- other.
-editDistance : String -> String -> Int
-editDistance a b =
-  let letters = Str.chars b
-  let nextRow above c = match above
-    [] => []
-    corner :: rest =>
-      reverse (snd (fold (step c) ((corner, rest), [corner + 1]) letters))
-  optionOr 0 (last (fold nextRow [0..=length letters] (Str.chars a)))
-  where
-    step c ((corner, above), row) d = match (above, row)
-      (up :: rest, left :: _) =>
-        let same = if c == d then corner else corner + 1
-        ((up, rest), min same (1 + min up left) :: row)
-      _ => ((corner, above), row)
 
 limitArgument : Json -> Result String Int
 limitArgument arguments = match get "limit" arguments

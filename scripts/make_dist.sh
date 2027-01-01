@@ -112,8 +112,8 @@ env -u MEDAKA_ROOT MEDAKA_STRICT=1 "$REPO_ROOT/medaka" build "$REPO_ROOT/agent-s
 cp "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$AGENT/"
 
 # The documents `medaka docs` and the supervisor read, laid out as
-# compiler/tools/docs_catalog.mdk reads them. The library's pages are made here by the packed compiler from the
-# packed library, so they cannot be of another version.
+# compiler/tools/docs_catalog.mdk reads them. The library's pages are made here by the
+# packed compiler from the packed library, so they cannot be of another version.
 env -u MEDAKA_ROOT "$TREE/medaka" doc --out "$AGENT/docs/stdlib" "$TREE"/stdlib/*.mdk "$TREE"/stdlib/*/*.mdk >&2
 cp "$REPO_ROOT/docs/spec/SYNTAX.md" "$AGENT/docs/spec/"
 cp "$REPO_ROOT"/docs/guide/*.md "$AGENT/docs/guide/"

@@ -446,9 +446,9 @@ above it; inside a project the file argument may be omitted.
 
 `medaka docs <topic>` prints Medaka's own documentation from the files installed
 with the compiler: a library name (`list.sortOn`, `sortOn`), a module (`json`), a
-guide page (`effects-and-io`), a diagnostic code (`R-UNBOUND`), or words, which it
+guide page (`effects-and-io`), a diagnostic code (`P-FOR-WHILE`), or words, which it
 searches for. Several matches are listed with the topic that selects each. No match
-exits 1 with the nearest names. With no topic it lists the pages and the modules.
+exits 1 with the closest topics. With no topic it lists the pages and the modules.
 
 ```sh
 medaka lint path/to/file.mdk       # lint one file

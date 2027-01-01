@@ -13,7 +13,7 @@ entryText place e =
       option "" (s => "```\n\{s}\n```") e.signature,
       option "" asProse (importLine e),
       e.body,
-      place,
+      "Source: \{place}",
     ]
     |> filter (/= "")
     |> Str.join "\n\n"

@@ -17,7 +17,7 @@ entryText place e =
       option "" (s => "```\n\{s}\n```") e.signature,
       option "" asProse (importLine e),
       e.body,
-      place,
+      "Source: \{place}",
     ]
     |> filter (/= "")
     |> Str.join "\n\n"
@@ -44,7 +44,7 @@ importLine e = match e.module_
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("tools" "docs_catalog") ((mem "DocEntry" true) (mem "DocKind" true))))
 (DTypeSig true "entryText" (TyFun (TyCon "String") (TyFun (TyCon "DocEntry") (TyCon "String"))))
-(DFunDef false "entryText" ((PVar "place") (PVar "e")) (EBinOp "|>" (EBinOp "|>" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\n```"))))) (EFieldAccess (EVar "e") "signature")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "asProse")) (EApp (EVar "importLine") (EVar "e"))) (EFieldAccess (EVar "e") "body") (EVar "place")) (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EApp (EVar "Str.join") (ELit (LString "\n\n")))))
+(DFunDef false "entryText" ((PVar "place") (PVar "e")) (EBinOp "|>" (EBinOp "|>" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\n```"))))) (EFieldAccess (EVar "e") "signature")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "asProse")) (EApp (EVar "importLine") (EVar "e"))) (EFieldAccess (EVar "e") "body") (EBinOp "++" (EBinOp "++" (ELit (LString "Source: ")) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))) (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EApp (EVar "Str.join") (ELit (LString "\n\n")))))
 (DTypeSig false "asProse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "asProse" ((PVar "line")) (EIf (EApp (EApp (EVar "Str.startsWith") (ELit (LString "import "))) (EVar "line")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (ELit (LString "In the prelude: no import needed.")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "importLine" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -54,7 +54,7 @@ importLine e = match e.module_
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("tools" "docs_catalog") ((mem "DocEntry" true) (mem "DocKind" true))))
 (DTypeSig true "entryText" (TyFun (TyCon "String") (TyFun (TyCon "DocEntry") (TyCon "String"))))
-(DFunDef false "entryText" ((PVar "place") (PVar "e")) (EBinOp "|>" (EBinOp "|>" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\n```"))))) (EFieldAccess (EVar "e") "signature")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "asProse")) (EApp (EVar "importLine") (EVar "e"))) (EFieldAccess (EVar "e") "body") (EVar "place")) (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EApp (EVar "Str.join") (ELit (LString "\n\n")))))
+(DFunDef false "entryText" ((PVar "place") (PVar "e")) (EBinOp "|>" (EBinOp "|>" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "# ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\n```"))))) (EFieldAccess (EVar "e") "signature")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "asProse")) (EApp (EVar "importLine") (EVar "e"))) (EFieldAccess (EVar "e") "body") (EBinOp "++" (EBinOp "++" (ELit (LString "Source: ")) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "")))) (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))) (EApp (EVar "Str.join") (ELit (LString "\n\n")))))
 (DTypeSig false "asProse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "asProse" ((PVar "line")) (EIf (EApp (EApp (EVar "Str.startsWith") (ELit (LString "import "))) (EVar "line")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`"))) (EIf (EVar "otherwise") (ELit (LString "In the prelude: no import needed.")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "importLine" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String"))))

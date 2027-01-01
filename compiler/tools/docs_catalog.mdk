@@ -11,7 +11,7 @@ import char as Char
 import fs.{isFile, listDir, readFile, stat}
 import hex as Hex
 import json.{Json, asArray, asString, get, parse}
-import list.{drop, dropWhile, head, indexed, sort, span, takeWhile}
+import list.{drop, dropWhile, head, indexed, lookup, sort, span, takeWhile}
 import map.{Map}
 import map as M
 import path.{join, stem}
@@ -206,12 +206,38 @@ load at = do
         ([release, inventory, syntax, codes, explanations]
           ++ map snd (pages ++ chapters)),
     entries =
-      uniqueIds
-        (library
+      library
           ++ reference
           ++ explained (errorsFile at) explanations registry
-          ++ flatMap ((file, chapter) => guideEntries file chapter) chapters),
+          ++ flatMap ((file, chapter) => guideEntries file chapter) chapters
+        |> uniqueIds
+        |> map withNewcomersWords,
   }
+
+-- What people call a thing that Medaka does another way, by the entries that
+-- say how. The library's functions have theirs in `inventory.json`.
+newcomersWords : List (String, List String)
+newcomersWords = [
+  ("core.each", loops),
+  ("P-FOR-WHILE", loops),
+  ("guide/03-functions#defining-a-function", "recursion" :: loops),
+  (
+    "guide/02-expressions#everything-is-an-expression",
+    ["if", "else", "if else", "if statement", "conditional", "ternary"],
+  ),
+  (
+    "guide/02-expressions#mutable-state-goes-in-a-ref",
+    ["mutable", "mutable variable", "variable", "var"],
+  ),
+]
+
+loops : List String
+loops = ["loop", "for", "for loop", "foreach", "while", "while loop"]
+
+withNewcomersWords : DocEntry -> DocEntry
+withNewcomersWords e = match lookup e.id newcomersWords
+  None => e
+  Some words => { e | aliases = e.aliases ++ words }
 
 text : Layout -> String -> <FileRead> Result String String
 text at file =
@@ -403,7 +429,8 @@ stdlibEntry at places docs row = do
       module_ = Some row.module_,
       parent = row.parent,
       signature = Some row.signature,
-      summary = row.summary,
+      summary =
+        if isWholeCode row.summary then row.summary else firstSentence row.doc,
       body =
         Str.join
           "\n\n"
@@ -564,9 +591,15 @@ firstSentence body =
       |> dropWhile (line => Str.trim line == "")
       |> takeWhile (line => Str.trim line /= "")
       |> Str.join " "
-  match Regex.find sentenceEnd prose
+  let isEnd end = isWholeCode (Str.take end.start prose)
+  match find isEnd (Regex.findAll sentenceEnd prose)
     Some end => Str.take (end.start + 1) prose
     None => prose
+
+-- Whether [text] stops outside a piece of code. A full stop inside one ends no
+-- sentence, though the summaries in `inventory.json` are cut at it.
+isWholeCode : String -> Bool
+isWholeCode text = isEven (Str.countOccurrences "`" text)
 
 sentenceEnd : Regex
 sentenceEnd = compileOrPanic "\\.(\\s|$)"

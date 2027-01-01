@@ -83,7 +83,7 @@ test "a better kind of match comes first, whatever else matches" = expectAll [
   expectEqual (Ok [("hash_map.getOr", Exact)]) (answers small "HashMap.getOr"),
   expectEqual (Ok [("list.unique", ForeignName "nub")]) (answers small "nub"),
   expectEqual
-    (Ok [("list.unique", ForeignName "nub")])
+    (Ok [("list.unique", ForeignName "nub"), ("list.reduce", InText)])
     (answers small "List.nub"),
   expectEqual
     (Ok [("list.unique", InSummary)])
@@ -185,7 +185,7 @@ foundByForeignName : Catalog -> Index -> Expectation
 foundByForeignName catalog index =
   let rows = flatMap (e => map (name => (name, e)) e.aliases) catalog.entries
   let missed (name, e) =
-    let asked = "\{optionOr "" e.module_}.\{name}"
+    let asked = option name (m => "\{m}.\{name}") e.module_
     not (elem e.id (map (h => h.entry.id) (firstHits 3 index asked)))
   expectAll [
     expectAtLeast 200 (length rows),

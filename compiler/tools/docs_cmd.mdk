@@ -10,17 +10,17 @@ import char.{isDigit, isLowerAscii}
 import args.{ArgSpec, Args(..), spec}
 import driver.cli_args.{requireArgs}
 import driver.install_root.{installedRoot}
-import list.{partition, sortOn, take, unique}
+import list.{partition, take}
 import path.{basename, join, stem}
 import string as Str
 import support.path.{joinPath}
 import support.stage_count.{stageExit}
-import support.util.{typoWithin}
 import tools.docs_catalog.{
   Catalog(..), DocEntry(..), DocKind(..), kindLabel, loadCheckout, loadInstalled
 }
 import tools.docs_search.{
-  Hit(..), Matched(..), Page(..), Query(..), namesOf, newIndex, search, termsOf
+  Hit(..), Matched(..), Page(..), Query(..), askedWords, namesOf, newIndex,
+  search, slipsWithin
 }
 import tools.docs_text.{entryText, importLine}
 
@@ -38,13 +38,13 @@ docsHelpText =
     a library name           list.sortOn, sortOn, or another language's: nub
     a library module         json
     a page, by its name      one-page
-    a diagnostic code        R-UNBOUND
+    a diagnostic code        P-FOR-WHILE
     a few words to look for  remove duplicates
 
   The text is Markdown, read from the files installed with this compiler, so
   it describes this version and needs no network. When several things match,
   they are listed with the topic that selects each. When nothing does, the
-  nearest names go to standard error and the exit code is 1.
+  closest topics go to standard error and the exit code is 1.
   """
 
 docsArgSpec : ArgSpec
@@ -208,7 +208,8 @@ mostListed : Int
 mostListed = 10
 
 -- An entry answers a query when it has more than half of its words. One with
--- fewer shares a common word with it, and is only offered as near.
+-- fewer shares a common word with it, and is only offered as close. So is a name
+-- the query may have misspelled.
 searched : Catalog -> List DocPage -> String -> Result String String
 searched catalog pages asked = match search (newIndex catalog) Query {
   text = asked,
@@ -219,38 +220,36 @@ searched catalog pages asked = match search (newIndex catalog) Query {
 }
   Err why => Err (display why)
   Ok page =>
-    let wanted = length (unique (termsOf asked))
-    let answers hit = wanted == 0 || hit.words * 2 > wanted
-    match filter answers page.hits
-      [] => Err (nothing catalog pages asked page.hits)
-      [hit] => Ok (shown catalog hit.entry)
-      hits => Ok (listed asked (map (hit => Entry hit.entry) hits))
+    let wanted = length (askedWords asked)
+    let answers hit = hit.words * 2 > wanted || hit.matched < InName
+    let entriesOf = map (hit => Entry hit.entry)
+    let misspelled =
+      map Whole (filter (isNear asked) pages)
+        ++ entriesOf (filter (hit => hit.matched == NearName) page.hits)
+    match (misspelled, filter answers page.hits)
+      ([], []) => Err (closest asked (entriesOf page.hits))
+      ([], [hit]) => Ok (shown catalog hit.entry)
+      ([], hits) => Ok (listed asked (entriesOf hits))
+      _ => Err (closest asked misspelled)
 
-nothing : Catalog -> List DocPage -> String -> List Hit -> String
-nothing catalog pages asked hits =
-  let near = match nearest catalog pages asked
-    [] => map (hit => topicOf (Entry hit.entry)) (take 3 hits)
-    close => close
-  let advice =
-    if isEmpty near then
-      "`medaka docs` lists what there is"
-    else
-      "near it: \{Str.join ", " (map (t => "`medaka docs \{t}`") near)}"
-  "nothing in the documentation matches `\{asked}`; \{advice}"
+-- Whether [asked] is a slip or two away from the name of a page, or from a word
+-- of it.
+isNear : String -> DocPage -> Bool
+isNear asked page =
+  let limit = if Str.length asked < 8 then 1 else 2
+  Str.length asked >= 4
+    && any
+      (name => isSome (slipsWithin limit asked name))
+      (page.short :: Str.split "-" page.short)
 
--- The topics a slip or two away from [asked], nearest first.
-nearest : Catalog -> List DocPage -> String -> List String
-nearest catalog pages asked =
-  let limit = min 2 (max 1 (Str.length asked / 3))
-  let lower = Str.toLower asked
-  let slips name = typoWithin limit lower (Str.toLower name)
-  let ofPage p = map (n => (n, topicOf (Whole p))) (slips p.short)
-  let ofEntry e =
-    map
-      (n => (n, topicOf (Entry e)))
-      (minimum (filterMap ((name, _) => slips name) (namesOf e)))
-  let found = filterMap ofPage pages ++ filterMap ofEntry catalog.entries
-  take 5 (unique (map snd (sortOn identity found)))
+-- What is offered when nothing answers, in a few lines.
+closest : String -> List Found -> String
+closest asked [] =
+  "nothing in the documentation matches `\{asked}`. `medaka docs` lists what there is."
+closest asked found =
+  Str.join
+    "\n"
+    ("no exact match for `\{asked}`. Closest:" :: "" :: map line (take 5 found))
 
 -- # What is printed
 
@@ -270,7 +269,7 @@ listed asked found =
   let more = length found - length shownFirst
   let heading = match found
     first :: _ =>
-      "`\{asked}` matches \{intToString (length found)} topics. Print one with `medaka docs <topic>`, such as `medaka docs \{topicOf first}`."
+      "\{intToString (length found)} results for `\{asked}`. To read one: `medaka docs \{topicOf first}`"
     [] => ""
   Str.join
     "\n"
@@ -280,11 +279,13 @@ listed asked found =
         ["", "\{intToString more} more are not listed."]
       else
         []))
-  where
-    line (Whole page) = "- `\{page.short}` (page): \{page.title}"
-    line (Entry e) =
-      let text = described e
-      "- `\{topicOf (Entry e)}` (\{kindLabel e.kind})\{if text == "" then "" else ": \{text}"}"
+
+line : Found -> String
+line (Whole page) = "- `\{page.short}` (page): \{page.title}"
+line (Entry e) =
+  let text =
+    if elem e.kind [GuideSection, SyntaxSection] then e.name else described e
+  "- `\{topicOf (Entry e)}` (\{kindLabel e.kind})\{if text == "" then "" else ": \{text}"}"
 
 -- The type and the first sentence of an entry, on one line.
 described : DocEntry -> String
@@ -323,7 +324,7 @@ moduleText catalog m =
   let members = filter isIn catalog.entries
   let example = match members
     e :: _ =>
-      "Print one of these with its examples: `medaka docs \{topicOf (Entry e)}`. "
+      "Print one of these with its examples: `medaka docs \{topicOf (Entry e)}`"
     [] => ""
   Str.join "\n\n" [
     "# \{m.name}",
@@ -331,7 +332,8 @@ moduleText catalog m =
     m.body,
     "## In this module",
     Str.join "\n" (map (e => "- \{described e}") members),
-    "\{example}The whole page is `\{join catalog.root m.file}`.",
+    example,
+    "Source: \{join catalog.root m.file}",
   ]
 
 readPage : Catalog -> DocPage -> <IO> Result String String
@@ -346,7 +348,7 @@ overview catalog pages =
   let line p = "- `\{p.short}`: \{p.title}"
   Str.join "\n\n" [
     "# Medaka \{catalog.version}",
-    "Print a topic with `medaka docs <topic>`. It is one of the pages or library modules below, a library name such as `list.sortOn`, a diagnostic code such as `R-UNBOUND`, or a few words to look for.",
+    "Print a topic with `medaka docs <topic>`. It is one of the pages or library modules below, a library name such as `list.sortOn`, a diagnostic code such as `P-FOR-WHILE`, or a few words to look for.",
     "## Guide",
     Str.join "\n" (map line guide),
     "## Advanced topics",

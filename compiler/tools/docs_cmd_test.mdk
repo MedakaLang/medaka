@@ -59,8 +59,8 @@ test "one match is printed whole" = onCheckout (catalog => expectEach [
 test "a module is its introduction and a line for each thing in it" = onCheckout
   (catalog => expectAll [
     prints catalog "json" "# json" [
-      "import json", "`render : Json -> String`", "- `data Json`",
-      "docs/stdlib/json.md`", "Also called `json`: `benchmark.json`."
+      "import json", "`render : Json -> String`", "- `data Json`", "Source: ",
+      "docs/stdlib/json.md", "Also called `json`: `benchmark.json`."
     ],
     match answer "list" catalog
       Err why => fail why
@@ -72,7 +72,7 @@ test "several matches are listed by the topic that selects each" = onCheckout
     prints
       catalog
       "sortOn"
-      "`sortOn` matches 3 topics. Print one with `medaka docs <topic>`, such as `medaka docs array.sortOn`."
+      "3 results for `sortOn`. To read one: `medaka docs array.sortOn`"
       ["- `list.sortOn` (value): `sortOn : Ord b =>"],
     match answer "effects" catalog
       Err why => fail why
@@ -90,8 +90,12 @@ test "several matches are listed by the topic that selects each" = onCheckout
 
 test "a topic that names nothing is refused with the nearest names" = onCheckout
   (catalog => expectAll [
-    expectErrContains "`medaka docs list.sortOn`" (answer "sortOnn" catalog),
-    expectErrContains "`medaka docs json.parse`" (answer "json.prase" catalog),
+    expectErrContains
+      "no exact match for `list.srotOn`. Closest:\n\n- `list.sortOn` (value): "
+      (answer "list.srotOn" catalog),
+    expectErrContains
+      "Closest:\n\n- `effects-and-io` (page): "
+      (answer "efects" catalog),
     expectErrContains
       "`medaka docs` lists what there is"
       (answer "zzzqq" catalog),
