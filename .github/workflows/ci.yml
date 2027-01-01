@@ -456,7 +456,7 @@ jobs:
             # native tests the Makefile's test: target names for them, are not under
             # compiler_touched, so they are listed here too.
             case "$f" in
-              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/guide/from-python.md|docs/guide/one-page.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*)
+              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/guide/from-python.md|docs/guide/one-page.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*|scripts/release_notes.mdk|scripts/release_notes_test.mdk)
                 inlang_corpora=true ;;
             esac
 
@@ -2064,6 +2064,12 @@ jobs:
             echo "::error::The compiler source is ILL-TYPED (or the gate skipped). The build does not gate on this — that is why the gate exists."
             exit 1
           fi
+
+      # Unguarded: a pull request that only touches editors/ or changes/ is
+      # graded too. It needs git and the full history above, and no build.
+      - name: Changelog entry (changes/)
+        if: ${{ !cancelled() }}
+        run: sh test/changelog_check.sh
 
   # The required context for the seed. The check itself is the `seed` step of
   # `build`, which says `pass` through that job's `seed` output; this job runs

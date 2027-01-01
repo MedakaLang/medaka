@@ -1367,6 +1367,14 @@ else
   echo "FAIL: test/gitlab_sync_shards_test.sh" >&2
 fi
 
+# The changelog check (test/changelog_check.sh) rides the same gate, over its own throwaway repositories.
+if sh "$ROOT/test/changelog_check_test.sh"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: test/changelog_check_test.sh" >&2
+fi
+
 # ---------------------------------------------------------------------------
 echo "pr_helper_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

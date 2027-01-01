@@ -1,0 +1,214 @@
+-- Gather the entry files under changes/ into a release's notes.
+--
+--   ./medaka run scripts/release_notes.mdk <version> [--date YYYY-MM-DD] [--write]
+--
+-- Run from the checkout's root. It prints the release's section of CHANGELOG.md.
+-- With --write it also puts that section above the earlier ones in CHANGELOG.md
+-- and then deletes the entry files it used. The date is today's, in UTC, unless
+-- --date names one. changes/README.md says how an entry is named.
+
+import char.{isDigit}
+import fs.{listDir, readFile, removeFile, replaceDurably}
+import int as Int
+import io.{eprintln}
+import list.{filterMap, sortOn}
+import string as S
+import time.date as Date
+
+repository : String
+repository = "https://github.com/MedakaLang/medaka"
+
+-- The kinds in the order their sections appear. test/changelog_check.sh and
+-- changes/README.md list the same kinds.
+sections : List (String, String)
+sections = [
+  ("breaking", "Breaking changes"),
+  ("security", "Security"),
+  ("added", "Added"),
+  ("changed", "Changed"),
+  ("fixed", "Fixed"),
+]
+
+-- An entry file: its name, its kind, the pull request it names and its text.
+public export data Entry = Entry {
+  file : String,
+  kind : String,
+  request : Option Int,
+  text : String,
+}
+
+-- The pull request a slug names: its leading digits, when they are the whole
+-- slug or a `-` follows them.
+requestOf : String -> Option Int
+requestOf slug =
+  let digits = S.takeWhile isDigit slug
+  let rest = S.drop (S.length digits) slug
+  if rest == "" || S.startsWith "-" rest then Int.parse digits else None
+
+{- | The entry that the file `name` under `changes/` holds, or why it is not
+   one. -}
+export
+entry : String -> String -> Result String Entry
+entry name body = match S.split "." name
+  [slug, kind, "md"] =>
+    if slug == "" || not (any (s => fst s == kind) sections) then
+      Err (misnamed name)
+    else if S.trim body == "" then
+      Err "changes/\{name} is empty"
+    else
+      Ok Entry {
+        file = name,
+        kind = kind,
+        request = requestOf slug,
+        text = S.trim body,
+      }
+  _ => Err (misnamed name)
+
+misnamed : String -> String
+misnamed name =
+  "changes/\{name} is not named <slug-or-PR-number>.<kind>.md, where <kind> is breaking, added, changed, fixed or security"
+
+-- Numbered entries by pull request, then the others by name.
+order : Entry -> (Int, Int, String)
+order e = match e.request
+  Some n => (0, n, e.file)
+  None => (1, 0, e.file)
+
+-- One list item, its later lines indented under it.
+bullet : Entry -> String
+bullet e =
+  let link = match e.request
+    Some n => " ([#\{n}](\{repository}/pull/\{n}))"
+    None => ""
+  let indented = match S.splitLines e.text
+    [] => []
+    first :: rest => "- \{first}" :: map indentLine rest
+  "\{S.join "\n" indented}\{link}"
+
+indentLine : String -> String
+indentLine line = if line == "" then "" else "  \{line}"
+
+{- | The notes of release `version`, dated `date`: a `##` heading, then a
+   `###` section for each kind that has an entry. -}
+export
+notes : String -> String -> List Entry -> String
+notes version date entries =
+  let ordered = sortOn order entries
+  let blocks = filterMap (sectionBlock ordered) sections
+  S.join "\n\n" ("## \{version} (\{date})" :: blocks)
+
+sectionBlock : List Entry -> (String, String) -> Option String
+sectionBlock entries (kind, title) = match filter (e => e.kind == kind) entries
+  [] => None
+  found => Some "### \{title}\n\n\{S.join "\n" (map bullet found)}"
+
+{- | `changelog` with `section` above its first release, or at its end when it
+   has none. `Err` when it already holds a section for `version`. -}
+export
+insertSection : String -> String -> String -> Result String String
+insertSection version section changelog =
+  if any (S.startsWith "## \{version} (") (S.splitLines changelog) then
+    Err
+      "CHANGELOG.md already has a section for \{version}. If an earlier run wrote it and did not delete the entry files, delete them by hand."
+  else match S.splitOnce "\n## " changelog
+    Some (above, below) =>
+      Ok "\{S.trimRight above}\n\n\{section}\n\n## \{below}"
+    None => Ok "\{S.trimRight changelog}\n\n\{section}\n"
+
+-- The entries under `root/changes`. One unreadable or misnamed file fails the
+-- whole release, so that none is left out of it without a word.
+entriesIn : String -> <FileRead> Result String (List Entry)
+entriesIn root = match listDir "\{root}/changes"
+  Err e => Err "cannot list \{root}/changes: \{display e}"
+  Ok names =>
+    traverse (readEntry root) (sortOn identity (filter (/= "README.md") names))
+
+readEntry : String -> String -> <FileRead> Result String Entry
+readEntry root name = match readFile "\{root}/changes/\{name}"
+  Err e => Err "cannot read changes/\{name}: \{display e}"
+  Ok body => entry name body
+
+-- CHANGELOG.md is replaced whole before any entry is deleted, so a run that
+-- stops part way has lost no entry.
+write : String ->
+  String ->
+  String ->
+  List Entry ->
+  <FileRead, FileWrite> Result String Unit
+write root version section entries = do
+  let path = "\{root}/CHANGELOG.md"
+  old <- mapErr (e => "cannot read \{path}: \{display e}") (readFile path)
+  new <- insertSection version section old
+  () <- mapErr
+    (e => "cannot write \{path}: \{display e}")
+    (replaceDurably "\{path}.new" path new)
+  deleteEntries root entries
+
+deleteEntries : String -> List Entry -> <FileWrite> Result String Unit
+deleteEntries _ [] = Ok ()
+deleteEntries root (e :: rest) = match removeFile "\{root}/changes/\{e.file}"
+  Ok () => deleteEntries root rest
+  Err why =>
+    Err
+      "CHANGELOG.md is written, but these entry files are still there; delete them by hand: \{S.join " " (map (x => "changes/\{x.file}") (e :: rest))} (\{display why})"
+
+{- | The notes of release `version` from the checkout at `root`. With
+   `doWrite`, also moves the entries into its CHANGELOG.md. -}
+export
+assemble : String ->
+  String ->
+  String ->
+  Bool ->
+  <FileRead, FileWrite> Result String String
+assemble root version date doWrite = do
+  entries <- entriesIn root
+  if isEmpty entries then
+    Err "no entries under changes/: nothing to release"
+  else
+    let section = notes version date entries
+    if doWrite then
+      map (_ => section) (write root version section entries)
+    else
+      Ok section
+
+public export data Options = Options {
+  version : String,
+  date : Option String,
+  doWrite : Bool,
+}
+
+usage : String
+usage = "usage: release_notes.mdk <version> [--date YYYY-MM-DD] [--write]"
+
+{- | The options the arguments spell, or why they spell none. -}
+export
+options : List String -> Result String Options
+options arguments =
+  optionsFrom arguments Options { version = "", date = None, doWrite = False }
+
+optionsFrom : List String -> Options -> Result String Options
+optionsFrom [] found = if found.version == "" then Err usage else Ok found
+optionsFrom ("--write" :: rest) found =
+  optionsFrom rest { found | doWrite = True }
+optionsFrom ("--date" :: value :: rest) found = match Date.parseIso value
+  Some _ => optionsFrom rest { found | date = Some value }
+  None => Err "--date wants YYYY-MM-DD, not \{value}"
+optionsFrom (argument :: rest) found =
+  if S.startsWith "-" argument || found.version /= "" then
+    Err usage
+  else
+    optionsFrom rest { found | version = argument }
+
+main = match options (args ())
+  Err why =>
+    eprintln why
+    exit 2
+  Ok chosen =>
+    let date = match chosen.date
+      Some d => d
+      None => Date.formatIso (Date.today ())
+    match assemble "." chosen.version date chosen.doWrite
+      Ok section => println section
+      Err why =>
+        eprintln why
+        exit 1
