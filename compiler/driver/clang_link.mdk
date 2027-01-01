@@ -3,7 +3,7 @@
 import driver.build_report.{BuildReport(..), buildErr}
 import driver.clang_flags.{
   gcSectionsCflags, gcSectionsLinkFlag, detectLto, plainLinker, ltoCflags,
-  ltoLinkFlags, ltoCacheFlags, BuildProfile(..), resolveProfile
+  ltoLinkFlags, ltoCacheFlags, BuildProfile(..), resolveProfile, cDevFilesHint
 }
 import driver.find_libgc.{detectGC, gcSharedLibs, libgcMissingError}
 import driver.build_output.{finishedAt}
@@ -192,7 +192,8 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         let tClang = now ()
         emitPhase perfOn "clang" (tClang - tUnits) inputAbs
         match ccRes
-          Err e => Err "error: linking \{inputAbs} failed\n\{e}"
+          Err e =>
+            Err "error: linking \{inputAbs} failed\n\{e}\{cDevFilesHint e}"
           Ok _ => Ok "built \{inputAbs} -> \{outPath}")
 
 -- What is wrong with [made], the program for [outPath], after a link [cc]
