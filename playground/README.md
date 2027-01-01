@@ -7,20 +7,44 @@ see output. The Medaka compiler runs **entirely in the browser** as a WasmGC mod
 no server is involved in compilation. User programs compile to WasmGC and run in a
 sandboxed Web Worker.
 
-## Layout (2026-07 redesign)
+## Layout
 
-The page is a single centered "quiet column" (`min(1040px, 100%)`): a slim
-header (wordmark + tagline + `Quickstart`/`Stdlib`/`GitHub` links), a
-dismissible funnel strip ("The full Medaka compiler, running in your
-browser…", dismissal persists via `localStorage`), a toolbar (an **Examples**
-picker with 6 embedded samples — `hello`/`shapes`/`pipeline`/`cube`/`lissajous`/`balls` — a **Share**
-button that encodes the current program into a `#code=` URL hash permalink and
-copies it to the clipboard, a status line, and the gold **Run** button with a
-`⌘↵`/`Ctrl+Enter` hint), the CM6 editor, and one **unified console** pane
-(`#console`) below it — stdout renders plain, stderr/compile-problem lines
-render inline in the same pane in a warning/error color, and a dim meta line
-reports the measured compile+run time. Inline squiggles/gutter markers stay in
-the editor exactly as before (`editor.js`/`language-worker.js` unchanged).
+One centered column (`min(1040px, 100%)`), top to bottom:
+
+- the header: wordmark and the site links, in the order every page of the site uses
+  (a menu below 820px);
+- the introduction (`.intro`): what Medaka is, what an effect type tells a reader,
+  the status, and links to Install and the guide;
+- the toolbar: the **Example** picker, **Share** (encodes the program into a `#code=`
+  URL hash and copies the link), the status line, **Stop** and **Run**
+  (`⌘⏎`/`Ctrl+Enter`);
+- the CodeMirror editor, and a line saying how the keyboard works in it;
+- the live problems, when there are any: each is a button that goes to its place, with
+  the compiler's `help:` line under it;
+- the console (`#console`): stdout, stderr (each stretch starts with `stderr: `), the
+  problems a Run found, and the measured compile and run time.
+
+The page fills the viewport when it fits and scrolls when it does not: the editor and
+the console have minimum heights and never grow with their content.
+
+Colours are the custom properties at the top of `index.html`, which `editor.js` uses
+too; the syntax colours are in `medaka_lang.js`.
+
+### Keyboard and screen readers
+
+| Key | Where | Effect |
+|---|---|---|
+| `Ctrl+Enter` / `⌘⏎` | anywhere | Run. Taken before the editor sees it, which would insert a line |
+| `Esc`, then `Tab` | editor | leave the editor (`Tab` alone indents) |
+| `F8` / `Shift+F8` | editor | go to the next or previous problem |
+| `F2` | editor | show the type at the cursor |
+| `Esc` | anywhere | close a type or problem tooltip |
+
+`#status` is a status region with the state of the Run. `#announcer` is a visually
+hidden one for what the page shows elsewhere: the live problems after a pause in the
+typing, and the answers to `F8` and `F2`. Run, Stop and Pause are marked
+`aria-disabled` while unavailable, because a `disabled` button drops the focus.
+`e2e/accessibility.spec.mjs` checks all of this.
 
 ## Architecture
 

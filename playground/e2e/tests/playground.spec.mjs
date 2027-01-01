@@ -11,8 +11,7 @@
 // Usage: node tests/playground.spec.mjs <base-url> <screenshots-dir>
 //
 // 2026-07 layout redesign: the page is now a single centered "quiet column" —
-// slim header, dismissible funnel strip (#funnel-strip / #funnel-dismiss),
-// toolbar (examples picker #example-select, #share-btn, #run-btn), the CM6
+// slim header, introduction (.intro), toolbar (examples picker #example-select, #share-btn, #run-btn), the CM6
 // editor (#editor, unchanged), and ONE unified console (#console) that
 // replaces the old three-pane stdout/stderr/problems layout — stdout renders
 // plain, stderr/problems render inline in that same pane (see main.js).
@@ -80,10 +79,10 @@ const batterySource = (name) =>
 // Runs `name` through the page and returns the console text once Run re-enables.
 async function runBattery(page, name, timeout = 30000) {
   await setSource(page, batterySource(name));
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
   await page.click('#run-btn');
   await page.waitForFunction(
-    () => !document.querySelector('#run-btn').disabled
+    () => document.querySelector('#run-btn').ariaDisabled !== 'true'
       && /runtime error|stack overflow|not available|native-only|stopped after|error\]|\n/.test(document.querySelector('#console').textContent),
     null, { timeout });
   await page.waitForTimeout(300);
@@ -95,6 +94,8 @@ async function main() {
   const page = await (await browser.newContext()).newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.message));
+  // Picking an example over an edited program asks first; these tests agree.
+  page.on('dialog', (d) => d.accept());
 
   try {
     console.log(`Loading ${BASE_URL} ...`);
@@ -108,17 +109,16 @@ async function main() {
     check('CM6 .cm-editor present, legacy textarea gone', noTextarea && hasCmEditor);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/01_loaded.png` });
 
-    // ── Test 1b: funnel strip renders + dismisses (persists via localStorage)
-    console.log('Test: funnel strip renders + dismisses');
-    const funnelVisible = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display !== 'none');
-    check('funnel strip visible on first load', funnelVisible);
-    await page.click('#funnel-dismiss');
-    const funnelHiddenAfterClick = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display === 'none');
-    check('funnel strip hidden after dismiss click', funnelHiddenAfterClick);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
-    const funnelStillHidden = await page.$eval('#funnel-strip', (el) => getComputedStyle(el).display === 'none');
-    check('funnel strip stays hidden across reload (localStorage)', funnelStillHidden);
+    // ── Test 1b: the introduction, at both widths ───────────────────────────
+    console.log('Test: introduction');
+    for (const width of [1300, 390]) {
+      await page.setViewportSize({ width, height: 850 });
+      check(`introduction and its Install link visible at ${width}px`,
+        await page.isVisible('.intro p') && await page.isVisible('.intro a[href="/guide/install"]'));
+      const editorTop = await page.$eval('#editor', (el) => el.getBoundingClientRect().top);
+      check(`the editor starts on the first screen at ${width}px (top ${Math.round(editorTop)})`, editorTop < 700);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     // ── Test 1c: phone-width header (apex) ──────────────────────────────────
     console.log('Test: phone-width header on the apex');
@@ -138,7 +138,7 @@ async function main() {
     // ── Test 3: default sample runs, console shows expected output ─────────
     console.log('Test: default sample runs');
     await setSource(page, DEFAULT_SAMPLE);
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
     await page.click('#run-btn');
     // Tolerate a timeout here so a flaky Run does not abort the independent
     // hover/completion tests below (Run compiles in a Web Worker whose stack can
@@ -183,6 +183,13 @@ async function main() {
       consoleProblemsText.includes('no impl of Num for String'),
       consoleProblemsText.slice(0, 200),
     );
+    await setSource(page, 'main = printn "hi"\n');
+    await page.click('#run-btn');
+    await page.waitForFunction(
+      () => document.getElementById('console').textContent.includes('unbound variable'), null, { timeout: 15000 },
+    ).catch(() => { /* the check below records it */ });
+    const helpText = await page.$eval('#console', (el) => el.textContent);
+    check('console shows the compiler\'s help line', helpText.includes('help: did you mean `print`?'), helpText.slice(0, 200));
     await page.screenshot({ path: `${SCREENSHOT_DIR}/04_squiggle.png` });
 
     // ── Test 5: hover an identifier → its inferred type ──────────────────────
@@ -254,7 +261,7 @@ async function main() {
     await page.selectOption('#example-select', 'hello');
     const helloSrc = await page.evaluate(() => window.__mdkView.state.doc.toString());
     check('picking "hello" example loads its source', helloSrc.includes('hello from Medaka!'), helloSrc.slice(0, 60));
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
     await page.click('#run-btn');
     try {
       await page.waitForFunction(
@@ -424,7 +431,7 @@ async function main() {
         const loaded = await page.evaluate(() => window.__mdkView.state.doc.toString());
         check(`guide sample ${i + 1} loads its own source into the editor`,
           loaded.trim() === s.source.trim(), JSON.stringify(loaded.slice(0, 80)));
-        await page.waitForSelector('#run-btn:not([disabled])', { timeout: 20000 });
+        await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 20000 });
         await page.click('#run-btn');
         const want = s.expect.trim();
         try {
@@ -558,7 +565,7 @@ async function main() {
       await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
       await setSource(page, batterySource('43_large_output'));
-      await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+      await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
       const t0 = Date.now();
       await page.click('#run-btn');
       await page.waitForFunction(
