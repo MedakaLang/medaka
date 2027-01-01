@@ -87,7 +87,11 @@ jobs:
           - { package: linux-x86_64, runner: ubuntu-latest }
           - { package: linux-arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    container: almalinux:9
+    container:
+      image: almalinux:9
+      # Docker's default profile answers ENOSYS to clone3, which `process` starts
+      # programs with, and the smoke test starts one.
+      options: --security-opt seccomp=unconfined
     timeout-minutes: 45
     steps:
       - name: Install build tools
