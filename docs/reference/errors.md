@@ -1942,7 +1942,8 @@ foreign function. List the effects it has.
 
 ### `T-FFI-RESERVED-NAME`
 
-Symbols that start with `mdk_` belong to Medaka's runtime. Rename the C function.
+Symbols that start with `mdk_` belong to Medaka's runtime. Give the C function another
+name, in its source and in the `bind c` line.
 
 ### `T-FFI-SYMBOL-SIGNATURE`
 
