@@ -168,8 +168,9 @@ when the command needs no options. `exit 2` ends the run with that code, and
   `map`, `set`, `string`, `path`, `process`, `args`, `diff`, `time`.
 - [`docs/guide/11-writing-scripts.md`](../../../docs/guide/11-writing-scripts.md):
   worked scripts (edit a file, count a repository, run a command with a time limit,
-  JSON to a report), and § "Python and shell idioms in Medaka", a table from each
-  idiom to its Medaka form.
+  JSON to a report).
+- [`docs/guide/from-python.md`](../../../docs/guide/from-python.md): § "Python and shell
+  idioms in Medaka", a table from each idiom to its Medaka form.
 
 ## Speed
 
