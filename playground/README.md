@@ -101,8 +101,12 @@ Prerequisites (checked and run automatically by the script):
 ### (Optional) Package a deployable site folder
 
 ```sh
-bash playground/build_site.sh
+bash playground/build_site.sh --preview
 ```
+
+Without `--preview` the script builds the site to deploy, and refuses a tree with
+uncommitted changes or a `HEAD` that is not on `origin/main`: every page names the
+commit it was built from.
 
 Assembles `playground/site/` with exactly the files a static CDN needs (runs
 `build_playground_wasm.sh` first if `dist/playground.wasm` is missing). Prints
@@ -152,7 +156,10 @@ bash playground/deploy_cloudflare.sh --create # first time only: create the proj
 Credentials come from `~/.cf-medaka.env` (mode 600, outside the repo), holding
 `CLOUDFLARE_API_TOKEN` — scoped to **Account · Cloudflare Pages · Edit**, nothing
 more — and `CLOUDFLARE_ACCOUNT_ID`. The script refuses to run if that file is
-missing or world-readable, and redacts the token from all wrangler output.
+missing or world-readable, and redacts the token from all wrangler output. It also
+refuses to publish to production a `site/` that was built with `--preview` or from
+another commit than `HEAD` (`site/build.json` records both). To see which commit is
+live: `curl -s https://medaka-lang.dev/build.json`.
 
 ⚠️ **The deploy always passes `--branch` explicitly.** Left to itself, wrangler
 infers the branch from git, so deploying from a topic branch publishes a

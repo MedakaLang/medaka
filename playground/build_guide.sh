@@ -46,13 +46,14 @@ exec node "$SCRIPT_DIR/render_docs.mjs" \
   --exclude OUTLINE.md \
   --title "The Medaka Guide" \
   --repo-root "$REPO_ROOT" \
-  --nav-link "Advanced=../advanced/index.html" \
-  --nav-link "Stdlib=../stdlib/index.html" \
-  --nav-link "Blog=../blog/index.html" \
-  --nav-link "GitHub=https://github.com/MedakaLang/medaka" \
+  --description "A tutorial for the Medaka programming language, from running a first program to projects, tests, and scripts." \
+  --sidebar-group "Start here=00-introduction,install,01-quick-start,one-page" \
+  --sidebar-group "Learn=*" \
+  --sidebar-group "Coming from another language=from-python,haskell-ocaml-delta" \
   --site-url "https://medaka-lang.dev/guide" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language." \
+  --route "docs/spec/SYNTAX.md=../reference/syntax" \
   --sibling "advanced=../advanced" \
   --sibling "stdlib=../stdlib" \
   --sibling-exclude "stdlib=STDLIB.md,FP-STDLIB-DESIGN.md,P1-STDLIB-DESIGN.md" \
