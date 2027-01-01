@@ -657,6 +657,17 @@ test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md,
                                the Makefile or a build script, and on a PR that touches the
                                guide page or test/guide_scripts/* (the `inlang_corpora` arm of
                                .github/workflows/ci.yml's classifier).
+test/error_page_test.mdk       the programs on docs/reference/errors.md, each checked or run for the
+                               code it is labelled with, and the check that the page has an entry
+                               for each code a compiler can print. Deliberately not a
+                               test/gates.toml `run` target, for the same reason as
+                               test/guide_scripts_test.mdk above: a brand-new gate hits
+                               [W-SHARD-DERIVED]'s hard refusal. Its behavior IS asserted: the
+                               Makefile `test:` target names it (inlang-error-page-test), so
+                               `make test` runs it. CI's `inlang` job runs `make test` on the
+                               merge queue, on a PR that touches compiler/, and on a PR that
+                               touches docs/reference/*.md or the test (the `inlang_corpora`
+                               arm of .github/workflows/ci.yml's classifier).
 test/exec_bound_test.mdk       what an `Exec` bound admits when the program runs, built and under a policy,
                                over the programs of test/exec_bound_fixtures/. Deliberately not a
                                test/gates.toml `run` target, for the same reason as

@@ -1,0 +1,219 @@
+-- Gate-test for docs/reference/errors.md, the page that explains the diagnostic codes.
+--
+-- Every code of the registry table in compiler/DIAGNOSTIC-CODES-DESIGN.md a program can
+-- cause has an entry, and the rest are in `unexplained`. Every example runs: a block
+-- labelled `medaka-nocheck: CODE` must produce CODE, and a `medaka` or `medaka-project`
+-- block must check with no error and no warning.
+--
+-- `--native`: it spawns `medaka`, which the interpreter does not bind.
+
+import fs.{makeDirAll, writeFile}
+import list.{
+  drop, dropWhile, filterMap, indexed, sort, takeWhile, unique, partition
+}
+import string.{
+  contains, endsWith, join, lines, split, startsWith, stripPrefix, stripSuffix,
+  toLower, trim
+}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  expectTextContainsAll, fail, pass
+}
+import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
+
+-- Codes without an entry: each reports a fault of the compiler, or a state an earlier
+-- diagnostic keeps a program from reaching.
+unexplained : List String
+unexplained = [
+  "E-AMBIGUOUS-DISPATCH",
+  "E-APPEND-UNROUTED",
+  "E-BYTEBLOCK-APPEND",
+  "E-DISPATCH-NO-IMPL",
+  "E-NO-MAIN",
+  "E-NOT-A-FUNCTION",
+  "E-PHYS-DUPLICATE",
+  "E-PHYS-SHAPE",
+  "E-PHYS-UNCHECKED",
+  "E-PHYS-UNDECLARED-FUNCREF",
+  "E-PHYS-UNDECLARED-TYPE",
+  "E-PHYS-UNDEFINED",
+  "E-VM-FAILURE",
+  "R-UNKNOWN-MODULE",
+  "T-INTERNAL-ORDINAL",
+  "T-INTERNAL-ROOT",
+  "T-INTERNAL-STAMP",
+  "T-MANIFEST-ENTRY",
+  "T-MANIFEST-INVALID",
+  "T-MANIFEST-WRAPPER",
+  "T-RESIDUAL",
+  "T-UNBOUND",
+  "T-UNKNOWN-CTOR",
+]
+
+-- The codes of the registry a compiler or a compiled program can print.
+registryCodes : List String -> List String
+registryCodes ls =
+  let rows =
+    takeWhile
+      (/= "<!-- registry:end -->")
+      (dropWhile (/= "<!-- registry:begin -->") ls)
+  sort (filterMap printedCode rows)
+
+printedCode : String -> Option String
+printedCode row = match map trim (split "|" row)
+  _ :: code :: status :: _ if status == "live" || status == "runtime" =>
+    ticked code
+  _ => None
+
+-- The text between two backticks, when `s` is nothing else.
+ticked : String -> Option String
+ticked s = do
+  rest <- stripPrefix "`" s
+  stripSuffix "`" rest
+
+headingCode : String -> Option String
+headingCode l = andThen (stripPrefix "## " l) ticked
+
+-- The codes the contents list links, in its order.
+contentsCodes : List String -> List String
+contentsCodes ls =
+  let body =
+    takeWhile (l => headingCode l == None) (dropWhile (/= "## Contents") ls)
+  flatMap linkedCodes body
+
+linkedCodes : String -> List String
+linkedCodes l = filterMap linkedCode (split "[`" l)
+
+linkedCode : String -> Option String
+linkedCode piece = match split "`](#" piece
+  [code, rest] if startsWith "\{toLower code})" rest => Some code
+  _ => None
+
+-- One program of the page: the code of its section, the label of its fence, its text.
+data Example = Example { section : String, label : String, body : List String }
+
+-- Every fenced block under a code's heading, in page order.
+examples : List String -> List Example
+examples ls = go "" ls
+  where
+    go _ [] = []
+    go code (l :: rest) = match (headingCode l, stripPrefix "```" l)
+      (Some c, _) => go c rest
+      (_, Some label) =>
+        let body = takeWhile (/= "```") rest
+        let after = drop (length body + 1) rest
+        Example { section = code, label = label, body = body } :: go code after
+      _ => go code rest
+
+-- What a block's label promises about its program.
+data Promise = Gives String | Clean | NotAProgram deriving (Eq)
+
+promise : String -> Promise
+promise label = match stripPrefix "medaka-nocheck: " label
+  Some code => Gives code
+  None if label == "medaka" || label == "medaka-project" => Clean
+  None => NotAProgram
+
+-- The files of a listing: one file, or one for each `-- file: NAME` line.
+filesOf : List String -> List (String, String)
+filesOf (body@(first :: _))
+  | startsWith "-- file: " first = named body
+filesOf body = [("main.mdk", join "\n" body ++ "\n")]
+
+named : List String -> List (String, String)
+named [] = []
+named (l :: rest) =
+  let isFile = startsWith "-- file: "
+  let body = takeWhile (x => not (isFile x)) rest
+  let name = optionOr l (stripPrefix "-- file: " l)
+  (name, join "\n" body ++ "\n") :: named (dropWhile (x => not (isFile x)) rest)
+
+-- The directory of an example, which its diagnostics' paths contain.
+exampleDir : String -> (Int, Example) -> String
+exampleDir dir (i, e) = "\{dir}/\{intToString i}-\{e.section}"
+
+-- Writes an example's files and gives the path of its entry, `main.mdk`.
+writeExample : String -> (Int, Example) -> <FileRead, FileWrite> String
+writeExample dir numbered =
+  let home = exampleDir dir numbered
+  resultOrPanic "cannot make \{home}" (makeDirAll home)
+  each
+    ((name, text) =>
+      resultOrPanic "cannot write \{name}" (writeFile "\{home}/\{name}" text))
+    (filesOf (snd numbered).body)
+  "\{home}/main.mdk"
+
+-- Codes only a run reports.
+needsRun : Example -> Bool
+needsRun e = startsWith "E-" e.section || e.section == "W-MAIN-MISSING"
+
+-- The diagnostic lines about one example.
+aboutExample : String -> List String -> List String
+aboutExample home ls =
+  filter (l => contains "\{home}/" l && not (startsWith "-- " l)) ls
+
+gradeCheck : String -> List String -> (Int, Example) -> Expectation
+gradeCheck dir ls numbered =
+  let found = aboutExample (exampleDir dir numbered) ls
+  match promise (snd numbered).label
+    Gives code if any (endsWith " [\{code}]") found => pass
+    Gives code =>
+      fail "no line of `medaka check` ends in [\{code}]: \{debug found}"
+    _ => expectEqual [] found
+
+gradeRun : String -> (Int, Example) -> <Exec, Env> Expectation
+gradeRun dir numbered =
+  let entry = "\{exampleDir dir numbered}/main.mdk"
+  match (
+    promise (snd numbered).label,
+    boundedVerb (medakaBin ()) ["run", entry],
+  )
+    (_, Err e) => fail "cannot run the example: \{e}"
+    (Gives code, Ok (_, _, err)) => expectTextContainsAll ["[\{code}]"] err
+    (_, Ok (status, _, err)) => expectEqual (0, "") (status, err)
+
+nameOf : (Int, Example) -> String
+nameOf (i, e) = "\{e.section}, block \{intToString i} (\{e.label})"
+
+page : Unit -> <FileRead, Env> List String
+page () = linesOf "docs/reference/errors.md"
+
+linesOf : String -> <FileRead, Env> List String
+linesOf rel = lines (resultOrPanic rel (readFile (underRoot rel)))
+
+test "every printable code has an entry or is listed as unexplained" =
+  let entries = filterMap headingCode (page ())
+  expectAll [
+    expectEqual (unique entries) entries,
+    expectEqual
+      (registryCodes (linesOf "compiler/DIAGNOSTIC-CODES-DESIGN.md"))
+      (sort (entries ++ unexplained)),
+  ]
+
+test "the contents list links every entry in page order" =
+  expectEqual (filterMap headingCode (page ())) (contentsCodes (page ()))
+
+test "an example that fails names its section's code" =
+  expectEach
+    (flatMap
+      (e => match promise e.label
+        Gives code => [(e.section, expectEqual e.section code)]
+        _ => [])
+      (examples (page ())))
+
+test "every example does what its label says" =
+  let programs =
+    filter (e => promise e.label /= NotAProgram) (examples (page ()))
+  let numbered = indexed programs
+  withScratchDir (dir =>
+    let entries = map (writeExample dir) numbered
+    match boundedVerb (medakaBin ()) ("check" :: entries)
+      Err e => fail "cannot check the examples: \{e}"
+      Ok (_, out, err) =>
+        let ls = lines out ++ lines err
+        let (run, check) = partition (n => needsRun (snd n)) numbered
+        expectAll [
+          expectAtLeast 80 (length programs),
+          expectEach (map (n => (nameOf n, gradeCheck dir ls n)) check),
+          expectEach (map (n => (nameOf n, gradeRun dir n)) run),
+        ])
