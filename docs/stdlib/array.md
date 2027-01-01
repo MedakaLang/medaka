@@ -1,9 +1,16 @@
 # array
 
-Operations on `Array a`.
+Fixed-size arrays with constant-time indexing.
 
-An array is a fixed-size sequence with `O(1)` indexing, written
-`[|1, 2, 3|]`. The functions here return new arrays, except those whose
+Import it in either form:
+
+```
+import array         -- Array.sort
+import array.{sort}  -- sort
+```
+
+The literal `[|1, 2, 3|]` is an array of three elements, and `arr[i]` reads
+one in `O(1)`. The functions here return new arrays, except those whose
 names say they work in place (`setInPlace`, `swapInPlace`, `fillInPlace`, `blitInPlace`,
 `sortInPlace`), which change the array they are given and return `Unit`.
 For an array that grows, see `vector`.
@@ -29,6 +36,8 @@ An array holding one element.
 [5]
 ```
 
+[Source of `singleton`](../../stdlib/array.mdk#L50)
+
 ### `make`
 
 ```
@@ -42,6 +51,8 @@ An array of `n` copies of `x`.
 > toList (make 3 0)
 [0, 0, 0]
 ```
+
+[Source of `make`](../../stdlib/array.mdk#L58)
 
 ### `makeWith`
 
@@ -59,6 +70,8 @@ Empty when `n <= 0`.
 [0, 2, 4]
 ```
 
+[Source of `makeWith`](../../stdlib/array.mdk#L68)
+
 ### `fromList`
 
 ```
@@ -72,6 +85,8 @@ An array holding the elements of a list, in order.
 > fromList [1, 2, 3]
 [|1, 2, 3|]
 ```
+
+[Source of `fromList`](../../stdlib/array.mdk#L79)
 
 ### `range`
 
@@ -89,6 +104,8 @@ Empty when `hi <= lo`.
 [0, 1, 2, 3]
 ```
 
+[Source of `range`](../../stdlib/array.mdk#L89)
+
 ### `copy`
 
 ```
@@ -105,6 +122,8 @@ Use it to keep the original before an in-place operation.
 [|1, 2|]
 ```
 
+[Source of `copy`](../../stdlib/array.mdk#L99)
+
 ## Reading
 
 ### `get`
@@ -113,6 +132,8 @@ Use it to keep the original before an in-place operation.
 get : Int -> Array a -> Option a
 get i arr
 ```
+
+Types: [`Option`](core.md#option)
 
 The element at index `i`, or `None` when `i` is out of range.
 
@@ -125,12 +146,16 @@ Some 1
 None
 ```
 
+[Source of `get`](../../stdlib/array.mdk#L117)
+
 ### `first`
 
 ```
 first : Array a -> Option a
 first arr
 ```
+
+Types: [`Option`](core.md#option)
 
 The first element, or `None` when the array is empty.
 
@@ -139,6 +164,8 @@ The first element, or `None` when the array is empty.
 Some 1
 ```
 
+[Source of `first`](../../stdlib/array.mdk#L126)
+
 ### `last`
 
 ```
@@ -146,12 +173,16 @@ last : Array a -> Option a
 last arr
 ```
 
+Types: [`Option`](core.md#option)
+
 The last element, or `None` when the array is empty.
 
 ```medaka
 > last (fromList [1, 2, 3])
 Some 3
 ```
+
+[Source of `last`](../../stdlib/array.mdk#L134)
 
 ## Transformation
 
@@ -168,6 +199,8 @@ A new array with the elements in reverse order.
 > toList (reverse (fromList [1, 2, 3]))
 [3, 2, 1]
 ```
+
+[Source of `reverse`](../../stdlib/array.mdk#L147)
 
 ### `sliceClamped`
 
@@ -186,6 +219,8 @@ rather than a panic. `arr.[lo..hi]` is the panicking form.
 [2, 3]
 ```
 
+[Source of `sliceClamped`](../../stdlib/array.mdk#L160)
+
 ### `take`
 
 ```
@@ -201,6 +236,8 @@ is shorter.
 [1, 2]
 ```
 
+[Source of `take`](../../stdlib/array.mdk#L179)
+
 ### `drop`
 
 ```
@@ -214,6 +251,8 @@ A new array of everything after the first `n` elements.
 > toList (drop 2 (fromList [1, 2, 3, 4]))
 [3, 4]
 ```
+
+[Source of `drop`](../../stdlib/array.mdk#L187)
 
 ### `splitAt`
 
@@ -232,6 +271,8 @@ Clamps like `take` and `drop`: all of the array goes to the first part when
 ([1, 2], [3, 4])
 ```
 
+[Source of `splitAt`](../../stdlib/array.mdk#L198)
+
 ### `takeWhile`
 
 ```
@@ -246,6 +287,8 @@ A new array of the longest prefix whose elements all satisfy `p`.
 [1, 2]
 ```
 
+[Source of `takeWhile`](../../stdlib/array.mdk#L211)
+
 ### `dropWhile`
 
 ```
@@ -259,6 +302,8 @@ A new array without the longest prefix whose elements all satisfy `p`.
 > toList (dropWhile (x => x < 3) (fromList [1, 2, 3, 1]))
 [3, 1]
 ```
+
+[Source of `dropWhile`](../../stdlib/array.mdk#L226)
 
 ### `chunks`
 
@@ -277,6 +322,8 @@ The last one holds whatever remains, so it may be shorter. Empty when
 [[1, 2], [3, 4], [5]]
 ```
 
+[Source of `chunks`](../../stdlib/array.mdk#L244)
+
 ### `partition`
 
 ```
@@ -294,6 +341,8 @@ Both keep the input's order, and `p` is called once per element.
 ([3, 4], [1, 2])
 ```
 
+[Source of `partition`](../../stdlib/array.mdk#L268)
+
 ### `concat`
 
 ```
@@ -309,6 +358,8 @@ Costs `O(n)` in the total number of elements.
 > toList (concat (fromList [fromList [1, 2], fromList [3]]))
 [1, 2, 3]
 ```
+
+[Source of `concat`](../../stdlib/array.mdk#L314)
 
 ### `zip`
 
@@ -326,6 +377,8 @@ The result is as long as the shorter input.
 [(1, "a"), (2, "b")]
 ```
 
+[Source of `zip`](../../stdlib/array.mdk#L367)
+
 ### `zipWith`
 
 ```
@@ -342,6 +395,8 @@ The result is as long as the shorter input.
 [11, 22]
 ```
 
+[Source of `zipWith`](../../stdlib/array.mdk#L379)
+
 ### `unzip`
 
 ```
@@ -355,6 +410,8 @@ An array of pairs separated into two arrays. The inverse of `zip`.
 > let (xs, ys) = unzip (fromList [(1, 2), (3, 4)]) in (toList xs, toList ys)
 ([1, 3], [2, 4])
 ```
+
+[Source of `unzip`](../../stdlib/array.mdk#L389)
 
 ## Mutation
 
@@ -374,6 +431,8 @@ Panics when `i` is out of range.
 [1, 9, 3]
 ```
 
+[Source of `setInPlace`](../../stdlib/array.mdk#L483)
+
 ### `swapInPlace`
 
 ```
@@ -390,6 +449,8 @@ Panics when either is out of range.
 [3, 2, 1]
 ```
 
+[Source of `swapInPlace`](../../stdlib/array.mdk#L497)
+
 ### `fillInPlace`
 
 ```
@@ -403,6 +464,8 @@ Replaces every element with `x`.
 > let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
 [0, 0, 0]
 ```
+
+[Source of `fillInPlace`](../../stdlib/array.mdk#L511)
 
 ### `reverseInPlace`
 
@@ -418,6 +481,8 @@ Reverses the order of the elements in place.
 [3, 2, 1]
 ```
 
+[Source of `reverseInPlace`](../../stdlib/array.mdk#L519)
+
 ### `mapInPlace`
 
 ```
@@ -431,6 +496,8 @@ Replaces every element with `f` applied to it.
 > let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
 [10, 20, 30]
 ```
+
+[Source of `mapInPlace`](../../stdlib/array.mdk#L539)
 
 ### `adjustInPlace`
 
@@ -447,6 +514,8 @@ Panics when `i` is out of range, as `setInPlace` does.
 > let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
 [1, 20, 3]
 ```
+
+[Source of `adjustInPlace`](../../stdlib/array.mdk#L559)
 
 ### `blitInPlace`
 
@@ -466,6 +535,8 @@ array's end.
 [0, 1, 2, 0]
 ```
 
+[Source of `blitInPlace`](../../stdlib/array.mdk#L575)
+
 ## Sorting
 
 ### `sortInPlaceBy`
@@ -474,6 +545,8 @@ array's end.
 sortInPlaceBy : (a -> a -> <e> Ordering) -> Array a -> <e> Unit
 sortInPlaceBy cmp arr
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 Sorts the array in place by `cmp`.
 
@@ -484,12 +557,16 @@ The sort is stable.
 [1, 2, 3]
 ```
 
+[Source of `sortInPlaceBy`](../../stdlib/array.mdk#L603)
+
 ### `sortInPlace`
 
 ```
 sortInPlace : Ord a => Array a -> Unit
 sortInPlace arr
 ```
+
+Types: [`Ord`](core.md#ord)
 
 Sorts the array in place in ascending order.
 
@@ -500,12 +577,16 @@ The sort is stable.
 [1, 2, 3]
 ```
 
+[Source of `sortInPlace`](../../stdlib/array.mdk#L615)
+
 ### `sortBy`
 
 ```
 sortBy : (a -> a -> <e> Ordering) -> Array a -> <e> Array a
 sortBy cmp arr
 ```
+
+Types: [`Ordering`](core.md#ordering)
 
 A new array of the elements sorted by `cmp`.
 
@@ -517,12 +598,16 @@ order. It costs `O(n log n)`.
 [3, 2, 1]
 ```
 
+[Source of `sortBy`](../../stdlib/array.mdk#L626)
+
 ### `sort`
 
 ```
 sort : Ord a => Array a -> Array a
 sort arr
 ```
+
+Types: [`Ord`](core.md#ord)
 
 A new array of the elements in ascending order.
 
@@ -533,12 +618,16 @@ The sort is stable.
 [1, 1, 3, 4, 5]
 ```
 
+[Source of `sort`](../../stdlib/array.mdk#L646)
+
 ### `sortOn`
 
 ```
 sortOn : Ord b => (a -> <e> b) -> Array a -> <e> Array a
 sortOn key arr
 ```
+
+Types: [`Ord`](core.md#ord)
 
 A new array of the elements in ascending order of `key`.
 
@@ -550,6 +639,8 @@ stable.
 [3, 2, 1]
 ```
 
+[Source of `sortOn`](../../stdlib/array.mdk#L657)
+
 ## Searching
 
 ### `find`
@@ -559,12 +650,16 @@ find : (a -> <e> Bool) -> Array a -> <e> Option a
 find pred arr
 ```
 
+Types: [`Option`](core.md#option)
+
 The first element satisfying `pred`, or `None`.
 
 ```medaka
 > find (x => x > 1) (fromList [1, 2, 3])
 Some 2
 ```
+
+[Source of `find`](../../stdlib/array.mdk#L832)
 
 ### `findIndex`
 
@@ -573,6 +668,8 @@ findIndex : (a -> <e> Bool) -> Array a -> <e> Option Int
 findIndex pred arr
 ```
 
+Types: [`Option`](core.md#option)
+
 The index of the first element satisfying `pred`, or `None`.
 
 ```medaka
@@ -580,12 +677,16 @@ The index of the first element satisfying `pred`, or `None`.
 Some 2
 ```
 
+[Source of `findIndex`](../../stdlib/array.mdk#L851)
+
 ### `elemIndex`
 
 ```
 elemIndex : Eq a => a -> Array a -> Option Int
 elemIndex x arr
 ```
+
+Types: [`Eq`](core.md#eq), [`Option`](core.md#option)
 
 The index of the first element equal to `x`, or `None`.
 
@@ -595,6 +696,8 @@ Some 1
 > elemIndex 9 (fromList [1, 3, 2, 3])
 None
 ```
+
+[Source of `elemIndex`](../../stdlib/array.mdk#L872)
 
 ### `partitionPoint`
 
@@ -619,12 +722,16 @@ result is some index from `0` to `length arr`, and not a particular one.
 4
 ```
 
+[Source of `partitionPoint`](../../stdlib/array.mdk#L889)
+
 ### `binarySearch`
 
 ```
 binarySearch : Ord a => a -> Array a -> Option Int
 binarySearch x arr
 ```
+
+Types: [`Ord`](core.md#ord), [`Option`](core.md#option)
 
 The index of an element equal to `x` in an array sorted in ascending
 order, or `None` when there is none.
@@ -639,12 +746,16 @@ Some 1
 None
 ```
 
+[Source of `binarySearch`](../../stdlib/array.mdk#L913)
+
 ### `binarySearchOn`
 
 ```
 binarySearchOn : Ord k => (a -> <e> k) -> k -> Array a -> <e> Option Int
 binarySearchOn key k arr
 ```
+
+Types: [`Ord`](core.md#ord), [`Option`](core.md#option)
 
 The index of an element whose `key` equals `k` in an array sorted in
 ascending order of `key`, or `None` when there is none.
@@ -656,12 +767,16 @@ With several such elements, the first of them is found.
 Some 1
 ```
 
+[Source of `binarySearchOn`](../../stdlib/array.mdk#L929)
+
 ### `binarySearchBy`
 
 ```
 binarySearchBy : (a -> a -> <e> Ordering) -> a -> Array a -> <e> Option Int
 binarySearchBy cmp x arr
 ```
+
+Types: [`Ordering`](core.md#ordering), [`Option`](core.md#option)
 
 The index of an element that `cmp` calls equal to `x`, in an array sorted
 in ascending order of `cmp`, or `None` when there is none.
@@ -675,6 +790,8 @@ Some 1
 > binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
 None
 ```
+
+[Source of `binarySearchBy`](../../stdlib/array.mdk#L952)
 
 ## Indexed iteration
 
@@ -692,6 +809,8 @@ A left fold whose step also receives each element's index.
 80
 ```
 
+[Source of `foldWithIndex`](../../stdlib/array.mdk#L998)
+
 ### `eachWithIndex`
 
 ```
@@ -705,6 +824,8 @@ Runs `f` on each index and element in order, for its effect.
 > let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
 [(2, 9), (1, 8), (0, 7)]
 ```
+
+[Source of `eachWithIndex`](../../stdlib/array.mdk#L1020)
 
 ### `mapWithIndex`
 
@@ -720,6 +841,8 @@ Like `map`, with `f` also receiving each element's index.
 [0, 2, 6]
 ```
 
+[Source of `mapWithIndex`](../../stdlib/array.mdk#L1038)
+
 ### `indexed`
 
 ```
@@ -734,6 +857,8 @@ A new array of each element paired with its index, counting from `0`.
 [(0, "a"), (1, "b"), (2, "c")]
 ```
 
+[Source of `indexed`](../../stdlib/array.mdk#L1050)
+
 ## Instances
 
 - `Array`: [`Filterable`](#filterable-array), [`Debug`](#debug-array-a), `Eq`, [`Ord`](#ord-array-a), `Mappable`, `Foldable`, `Semigroup`, [`Monoid`](#monoid-array-a), [`Display`](#display-array-a), `Hashable`, [`Index`](#index-array-a-int-a), [`IndexMut`](#indexmut-array-a-int-a), [`Slice`](#slice-array-a), [`Traversable`](#traversable-array), [`Arbitrary`](#arbitrary-array-a)
@@ -744,6 +869,8 @@ A new array of each element paired with its index, counting from `0`.
 impl Filterable Array
 ```
 
+Types: [`Filterable`](core.md#filterable)
+
 `filter` and `filterMap` return a new array of the elements that
 survive.
 
@@ -752,11 +879,15 @@ survive.
 [2, 4]
 ```
 
+[Source of `Filterable Array`](../../stdlib/array.mdk#L403)
+
 ### `Debug (Array a)`
 
 ```
 impl Debug (Array a) requires Debug a
 ```
+
+Types: [`Debug`](core.md#debug)
 
 Arrays render in their literal syntax, `[|1, 2, 3|]`.
 
@@ -765,20 +896,28 @@ Arrays render in their literal syntax, `[|1, 2, 3|]`.
 "[|1, 2, 3|]"
 ```
 
+[Source of `Debug (Array a)`](../../stdlib/core.mdk#L444)
+
 ### `Ord (Array a)`
 
 ```
 impl Ord (Array a) requires Ord a
 ```
 
+Types: [`Ord`](core.md#ord)
+
 Arrays compare lexicographically, exactly as the lists of their
 elements would.
+
+[Source of `Ord (Array a)`](../../stdlib/core.mdk#L471)
 
 ### `Monoid (Array a)`
 
 ```
 impl Monoid (Array a)
 ```
+
+Types: [`Monoid`](core.md#monoid)
 
 The empty array.
 
@@ -787,11 +926,15 @@ The empty array.
 0
 ```
 
+[Source of `Monoid (Array a)`](../../stdlib/core.mdk#L546)
+
 ### `Display (Array a)`
 
 ```
 impl Display (Array a) requires Display a
 ```
+
+Types: [`Display`](core.md#display)
 
 Arrays render in their literal syntax, `[|1, 2, 3|]`, with the elements
 unquoted.
@@ -801,16 +944,22 @@ unquoted.
 "[|1, 2, 3|]"
 ```
 
+[Source of `Display (Array a)`](../../stdlib/core.mdk#L641)
+
 ### `Index (Array a) Int a`
 
 ```
 impl Index (Array a) Int a
 ```
 
+Types: [`Index`](core.md#index)
+
 `arr[i]` reads the element at `i` in `O(1)`.
 
 Panics with an index error when `i` is out of range; `array.get` is the
 `Option`-returning form.
+
+[Source of `Index (Array a) Int a`](../../stdlib/core.mdk#L1608)
 
 ### `IndexMut (Array a) Int a`
 
@@ -818,15 +967,21 @@ Panics with an index error when `i` is out of range; `array.get` is the
 impl IndexMut (Array a) Int a
 ```
 
+Types: [`IndexMut`](core.md#indexmut)
+
 Writes the element at `i` in place, in `O(1)`.
 
 Panics with an index error when `i` is out of range.
+
+[Source of `IndexMut (Array a) Int a`](../../stdlib/core.mdk#L1625)
 
 ### `Slice (Array a)`
 
 ```
 impl Slice (Array a)
 ```
+
+Types: [`Slice`](core.md#slice)
 
 Copies the elements over `[lo, hi)` into a new array, in `O(hi - lo)`.
 
@@ -838,14 +993,20 @@ Panics with a slice error when the range runs outside the array;
 [|20, 30|]
 ```
 
+[Source of `Slice (Array a)`](../../stdlib/core.mdk#L1680)
+
 ### `Traversable Array`
 
 ```
 impl Traversable Array
 ```
 
+Types: [`Traversable`](core.md#traversable)
+
 Runs the action on each element in index order; the first failure is the
 result.
+
+[Source of `Traversable Array`](../../stdlib/core.mdk#L1886)
 
 ### `Arbitrary (Array a)`
 
@@ -853,5 +1014,9 @@ result.
 impl Arbitrary (Array a) requires Arbitrary a
 ```
 
+Types: [`Arbitrary`](core.md#arbitrary)
+
 A random array of up to ten elements drawn from the element's instance.
+
+[Source of `Arbitrary (Array a)`](../../stdlib/core.mdk#L2454)
 

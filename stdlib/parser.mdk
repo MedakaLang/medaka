@@ -1,4 +1,4 @@
-{- | Parsers for structured text, written as ordinary values.
+{- | Building a parser for a text format out of smaller parsers.
 
    A `Parser a` reads characters from a string and produces a value. Small
    parsers that read one character, a fixed word or a run of characters are

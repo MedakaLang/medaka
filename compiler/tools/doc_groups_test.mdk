@@ -1,0 +1,88 @@
+-- Sibling test module for `compiler/tools/doc_groups.mdk`: the table of groups
+-- against the modules `stdlib/` has and the names their pages list.
+
+import fs.{walkFiles}
+import json.{asArray, asString, get, parse}
+import list.{sort}
+import map as M
+import string.{endsWith, replaceAll, stripPrefix, stripSuffix}
+import test.{expectAll, expectEqual, expectNone, expectTextContainsAll, fail}
+import test_process.{underRoot}
+import tools.doc_groups.{importNotes, membersShown, moduleGroups}
+
+rows : List (String, List String)
+rows = flatMap (g => g.modules) moduleGroups
+
+-- `stdlib/json/decoder.mdk` is the module `json.decoder`.
+moduleOf : String -> String -> Option String
+moduleOf dir path = do
+  relative <- stripPrefix "\{dir}/" path
+  stem <- stripSuffix ".mdk" relative
+  if endsWith "_test" stem then None else Some (replaceAll "/" "." stem)
+
+test "every module of the standard library is in one group of the index" =
+  let dir = underRoot "stdlib"
+  match walkFiles dir
+    Err e => fail (display e)
+    Ok files =>
+      expectEqual (sort (filterMap (moduleOf dir) files)) (sort (map fst rows))
+
+-- The names each module's page lists, from the committed inventory.
+namesOfModules : Unit ->
+  <FileRead, Env> Result String (M.Map String (List String))
+namesOfModules () = do
+  text <- readFile (underRoot "docs/stdlib/inventory.json")
+  value <- parse text
+  entries <- okOr "the inventory is not an array" (asArray value)
+  let field key entry = optionOr "" (andThen (get key entry) asString)
+  Ok
+    (M.mapWithKey
+      (_ found => map (field "name") found)
+      (M.groupOn (field "module") (toList entries)))
+
+-- A member the prelude also has would need its qualifier where the page says it
+-- is written alone.
+memberFinding : M.Map String (List String) -> String -> String -> Option String
+memberFinding names name member =
+  let bare = optionOr member (stripSuffix "(..)" member)
+  if not (elem bare (M.getOr [] name names)) then
+    Some "\{name} has no `\{bare}`"
+  else if elem bare (M.getOr [] "core" names) then
+    Some "`\{bare}` of \{name} is a prelude name as well"
+  else
+    None
+
+test "each member an import is shown with is exported, and is no prelude name" =
+  match namesOfModules ()
+    Err e => fail e
+    Ok names =>
+      expectEqual
+        []
+        (flatMap
+          ((name, shown) => filterMap (memberFinding names name) shown)
+          rows)
+
+test "a page shows both forms of import, and how each writes a name" = expectAll
+  [
+    expectEqual
+      [
+        "Import it in either form:",
+        "```\nimport json                    -- Json.parse\nimport json.{Json(..), parse}  -- parse\n```",
+      ]
+      (importNotes "json"),
+    expectTextContainsAll
+      [
+        "import hash_map ",
+        "-- HashMap.insertInPlace\n",
+        "import hash_map.{HashMap, insertInPlace}  -- insertInPlace\n",
+      ]
+      (stringConcat (importNotes "hash_map")),
+  ]
+
+test "a support module's page says so, and shows no import where none is meant" = expectAll
+  [
+    expectEqual 1 (length (importNotes "fs_host")),
+    expectEqual 3 (length (importNotes "test_process")),
+    expectEqual [] (importNotes "core"),
+    expectNone (membersShown "no_such_module"),
+  ]

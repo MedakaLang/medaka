@@ -242,6 +242,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: medaka-*
@@ -263,6 +265,7 @@ jobs:
             echo "::error::$GITHUB_REF_NAME already has a release; publish the next number instead"
             exit 1
           fi
+          sh scripts/release_section.sh "${GITHUB_REF_NAME#v}" > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
             --title "Medaka ${GITHUB_REF_NAME#v}" \
-            --notes "See CHANGELOG.md at this tag." dist/*.tar.gz dist/SHA256SUMS
+            --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS

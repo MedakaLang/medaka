@@ -2,7 +2,7 @@ import test.{expectAll, expectEqual, expectNone, expectTrue, fail}
 import string.{contains}
 import driver.clang_flags.{
   profileClang, lldBeside, plainLinkFlags, LinkerChoice(..), BuildProfile(..),
-  ltoCacheFlags, carriedClang, cDevFilesHint
+  ltoCacheFlags, carriedClang, cDevFilesHint, gccLookupFlags, gccLookupFlagsIn
 }
 import fs.{makeDirAll}
 import driver.scratch_dir.{cleanupTempDir, makeTempDir}
@@ -48,6 +48,22 @@ test "the clang a package carries is found only as a program at toolchain/bin" =
             [None, None, Some "\{dir}/toolchain/bin/clang"]
             [absent, unrunnable, present]
         _ => fail "could not stage the clang"
+
+test "the gcc of Amazon Linux on arm64 is named to the carried clang alone" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let elsewhere = makeDirAll "\{dir}/other/aarch64-redhat-linux/11"
+      let amazon = makeDirAll "\{dir}/amazon/aarch64-amazon-linux/11"
+      let found =
+        map gccLookupFlagsIn ["\{dir}/none", "\{dir}/other", "\{dir}/amazon"]
+      cleanupTempDir dir
+      match (elsewhere, amazon)
+        (Ok _, Ok _) => expectAll [
+          expectEqual [[], [], ["--gcc-triple=aarch64-amazon-linux"]] found,
+          expectEqual [] (gccLookupFlags "clang"),
+        ]
+        _ => fail "could not stage the gcc directories"
 
 test "a link that lacks the system's C development files says what to install" = expectAll
   [

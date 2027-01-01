@@ -2,6 +2,13 @@
 
 IP networks written as an address and a prefix length, `10.0.0.0/8`.
 
+Import it in either form:
+
+```
+import net.ip_prefix                       -- IpPrefix.contains
+import net.ip_prefix.{IpPrefix, contains}  -- contains
+```
+
 An `IpPrefix` (a CIDR block) is the set of addresses that agree with its
 network address in the first `bits` bits. The network address has every
 bit after those zero, so each network has one value and one text:
@@ -23,12 +30,16 @@ that count. Build one with `parse` or `containing`.
 
 Instances: `Eq`, `Ord`, `Hashable`, `Display`, `Debug`
 
+[Source of `IpPrefix`](../../stdlib/net/ip_prefix.mdk#L22)
+
 ## `parse`
 
 ```
 parse : String -> Option IpPrefix
 parse s
 ```
+
+Types: [`Option`](core.md#option)
 
 The network written in `s` as `addr/bits`, or `None`.
 
@@ -43,12 +54,16 @@ Some "2001:db8::/32"
 None
 ```
 
+[Source of `parse`](../../stdlib/net/ip_prefix.mdk#L34)
+
 ## `containing`
 
 ```
 containing : Int -> IpAddr -> Option IpPrefix
 containing bits ip
 ```
+
+Types: [`IpAddr`](net.ip_addr.md#ipaddr), [`Option`](core.md#option)
 
 The network of `bits` bits that contains `ip`, its host bits cleared.
 
@@ -59,13 +74,19 @@ The network of `bits` bits that contains `ip`, its host bits cleared.
 Some "192.168.7.0/24"
 ```
 
+[Source of `containing`](../../stdlib/net/ip_prefix.mdk#L49)
+
 ## `addr`
 
 ```
 addr : IpPrefix -> IpAddr
 ```
 
+Types: [`IpAddr`](net.ip_addr.md#ipaddr)
+
 The network address, `10.0.0.0` for `10.0.0.0/8`.
+
+[Source of `addr`](../../stdlib/net/ip_prefix.mdk#L60)
 
 ## `bits`
 
@@ -75,12 +96,16 @@ bits : IpPrefix -> Int
 
 The prefix length, `8` for `10.0.0.0/8`.
 
+[Source of `bits`](../../stdlib/net/ip_prefix.mdk#L65)
+
 ## `contains`
 
 ```
 contains : IpAddr -> IpPrefix -> Bool
 contains ip network
 ```
+
+Types: [`IpAddr`](net.ip_addr.md#ipaddr)
 
 Whether `ip` is in the network `network`.
 
@@ -92,4 +117,6 @@ IPv4 network.
 > map (contains (IpAddr.v4 10 1 2 3)) (parse "10.0.0.0/8")
 Some True
 ```
+
+[Source of `contains`](../../stdlib/net/ip_prefix.mdk#L77)
 

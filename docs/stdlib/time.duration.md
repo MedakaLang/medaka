@@ -2,6 +2,13 @@
 
 Spans of time, to the nanosecond.
 
+Import it in either form:
+
+```
+import time.duration                      -- Duration.seconds
+import time.duration.{Duration, seconds}  -- seconds
+```
+
 A `Duration` is built from a count of a unit with `nanos`, `micros`,
 `millis`, `seconds`, `minutes`, `hours` or `days`, and read back in a
 unit with `toNanos`, `toMicros`, `toMillis`, `toSeconds`, `toMinutes`,
@@ -24,6 +31,8 @@ Durations compare by length, a negative one below zero.
 
 Instances: `Eq`, `Ord`, [`Display`](#display-duration), [`Debug`](#debug-duration), [`Semigroup`](#semigroup-duration), [`Monoid`](#monoid-duration)
 
+[Source of `Duration`](../../stdlib/time/duration.mdk#L25)
+
 ## `nanos`
 
 ```
@@ -37,6 +46,8 @@ A duration of `n` nanoseconds.
 > toNanos (nanos 1500)
 1500
 ```
+
+[Source of `nanos`](../../stdlib/time/duration.mdk#L52)
 
 ## `micros`
 
@@ -52,6 +63,8 @@ A duration of `n` microseconds.
 250000
 ```
 
+[Source of `micros`](../../stdlib/time/duration.mdk#L60)
+
 ## `millis`
 
 ```
@@ -65,6 +78,8 @@ A duration of `n` milliseconds.
 > toMillis (millis 250)
 250
 ```
+
+[Source of `millis`](../../stdlib/time/duration.mdk#L68)
 
 ## `seconds`
 
@@ -80,6 +95,8 @@ A duration of `n` seconds.
 5000
 ```
 
+[Source of `seconds`](../../stdlib/time/duration.mdk#L76)
+
 ## `minutes`
 
 ```
@@ -93,6 +110,8 @@ A duration of `n` minutes.
 > toSeconds (minutes 2)
 120
 ```
+
+[Source of `minutes`](../../stdlib/time/duration.mdk#L84)
 
 ## `hours`
 
@@ -108,6 +127,8 @@ A duration of `n` hours.
 3600
 ```
 
+[Source of `hours`](../../stdlib/time/duration.mdk#L92)
+
 ## `days`
 
 ```
@@ -121,6 +142,8 @@ A duration of `n` days.
 > toSeconds (days 1)
 86400
 ```
+
+[Source of `days`](../../stdlib/time/duration.mdk#L100)
 
 ## `toNanos`
 
@@ -139,6 +162,8 @@ years.
 3000
 ```
 
+[Source of `toNanos`](../../stdlib/time/duration.mdk#L126)
+
 ## `toMicros`
 
 ```
@@ -153,6 +178,8 @@ The duration in whole microseconds, rounded towards zero.
 2
 ```
 
+[Source of `toMicros`](../../stdlib/time/duration.mdk#L134)
+
 ## `toMillis`
 
 ```
@@ -166,6 +193,8 @@ The duration in whole milliseconds, rounded towards zero.
 > toMillis (micros 2500)
 2
 ```
+
+[Source of `toMillis`](../../stdlib/time/duration.mdk#L142)
 
 ## `toSeconds`
 
@@ -183,6 +212,8 @@ The duration in whole seconds, rounded towards zero.
 -2
 ```
 
+[Source of `toSeconds`](../../stdlib/time/duration.mdk#L152)
+
 ## `toMinutes`
 
 ```
@@ -196,6 +227,8 @@ The duration in whole minutes, rounded towards zero.
 > toMinutes (seconds 150)
 2
 ```
+
+[Source of `toMinutes`](../../stdlib/time/duration.mdk#L160)
 
 ## `toHours`
 
@@ -211,6 +244,8 @@ The duration in whole hours, rounded towards zero.
 2
 ```
 
+[Source of `toHours`](../../stdlib/time/duration.mdk#L168)
+
 ## `toDays`
 
 ```
@@ -224,6 +259,8 @@ The duration in whole days, rounded towards zero.
 > toDays (hours 50)
 2
 ```
+
+[Source of `toDays`](../../stdlib/time/duration.mdk#L176)
 
 ## `toSecondsFloat`
 
@@ -244,6 +281,8 @@ last nanoseconds.
 -0.00025
 ```
 
+[Source of `toSecondsFloat`](../../stdlib/time/duration.mdk#L189)
+
 ## `add`
 
 ```
@@ -260,6 +299,8 @@ The sum of two durations.
 1500
 ```
 
+[Source of `add`](../../stdlib/time/duration.mdk#L200)
+
 ## `sub`
 
 ```
@@ -273,6 +314,8 @@ The first duration less the second.
 > toMillis (sub (seconds 2) (millis 500))
 1500
 ```
+
+[Source of `sub`](../../stdlib/time/duration.mdk#L208)
 
 ## `scale`
 
@@ -288,6 +331,8 @@ The duration multiplied by `k`.
 750
 ```
 
+[Source of `scale`](../../stdlib/time/duration.mdk#L216)
+
 ## `negate`
 
 ```
@@ -302,6 +347,8 @@ The duration with its sign flipped.
 -2000
 ```
 
+[Source of `negate`](../../stdlib/time/duration.mdk#L229)
+
 ## Instances
 
 ### `Display Duration`
@@ -310,9 +357,13 @@ The duration with its sign flipped.
 impl Display Duration
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders a duration as its millisecond count with an `"ms"`
 suffix: `1500ms`. A duration that is not whole milliseconds has a
 fraction with no trailing zeros: `0.25ms`.
+
+[Source of `Display Duration`](../../stdlib/time/duration.mdk#L236)
 
 ### `Debug Duration`
 
@@ -320,7 +371,11 @@ fraction with no trailing zeros: `0.25ms`.
 impl Debug Duration
 ```
 
+Types: [`Debug`](core.md#debug)
+
 `debug` renders a duration as `Duration` and its `display` text.
+
+[Source of `Debug Duration`](../../stdlib/time/duration.mdk#L255)
 
 ### `Semigroup Duration`
 
@@ -328,7 +383,11 @@ impl Debug Duration
 impl Semigroup Duration
 ```
 
+Types: [`Semigroup`](core.md#semigroup)
+
 `++` on durations is `add`.
+
+[Source of `Semigroup Duration`](../../stdlib/time/duration.mdk#L259)
 
 ### `Monoid Duration`
 
@@ -336,5 +395,9 @@ impl Semigroup Duration
 impl Monoid Duration
 ```
 
+Types: [`Monoid`](core.md#monoid)
+
 The zero duration.
+
+[Source of `Monoid Duration`](../../stdlib/time/duration.mdk#L263)
 

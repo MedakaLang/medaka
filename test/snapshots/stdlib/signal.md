@@ -1,8 +1,11 @@
 # META
-source_lines=193
+source_lines=196
 stages=DESUGAR,MARK
 # SOURCE
-{- | Signals: the short messages by which the operating system, or another
+{- | Handling signals, such as the one Ctrl-C sends, so that a program can
+   clean up before it ends.
+
+   A signal is a short message by which the operating system, or another
    program, asks this one to do something, most often to end.
 
    `withCancel` runs a task with a `CancelToken` of the `async.cancel_token`

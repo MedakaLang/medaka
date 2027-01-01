@@ -3,6 +3,13 @@
 Channels between tasks: a `Channel` is a bounded first-in first-out
 queue that one task sends values into and another receives them from.
 
+Import it in either form:
+
+```
+import async.channel                  -- Channel.send
+import async.channel.{Channel, send}  -- send
+```
+
 Use a channel when tasks of one `async` program hand work or results to
 each other: a producer and a consumer, a pool of workers taking jobs, a
 task reporting progress. Make one with `new`, giving the most values it
@@ -54,6 +61,8 @@ A bounded first-in first-out queue of values between tasks.
 Build one with `new`. The type is abstract: a channel is made, shared
 among tasks, and passed to the operations of this module.
 
+[Source of `Channel`](../../stdlib/async/channel.mdk#L74)
+
 ### `ChannelClosed`
 
 ```
@@ -65,12 +74,16 @@ That the channel was closed, so the value was not sent.
 
 Instances: `Eq`, `Debug`
 
+[Source of `ChannelClosed`](../../stdlib/async/channel.mdk#L78)
+
 ### `new`
 
 ```
 new : Int -> Async e (Channel a)
 new n
 ```
+
+Types: [`Async`](async.md#async-1)
 
 A channel holding at most `n` values, made when the step runs.
 
@@ -82,6 +95,8 @@ channel each time.
 Some "hi"
 ```
 
+[Source of `new`](../../stdlib/async/channel.mdk#L87)
+
 ## Sending and receiving
 
 ### `send`
@@ -90,6 +105,8 @@ Some "hi"
 send : Channel a -> a -> Async e (Result ChannelClosed Unit)
 send ch x
 ```
+
+Types: [`Async`](async.md#async-1), [`Result`](core.md#result), [`ChannelClosed`](#channelclosed)
 
 Puts `x` at the back of the channel, parking while the channel is full.
 
@@ -102,12 +119,16 @@ A send that is cancelled while it is parked, with its task or by an
 `async.timeout` around it, leaves nothing in the channel and does not
 hold up the tasks that wait after it.
 
+[Source of `send`](../../stdlib/async/channel.mdk#L110)
+
 ### `recv`
 
 ```
 recv : Channel a -> Async e (Option a)
 recv ch
 ```
+
+Types: [`Async`](async.md#async-1), [`Option`](core.md#option)
 
 The oldest value in the channel, parking while the channel is empty.
 
@@ -124,6 +145,8 @@ task that waits after it.
 (Some 7, None)
 ```
 
+[Source of `recv`](../../stdlib/async/channel.mdk#L126)
+
 ### `close`
 
 ```
@@ -131,10 +154,14 @@ close : Channel a -> Async e Unit
 close ch
 ```
 
+Types: [`Async`](async.md#async-1)
+
 Closes the channel: no more values go in, and every parked task wakes.
 
 Values already in the channel can still be received. A sender parked on
 the full channel wakes with the channel closed, and a receiver parked on
 the empty channel wakes with nothing to receive. Closing a closed channel
 does nothing.
+
+[Source of `close`](../../stdlib/async/channel.mdk#L136)
 

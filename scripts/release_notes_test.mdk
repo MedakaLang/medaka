@@ -3,7 +3,7 @@
 
 import fs.{listDir, makeDir, readFile, removeFile, writeFile}
 import list.{sort}
-import string.{trimRight}
+import string.{contains, trimRight}
 import release_notes.{Options(..), assemble, entry, notes, options}
 import test.{
   Expectation(..),
@@ -12,7 +12,7 @@ import test.{
   expectErr,
   expectErrContains,
 }
-import test_process.{withScratchDir}
+import test_process.{boundedVerb, underRoot, withScratchDir}
 
 head0 : String
 head0 = "# Changelog\n\nWhat previews are.\n"
@@ -20,8 +20,8 @@ head0 = "# Changelog\n\nWhat previews are.\n"
 -- A checkout holding a CHANGELOG.md and the entry files `files`.
 inCheckout : String ->
   List (String, String) ->
-  (String -> <FileRead, FileWrite> Expectation) ->
-  <FileRead, FileWrite> Expectation
+  (String -> <Exec, Env "MEDAKA_ROOT", FileRead, FileWrite> Expectation) ->
+  <Exec, Env "MEDAKA_ROOT", FileRead, FileWrite> Expectation
 inCheckout changelog files body = withScratchDir
   (root => match stage root changelog files
     Ok () => body root
@@ -101,6 +101,42 @@ test "--write puts the section above earlier releases and deletes the entries" =
       (said (readFile "\{root}/CHANGELOG.md")),
     expectEqual (Ok ["README.md"]) (said (map sort (listDir "\{root}/changes"))),
   ])
+
+-- What scripts/release_section.sh prints for `version`: its exit code, output and errors.
+section : String ->
+  String ->
+  <Exec, Env "MEDAKA_ROOT"> Result String (Int, String, String)
+section root version =
+  said
+    (boundedVerb "sh" [
+      underRoot "scripts/release_section.sh",
+      version,
+      "\{root}/CHANGELOG.md",
+    ])
+
+test "release_section.sh prints the section --write made, and no other" =
+  let earlier = "## 0.1.0-preview.1 (2027-01-01)\n\n- First.\n"
+  inCheckout
+    "\{head0}\n\{earlier}"
+    [("a.added.md", "New.\n")]
+    (root =>
+      let written = release root True
+      let missing = section root "0.1.0"
+      expectAll [
+        expectEqual
+          (Ok "## 0.1.0-preview.2 (2027-01-02)\n\n### Added\n\n- New.")
+          written,
+        expectEqual
+          (Ok (0, "### Added\n\n- New.\n", ""))
+          (section root "0.1.0-preview.2"),
+        expectEqual (Ok (0, "- First.\n", "")) (section root "0.1.0-preview.1"),
+        expectEqual (Ok 1) (map ((code, _, _) => code) missing),
+        expectEqual
+          (Ok True)
+          (map
+            ((_, _, err) => contains "has no section for 0.1.0:" err)
+            missing),
+      ])
 
 test "--write into a changelog with no release yet" =
   inCheckout

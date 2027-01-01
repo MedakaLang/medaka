@@ -2,6 +2,13 @@
 
 Unicode extended grapheme clusters.
 
+Import it in either form:
+
+```
+import grapheme               -- Grapheme.boundaries
+import grapheme.{boundaries}  -- boundaries
+```
+
 A grapheme is a user-perceived character, which can contain several
 Unicode codepoints. Segmentation follows Unicode 17.0.0 UAX #29.
 
@@ -31,6 +38,8 @@ The number of extended grapheme clusters in a string.
 > length "á🇺🇸"
 2
 ```
+
+[Source of `length`](../../stdlib/grapheme.mdk#L156)
 
 ## `width`
 
@@ -63,6 +72,8 @@ they matter.
 5
 ```
 
+[Source of `width`](../../stdlib/grapheme.mdk#L189)
+
 ## `padLeft`
 
 ```
@@ -79,6 +90,8 @@ would pass `n`. Unchanged when it already takes at least `n` columns.
 > padLeft 6 '.' "日本"
 "..日本"
 ```
+
+[Source of `padLeft`](../../stdlib/grapheme.mdk#L231)
 
 ## `padRight`
 
@@ -97,6 +110,8 @@ would pass `n`. Unchanged when it already takes at least `n` columns.
 "日本.."
 ```
 
+[Source of `padRight`](../../stdlib/grapheme.mdk#L245)
+
 ## `boundaries`
 
 ```
@@ -113,6 +128,8 @@ The empty string has one boundary, at offset zero.
 [0, 2, 3]
 ```
 
+[Source of `boundaries`](../../stdlib/grapheme.mdk#L282)
+
 ## `fold`
 
 ```
@@ -126,6 +143,8 @@ Folds over extended grapheme clusters in order.
 > fold (acc part => acc ++ "[" ++ part ++ "]") "" "áb"
 "[á][b]"
 ```
+
+[Source of `fold`](../../stdlib/grapheme.mdk#L294)
 
 ## `split`
 
@@ -141,12 +160,16 @@ The extended grapheme clusters of a string, in order.
 ["á", "b"]
 ```
 
+[Source of `split`](../../stdlib/grapheme.mdk#L314)
+
 ## `toSeq`
 
 ```
 toSeq : String -> Seq.Seq String
 toSeq text
 ```
+
+Types: [`Seq`](seq.md#seq-1)
 
 Produces the extended grapheme clusters of a string on demand.
 
@@ -158,4 +181,6 @@ requested again.
 > Seq.toList (toSeq "áb")
 ["á", "b"]
 ```
+
+[Source of `toSeq`](../../stdlib/grapheme.mdk#L388)
 

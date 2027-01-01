@@ -2,6 +2,13 @@
 
 The CRC-32C checksum of a byte string, the Castagnoli variant of CRC-32.
 
+Import it in either form:
+
+```
+import checksum.crc32c           -- Crc32c.digest
+import checksum.crc32c.{digest}  -- digest
+```
+
 CRC-32C is the checksum of iSCSI, ext4, SCTP, LevelDB and RocksDB, Snappy
 framing, and the object checksums of S3 and Cloud Storage. It catches
 accidental corruption, such as flipped bits or a truncated file. It is not
@@ -24,6 +31,8 @@ digest : Bytes -> U32
 digest bs
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 The CRC-32C of the bytes.
 
 ```medaka
@@ -31,12 +40,16 @@ The CRC-32C of the bytes.
 3808858755
 ```
 
+[Source of `digest`](../../stdlib/checksum/crc32c.mdk#L29)
+
 ## `update`
 
 ```
 update : Bytes -> U32 -> U32
 update bs crc
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 The checksum of the bytes already summed into `crc`, followed by `bs`.
 
@@ -47,4 +60,6 @@ Start from `0`. Summing a stream piece by piece gives the same result as
 > 0 |> update (encodeUtf8 "12345") |> update (encodeUtf8 "6789")
 3808858755
 ```
+
+[Source of `update`](../../stdlib/checksum/crc32c.mdk#L40)
 
