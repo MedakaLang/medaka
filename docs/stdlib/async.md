@@ -2,6 +2,13 @@
 
 Cooperative concurrency: tasks that take turns on one thread.
 
+Import it in either form:
+
+```
+import async                      -- Async.concurrent
+import async.{Async, concurrent}  -- concurrent
+```
+
 An `Async e a` describes work that produces an `a`. Nothing in it runs
 until `run` drives it, and the row `e` records the effects it
 performs when it does. Build one in a `defer` block, which sequences
@@ -59,6 +66,8 @@ or `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
 holds the effects the wait itself needs, which is `Clock` for a
 descriptor or a moment and nothing for an event or a flag.
 
+[Source of `Wait`](../../stdlib/async.mdk#L100)
+
 ## `Event`
 
 ```
@@ -74,6 +83,8 @@ is set, so any number of tasks can park on events while others run.
 
 `childEvent` makes an event that is also set when its parent is.
 
+[Source of `Event`](../../stdlib/async.mdk#L115)
+
 ## `Async`
 
 ```
@@ -87,6 +98,8 @@ a `defer` block or `deferThen` sequences one after another.
 
 Instances: `DeferredMappable`, `DeferredApplicative`, `DeferredThenable`
 
+[Source of `Async`](../../stdlib/async.mdk#L138)
+
 ## `Task`
 
 ```
@@ -95,6 +108,8 @@ data Task a  -- abstract: the constructors are not exported
 
 A handle to a task started with `Scope.spawnTask` of `async.scope`.
 `await` reads its value.
+
+[Source of `Task`](../../stdlib/async.mdk#L264)
 
 ## `liftIO`
 
@@ -109,6 +124,8 @@ The call happens when the task runs, not when `liftIO` is applied, and
 the task takes its row from `act`: `liftIO (u => putStrLn "hi")` is an
 `Async <Stdout> Unit`, and a pure `act` gives an `Async <> a`.
 
+[Source of `liftIO`](../../stdlib/async.mdk#L290)
+
 ## `yield`
 
 ```
@@ -120,6 +137,8 @@ Lets the other runnable tasks take a turn, then continues.
 With no other task to run, it does nothing. A task that has been
 cancelled ends here, as it does where it waits.
 
+[Source of `yield`](../../stdlib/async.mdk#L298)
+
 ## `sleep`
 
 ```
@@ -127,9 +146,13 @@ sleep : Duration -> Async <Clock | e> Unit
 sleep d
 ```
 
+Types: [`Duration`](time.duration.md#duration)
+
 Parks the task for `d`, letting other tasks run meanwhile.
 
 It reads the clock, so the task's row includes `Clock`.
+
+[Source of `sleep`](../../stdlib/async.mdk#L306)
 
 ## `awaitAny`
 
@@ -137,6 +160,8 @@ It reads the clock, so the task's row includes `Clock`.
 awaitAny : List (Wait e) -> Async e Unit
 awaitAny waits
 ```
+
+Types: [`Wait`](#wait)
 
 Parks the task until any one of `waits` is satisfied.
 
@@ -151,12 +176,16 @@ not with `liftIO`: the other tasks take a turn between the wake and the
 look. An operation that another task completes by handing it something
 waits with `awaitHandOff` instead.
 
+[Source of `awaitAny`](../../stdlib/async.mdk#L339)
+
 ## `awaitHandOff`
 
 ```
 awaitHandOff : (Unit -> Bool) -> List (Wait e) -> (Unit -> <e> a) -> Async e a
 awaitHandOff served waits settle
 ```
+
+Types: [`Wait`](#wait)
 
 Parks the task until any one of `waits` is satisfied and then calls
 `settle`, for an operation that another task completes by handing it
@@ -183,6 +212,8 @@ that waits, needs no such wait: wait with `awaitAny` and give it back in
 Some 7
 ```
 
+[Source of `awaitHandOff`](../../stdlib/async.mdk#L365)
+
 ## `waitRead`
 
 ```
@@ -190,10 +221,14 @@ waitRead : Int -> Wait <Clock | e>
 waitRead fd
 ```
 
+Types: [`Wait`](#wait)
+
 A wait for the descriptor `fd` to become readable, for `awaitAny`.
 
 Waiting reads nothing from `fd`. The wait is timed, so its row includes
 `Clock`.
+
+[Source of `waitRead`](../../stdlib/async.mdk#L387)
 
 ## `waitWrite`
 
@@ -202,10 +237,14 @@ waitWrite : Int -> Wait <Clock | e>
 waitWrite fd
 ```
 
+Types: [`Wait`](#wait)
+
 A wait for the descriptor `fd` to become writable, for `awaitAny`.
 
 Waiting writes nothing to `fd`. The wait is timed, so its row includes
 `Clock`.
+
+[Source of `waitWrite`](../../stdlib/async.mdk#L395)
 
 ## `waitFlag`
 
@@ -214,12 +253,16 @@ waitFlag : Ref Bool -> Wait e
 waitFlag flag
 ```
 
+Types: [`Ref`](runtime.md#ref), [`Wait`](#wait)
+
 A wait for `flag` to become `True`, for `awaitAny`.
 
 Another task sets the flag by writing to it. The wait performs no effect
 of its own, so it fits any row. The scheduler reads the flag in every
 round until the task wakes: with many tasks parked, wait for an `Event`
 instead.
+
+[Source of `waitFlag`](../../stdlib/async.mdk#L411)
 
 ## `waitAnyFlag`
 
@@ -228,9 +271,13 @@ waitAnyFlag : List (Ref Bool) -> Wait e
 waitAnyFlag flags
 ```
 
+Types: [`Ref`](runtime.md#ref), [`Wait`](#wait)
+
 A wait for any one of `flags` to become `True`, for `awaitAny`.
 
 With no flags the wait is never satisfied.
+
+[Source of `waitAnyFlag`](../../stdlib/async.mdk#L418)
 
 ## Events
 
@@ -240,6 +287,8 @@ With no flags the wait is never satisfied.
 newEvent : Unit -> Event
 ```
 
+Types: [`Event`](#event)
+
 A new event, not set.
 
 ```medaka
@@ -247,12 +296,16 @@ A new event, not set.
 False
 ```
 
+[Source of `newEvent`](../../stdlib/async.mdk#L428)
+
 ### `childEvent`
 
 ```
 childEvent : Event -> Event
 childEvent parent
 ```
+
+Types: [`Event`](#event)
 
 A new event that is set when `parent` is set, or on its own.
 
@@ -265,13 +318,19 @@ Setting the child leaves the parent as it was.
 (True, True)
 ```
 
+[Source of `childEvent`](../../stdlib/async.mdk#L440)
+
 ### `isEventSet`
 
 ```
 isEventSet : Event -> Bool
 ```
 
+Types: [`Event`](#event)
+
 Whether the event has been set, as of when the call is evaluated.
+
+[Source of `isEventSet`](../../stdlib/async.mdk#L449)
 
 ### `setEventInPlace`
 
@@ -280,10 +339,14 @@ setEventInPlace : Event -> Unit
 setEventInPlace event
 ```
 
+Types: [`Event`](#event)
+
 Sets the event, and with it every child made from it.
 
 Every task parked on one of them wakes. Setting an event that is set
 does nothing.
+
+[Source of `setEventInPlace`](../../stdlib/async.mdk#L459)
 
 ### `waitEvent`
 
@@ -291,6 +354,8 @@ does nothing.
 waitEvent : Event -> Wait e
 waitEvent event
 ```
+
+Types: [`Event`](#event), [`Wait`](#wait)
 
 A wait for `event` to be set, for `awaitAny`.
 
@@ -301,6 +366,8 @@ The wait performs no effect of its own, so it fits any row.
 True
 ```
 
+[Source of `waitEvent`](../../stdlib/async.mdk#L491)
+
 ### `waitAt`
 
 ```
@@ -308,10 +375,14 @@ waitAt : Instant -> Wait <Clock | e>
 waitAt instant
 ```
 
+Types: [`Instant`](time.instant.md#instant), [`Wait`](#wait)
+
 A wait for the clock to reach `instant`, for `awaitAny`.
 
 It reads the clock, so its row includes `Clock`. A moment that has
 already passed is satisfied at once.
+
+[Source of `waitAt`](../../stdlib/async.mdk#L558)
 
 ### `await`
 
@@ -319,6 +390,8 @@ already passed is satisfied at once.
 await : Task a -> Async e a
 await t
 ```
+
+Types: [`Task`](#task)
 
 The value of a spawned task, parking until the task has finished.
 
@@ -332,6 +405,8 @@ or in a finalizer is not cancelled, so there `await` panics on a task
 that was. `Task.join` of `async.task` answers `None` for a cancelled
 task instead.
 
+[Source of `await`](../../stdlib/async.mdk#L574)
+
 ### `waitTask`
 
 ```
@@ -339,10 +414,14 @@ waitTask : Task a -> Wait e
 waitTask t
 ```
 
+Types: [`Task`](#task), [`Wait`](#wait)
+
 A wait for a spawned task to finish, for `awaitAny`.
 
 Use it to wait for a task together with something else, and read the
 value afterwards with `finished`.
+
+[Source of `waitTask`](../../stdlib/async.mdk#L586)
 
 ### `finished`
 
@@ -350,8 +429,12 @@ value afterwards with `finished`.
 finished : Task a -> Option a
 ```
 
+Types: [`Task`](#task), [`Option`](core.md#option)
+
 The value of a spawned task that has finished, or `None` while it is
 still running. It does not park.
+
+[Source of `finished`](../../stdlib/async.mdk#L592)
 
 ### `wasCancelled`
 
@@ -359,11 +442,15 @@ still running. It does not park.
 wasCancelled : Task a -> Bool
 ```
 
+Types: [`Task`](#task)
+
 Whether the task was cancelled before it finished.
 
 A task is cancelled when the scope it belongs to is: by `Scope.cancel`,
 or with the task that opened the scope. `finished` answers `None` for
 such a task, as it does for one still running.
+
+[Source of `wasCancelled`](../../stdlib/async.mdk#L619)
 
 ### `concurrent`
 
@@ -376,6 +463,8 @@ Runs every task in the list and collects their values in input order.
 
 The tasks take turns with each other, and the result arrives once all of
 them have finished.
+
+[Source of `concurrent`](../../stdlib/async.mdk#L627)
 
 ### `concurrentAtMost`
 
@@ -398,6 +487,8 @@ starting anything.
 A task here holds its place from its start until it finishes, so tasks
 that wait for one another need a `Semaphore` instead.
 
+[Source of `concurrentAtMost`](../../stdlib/async.mdk#L659)
+
 ### `Semaphore`
 
 ```
@@ -409,12 +500,16 @@ A count of permits that tasks take with `withPermit`.
 Build one with `newSemaphore`. The type is abstract: a semaphore is only
 made, shared among tasks, and passed to `withPermit`.
 
+[Source of `Semaphore`](../../stdlib/async.mdk#L719)
+
 ### `newSemaphore`
 
 ```
 newSemaphore : Int -> Async e Semaphore
 newSemaphore n
 ```
+
+Types: [`Semaphore`](#semaphore)
 
 A semaphore with `n` permits, made when the program runs.
 
@@ -426,12 +521,16 @@ semaphore each time, so two runs do not share permits.
 "in"
 ```
 
+[Source of `newSemaphore`](../../stdlib/async.mdk#L728)
+
 ### `withPermit`
 
 ```
 withPermit : Semaphore -> Async e a -> Async e a
 withPermit sem task
 ```
+
+Types: [`Semaphore`](#semaphore)
 
 Runs `task` once a permit of `sem` is free, and answers its value.
 
@@ -462,6 +561,8 @@ share two permits and never more than two are inside at once:
 2
 ```
 
+[Source of `withPermit`](../../stdlib/async.mdk#L759)
+
 ## Cancelling
 
 ### `checkpoint`
@@ -485,6 +586,8 @@ finalizer it does nothing.
 > run (checkpoint (deferPure 7))
 7
 ```
+
+[Source of `checkpoint`](../../stdlib/async.mdk#L842)
 
 ### `attempt`
 
@@ -513,12 +616,16 @@ the one after every wake. It takes the steps of `liftIO`, and inside
 7
 ```
 
+[Source of `attempt`](../../stdlib/async.mdk#L864)
+
 ### `until`
 
 ```
 until : Wait e -> Async e a -> Async e (Option a)
 until trigger task
 ```
+
+Types: [`Wait`](#wait), [`Option`](core.md#option)
 
 Runs `task` until `trigger` is satisfied.
 
@@ -571,12 +678,16 @@ Some 7
 None
 ```
 
+[Source of `until`](../../stdlib/async.mdk#L928)
+
 ### `timeout`
 
 ```
 timeout : Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)
 timeout d task
 ```
+
+Types: [`Duration`](time.duration.md#duration), [`Option`](core.md#option)
 
 Runs `task` for at most `d`.
 
@@ -589,6 +700,8 @@ Some 7
 > run (timeout (millis 5) (deferThen (sleep (hours 1)) (_ => deferPure 7)))
 None
 ```
+
+[Source of `timeout`](../../stdlib/async.mdk#L942)
 
 ## Scopes
 
@@ -604,12 +717,16 @@ it to its body.
 The operations on it are in `async.scope`: `Scope.spawn`,
 `Scope.spawnTask`, `Scope.cancel` and `Scope.join`.
 
+[Source of `Scope`](../../stdlib/async.mdk#L1024)
+
 ### `scope`
 
 ```
 scope : (Scope -> Async e a) -> Async e a
 scope body
 ```
+
+Types: [`Scope`](#scope)
 
 Runs `body` with a scope, and answers its value once every task spawned
 through the scope has ended.
@@ -634,6 +751,8 @@ panics.
 7
 ```
 
+[Source of `scope`](../../stdlib/async.mdk#L1046)
+
 ### `spawnIn`
 
 ```
@@ -641,10 +760,14 @@ spawnIn : Scope -> Async e Unit -> Async e Unit
 spawnIn owner child
 ```
 
+Types: [`Scope`](#scope)
+
 Starts `child` as a task of the scope and continues at once.
 
 It is `Scope.spawn` of `async.scope`, which says what belonging to a
 scope means.
+
+[Source of `spawnIn`](../../stdlib/async.mdk#L1114)
 
 ### `spawnTaskIn`
 
@@ -653,9 +776,13 @@ spawnTaskIn : Scope -> Async e a -> Async e (Task a)
 spawnTaskIn owner act
 ```
 
+Types: [`Scope`](#scope), [`Task`](#task)
+
 Starts `act` as a task of the scope and returns a handle to its value.
 
 It is `Scope.spawnTask` of `async.scope`.
+
+[Source of `spawnTaskIn`](../../stdlib/async.mdk#L1122)
 
 ### `cancelScope`
 
@@ -664,9 +791,13 @@ cancelScope : Scope -> Async e Unit
 cancelScope owner
 ```
 
+Types: [`Scope`](#scope)
+
 Cancels the tasks of the scope, and not its body.
 
 It is `Scope.cancel` of `async.scope`.
+
+[Source of `cancelScope`](../../stdlib/async.mdk#L1135)
 
 ### `joinScope`
 
@@ -675,9 +806,13 @@ joinScope : Scope -> Async e Unit
 joinScope owner
 ```
 
+Types: [`Scope`](#scope)
+
 Waits until no task of the scope is running.
 
 It is `Scope.join` of `async.scope`.
+
+[Source of `joinScope`](../../stdlib/async.mdk#L1142)
 
 ### `race`
 
@@ -685,6 +820,8 @@ It is `Scope.join` of `async.scope`.
 race : List (Async e a) -> Async e (Option a)
 race tasks
 ```
+
+Types: [`Option`](core.md#option)
 
 Runs every task in the list and answers the value of the first to
 finish. The rest are cancelled.
@@ -703,6 +840,8 @@ Some 7
 > run (race ([] : List (Async <> Int)))
 None
 ```
+
+[Source of `race`](../../stdlib/async.mdk#L1170)
 
 ### `bracket`
 
@@ -736,6 +875,8 @@ itself. No task runs between the end of `acquire` and the start of `use`.
 ["close", "use", "open"]
 ```
 
+[Source of `bracket`](../../stdlib/async.mdk#L1226)
+
 ### `finally`
 
 ```
@@ -753,6 +894,8 @@ cancelled.
 ["cleanup", "work"]
 ```
 
+[Source of `finally`](../../stdlib/async.mdk#L1257)
+
 ### `onCancel`
 
 ```
@@ -765,6 +908,8 @@ finishes.
 
 `cleanup` runs as the release of a `bracket` does. Use it for what a
 task has set up and would have undone itself further on.
+
+[Source of `onCancel`](../../stdlib/async.mdk#L1266)
 
 ### `shield`
 
@@ -790,6 +935,8 @@ A task started outside the shield may be cancelled while the shielded
 one runs, so read it with `async.task.join`: `await` panics on a task
 that was cancelled.
 
+[Source of `shield`](../../stdlib/async.mdk#L1287)
+
 ### `run`
 
 ```
@@ -809,6 +956,8 @@ earliest deadline or the next descriptor event.
 
 Panics when the tasks that remain can never be woken.
 
+[Source of `run`](../../stdlib/async.mdk#L1302)
+
 ### `runMain`
 
 ```
@@ -820,4 +969,6 @@ runMain prog
 
 A `main : Async e Unit` is run through this automatically, under
 `medaka run` and in a built program alike.
+
+[Source of `runMain`](../../stdlib/async.mdk#L1319)
 

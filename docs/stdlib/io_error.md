@@ -2,6 +2,13 @@
 
 The error a file or network operation fails with.
 
+Import it in either form:
+
+```
+import io_error                      -- IoError.IoError
+import io_error.{Kind(..), IoError}  -- IoError
+```
+
 An `IoError` says what kind of failure it was, what the call was about and
 what the host said. Branch on `kind`, which is the same on every platform,
 and show the error with `display`:
@@ -67,12 +74,16 @@ names it.
 
 Instances: `Eq`, `Debug`
 
+[Source of `Kind`](../../stdlib/io_error.mdk#L41)
+
 ### `IoError`
 
 ```
 data IoError
   = IoError { kind : Kind, code : String, subject : Option String, message : String }
 ```
+
+Types: [`Kind`](#kind), [`Option`](core.md#option)
 
 A failed file or network operation.
 
@@ -84,6 +95,8 @@ subject.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-ioerror)
 
+[Source of `IoError`](../../stdlib/io_error.mdk#L81)
+
 ## Building one
 
 ### `new`
@@ -92,6 +105,8 @@ Instances: `Eq`, `Debug`, [`Display`](#display-ioerror)
 new : Kind -> String -> IoError
 new kind message
 ```
+
+Types: [`Kind`](#kind)
 
 An error of `kind` that this program raises itself, with no subject.
 
@@ -102,6 +117,8 @@ An error of `kind` that this program raises itself, with no subject.
 "EINVAL"
 ```
 
+[Source of `new`](../../stdlib/io_error.mdk#L109)
+
 ### `newAt`
 
 ```
@@ -109,12 +126,16 @@ newAt : String -> Kind -> String -> IoError
 newAt subject kind message
 ```
 
+Types: [`Kind`](#kind)
+
 An error of `kind` about `subject` that this program raises itself.
 
 ```medaka
 > display (newAt "out" AlreadyExists "already exists")
 "out: already exists"
 ```
+
+[Source of `newAt`](../../stdlib/io_error.mdk#L122)
 
 ### `fromHostText`
 
@@ -136,6 +157,8 @@ NotFound
 "No such file or directory"
 ```
 
+[Source of `fromHostText`](../../stdlib/io_error.mdk#L136)
+
 ### `fromHostTextAt`
 
 ```
@@ -152,6 +175,8 @@ Where the host repeated the subject in its text, the message drops it.
 > (fromHostTextAt "a.txt" "ENOENT: a.txt: No such file or directory").message
 "No such file or directory"
 ```
+
+[Source of `fromHostTextAt`](../../stdlib/io_error.mdk#L153)
 
 ### `toHostText`
 
@@ -173,11 +198,15 @@ code, one whose `code` is `"EUNKNOWN"`, is its `display` alone.
 "boom"
 ```
 
+[Source of `toHostText`](../../stdlib/io_error.mdk#L174)
+
 ### `kindOf`
 
 ```
 kindOf : String -> Kind
 ```
+
+Types: [`Kind`](#kind)
 
 The category of a host token.
 
@@ -190,6 +219,8 @@ AlreadyExists
 HostNotFound
 ```
 
+[Source of `kindOf`](../../stdlib/io_error.mdk#L187)
+
 ## Instances
 
 ### `Display IoError`
@@ -198,6 +229,10 @@ HostNotFound
 impl Display IoError
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders the subject and the message, as `out/log.txt:
 Permission denied`, and the message alone when there is no subject.
+
+[Source of `Display IoError`](../../stdlib/io_error.mdk#L90)
 

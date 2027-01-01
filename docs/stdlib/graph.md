@@ -3,6 +3,13 @@
 Directed graphs held in a `Map k (List k)`, each key mapped to the
 nodes it has an edge to.
 
+Import it in either form:
+
+```
+import graph                    -- Graph.topologicalSort
+import graph.{topologicalSort}  -- topologicalSort
+```
+
 An edge from one node to another means that the first depends on the
 second. The nodes of a graph are its keys and every node named in one of
 its lists; a node that appears only in a list has no edges of its own.
@@ -24,6 +31,8 @@ reachable : Ord k => List k -> Map k (List k) -> Set k
 reachable starts g
 ```
 
+Types: [`Ord`](core.md#ord), [`Map`](map.md#map-1), [`Set`](set.md#set-1)
+
 The nodes reachable from the starting nodes by following edges,
 the starting nodes included.
 
@@ -36,6 +45,8 @@ fromList [1, 2, 3]
 fromList [5]
 ```
 
+[Source of `reachable`](../../stdlib/graph.mdk#L68)
+
 ## Components
 
 ### `stronglyConnected`
@@ -44,6 +55,8 @@ fromList [5]
 stronglyConnected : Ord k => Map k (List k) -> List (List k)
 stronglyConnected g
 ```
+
+Types: [`Ord`](core.md#ord), [`Map`](map.md#map-1)
 
 The strongly connected components: the groups of nodes that all reach
 each other.
@@ -60,6 +73,8 @@ keys in ascending order finishes them.
 [["a"], ["b"], ["c"]]
 ```
 
+[Source of `stronglyConnected`](../../stdlib/graph.mdk#L119)
+
 ## Ordering
 
 ### `topologicalSort`
@@ -68,6 +83,8 @@ keys in ascending order finishes them.
 topologicalSort : Ord k => Map k (List k) -> Result (List k) (List k)
 topologicalSort g
 ```
+
+Types: [`Ord`](core.md#ord), [`Map`](map.md#map-1), [`Result`](core.md#result)
 
 Every node once, each after everything it depends on, or `Err` with
 the nodes of a cycle.
@@ -84,6 +101,8 @@ Ok ["log", "lib", "app"]
 Err [2, 3]
 ```
 
+[Source of `topologicalSort`](../../stdlib/graph.mdk#L211)
+
 ## Transformation
 
 ### `transpose`
@@ -92,6 +111,8 @@ Err [2, 3]
 transpose : Ord k => Map k (List k) -> Map k (List k)
 transpose g
 ```
+
+Types: [`Ord`](core.md#ord), [`Map`](map.md#map-1)
 
 The graph with every edge reversed.
 
@@ -102,4 +123,6 @@ maps to `[]`. Each list is ascending, and a duplicate edge appears once.
 > transpose (Map.fromList [(1, [2, 3]), (2, [3, 3])])
 fromList [(1, []), (2, [1]), (3, [1, 2])]
 ```
+
+[Source of `transpose`](../../stdlib/graph.mdk#L249)
 

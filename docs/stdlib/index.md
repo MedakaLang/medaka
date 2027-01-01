@@ -1,16 +1,159 @@
 # Library Index
 
-## [`args`](args.md)
+Each module has a page. For a module that a program imports, the page shows how. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).
+
+## Modules by purpose
+
+### Always in scope
+
+Every file can use these names without an import.
+
+* [`core`](core.md): The prelude: the basic types and interfaces, and the functions that work on them.
+* [`runtime`](runtime.md): The functions built into the runtime: output, input, files, text and math.
+
+### Text
+
+* [`string`](string.md): Operations on text: splitting, joining, searching, replacing and trimming.
+* [`char`](char.md): Operations on `Char`, one Unicode codepoint.
+* [`regex`](regex.md): Regular expressions, matched in linear time.
+* [`parser`](parser.md): Building a parser for a text format out of smaller parsers.
+* [`grapheme`](grapheme.md): Unicode extended grapheme clusters.
+* [`diff`](diff.md): Differences between two sequences, and between two texts in the unified format that `diff -u` prints.
+
+### Collections
+
+* [`list`](list.md): Operations on lists: sorting, searching, splitting, grouping and zipping.
+* [`map`](map.md): An immutable map from keys to values, ordered by key.
+* [`set`](set.md): An immutable set of distinct elements, ordered by `Ord`.
+* [`array`](array.md): Fixed-size arrays with constant-time indexing.
+* [`vector`](vector.md): A growable, mutable array.
+* [`hash_map`](hash_map.md): A mutable hash table from keys to values.
+* [`hash_set`](hash_set.md): A mutable set of distinct elements, keyed by hash.
+* [`deque`](deque.md): An immutable queue that adds and removes at both ends.
+* [`heap`](heap.md): A persistent priority queue, smallest element first.
+* [`keyed_heap`](keyed_heap.md): A persistent priority queue in which every entry has a key.
+* [`non_empty`](non_empty.md): A list with at least one element.
+* [`seq`](seq.md): Lazy, reusable sequences of values.
+* [`graph`](graph.md): Directed graphs held in a `Map k (List k)`, each key mapped to the nodes it has an edge to.
+
+### Files and directories
+
+* [`fs`](fs.md): Files and directories: reading, writing, copying, listing, searching and removing them.
+* [`path`](path.md): File paths as text: joining them, taking them apart and simplifying them.
+* [`temp`](temp.md): Private temporary files and directories, made in a directory you choose.
+* [`file`](file.md): Open files, read or written a piece at a time.
+* [`file_mode`](file_mode.md): Owner-only file permissions and private file writes.
+* [`io_error`](io_error.md): The error a file or network operation fails with.
+
+### Command-line programs and processes
+
+* [`args`](args.md): A command-line argument parser.
+* [`env`](env.md): The process's environment: its variables, arguments, working directory and executable, and the machine it runs on.
+* [`io`](io.md): Printing to standard error, printing values for debugging, and running a command.
+* [`log`](log.md): Structured logging through a logger that the caller passes in as a value.
+* [`term`](term.md): Whether input and output are connected to a terminal, how big the terminal is, and whether to use color.
+* [`term.style`](term.style.md): Text with colors and attributes such as bold, for a terminal.
+* [`process`](process.md): Running other programs, to their end or alongside this one.
+* [`signal`](signal.md): Handling signals, such as the one Ctrl-C sends, so that a program can clean up before it ends.
+
+### Data formats
+
+* [`json`](json.md): Reading, building and writing JSON.
+* [`json.decoder`](json.decoder.md): Composable decoders from JSON values to application types.
+* [`json.encoder`](json.encoder.md): Builders that turn application values into JSON values.
+* [`csv`](csv.md): Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as the delimiter.
+* [`toml`](toml.md): A reader for a subset of TOML.
+* [`validation`](validation.md): A result type that collects every error instead of stopping at the first.
+
+### Numbers
+
+* [`int`](int.md): Operations on `Int`: its text forms, exact division, and integer powers.
+* [`float`](float.md): Operations on `Float`: its text forms, rounding to an integer, and the tests for NaN and infinity.
+* [`math`](math.md): Floating-point math: angles, interpolation, logarithms and statistics.
+* [`random`](random.md): Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
+* [`random.generator`](random.generator.md): Random values without effects: each call takes a generator and returns a value and the next generator.
+* [`u8`](u8.md): Unsigned 8-bit integers, the `U8` type.
+* [`u16`](u16.md): Unsigned 16-bit integers, the `U16` type.
+* [`u32`](u32.md): Unsigned 32-bit integers, the `U32` type.
+* [`u64`](u64.md): Unsigned 64-bit integers, the `U64` type.
+* [`i32`](i32.md): Signed 32-bit integers, the `I32` type.
+* [`i64`](i64.md): Signed 64-bit integers, the `I64` type.
+
+### Dates and times
+
+* [`time`](time.md): The host clock: the time now, intervals, and waiting.
+* [`time.date`](time.date.md): A calendar date, with no time of day.
+* [`time.time_of_day`](time.time_of_day.md): A time of day, to the millisecond, with no date.
+* [`time.date_time`](time.date_time.md): A date and time in UTC, to the millisecond.
+* [`time.offset`](time.offset.md): A fixed offset from UTC.
+* [`time.duration`](time.duration.md): Spans of time, to the nanosecond.
+* [`time.instant`](time.instant.md): Readings of the monotonic clock, for measuring how long something took.
+
+### Concurrency
+
+* [`async`](async.md): Cooperative concurrency: tasks that take turns on one thread.
+* [`async.scope`](async.scope.md): Starting tasks that all end before the block that started them returns.
+* [`async.channel`](async.channel.md): Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
+* [`async.task`](async.task.md): Waiting for a spawned task that may have been cancelled.
+* [`async.cancel_token`](async.cancel_token.md): Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
+* [`async.deadline`](async.deadline.md): Time limits for tasks: a `Deadline` is a moment after which an operation gives up.
+* [`process_async`](process_async.md): Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
+* [`stdio_async`](stdio_async.md): The program's own standard input and output as a byte channel, for the async scheduler.
+
+### Network
+
+* [`http`](http.md): HTTP/1.1 messages as bytes: parsing requests and responses, and building responses.
+* [`net`](net.md): TCP connections and name resolution.
+* [`net_async`](net_async.md): TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
+* [`net.ip_addr`](net.ip_addr.md): IPv4 and IPv6 addresses.
+* [`net.ip_prefix`](net.ip_prefix.md): IP networks written as an address and a prefix length, `10.0.0.0/8`.
+* [`net.socket_addr`](net.socket_addr.md): An IP address and a port number.
+
+### Testing
+
+* [`test`](test.md): Assertions for unit tests.
+* [`benchmark`](benchmark.md): Measures how long a function takes to run and how much it allocates.
+
+### Bytes, encodings and hashes
+
+* [`bytes`](bytes.md): An immutable string of bytes.
+* [`mut_bytes`](mut_bytes.md): A mutable string of bytes, fixed at its allocated length.
+* [`byte_builder`](byte_builder.md): Writing binary formats: integers and bytes, in either byte order.
+* [`byte_parser`](byte_parser.md): Parser combinators over `Bytes`.
+* [`hex`](hex.md): Hexadecimal encoding and decoding.
+* [`base64`](base64.md): Base64 encoding and decoding, per RFC 4648.
+* [`base32`](base32.md): Base32 encoding and decoding, per RFC 4648.
+* [`percent`](percent.md): Percent encoding for URI components.
+* [`crypto.sha256`](crypto.sha256.md): SHA-256 hashing of a byte string (FIPS 180-4).
+* [`crypto.sha256_fast`](crypto.sha256_fast.md): Faster SHA-256, for data that is not secret.
+* [`crypto.hmac`](crypto.hmac.md): HMAC-SHA-256 (RFC 2104) over byte strings.
+* [`crypto.sha1`](crypto.sha1.md): SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
+* [`checksum.crc32`](checksum.crc32.md): The CRC-32 checksum of a byte string, the checksum of gzip, zip and PNG.
+* [`checksum.crc32c`](checksum.crc32c.md): The CRC-32C checksum of a byte string, the Castagnoli variant of CRC-32.
+
+### Support modules
+
+These were written for the library itself and its tests. Programs rarely import one.
+
+* [`fs_host`](fs_host.md): The file primitives under a second name, for `fs` to call.
+* [`env_host`](env_host.md): The environment primitives under a second name, for `env` to call.
+* [`grapheme_data`](grapheme_data.md): Unicode 17.0.0 grapheme break property tables.
+* [`checksum.crc_table`](checksum.crc_table.md): Table-driven CRC-32 checksums over any reflected polynomial.
+* [`test_process`](test_process.md): Assertions for a test that runs a program.
+
+## Names by module
+
+### [`args`](args.md)
 
 A command-line argument parser.
 
-- [`Arity`](args.md#arity): `data Arity = Switch | Value … | ValueList … | OneOf … | IntValue … | FloatValue …`
+- [`Arity`](args.md#arity): `data Arity = Switch | Value String | ValueList String | OneOf (List String) String | IntValue String | FloatValue String`
 - [`Visibility`](args.md#visibility): `data Visibility = Public | Internal`
 - [`Unknown`](args.md#unknown): `data Unknown = RejectUnknown | CollectUnknown`
 - [`Trailing`](args.md#trailing): `data Trailing = TrailingReject | TrailingRaw | TrailingAfterSeparator`
-- [`FlagSpec`](args.md#flagspec): `data FlagSpec = FlagSpec …`
-- [`ArgSpec`](args.md#argspec): `data ArgSpec = ArgSpec …`
-- [`Args`](args.md#args-1): `data Args = Args …`
+- [`FlagSpec`](args.md#flagspec): `data FlagSpec = FlagSpec { names : List String, arity : Arity, summary : String, visibility : Visibility }`
+- [`ArgSpec`](args.md#argspec): `data ArgSpec = ArgSpec { program : String, verb : String, flags : List FlagSpec, trailing : Trailing, unknown : Unknown, strictDash : Bool, operands : String, takesOperands : Bool }`
+- [`Args`](args.md#args-1): `data Args = Args { given : List (String, Option String), positionals : List String, rest : List String, aliases : List (String, String) }`
 - [`switch`](args.md#switch): `List String -> String -> FlagSpec`
 - [`value`](args.md#value): `List String -> String -> String -> FlagSpec`
 - [`valueList`](args.md#valuelist): `List String -> String -> String -> FlagSpec`
@@ -48,9 +191,9 @@ A command-line argument parser.
 - [`flagFloat`](args.md#flagfloat): `String -> Args -> Option Float`
 - [`flagValues`](args.md#flagvalues): `String -> Args -> List String`
 
-## [`array`](array.md)
+### [`array`](array.md)
 
-Operations on `Array a`.
+Fixed-size arrays with constant-time indexing.
 
 - [`singleton`](array.md#singleton): `a -> Array a`
 - [`make`](array.md#make): `Int -> a -> Array a`
@@ -98,7 +241,7 @@ Operations on `Array a`.
 - [`mapWithIndex`](array.md#mapwithindex): `(Int -> a -> <e> b) -> Array a -> <e> Array b`
 - [`indexed`](array.md#indexed): `Array a -> Array (Int, a)`
 
-## [`async`](async.md)
+### [`async`](async.md)
 
 Cooperative concurrency: tasks that take turns on one thread.
 
@@ -148,7 +291,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`run`](async.md#run): `Async e a -> <e> a`
 - [`runMain`](async.md#runmain): `Async e Unit -> <e> Unit`
 
-## [`async.cancel_token`](async.cancel_token.md)
+### [`async.cancel_token`](async.cancel_token.md)
 
 Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
 
@@ -161,7 +304,7 @@ Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
 - [`isCancelledNow`](async.cancel_token.md#iscancellednow): `CancelToken -> Bool`
 - [`wait`](async.cancel_token.md#wait): `CancelToken -> Wait e`
 
-## [`async.channel`](async.channel.md)
+### [`async.channel`](async.channel.md)
 
 Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
 
@@ -172,7 +315,7 @@ Channels between tasks: a `Channel` is a bounded first-in first-out queue that o
 - [`recv`](async.channel.md#recv): `Channel a -> Async e (Option a)`
 - [`close`](async.channel.md#close): `Channel a -> Async e Unit`
 
-## [`async.deadline`](async.deadline.md)
+### [`async.deadline`](async.deadline.md)
 
 Time limits for tasks: a `Deadline` is a moment after which an operation gives up.
 
@@ -185,9 +328,9 @@ Time limits for tasks: a `Deadline` is a moment after which an operation gives u
 - [`expiredNow`](async.deadline.md#expirednow): `Deadline -> <Clock> Bool`
 - [`remaining`](async.deadline.md#remaining): `Deadline -> <Clock> Option Duration`
 
-## [`async.scope`](async.scope.md)
+### [`async.scope`](async.scope.md)
 
-Tasks that belong to the code that started them.
+Starting tasks that all end before the block that started them returns.
 
 - [`Scope`](async.scope.md#scope): `data Scope  -- abstract: the constructors are not exported`
 - [`scope`](async.scope.md#scope-1): `(Scope -> Async e a) -> Async e a`
@@ -196,20 +339,20 @@ Tasks that belong to the code that started them.
 - [`cancel`](async.scope.md#cancel): `Scope -> Async e Unit`
 - [`join`](async.scope.md#join): `Scope -> Async e Unit`
 
-## [`async.task`](async.task.md)
+### [`async.task`](async.task.md)
 
 Waiting for a spawned task that may have been cancelled.
 
 - [`join`](async.task.md#join): `Task a -> Async e (Option a)`
 
-## [`base32`](base32.md)
+### [`base32`](base32.md)
 
 Base32 encoding and decoding, per RFC 4648.
 
 - [`encode`](base32.md#encode): `Bytes -> String`
 - [`decode`](base32.md#decode): `String -> Result String Bytes`
 
-## [`base64`](base64.md)
+### [`base64`](base64.md)
 
 Base64 encoding and decoding, per RFC 4648.
 
@@ -222,22 +365,22 @@ Base64 encoding and decoding, per RFC 4648.
 - [`decodeUrlSafeUnpadded`](base64.md#decodeurlsafeunpadded): `String -> Result String Bytes`
 - [`decodeString`](base64.md#decodestring): `String -> Result String String`
 
-## [`benchmark`](benchmark.md)
+### [`benchmark`](benchmark.md)
 
 Measures how long a function takes to run and how much it allocates.
 
 - [`Options`](benchmark.md#options): `data Options = Options { budget : Duration, samples : Int }`
 - [`options`](benchmark.md#options-1): `Options`
-- [`Measurement`](benchmark.md#measurement): `data Measurement = Measurement …`
+- [`Measurement`](benchmark.md#measurement): `data Measurement = Measurement { name : String, runs : Int, nanosPerRun : Float, sampleNanos : List Float, bytesPerRun : Float }`
 - [`run`](benchmark.md#run): `String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
 - [`runWith`](benchmark.md#runwith): `Options -> String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
 - [`allocated`](benchmark.md#allocated): `Int -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float`
 - [`table`](benchmark.md#table): `List Measurement -> String`
 - [`json`](benchmark.md#json): `Measurement -> Json`
 
-## [`byte_builder`](byte_builder.md)
+### [`byte_builder`](byte_builder.md)
 
-A buffer for building byte arrays.
+Writing binary formats: integers and bytes, in either byte order.
 
 - [`Builder`](byte_builder.md#builder): `data Builder  -- abstract: the constructors are not exported`
 - [`new`](byte_builder.md#new): `Unit -> Builder`
@@ -260,7 +403,7 @@ A buffer for building byte arrays.
 - [`emitLeSint`](byte_builder.md#emitlesint): `Int -> Int -> Builder -> Unit`
 - [`emitLeUint`](byte_builder.md#emitleuint): `Int -> Int -> Builder -> Unit`
 
-## [`byte_parser`](byte_parser.md)
+### [`byte_parser`](byte_parser.md)
 
 Parser combinators over `Bytes`.
 
@@ -302,7 +445,7 @@ Parser combinators over `Bytes`.
 - [`run`](byte_parser.md#run): `ByteParser a -> Bytes -> Result String a`
 - [`runWithin`](byte_parser.md#runwithin): `Int -> Int -> ByteParser a -> Bytes -> Result String a`
 
-## [`bytes`](bytes.md)
+### [`bytes`](bytes.md)
 
 An immutable string of bytes.
 
@@ -344,7 +487,7 @@ An immutable string of bytes.
 - [`adoptByteBlockUnsafe`](bytes.md#adoptbyteblockunsafe): `ByteBlock -> Bytes`
 - [`lendByteBlockUnsafe`](bytes.md#lendbyteblockunsafe): `Bytes -> ByteBlock`
 
-## [`char`](char.md)
+### [`char`](char.md)
 
 Operations on `Char`, one Unicode codepoint.
 
@@ -362,21 +505,21 @@ Operations on `Char`, one Unicode codepoint.
 - [`toDigit`](char.md#todigit): `Char -> Option Int`
 - [`fromDigit`](char.md#fromdigit): `Int -> Option Char`
 
-## [`checksum.crc32`](checksum.crc32.md)
+### [`checksum.crc32`](checksum.crc32.md)
 
 The CRC-32 checksum of a byte string, the checksum of gzip, zip and PNG.
 
 - [`digest`](checksum.crc32.md#digest): `Bytes -> U32`
 - [`update`](checksum.crc32.md#update): `Bytes -> U32 -> U32`
 
-## [`checksum.crc32c`](checksum.crc32c.md)
+### [`checksum.crc32c`](checksum.crc32c.md)
 
 The CRC-32C checksum of a byte string, the Castagnoli variant of CRC-32.
 
 - [`digest`](checksum.crc32c.md#digest): `Bytes -> U32`
 - [`update`](checksum.crc32c.md#update): `Bytes -> U32 -> U32`
 
-## [`checksum.crc_table`](checksum.crc_table.md)
+### [`checksum.crc_table`](checksum.crc_table.md)
 
 Table-driven CRC-32 checksums over any reflected polynomial.
 
@@ -384,9 +527,9 @@ Table-driven CRC-32 checksums over any reflected polynomial.
 - [`fromPolynomial`](checksum.crc_table.md#frompolynomial): `U32 -> CrcTable`
 - [`update`](checksum.crc_table.md#update): `CrcTable -> Bytes -> U32 -> U32`
 
-## [`core`](core.md)
+### [`core`](core.md)
 
-The prelude: the types, interfaces, and functions every Medaka program can use without an import.
+The prelude: the basic types and interfaces, and the functions that work on them.
 
 - [`Ordering`](core.md#ordering): `data Ordering = Lt | Eq | Gt`
 - [`Option`](core.md#option): `data Option a = Some a | None`
@@ -549,7 +692,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`shrink`](core.md#arbitrary): `Arbitrary a => a -> List a`
 - [`arbitraryString`](core.md#arbitrarystring): `Unit -> <Rand> String`
 - [`arbitraryList`](core.md#arbitrarylist): `(Unit -> <Rand> a) -> Int -> <Rand> List a`
-- [`Rep`](core.md#rep): `data Rep = RCon … | RRecord … | RInt … | RFloat … | RString … | RBool … | RChar … | RUnit`
+- [`Rep`](core.md#rep): `data Rep = RCon String (List Rep) | RRecord String (List RField) | RInt Int | RFloat Float | RString String | RBool Bool | RChar Char | RUnit`
 - [`RField`](core.md#rfield): `data RField = RField { fieldName : String, fieldRep : Rep }`
 - [`Generic`](core.md#generic): `interface Generic a`
   - [`toRep`](core.md#generic): `Generic a => a -> Rep`
@@ -561,7 +704,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`VmSession`](core.md#vmsession): `extern data VmSession`
 - [`VmValue`](core.md#vmvalue): `extern data VmValue`
 
-## [`crypto.hmac`](crypto.hmac.md)
+### [`crypto.hmac`](crypto.hmac.md)
 
 HMAC-SHA-256 (RFC 2104) over byte strings.
 
@@ -571,13 +714,13 @@ HMAC-SHA-256 (RFC 2104) over byte strings.
 - [`sha256Key`](crypto.hmac.md#sha256key): `Bytes -> HmacSha256Key`
 - [`sha256WithKey`](crypto.hmac.md#sha256withkey): `HmacSha256Key -> Bytes -> Bytes`
 
-## [`crypto.sha1`](crypto.sha1.md)
+### [`crypto.sha1`](crypto.sha1.md)
 
 SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
 
 - [`digest`](crypto.sha1.md#digest): `Bytes -> Bytes`
 
-## [`crypto.sha256`](crypto.sha256.md)
+### [`crypto.sha256`](crypto.sha256.md)
 
 SHA-256 hashing of a byte string (FIPS 180-4).
 
@@ -585,13 +728,13 @@ SHA-256 hashing of a byte string (FIPS 180-4).
 - [`foldKeyBlock`](crypto.sha256.md#foldkeyblock): `Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)`
 - [`digest`](crypto.sha256.md#digest): `Bytes -> Bytes`
 
-## [`crypto.sha256_fast`](crypto.sha256_fast.md)
+### [`crypto.sha256_fast`](crypto.sha256_fast.md)
 
-SHA-256 of non-secret data, computed in the runtime.
+Faster SHA-256, for data that is not secret.
 
 - [`digest`](crypto.sha256_fast.md#digest): `Bytes -> Bytes`
 
-## [`csv`](csv.md)
+### [`csv`](csv.md)
 
 Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as the delimiter.
 
@@ -601,9 +744,9 @@ Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as 
 - [`render`](csv.md#render): `List (List String) -> String`
 - [`renderWith`](csv.md#renderwith): `Char -> List (List String) -> String`
 
-## [`deque`](deque.md)
+### [`deque`](deque.md)
 
-A persistent FIFO and double-ended queue.
+An immutable queue that adds and removes at both ends.
 
 - [`Deque`](deque.md#deque-1): `data Deque a  -- abstract: the constructors are not exported`
 - [`fromList`](deque.md#fromlist): `List a -> Deque a`
@@ -615,7 +758,7 @@ A persistent FIFO and double-ended queue.
 - [`peekBack`](deque.md#peekback): `Deque a -> Option a`
 - [`size`](deque.md#size): `Deque a -> Int`
 
-## [`diff`](diff.md)
+### [`diff`](diff.md)
 
 Differences between two sequences, and between two texts in the unified format that `diff -u` prints.
 
@@ -623,7 +766,7 @@ Differences between two sequences, and between two texts in the unified format t
 - [`editScript`](diff.md#editscript): `Eq a => List a -> List a -> List (Edit a)`
 - [`unified`](diff.md#unified): `Int -> (String, String) -> (String, String) -> String`
 
-## [`env`](env.md)
+### [`env`](env.md)
 
 The process's environment: its variables, arguments, working directory and executable, and the machine it runs on.
 
@@ -644,7 +787,7 @@ The process's environment: its variables, arguments, working directory and execu
 - [`hostName`](env.md#hostname): `Unit -> <Env> String`
 - [`cpuCount`](env.md#cpucount): `Unit -> <Env> Int`
 
-## [`env_host`](env_host.md)
+### [`env_host`](env_host.md)
 
 The environment primitives under a second name, for `env` to call.
 
@@ -652,9 +795,9 @@ The environment primitives under a second name, for `env` to call.
 - [`currentDirRaw`](env_host.md#currentdirraw): `Unit -> <Env> Result String String`
 - [`executablePathRaw`](env_host.md#executablepathraw): `Unit -> <Env> String`
 
-## [`file`](file.md)
+### [`file`](file.md)
 
-Scoped binary file access with explicit read and write failures.
+Open files, read or written a piece at a time.
 
 - [`Reader`](file.md#reader): `data Reader (path : Authority FileRead)  -- abstract: the constructors are not exported`
 - [`Writer`](file.md#writer): `data Writer (path : Authority FileWrite)  -- abstract: the constructors are not exported`
@@ -676,7 +819,7 @@ Scoped binary file access with explicit read and write failures.
 - [`withAppender`](file.md#withappender): `(path : String) -> (Writer path -> <FileWrite path | e> Result IoError a) -> <FileWrite path | e> Result IoError a`
 - [`sameContent`](file.md#samecontent): `(a : String) -> (b : String) -> <FileRead a, FileRead b> Result IoError Bool`
 
-## [`file_mode`](file_mode.md)
+### [`file_mode`](file_mode.md)
 
 Owner-only file permissions and private file writes.
 
@@ -684,7 +827,7 @@ Owner-only file permissions and private file writes.
 - [`isPrivateMode`](file_mode.md#isprivatemode): `Int -> Bool`
 - [`writeFilePrivate`](file_mode.md#writefileprivate): `(path : String) -> String -> <FileWrite path> Result IoError Unit`
 
-## [`float`](float.md)
+### [`float`](float.md)
 
 Operations on `Float`: its text forms, rounding to an integer, and the tests for NaN and infinity.
 
@@ -700,9 +843,9 @@ Operations on `Float`: its text forms, rounding to an integer, and the tests for
 - [`isInfinite`](float.md#isinfinite): `Float -> Bool`
 - [`isFinite`](float.md#isfinite): `Float -> Bool`
 
-## [`fs`](fs.md)
+### [`fs`](fs.md)
 
-Files and directories: reading, writing, listing, walking and removing them.
+Files and directories: reading, writing, copying, listing, searching and removing them.
 
 - [`readFile`](fs.md#readfile): `(path : String) -> <FileRead path> Result IoError String`
 - [`readFileBytes`](fs.md#readfilebytes): `(path : String) -> <FileRead path> Result IoError Bytes`
@@ -756,7 +899,7 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`fixtureDirs`](fs.md#fixturedirs): `String -> <FileRead> Result String (List String)`
 - [`expectUnitCount`](fs.md#expectunitcount): `Int -> List a -> Result String Unit`
 
-## [`fs_host`](fs_host.md)
+### [`fs_host`](fs_host.md)
 
 The file primitives under a second name, for `fs` to call.
 
@@ -779,7 +922,7 @@ The file primitives under a second name, for `fs` to call.
 - [`setModifiedTimeRaw`](fs_host.md#setmodifiedtimeraw): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`fsyncRaw`](fs_host.md#fsyncraw): `(path : String) -> <FileWrite path> Result String Unit`
 
-## [`graph`](graph.md)
+### [`graph`](graph.md)
 
 Directed graphs held in a `Map k (List k)`, each key mapped to the nodes it has an edge to.
 
@@ -788,7 +931,7 @@ Directed graphs held in a `Map k (List k)`, each key mapped to the nodes it has 
 - [`topologicalSort`](graph.md#topologicalsort): `Ord k => Map k (List k) -> Result (List k) (List k)`
 - [`transpose`](graph.md#transpose): `Ord k => Map k (List k) -> Map k (List k)`
 
-## [`grapheme`](grapheme.md)
+### [`grapheme`](grapheme.md)
 
 Unicode extended grapheme clusters.
 
@@ -801,7 +944,7 @@ Unicode extended grapheme clusters.
 - [`split`](grapheme.md#split): `String -> List String`
 - [`toSeq`](grapheme.md#toseq): `String -> Seq.Seq String`
 
-## [`grapheme_data`](grapheme_data.md)
+### [`grapheme_data`](grapheme_data.md)
 
 Unicode 17.0.0 grapheme break property tables.
 
@@ -811,7 +954,7 @@ Unicode 17.0.0 grapheme break property tables.
 - [`conjunctProperty`](grapheme_data.md#conjunctproperty): `Int -> Int`
 - [`eastAsianWide`](grapheme_data.md#eastasianwide): `Int -> Bool`
 
-## [`hash_map`](hash_map.md)
+### [`hash_map`](hash_map.md)
 
 A mutable hash table from keys to values.
 
@@ -843,7 +986,7 @@ A mutable hash table from keys to values.
 - [`values`](hash_map.md#values): `HashMap k v -> List v`
 - [`foldWithKey`](hash_map.md#foldwithkey): `(b -> k -> v -> <e> b) -> b -> HashMap k v -> <e> b`
 
-## [`hash_set`](hash_set.md)
+### [`hash_set`](hash_set.md)
 
 A mutable set of distinct elements, keyed by hash.
 
@@ -864,7 +1007,7 @@ A mutable set of distinct elements, keyed by hash.
 - [`isDisjoint`](hash_set.md#isdisjoint): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 - [`isSubsetOf`](hash_set.md#issubsetof): `(Eq a, Hashable a) => HashSet a -> HashSet a -> Bool`
 
-## [`heap`](heap.md)
+### [`heap`](heap.md)
 
 A persistent priority queue, smallest element first.
 
@@ -878,7 +1021,7 @@ A persistent priority queue, smallest element first.
 - [`merge`](heap.md#merge): `Heap a -> Heap a -> Heap a`
 - [`size`](heap.md#size): `Heap a -> Int`
 
-## [`hex`](hex.md)
+### [`hex`](hex.md)
 
 Hexadecimal encoding and decoding.
 
@@ -888,9 +1031,9 @@ Hexadecimal encoding and decoding.
 - [`decode`](hex.md#decode): `String -> Result String Bytes`
 - [`decodeString`](hex.md#decodestring): `String -> Result String String`
 
-## [`http`](http.md)
+### [`http`](http.md)
 
-HTTP/1.1 message framing: request parsing, response building, and response parsing, over bytes the caller supplies.
+HTTP/1.1 messages as bytes: parsing requests and responses, and building responses.
 
 - [`maxRequestBytes`](http.md#maxrequestbytes): `Int`
 - [`maxHeaderBytes`](http.md#maxheaderbytes): `Int`
@@ -976,7 +1119,7 @@ HTTP/1.1 message framing: request parsing, response building, and response parsi
 - [`parseMediaType`](http.md#parsemediatype): `Bytes -> Result String MediaType`
 - [`decodeRequestBody`](http.md#decoderequestbody): `Request -> Result String DecodedBody`
 
-## [`i32`](i32.md)
+### [`i32`](i32.md)
 
 Signed 32-bit integers, the `I32` type.
 
@@ -995,7 +1138,7 @@ Signed 32-bit integers, the `I32` type.
 - [`shiftLeft`](i32.md#shiftleft): `I32 -> Int -> I32`
 - [`shiftRight`](i32.md#shiftright): `I32 -> Int -> I32`
 
-## [`i64`](i64.md)
+### [`i64`](i64.md)
 
 Signed 64-bit integers, the `I64` type.
 
@@ -1013,7 +1156,7 @@ Signed 64-bit integers, the `I64` type.
 - [`shiftLeft`](i64.md#shiftleft): `I64 -> Int -> I64`
 - [`shiftRight`](i64.md#shiftright): `I64 -> Int -> I64`
 
-## [`int`](int.md)
+### [`int`](int.md)
 
 Operations on `Int`: its text forms, exact division, and integer powers.
 
@@ -1029,24 +1172,24 @@ Operations on `Int`: its text forms, exact division, and integer powers.
 - [`lcm`](int.md#lcm): `Int -> Int -> Int`
 - [`pow`](int.md#pow): `Int -> Int -> Int`
 
-## [`io`](io.md)
+### [`io`](io.md)
 
-Output to standard error, debug printing, and running programs.
+Printing to standard error, printing values for debugging, and running a command.
 
-- [`ownerOnlyMode`](io.md#owneronlymode): `Int`
-- [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
 - [`eprint`](io.md#eprint): `Display a => a -> <Stderr> Unit`
 - [`eprintln`](io.md#eprintln): `Display a => a -> <Stderr> Unit`
 - [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
 - [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
+- [`ownerOnlyMode`](io.md#owneronlymode): `Int`
+- [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
 
-## [`io_error`](io_error.md)
+### [`io_error`](io_error.md)
 
 The error a file or network operation fails with.
 
 - [`Kind`](io_error.md#kind): `data Kind = NotFound | PermissionDenied | NotCapable | AlreadyExists | NotADirectory | IsADirectory | DirectoryNotEmpty | InvalidInput | InvalidData | Closed | TimedOut | WouldBlock | Interrupted | ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | AddressInUse | AddressNotAvailable | HostNotFound | HostUnreachable | NetworkUnreachable | StorageFull | ReadOnlyFilesystem | CrossesDevices | ResourceBusy | TooManyOpenFiles | Unsupported | Other`
-- [`IoError`](io_error.md#ioerror): `data IoError = IoError …`
+- [`IoError`](io_error.md#ioerror): `data IoError = IoError { kind : Kind, code : String, subject : Option String, message : String }`
 - [`new`](io_error.md#new): `Kind -> String -> IoError`
 - [`newAt`](io_error.md#newat): `String -> Kind -> String -> IoError`
 - [`fromHostText`](io_error.md#fromhosttext): `String -> IoError`
@@ -1054,11 +1197,11 @@ The error a file or network operation fails with.
 - [`toHostText`](io_error.md#tohosttext): `IoError -> String`
 - [`kindOf`](io_error.md#kindof): `String -> Kind`
 
-## [`json`](json.md)
+### [`json`](json.md)
 
-A JSON value type with a parser and a serializer.
+Reading, building and writing JSON.
 
-- [`Json`](json.md#json-1): `data Json = JNull | JBool … | JInt … | JFloat … | JString … | JArray … | JObject …`
+- [`Json`](json.md#json-1): `data Json = JNull | JBool Bool | JInt Int | JFloat Float | JString String | JArray (Array Json) | JObject (Array (String, Json))`
 - [`jArray`](json.md#jarray): `List Json -> Json`
 - [`jObject`](json.md#jobject): `List (String, Json) -> Json`
 - [`render`](json.md#render): `Json -> String`
@@ -1077,12 +1220,12 @@ A JSON value type with a parser and a serializer.
 - [`parseLines`](json.md#parselines): `String -> List (Result String Json)`
 - [`renderLines`](json.md#renderlines): `List Json -> String`
 
-## [`json.decoder`](json.decoder.md)
+### [`json.decoder`](json.decoder.md)
 
 Composable decoders from JSON values to application types.
 
 - [`PathSegment`](json.decoder.md#pathsegment): `data PathSegment = Field String | Index Int`
-- [`DecodeProblem`](json.decoder.md#decodeproblem): `data DecodeProblem = Expected … | MissingField … | MissingIndex … | CustomFailure … | NoAlternatives`
+- [`DecodeProblem`](json.decoder.md#decodeproblem): `data DecodeProblem = Expected String String | MissingField String | MissingIndex Int | CustomFailure String | NoAlternatives`
 - [`DecodeError`](json.decoder.md#decodeerror): `data DecodeError = DecodeError (List PathSegment) DecodeProblem`
 - [`errorMessage`](json.decoder.md#errormessage): `DecodeError -> String`
 - [`DecoderE`](json.decoder.md#decodere): `data DecoderE (e : Effect) a = DecoderE (Json -> <e> Result DecodeError a)`
@@ -1103,7 +1246,7 @@ Composable decoders from JSON values to application types.
 - [`oneOf`](json.decoder.md#oneof): `List (DecoderE e a) -> DecoderE e a`
 - [`failWith`](json.decoder.md#failwith): `String -> DecoderE e a`
 
-## [`json.encoder`](json.encoder.md)
+### [`json.encoder`](json.encoder.md)
 
 Builders that turn application values into JSON values.
 
@@ -1116,7 +1259,7 @@ Builders that turn application values into JSON values.
 - [`optionalField`](json.encoder.md#optionalfield): `String -> (a -> <e> Json) -> Option a -> <e> Member`
 - [`object`](json.encoder.md#object): `List Member -> Json`
 
-## [`keyed_heap`](keyed_heap.md)
+### [`keyed_heap`](keyed_heap.md)
 
 A persistent priority queue in which every entry has a key.
 
@@ -1137,13 +1280,10 @@ A persistent priority queue in which every entry has a key.
 - [`deleteMin`](keyed_heap.md#deletemin): `Ord k => KeyedHeap k p v -> KeyedHeap k p v`
 - [`atMostView`](keyed_heap.md#atmostview): `(Ord k, Ord p) => p -> KeyedHeap k p v -> (List (k, p, v), KeyedHeap k p v)`
 
-## [`list`](list.md)
+### [`list`](list.md)
 
-Operations on `List a`.
+Operations on lists: sorting, searching, splitting, grouping and zipping.
 
-- [`Filterable`](list.md#filterable): `interface Filterable f`
-- [`filter`](list.md#filter): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
-- [`filterMap`](list.md#filtermap): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
 - [`singleton`](list.md#singleton): `a -> List a`
 - [`range`](list.md#range): `Int -> Int -> List Int`
 - [`rangeStep`](list.md#rangestep): `Int -> Int -> Int -> List Int`
@@ -1235,8 +1375,11 @@ Operations on `List a`.
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`
 - [`unzip3`](list.md#unzip3): `List (a, b, c) -> (List a, List b, List c)`
+- [`Filterable`](list.md#filterable): `interface Filterable f`
+- [`filter`](list.md#filter): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
+- [`filterMap`](list.md#filtermap): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
 
-## [`log`](log.md)
+### [`log`](log.md)
 
 Structured logging through a logger that the caller passes in as a value.
 
@@ -1261,7 +1404,7 @@ Structured logging through a logger that the caller passes in as a value.
 - [`textLine`](log.md#textline): `Record -> String`
 - [`jsonLine`](log.md#jsonline): `Record -> String`
 
-## [`map`](map.md)
+### [`map`](map.md)
 
 An immutable map from keys to values, ordered by key.
 
@@ -1316,7 +1459,7 @@ An immutable map from keys to values, ordered by key.
 - [`groupOn`](map.md#groupon): `Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)`
 - [`wellFormed`](map.md#wellformed): `Ord k => Map k v -> Bool`
 
-## [`math`](math.md)
+### [`math`](math.md)
 
 Floating-point math: angles, interpolation, logarithms and statistics.
 
@@ -1330,7 +1473,7 @@ Floating-point math: angles, interpolation, logarithms and statistics.
 - [`percentile`](math.md#percentile): `Float -> List Float -> Option Float`
 - [`logBase`](math.md#logbase): `Float -> Float -> Float`
 
-## [`mut_bytes`](mut_bytes.md)
+### [`mut_bytes`](mut_bytes.md)
 
 A mutable string of bytes, fixed at its allocated length.
 
@@ -1346,7 +1489,7 @@ A mutable string of bytes, fixed at its allocated length.
 - [`adoptByteBlockUnsafe`](mut_bytes.md#adoptbyteblockunsafe): `ByteBlock -> MutBytes`
 - [`lendByteBlockUnsafe`](mut_bytes.md#lendbyteblockunsafe): `MutBytes -> ByteBlock`
 
-## [`net`](net.md)
+### [`net`](net.md)
 
 TCP connections and name resolution.
 
@@ -1375,7 +1518,7 @@ TCP connections and name resolution.
 - [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result IoError a) -> <Net addr | e> Result IoError a`
 - [`serve`](net.md#serve): `Listener a -> (Connection a -> <Net a | e> Result IoError Unit) -> <Net a | e> Result IoError Unit`
 
-## [`net.ip_addr`](net.ip_addr.md)
+### [`net.ip_addr`](net.ip_addr.md)
 
 IPv4 and IPv6 addresses.
 
@@ -1399,7 +1542,7 @@ IPv4 and IPv6 addresses.
 - [`isMulticast`](net.ip_addr.md#ismulticast): `IpAddr -> Bool`
 - [`isBroadcast`](net.ip_addr.md#isbroadcast): `IpAddr -> Bool`
 
-## [`net.ip_prefix`](net.ip_prefix.md)
+### [`net.ip_prefix`](net.ip_prefix.md)
 
 IP networks written as an address and a prefix length, `10.0.0.0/8`.
 
@@ -1410,14 +1553,14 @@ IP networks written as an address and a prefix length, `10.0.0.0/8`.
 - [`bits`](net.ip_prefix.md#bits): `IpPrefix -> Int`
 - [`contains`](net.ip_prefix.md#contains): `IpAddr -> IpPrefix -> Bool`
 
-## [`net.socket_addr`](net.socket_addr.md)
+### [`net.socket_addr`](net.socket_addr.md)
 
 An IP address and a port number.
 
 - [`SocketAddr`](net.socket_addr.md#socketaddr): `data SocketAddr = SocketAddr { ip : IpAddr, port : U16 }`
 - [`parse`](net.socket_addr.md#parse): `String -> Option SocketAddr`
 
-## [`net_async`](net_async.md)
+### [`net_async`](net_async.md)
 
 TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
 
@@ -1432,7 +1575,7 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 - [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)`
 - [`serveIn`](net_async.md#servein): `Scope -> Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)`
 
-## [`non_empty`](non_empty.md)
+### [`non_empty`](non_empty.md)
 
 A list with at least one element.
 
@@ -1454,11 +1597,11 @@ A list with at least one element.
 - [`groupBy`](non_empty.md#groupby): `(a -> a -> <e> Bool) -> List a -> <e> List (NonEmpty a)`
 - [`group`](non_empty.md#group): `Eq a => List a -> List (NonEmpty a)`
 
-## [`parser`](parser.md)
+### [`parser`](parser.md)
 
-Parsers for structured text, written as ordinary values.
+Building a parser for a text format out of smaller parsers.
 
-- [`ParseError`](parser.md#parseerror): `data ParseError = ParseError …`
+- [`ParseError`](parser.md#parseerror): `data ParseError = ParseError { offset : Int, line : Int, column : Int, found : Option Char, expected : List String, messages : List String }`
 - [`ParserE`](parser.md#parsere): `data ParserE (e : Effect) a  -- abstract: the constructors are not exported`
 - [`Parser`](parser.md#parser-1): `type Parser a = ParserE <> a`
 - [`run`](parser.md#run): `Parser a -> String -> Result ParseError a`
@@ -1488,9 +1631,9 @@ Parsers for structured text, written as ordinary values.
 - [`attempt`](parser.md#attempt): `Parser a -> Parser a`
 - [`recursive`](parser.md#recursive): `(Parser a -> Parser a) -> Parser a`
 
-## [`path`](path.md)
+### [`path`](path.md)
 
-Manipulation of `/`-separated paths as text.
+File paths as text: joining them, taking them apart and simplifying them.
 
 - [`dirname`](path.md#dirname): `String -> String`
 - [`basename`](path.md#basename): `String -> String`
@@ -1506,7 +1649,7 @@ Manipulation of `/`-separated paths as text.
 - [`stripPrefix`](path.md#stripprefix): `String -> String -> Option String`
 - [`normalize`](path.md#normalize): `String -> String`
 
-## [`percent`](percent.md)
+### [`percent`](percent.md)
 
 Percent encoding for URI components.
 
@@ -1517,9 +1660,9 @@ Percent encoding for URI components.
 - [`decode`](percent.md#decode): `String -> Result PercentError Bytes`
 - [`decodeString`](percent.md#decodestring): `String -> Result PercentError String`
 
-## [`process`](process.md)
+### [`process`](process.md)
 
-Child processes: starting a program, exchanging bytes with it, and collecting its exit status.
+Running other programs, to their end or alongside this one.
 
 - [`PipeChoice`](process.md#pipechoice): `data PipeChoice = Piped | Null | Inherit | ToStdout`
 - [`GroupChoice`](process.md#groupchoice): `data GroupChoice = SameGroup | OwnGroup`
@@ -1529,14 +1672,14 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`ownDir`](process.md#owndir): `Unit -> <Env> WorkDir`
 - [`workDirAt`](process.md#workdirat): `(dir : String) -> <FileRead dir> Result IoError WorkDir`
 - [`workDirPath`](process.md#workdirpath): `WorkDir -> String`
-- [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions = SpawnOptions …`
+- [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions = SpawnOptions { arguments : List String, workDir : WorkDir, environment : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }`
 - [`spawnOptions`](process.md#spawnoptions-1): `SpawnOptions`
 - [`ProcessOperation`](process.md#processoperation): `data ProcessOperation = Validate | Pipe | Fork | Chdir | ExecImage | Wait | Close | LaunchHandshake | Read | Write | StreamLookup`
-- [`ProcessError`](process.md#processerror): `data ProcessError = InvalidSpawn … | SpawnFailed … | ProcessClosed | StillRunning | WaitFailed … | CloseFailed … | Unsupported … | LaunchCancelled | InvalidIO … | StreamFailed … | SubmissionQueueFull | ProcessBusy`
+- [`ProcessError`](process.md#processerror): `data ProcessError = InvalidSpawn String | SpawnFailed ProcessOperation IoError | ProcessClosed | StillRunning | WaitFailed IoError | CloseFailed IoError | Unsupported String | LaunchCancelled | InvalidIO String | StreamFailed ProcessOperation IoError | SubmissionQueueFull | ProcessBusy`
 - [`OutputStream`](process.md#outputstream): `data OutputStream = ChildStdout | ChildStderr`
 - [`ExitStatus`](process.md#exitstatus): `data ExitStatus = Exited Int | Signalled Int Bool`
 - [`StartError`](process.md#starterror): `data StartError ticket = StartRejected ProcessError | StartCleanupPending ProcessError ticket`
-- [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process = LaunchPending | LaunchStarted … | LaunchFailed … | LaunchAborted`
+- [`LaunchProgress`](process.md#launchprogress): `data LaunchProgress process = LaunchPending | LaunchStarted process | LaunchFailed ProcessError | LaunchAborted`
 - [`launchPaths`](process.md#launchpaths): `String -> SpawnOptions -> ProcessError -> ProcessError`
 - [`submit`](process.md#submit): `(program : String) -> SpawnOptions -> <Exec program> Result ProcessError (LaunchTicket program)`
 - [`start`](process.md#start): `(program : String) -> SpawnOptions -> <Exec program> Result (StartError (LaunchTicket program)) (Process program)`
@@ -1553,7 +1696,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
 - [`exitFd`](process.md#exitfd): `Process p -> <Exec p> Result ProcessError Int`
 - [`pid`](process.md#pid): `Process p -> <Exec p> Result ProcessError Int`
-- [`RunOptions`](process.md#runoptions): `data RunOptions = RunOptions …`
+- [`RunOptions`](process.md#runoptions): `data RunOptions = RunOptions { arguments : List String, workDir : WorkDir, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int, mergeStderr : Bool }`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
 - [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
 - [`RunEnd`](process.md#runend): `data RunEnd = Ended ExitStatus | TimedOut ExitStatus | OutputLimited ExitStatus`
@@ -1563,25 +1706,25 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`run`](process.md#run): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult String)`
 - [`runAttached`](process.md#runattached): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError RunEnd`
 
-## [`process_async`](process_async.md)
+### [`process_async`](process_async.md)
 
 Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
 
 - [`ReadResult`](process_async.md#readresult): `data ReadResult = Read Bytes | EndOfStream | ReadTimedOut | ReadCancelled`
-- [`DrainResult`](process_async.md#drainresult): `data DrainResult = Drained … | DrainLimited … | DrainTimedOut … | DrainCancelled …`
+- [`DrainResult`](process_async.md#drainresult): `data DrainResult = Drained Bytes | DrainLimited Bytes | DrainTimedOut Bytes | DrainCancelled Bytes`
 - [`WriteResult`](process_async.md#writeresult): `data WriteResult = Written Int | WriteTimedOut Int | WriteCancelled Int`
 - [`WaitResult`](process_async.md#waitresult): `data WaitResult = ChildExited ExitStatus | WaitTimedOut | WaitCancelled`
 - [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
 - [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
 - [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
 - [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
-- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket = LaunchStopped | LaunchCleanupPending … | LaunchCleanupFailed …`
-- [`StartResult`](process_async.md#startresult): `data StartResult process ticket = Started … | StartTimedOut … | StartCancelled …`
+- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket = LaunchStopped | LaunchCleanupPending ticket (Option ProcessError) | LaunchCleanupFailed ProcessError`
+- [`StartResult`](process_async.md#startresult): `data StartResult process ticket = Started process | StartTimedOut (LaunchStop ticket) | StartCancelled (LaunchStop ticket)`
 - [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
 - [`StopResult`](process_async.md#stopresult): `data StopResult = Stopped ExitStatus | Killed ExitStatus | KillTimedOut`
 - [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
 
-## [`random`](random.md)
+### [`random`](random.md)
 
 Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
 
@@ -1596,9 +1739,9 @@ Random values: integers and floats in a range, choices, shuffles and samples fro
 - [`secureBytes`](random.md#securebytes): `Int -> <Rand> Bytes`
 - [`secureToken`](random.md#securetoken): `Int -> <Rand> String`
 
-## [`random.generator`](random.generator.md)
+### [`random.generator`](random.generator.md)
 
-Random values from a generator that is a value.
+Random values without effects: each call takes a generator and returns a value and the next generator.
 
 - [`Generator`](random.generator.md#generator): `data Generator  -- abstract: the constructors are not exported`
 - [`fromSeed`](random.generator.md#fromseed): `Int -> Generator`
@@ -1612,7 +1755,7 @@ Random values from a generator that is a value.
 - [`sample`](random.generator.md#sample): `Int -> List a -> Generator -> (List a, Generator)`
 - [`bytes`](random.generator.md#bytes): `Int -> Generator -> (Bytes, Generator)`
 
-## [`regex`](regex.md)
+### [`regex`](regex.md)
 
 Regular expressions, matched in linear time.
 
@@ -1639,9 +1782,9 @@ Regular expressions, matched in linear time.
 - [`replaceAllWith`](regex.md#replaceallwith): `Regex -> (Match -> <e> String) -> String -> <e> String`
 - [`split`](regex.md#split): `Regex -> String -> List String`
 
-## [`runtime`](runtime.md)
+### [`runtime`](runtime.md)
 
-The host primitives.
+The functions built into the runtime: output, input, files, text and math.
 
 - [`putStr`](runtime.md#putstr): `String -> <Stdout> Unit`
 - [`putStrLn`](runtime.md#putstrln): `String -> <Stdout> Unit`
@@ -1838,7 +1981,7 @@ The host primitives.
 - [`stdioFdRaw`](runtime.md#stdiofdraw): `StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int`
 - [`stdioReleaseRaw`](runtime.md#stdioreleaseraw): `StdioToken -> <Stdin, Stdout> Result (Int, Int, String) Unit`
 
-## [`seq`](seq.md)
+### [`seq`](seq.md)
 
 Lazy, reusable sequences of values.
 
@@ -1865,7 +2008,7 @@ Lazy, reusable sequences of values.
 - [`fold`](seq.md#fold): `(b -> a -> <e> b) -> b -> Seq a -> <e> b`
 - [`find`](seq.md#find): `(a -> <e> Bool) -> Seq a -> <e> Option a`
 
-## [`set`](set.md)
+### [`set`](set.md)
 
 An immutable set of distinct elements, ordered by `Ord`.
 
@@ -1902,9 +2045,9 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`isSubsetOf`](set.md#issubsetof): `Ord a => Set a -> Set a -> Bool`
 - [`wellFormed`](set.md#wellformed): `Ord a => Set a -> Bool`
 
-## [`signal`](signal.md)
+### [`signal`](signal.md)
 
-Signals: the short messages by which the operating system, or another program, asks this one to do something, most often to end.
+Handling signals, such as the one Ctrl-C sends, so that a program can clean up before it ends.
 
 - [`Signal`](signal.md#signal-1): `data Signal = Hangup | Interrupt | Terminate | User1 | User2 | WindowChange`
 - [`Watch`](signal.md#watch): `data Watch  -- abstract: the constructors are not exported`
@@ -1912,20 +2055,20 @@ Signals: the short messages by which the operating system, or another program, a
 - [`withWatch`](signal.md#withwatch): `List Signal -> (Watch -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)`
 - [`next`](signal.md#next): `Watch -> Async <Clock, Signal | e> (Option Signal)`
 
-## [`stdio_async`](stdio_async.md)
+### [`stdio_async`](stdio_async.md)
 
 The program's own standard input and output as a byte channel, for the async scheduler.
 
 - [`Stdio`](stdio_async.md#stdio): `data Stdio  -- abstract: the constructors are not exported`
-- [`StdioError`](stdio_async.md#stdioerror): `data StdioError = StdioUnsupported … | StdioBusy | StdioClosed | StdioInvalid … | StdioFailed …`
+- [`StdioError`](stdio_async.md#stdioerror): `data StdioError = StdioUnsupported String | StdioBusy | StdioClosed | StdioInvalid String | StdioFailed Int String`
 - [`open`](stdio_async.md#open): `Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
 - [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
 - [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
 
-## [`string`](string.md)
+### [`string`](string.md)
 
-Operations on `String`.
+Operations on text: splitting, joining, searching, replacing and trimming.
 
 - [`fromChar`](string.md#fromchar): `Char -> String`
 - [`toChars`](string.md#tochars): `String -> Array Char`
@@ -2002,17 +2145,17 @@ Operations on `String`.
 - [`toSeq`](string.md#toseq): `String -> Seq Char`
 - [`sliceBetween`](string.md#slicebetween): `StrCursor -> StrCursor -> String`
 
-## [`temp`](temp.md)
+### [`temp`](temp.md)
 
-Private temporary files and directories in a caller-selected directory.
+Private temporary files and directories, made in a directory you choose.
 
 - [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result IoError String`
 - [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result IoError String`
 - [`withFileIn`](temp.md#withfilein): `String -> (String -> <e> Result IoError a) -> <Rand, FileWrite | e> Result IoError a`
 
-## [`term`](term.md)
+### [`term`](term.md)
 
-What the program's three standard streams are connected to: a terminal or something else, how big the terminal is, and whether to color text written there.
+Whether input and output are connected to a terminal, how big the terminal is, and whether to use color.
 
 - [`Stream`](term.md#stream): `data Stream (e : Effect)  -- abstract: the constructors are not exported`
 - [`stdin`](term.md#stdin): `Stream <Stdin>`
@@ -2023,7 +2166,7 @@ What the program's three standard streams are connected to: a terminal or someth
 - [`size`](term.md#size-1): `Stream e -> <e> Option Size`
 - [`colorEnabled`](term.md#colorenabled): `Stream e -> <Env "NO_COLOR", Env "FORCE_COLOR", Env "TERM" | e> Bool`
 
-## [`term.style`](term.style.md)
+### [`term.style`](term.style.md)
 
 Text with colors and attributes such as bold, for a terminal.
 
@@ -2038,7 +2181,7 @@ Text with colors and attributes such as bold, for a terminal.
 - [`background`](term.style.md#background): `Color -> Style`
 - [`paint`](term.style.md#paint): `Bool -> Style -> String -> String`
 
-## [`test`](test.md)
+### [`test`](test.md)
 
 Assertions for unit tests.
 
@@ -2079,7 +2222,7 @@ Assertions for unit tests.
 - [`run`](test.md#run): `List (String, Unit -> Expectation) -> <Stdout> Bool`
 - [`expectGolden`](test.md#expectgolden): `(path : String) -> String -> <FileRead path> Expectation`
 
-## [`test_process`](test_process.md)
+### [`test_process`](test_process.md)
 
 Assertions for a test that runs a program.
 
@@ -2110,7 +2253,7 @@ Assertions for a test that runs a program.
 - [`ungradedRosterRows`](test_process.md#ungradedrosterrows): `String -> String -> List String -> List String -> List String`
 - [`disagreeingFloorBlocks`](test_process.md#disagreeingfloorblocks): `String -> String -> List String -> List String`
 
-## [`time`](time.md)
+### [`time`](time.md)
 
 The host clock: the time now, intervals, and waiting.
 
@@ -2119,7 +2262,7 @@ The host clock: the time now, intervals, and waiting.
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
 - [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
 
-## [`time.date`](time.date.md)
+### [`time.date`](time.date.md)
 
 A calendar date, with no time of day.
 
@@ -2143,11 +2286,11 @@ A calendar date, with no time of day.
 - [`parseIso`](time.date.md#parseiso): `String -> Option Date`
 - [`today`](time.date.md#today): `Unit -> <Clock> Date`
 
-## [`time.date_time`](time.date_time.md)
+### [`time.date_time`](time.date_time.md)
 
 A date and time in UTC, to the millisecond.
 
-- [`Components`](time.date_time.md#components): `data Components = Components …`
+- [`Components`](time.date_time.md#components): `data Components = Components { year : Int, month : Int, day : Int, hour : Int, minute : Int, second : Int, millisecond : Int }`
 - [`DateTime`](time.date_time.md#datetime): `data DateTime  -- abstract: the constructors are not exported`
 - [`combine`](time.date_time.md#combine): `Date -> TimeOfDay -> DateTime`
 - [`date`](time.date_time.md#date): `DateTime -> Date`
@@ -2180,7 +2323,7 @@ A date and time in UTC, to the millisecond.
 - [`parseHttp`](time.date_time.md#parsehttp): `String -> Option DateTime`
 - [`now`](time.date_time.md#now): `Unit -> <Clock> DateTime`
 
-## [`time.duration`](time.duration.md)
+### [`time.duration`](time.duration.md)
 
 Spans of time, to the nanosecond.
 
@@ -2205,7 +2348,7 @@ Spans of time, to the nanosecond.
 - [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
 - [`negate`](time.duration.md#negate): `Duration -> Duration`
 
-## [`time.instant`](time.instant.md)
+### [`time.instant`](time.instant.md)
 
 Readings of the monotonic clock, for measuring how long something took.
 
@@ -2215,7 +2358,7 @@ Readings of the monotonic clock, for measuring how long something took.
 - [`durationBetween`](time.instant.md#durationbetween): `Instant -> Instant -> Duration`
 - [`shift`](time.instant.md#shift): `Duration -> Instant -> Instant`
 
-## [`time.offset`](time.offset.md)
+### [`time.offset`](time.offset.md)
 
 A fixed offset from UTC.
 
@@ -2224,7 +2367,7 @@ A fixed offset from UTC.
 - [`fromMinutes`](time.offset.md#fromminutes): `Int -> Option Offset`
 - [`toMinutes`](time.offset.md#tominutes): `Offset -> Int`
 
-## [`time.time_of_day`](time.time_of_day.md)
+### [`time.time_of_day`](time.time_of_day.md)
 
 A time of day, to the millisecond, with no date.
 
@@ -2240,7 +2383,7 @@ A time of day, to the millisecond, with no date.
 - [`formatIso`](time.time_of_day.md#formatiso): `TimeOfDay -> String`
 - [`parseIso`](time.time_of_day.md#parseiso): `String -> Option TimeOfDay`
 
-## [`toml`](toml.md)
+### [`toml`](toml.md)
 
 A reader for a subset of TOML.
 
@@ -2258,7 +2401,7 @@ A reader for a subset of TOML.
 - [`tableEntry`](toml.md#tableentry): `String -> Int -> Toml -> Option Toml`
 - [`tableEntries`](toml.md#tableentries): `String -> Toml -> Result String (List Toml)`
 
-## [`u16`](u16.md)
+### [`u16`](u16.md)
 
 Unsigned 16-bit integers, the `U16` type.
 
@@ -2285,7 +2428,7 @@ Unsigned 16-bit integers, the `U16` type.
 - [`fromBytesLE`](u16.md#frombytesle): `Bytes -> Option U16`
 - [`toHex`](u16.md#tohex): `U16 -> String`
 
-## [`u32`](u32.md)
+### [`u32`](u32.md)
 
 Unsigned 32-bit integers, the `U32` type.
 
@@ -2313,7 +2456,7 @@ Unsigned 32-bit integers, the `U32` type.
 - [`fromBytesLE`](u32.md#frombytesle): `Bytes -> Option U32`
 - [`toHex`](u32.md#tohex): `U32 -> String`
 
-## [`u64`](u64.md)
+### [`u64`](u64.md)
 
 Unsigned 64-bit integers, the `U64` type.
 
@@ -2344,7 +2487,7 @@ Unsigned 64-bit integers, the `U64` type.
 - [`fromBytesLE`](u64.md#frombytesle): `Bytes -> Option U64`
 - [`toHex`](u64.md#tohex): `U64 -> String`
 
-## [`u8`](u8.md)
+### [`u8`](u8.md)
 
 Unsigned 8-bit integers, the `U8` type.
 
@@ -2367,7 +2510,7 @@ Unsigned 8-bit integers, the `U8` type.
 - [`trailingZeros`](u8.md#trailingzeros): `U8 -> Int`
 - [`toHex`](u8.md#tohex): `U8 -> String`
 
-## [`validation`](validation.md)
+### [`validation`](validation.md)
 
 A result type that collects every error instead of stopping at the first.
 
@@ -2375,7 +2518,7 @@ A result type that collects every error instead of stopping at the first.
 - [`toResult`](validation.md#toresult): `Validation e a -> Result e a`
 - [`fromResult`](validation.md#fromresult): `Result e a -> Validation e a`
 
-## [`vector`](vector.md)
+### [`vector`](vector.md)
 
 A growable, mutable array.
 

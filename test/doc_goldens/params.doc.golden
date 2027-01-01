@@ -33,6 +33,8 @@ data Box
 unbox : Box -> Int
 ```
 
+Types: [`Box`](#box)
+
 A constructor pattern binds no name for its position.
 
 ## `boxed`
@@ -42,6 +44,8 @@ boxed : Box -> Int
 boxed b
 ```
 
+Types: [`Box`](#box)
+
 An as-pattern names the whole argument.
 
 ## `unboxTwo`
@@ -49,6 +53,8 @@ An as-pattern names the whole argument.
 ```
 unboxTwo : Box -> Box -> Int
 ```
+
+Types: [`Box`](#box)
 
 Every position destructured: no head line at all.
 

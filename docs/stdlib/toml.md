@@ -2,6 +2,13 @@
 
 A reader for a subset of TOML.
 
+Import it in either form:
+
+```
+import toml          -- Toml.parse
+import toml.{parse}  -- parse
+```
+
 `parse` reads a document with `[section]` and `[[table]]` headers and
 keys whose values are basic strings (double-quoted, with TOML 1.0.0's
 escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
@@ -74,6 +81,8 @@ A value: a string, an array of strings, an integer, or a boolean.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-tomlvalue)
 
+[Source of `TomlValue`](../../stdlib/toml.mdk#L86)
+
 ### `Toml`
 
 ```
@@ -81,9 +90,13 @@ data Toml
   = Toml (List (String, TomlValue))
 ```
 
+Types: [`TomlValue`](#tomlvalue)
+
 A parsed document: its keys, qualified by section, with their values.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-toml)
+
+[Source of `Toml`](../../stdlib/toml.mdk#L93)
 
 ## Parsing
 
@@ -93,6 +106,8 @@ Instances: `Eq`, `Debug`, [`Display`](#display-toml)
 parse : String -> Result String Toml
 parse s
 ```
+
+Types: [`Result`](core.md#result)
 
 The document written in a TOML string, or `Err` with a message for
 the first line that could not be read.
@@ -118,12 +133,16 @@ Err "line 2: key 'port' is defined twice (first on line 1); a TOML document defi
 Err "line 2: 'log' is written as a key on line 1 and as the table `log` on line 2; a TOML document gives a name one meaning"
 ```
 
+[Source of `parse`](../../stdlib/toml.mdk#L1288)
+
 ### `tableNames`
 
 ```
 tableNames : String -> Result String (List String)
 tableNames s
 ```
+
+Types: [`Result`](core.md#result)
 
 The tables a document opens, in the order written, named as `parse`
 qualifies their keys: `[a]` is `"a"` and the `i`-th `[[g]]` is `"g.i"`.
@@ -137,12 +156,16 @@ Ok ["a", "b"]
 Ok ["step.0", "step.1"]
 ```
 
+[Source of `tableNames`](../../stdlib/toml.mdk#L1321)
+
 ### `parseKeepingRepeats`
 
 ```
 parseKeepingRepeats : String -> Result String Toml
 parseKeepingRepeats s
 ```
+
+Types: [`Result`](core.md#result)
 
 What `parse` reads, without its refusal of a name defined twice: the
 document keeps every key in the order written, a repeated one included,
@@ -153,6 +176,8 @@ reader that reports a repeat in its own words.
 > parseKeepingRepeats "port = 80\nport = 8080"
 Ok (Toml [("port", TInt 80), ("port", TInt 8080)])
 ```
+
+[Source of `parseKeepingRepeats`](../../stdlib/toml.mdk#L1339)
 
 ### `keySegments`
 
@@ -181,6 +206,8 @@ segment.
 ["gate", "0", "name"]
 ```
 
+[Source of `keySegments`](../../stdlib/toml.mdk#L1475)
+
 ## Accessors
 
 ### `getString`
@@ -189,6 +216,8 @@ segment.
 getString : String -> Toml -> Option String
 getString key _
 ```
+
+Types: [`Option`](core.md#option)
 
 The string at a qualified key, or `None` when the key is absent or
 holds another kind of value.
@@ -200,12 +229,16 @@ Some "medaka"
 None
 ```
 
+[Source of `getString`](../../stdlib/toml.mdk#L1541)
+
 ### `getArray`
 
 ```
 getArray : String -> Toml -> Option (List String)
 getArray key _
 ```
+
+Types: [`Option`](core.md#option)
 
 The array of strings at a qualified key, or `None` when the key is
 absent or holds another kind of value.
@@ -217,12 +250,16 @@ Some ["pkg-a", "pkg-b"]
 Some []
 ```
 
+[Source of `getArray`](../../stdlib/toml.mdk#L1559)
+
 ### `getInt`
 
 ```
 getInt : String -> Toml -> Option Int
 getInt key _
 ```
+
+Types: [`Option`](core.md#option)
 
 The integer at a qualified key, or `None` when the key is absent or
 holds another kind of value.
@@ -234,12 +271,16 @@ Some 3
 None
 ```
 
+[Source of `getInt`](../../stdlib/toml.mdk#L1577)
+
 ### `getBool`
 
 ```
 getBool : String -> Toml -> Option Bool
 getBool key _
 ```
+
+Types: [`Option`](core.md#option)
 
 The boolean at a qualified key, or `None` when the key is absent or
 holds another kind of value.
@@ -250,6 +291,8 @@ Some True
 > parseGetBool "limits.retries" "[limits]\nretries = 3"
 None
 ```
+
+[Source of `getBool`](../../stdlib/toml.mdk#L1593)
 
 ## Arrays of tables
 
@@ -269,12 +312,16 @@ The number of `[[name]]` entries in the document.
 0
 ```
 
+[Source of `tableCount`](../../stdlib/toml.mdk#L1630)
+
 ### `tableEntry`
 
 ```
 tableEntry : String -> Int -> Toml -> Option Toml
 tableEntry name i _
 ```
+
+Types: [`Option`](core.md#option)
 
 The `i`-th `[[name]]` entry, counting from `0`, as a document of its
 own, or `None` when `i` is out of range.
@@ -292,12 +339,16 @@ Some "b"
 None
 ```
 
+[Source of `tableEntry`](../../stdlib/toml.mdk#L1670)
+
 ### `tableEntries`
 
 ```
 tableEntries : String -> Toml -> Result String (List Toml)
 tableEntries name _
 ```
+
+Types: [`Result`](core.md#result)
 
 Every `[[name]]` entry in the document, in document order.
 
@@ -316,6 +367,8 @@ Ok []
 Err "too many [[gate]] entries: index 100000 is past the limit of 100000"
 ```
 
+[Source of `tableEntries`](../../stdlib/toml.mdk#L1724)
+
 ## Instances
 
 ### `Display TomlValue`
@@ -323,6 +376,8 @@ Err "too many [[gate]] entries: index 100000 is past the limit of 100000"
 ```
 impl Display TomlValue
 ```
+
+Types: [`Display`](core.md#display), [`TomlValue`](#tomlvalue)
 
 `display` renders a value in TOML's own spelling: a string quoted, a
 boolean as `true` or `false`.
@@ -334,11 +389,15 @@ boolean as `true` or `false`.
 "true"
 ```
 
+[Source of `Display TomlValue`](../../stdlib/toml.mdk#L1877)
+
 ### `Display Toml`
 
 ```
 impl Display Toml
 ```
+
+Types: [`Display`](core.md#display)
 
 `display` renders a document as `Toml { key = value, ... }`.
 
@@ -350,4 +409,6 @@ This is not TOML text; `parse` cannot read it back.
 > display (Toml [])
 "Toml {}"
 ```
+
+[Source of `Display Toml`](../../stdlib/toml.mdk#L1893)
 

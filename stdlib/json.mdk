@@ -1,10 +1,10 @@
-{- | A JSON value type with a parser and a serializer.
+{- | Reading, building and writing JSON.
 
    `parse` turns JSON text into a `Json` value and `render` turns a value
    back into compact text. Arrays and objects are stored in arrays, so
    indexing is `O(1)` and an object keeps its keys in source order. The
    accessors (`get`, `at`, `asString`, and the rest) take a value apart
-   without pattern matching.
+   without pattern matching. `json.decoder` reads JSON into your own types.
 
    Integers and floats are kept apart, so `3` parses as `JInt 3` and
    `3.0` as `JFloat 3.0`. Object equality is positional: two objects with the

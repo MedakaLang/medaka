@@ -2,6 +2,13 @@
 
 A mutable hash table from keys to values.
 
+Import it in either form:
+
+```
+import hash_map                           -- HashMap.insertInPlace
+import hash_map.{HashMap, insertInPlace}  -- insertInPlace
+```
+
 `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
 writing operations, `insertInPlace`, `deleteInPlace`, `insertWithInPlace`,
 and `adjustInPlace`, change the table in place and return `Unit`; every
@@ -25,6 +32,8 @@ changed through this module's functions.
 
 Instances: [`Foldable`](#foldable-hashmap-k), [`Eq`](#eq-hashmap-k-v), [`Debug`](#debug-hashmap-k-v), [`Display`](#display-hashmap-k-v), [`Index`](#index-hashmap-k-v-k-v)
 
+[Source of `HashMap`](../../stdlib/hash_map.mdk#L37)
+
 ## Construction
 
 ### `new`
@@ -42,12 +51,16 @@ Each call allocates its own table, which is why it takes `Unit`.
 0
 ```
 
+[Source of `new`](../../stdlib/hash_map.mdk#L58)
+
 ### `fromList`
 
 ```
 fromList : (Eq k, Hashable k) => List (k, v) -> HashMap k v
 fromList pairs
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A table holding the pairs of an association list.
 
@@ -58,12 +71,16 @@ When a key appears more than once, the later pair wins.
 2
 ```
 
+[Source of `fromList`](../../stdlib/hash_map.mdk#L68)
+
 ### `fromListWith`
 
 ```
 fromListWith : (Eq k, Hashable k) => (v -> v -> <e> v) -> List (k, v) -> <e> HashMap k v
 fromListWith f pairs
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A table holding the pairs of an association list, combining the values of
 a repeated key.
@@ -76,6 +93,8 @@ the last, each step storing `f new old` as `insertWithInPlace` does.
 [(1, 15)]
 ```
 
+[Source of `fromListWith`](../../stdlib/hash_map.mdk#L86)
+
 ### `singleton`
 
 ```
@@ -83,12 +102,16 @@ singleton : (Eq k, Hashable k) => k -> v -> HashMap k v
 singleton key val
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 A table holding the one entry `key => val`.
 
 ```medaka
 > get 1 (singleton 1 10)
 Some 10
 ```
+
+[Source of `singleton`](../../stdlib/hash_map.mdk#L108)
 
 ## Query
 
@@ -105,6 +128,8 @@ The number of entries, in `O(1)`.
 2
 ```
 
+[Source of `size`](../../stdlib/hash_map.mdk#L118)
+
 ### `isEmpty`
 
 ```
@@ -119,12 +144,16 @@ Whether the table has no entries.
 True
 ```
 
+[Source of `isEmpty`](../../stdlib/hash_map.mdk#L126)
+
 ### `get`
 
 ```
 get : (Eq k, Hashable k) => k -> HashMap k v -> Option v
 get key m
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable), [`Option`](core.md#option)
 
 The value at `key`, or `None` when the key is absent.
 
@@ -135,12 +164,16 @@ Some 20
 None
 ```
 
+[Source of `get`](../../stdlib/hash_map.mdk#L136)
+
 ### `has`
 
 ```
 has : (Eq k, Hashable k) => k -> HashMap k v -> Bool
 has key m
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Whether `key` is present.
 
@@ -149,6 +182,8 @@ Whether `key` is present.
 True
 ```
 
+[Source of `has`](../../stdlib/hash_map.mdk#L149)
+
 ### `getOr`
 
 ```
@@ -156,12 +191,16 @@ getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
 getOr d key m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 The value at `key`, or `d` when the key is absent.
 
 ```medaka
 > getOr 0 9 (fromList [(1, 10)])
 0
 ```
+
+[Source of `getOr`](../../stdlib/hash_map.mdk#L162)
 
 ## Insertion
 
@@ -172,9 +211,13 @@ insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
 insertInPlace key val m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 Stores `val` at `key`, replacing any existing value.
 
 The table is changed in place and grows as needed.
+
+[Source of `insertInPlace`](../../stdlib/hash_map.mdk#L217)
 
 ### `insertWithInPlace`
 
@@ -182,6 +225,8 @@ The table is changed in place and grows as needed.
 insertWithInPlace : (Eq k, Hashable k) => (v -> v -> <e> v) -> k -> v -> HashMap k v -> <e> Unit
 insertWithInPlace f key val m
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Stores `val` at `key`, combining with the value already there.
 
@@ -191,6 +236,8 @@ changed in place. With `m` holding `1 => 10`, after
 `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
 answers `Some 710`.
 
+[Source of `insertWithInPlace`](../../stdlib/hash_map.mdk#L271)
+
 ### `adjustInPlace`
 
 ```
@@ -198,10 +245,14 @@ adjustInPlace : (Eq k, Hashable k) => (v -> <e> v) -> k -> HashMap k v -> <e> Un
 adjustInPlace f key m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 Replaces the value at `key` with `f` of it, in place.
 
 Nothing happens when the key is absent. With `m` holding `1 => 10`, after
 `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`.
+
+[Source of `adjustInPlace`](../../stdlib/hash_map.mdk#L288)
 
 ### `alterInPlace`
 
@@ -210,12 +261,16 @@ alterInPlace : (Eq k, Hashable k) => (Option v -> <e> Option v) -> k -> HashMap 
 alterInPlace f key m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable), [`Option`](core.md#option)
+
 Inserts, changes or removes the entry at `key` with `f`, in place.
 
 `f` receives `Some old` when `key` is present and `None` when it is absent.
 A result of `Some v` stores `v` at `key` and a result of `None` removes the
 entry, or leaves the key absent. With `m` holding `1 => 10`, after
 `alterInPlace (_ => None) 1 m` the call `get 1 m` answers `None`.
+
+[Source of `alterInPlace`](../../stdlib/hash_map.mdk#L306)
 
 ### `getOrInsertWithInPlace`
 
@@ -224,12 +279,16 @@ getOrInsertWithInPlace : (Eq k, Hashable k) => (k -> <e> v) -> k -> HashMap k v 
 getOrInsertWithInPlace f key m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 The value at `key`, storing `f key` there first when the key is absent.
 
 `f` runs only when the key is absent, and then once. The table is changed
 in place. `f` may itself write to the table; a value it stores at `key` is
 replaced by its result. With `m` empty, `getOrInsertWithInPlace (* 10) 4 m`
 answers `40`, and afterwards `get 4 m` answers `Some 40`.
+
+[Source of `getOrInsertWithInPlace`](../../stdlib/hash_map.mdk#L324)
 
 ## Deletion
 
@@ -240,9 +299,13 @@ deleteInPlace : (Eq k, Hashable k) => k -> HashMap k v -> Unit
 deleteInPlace key m
 ```
 
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
+
 Removes the entry at `key` from the table, in place.
 
 Nothing happens when the key is absent.
+
+[Source of `deleteInPlace`](../../stdlib/hash_map.mdk#L344)
 
 ### `clearInPlace`
 
@@ -255,6 +318,8 @@ Removes every entry from the table, in place.
 The table keeps working afterwards: a later `insertInPlace` adds to an empty
 table.
 
+[Source of `clearInPlace`](../../stdlib/hash_map.mdk#L361)
+
 ## Combining
 
 ### `union`
@@ -263,6 +328,8 @@ table.
 union : (Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v
 union a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding the entries of both, `a` winning on a shared key.
 
@@ -275,12 +342,16 @@ Some 10
 2
 ```
 
+[Source of `union`](../../stdlib/hash_map.mdk#L377)
+
 ### `unionWith`
 
 ```
 unionWith : (Eq k, Hashable k) => (v -> v -> <e> v) -> HashMap k v -> HashMap k v -> <e> HashMap k v
 unionWith f a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding the entries of both, where a shared key holds
 `f va vb`, the value from `a` first.
@@ -292,12 +363,16 @@ The result shares nothing mutable with either argument.
 Some 7
 ```
 
+[Source of `unionWith`](../../stdlib/hash_map.mdk#L388)
+
 ### `difference`
 
 ```
 difference : (Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v
 difference a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding the entries of `a` whose key is not in `b`.
 
@@ -309,12 +384,16 @@ either argument.
 [(1, 10)]
 ```
 
+[Source of `difference`](../../stdlib/hash_map.mdk#L418)
+
 ### `intersectionWith`
 
 ```
 intersectionWith : (Eq k, Hashable k) => (v -> w -> <e> x) -> HashMap k v -> HashMap k w -> <e> HashMap k x
 intersectionWith f a b
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding `f va vb` for each key present in both `a` and `b`,
 the value from `a` first.
@@ -326,6 +405,8 @@ The result shares nothing mutable with either argument.
 [(1, 7)]
 ```
 
+[Source of `intersectionWith`](../../stdlib/hash_map.mdk#L429)
+
 ## Transformation
 
 ### `filterWithKey`
@@ -334,6 +415,8 @@ The result shares nothing mutable with either argument.
 filterWithKey : (Eq k, Hashable k) => (k -> v -> <e> Bool) -> HashMap k v -> <e> HashMap k v
 filterWithKey p _
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding the entries for which `p key val` is true.
 
@@ -347,12 +430,16 @@ argument only.
 [(2, 20)]
 ```
 
+[Source of `filterWithKey`](../../stdlib/hash_map.mdk#L456)
+
 ### `mapWithKey`
 
 ```
 mapWithKey : (Eq k, Hashable k) => (k -> v -> <e> w) -> HashMap k v -> <e> HashMap k w
 mapWithKey f _
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 A new table holding `f key val` at each key.
 
@@ -365,6 +452,8 @@ argument only.
 > entries (mapWithKey (k v => k + v) (fromList [(1, 10)]))
 [(1, 11)]
 ```
+
+[Source of `mapWithKey`](../../stdlib/hash_map.mdk#L481)
 
 ## Iteration
 
@@ -381,6 +470,8 @@ The entries as pairs, in unspecified order.
 [(5, 50)]
 ```
 
+[Source of `entries`](../../stdlib/hash_map.mdk#L519)
+
 ### `keys`
 
 ```
@@ -395,6 +486,8 @@ The keys, in unspecified order.
 [5]
 ```
 
+[Source of `keys`](../../stdlib/hash_map.mdk#L528)
+
 ### `values`
 
 ```
@@ -408,6 +501,8 @@ The values, in unspecified order.
 > values (fromList [(5, 50)])
 [50]
 ```
+
+[Source of `values`](../../stdlib/hash_map.mdk#L536)
 
 ### `foldWithKey`
 
@@ -427,6 +522,8 @@ change which entries it is given.
 50
 ```
 
+[Source of `foldWithKey`](../../stdlib/hash_map.mdk#L548)
+
 ## Instances
 
 ### `Foldable (HashMap k)`
@@ -434,6 +531,8 @@ change which entries it is given.
 ```
 impl Foldable (HashMap k)
 ```
+
+Types: [`Foldable`](core.md#foldable)
 
 The `Foldable` methods fold over the values, in the same unspecified
 order as `keys` and `entries`. `toList`, `length`, `elem`, `sum`, and
@@ -454,11 +553,15 @@ True
 30
 ```
 
+[Source of `Foldable (HashMap k)`](../../stdlib/hash_map.mdk#L614)
+
 ### `Eq (HashMap k v)`
 
 ```
 impl Eq (HashMap k v) requires Eq k, Eq v, Hashable k
 ```
+
+Types: [`Eq`](core.md#eq), [`Hashable`](core.md#hashable)
 
 Two tables are equal when they hold the same entries, whatever their
 internal layout.
@@ -468,21 +571,29 @@ internal layout.
 True
 ```
 
+[Source of `Eq (HashMap k v)`](../../stdlib/hash_map.mdk#L635)
+
 ### `Debug (HashMap k v)`
 
 ```
 impl Debug (HashMap k v) requires Debug k, Debug v
 ```
 
+Types: [`Debug`](core.md#debug)
+
 `debug` renders a table as `fromList [(k, v), ...]` in internal order,
 so the text depends on the table's layout. Compare tables with `eq`, not
 by their rendering.
+
+[Source of `Debug (HashMap k v)`](../../stdlib/hash_map.mdk#L641)
 
 ### `Display (HashMap k v)`
 
 ```
 impl Display (HashMap k v) requires Display k, Display v, Ord k
 ```
+
+Types: [`Display`](core.md#display), [`Ord`](core.md#ord)
 
 `display` renders a table as `HashMap { k => v, ... }` with the entries
 in ascending key order, so the text depends only on the entries.
@@ -494,11 +605,15 @@ in ascending key order, so the text depends only on the entries.
 "HashMap {}"
 ```
 
+[Source of `Display (HashMap k v)`](../../stdlib/hash_map.mdk#L663)
+
 ### `Index (HashMap k v) k v`
 
 ```
 impl Index (HashMap k v) k v requires Eq k, Hashable k, Debug k
 ```
+
+Types: [`Index`](core.md#index), [`Eq`](core.md#eq), [`Hashable`](core.md#hashable), [`Debug`](core.md#debug)
 
 `m[k]` is the value at `k`.
 
@@ -509,4 +624,6 @@ Panics with an index error when the key is absent; `get` is the
 > (fromList [(1, 10), (2, 20)])[2]
 20
 ```
+
+[Source of `Index (HashMap k v) k v`](../../stdlib/hash_map.mdk#L675)
 

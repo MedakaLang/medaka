@@ -200,9 +200,9 @@ roster = [
   (
     "fs",
     Ledgered 31 [
-      ledger "fixtureFiles \"stdlib/no-such-fixture-doctest-dir\"",
+      ledger "fixtureFiles \"no-such-dir\"",
       ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
-      ledger "fixtureDirs \"stdlib/no-such-fixture-doctest-dir\"",
+      ledger "fixtureDirs \"no-such-dir\"",
     ],
   ),
   (

@@ -4,6 +4,13 @@ Child processes under the async scheduler: reads, writes, waits and
 launches that park the task until they finish, a deadline passes, or
 they are cancelled.
 
+Import it in either form:
+
+```
+import process_async               -- ProcessAsync.startUntil
+import process_async.{startUntil}  -- startUntil
+```
+
 Each operation takes a `Deadline` of the `async.deadline` module and a
 `CancelToken` of the `async.cancel_token` module. It parks the task
 instead of blocking, so other tasks run meanwhile, and it returns as soon
@@ -78,10 +85,14 @@ data ReadResult
   | ReadCancelled
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 How a read ended: `Read` with the bytes that arrived, `EndOfStream`
 when the other side closed the stream, or the reason it stopped early.
 
 Instances: `Eq`, `Debug`
+
+[Source of `ReadResult`](../../stdlib/process_async.mdk#L88)
 
 ### `DrainResult`
 
@@ -93,11 +104,15 @@ data DrainResult
   | DrainCancelled Bytes
 ```
 
+Types: [`Bytes`](bytes.md#bytes-1)
+
 How `drainUntil` ended, with the bytes it read: `Drained` when the
 stream ended, `DrainLimited` when the child wrote more than the limit, or
 the reason it stopped early.
 
 Instances: `Eq`, `Debug`
+
+[Source of `DrainResult`](../../stdlib/process_async.mdk#L98)
 
 ### `WriteResult`
 
@@ -113,6 +128,8 @@ before it ended, which for `Written` is all of them.
 
 Instances: `Eq`, `Debug`
 
+[Source of `WriteResult`](../../stdlib/process_async.mdk#L107)
+
 ### `WaitResult`
 
 ```
@@ -122,10 +139,14 @@ data WaitResult
   | WaitCancelled
 ```
 
+Types: [`ExitStatus`](process.md#exitstatus)
+
 How a wait ended: `ChildExited` with the child's exit status, or the
 reason the wait stopped early.
 
 Instances: `Eq`, `Debug`
+
+[Source of `WaitResult`](../../stdlib/process_async.mdk#L115)
 
 ## Reading and writing
 
@@ -136,11 +157,15 @@ readUntil : Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async
 readUntil p stream limit deadline token
 ```
 
+Types: [`Process`](core.md#process), [`OutputStream`](process.md#outputstream), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`ReadResult`](#readresult)
+
 Reads one chunk of at most `limit` bytes from `stream`, parking until
 some arrive.
 
 The result is whatever one read delivers, not a whole message: call it
 again for more. A read that stops early has consumed nothing.
+
+[Source of `readUntil`](../../stdlib/process_async.mdk#L165)
 
 ### `writeUntil`
 
@@ -148,6 +173,8 @@ again for more. A read that stops early has consumed nothing.
 writeUntil : Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
 writeUntil p bytes deadline token
 ```
+
+Types: [`Process`](core.md#process), [`Bytes`](bytes.md#bytes-1), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`WriteResult`](#writeresult)
 
 Writes all of `bytes` to the child's standard input, parking whenever
 the pipe is full.
@@ -158,12 +185,16 @@ rest of `bytes`, from that count on. A write that has put every byte out
 answers `Written`, whatever has become of its deadline and its token by
 then.
 
+[Source of `writeUntil`](../../stdlib/process_async.mdk#L208)
+
 ### `drainUntil`
 
 ```
 drainUntil : Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
 drainUntil p stream limit deadline token
 ```
+
+Types: [`Process`](core.md#process), [`OutputStream`](process.md#outputstream), [`Option`](core.md#option), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`DrainResult`](#drainresult)
 
 Reads `stream` to its end and answers everything it held.
 
@@ -178,6 +209,8 @@ and standard error piped, drain each stream in a task of its own
 (`async.scope.spawnTask`), and `waitUntil` it: a child that fills a pipe
 nobody reads waits for ever.
 
+[Source of `drainUntil`](../../stdlib/process_async.mdk#L279)
+
 ## Waiting and stopping
 
 ### `waitUntil`
@@ -187,10 +220,14 @@ waitUntil : Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (R
 waitUntil p deadline token
 ```
 
+Types: [`Process`](core.md#process), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`WaitResult`](#waitresult)
+
 Waits for the child to exit.
 
 Only the child itself is waited for. Processes it started may outlive
 it.
+
+[Source of `waitUntil`](../../stdlib/process_async.mdk#L318)
 
 ## Launching
 
@@ -203,6 +240,8 @@ data LaunchStop ticket
   | LaunchCleanupFailed ProcessError
 ```
 
+Types: [`Option`](core.md#option), [`ProcessError`](process.md#processerror)
+
 What became of a launch that was stopped before it finished.
 
 `LaunchStopped` means nothing is left to clean up. `LaunchCleanupPending`
@@ -211,6 +250,8 @@ that interrupted the cleanup when there was one. Keep the ticket and
 pass it to `process.abortStart` until that reports the launch settled.
 `LaunchCleanupFailed` is final, and carries the error the launch ended
 with.
+
+[Source of `LaunchStop`](../../stdlib/process_async.mdk#L368)
 
 ### `StartResult`
 
@@ -221,8 +262,12 @@ data StartResult process ticket
   | StartCancelled (LaunchStop ticket)
 ```
 
+Types: [`LaunchStop`](#launchstop)
+
 How `startUntil` ended: `Started` with the running process, or the
 reason it stopped early together with what became of the launch.
+
+[Source of `StartResult`](../../stdlib/process_async.mdk#L375)
 
 ### `startUntil`
 
@@ -230,6 +275,8 @@ reason it stopped early together with what became of the launch.
 startUntil : (program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
 startUntil program opts deadline token
 ```
+
+Types: [`SpawnOptions`](process.md#spawnoptions), [`Deadline`](async.deadline.md#deadline), [`CancelToken`](async.cancel_token.md#canceltoken), [`Async`](async.md#async-1), [`Result`](core.md#result), [`StartError`](process.md#starterror), [`LaunchTicket`](core.md#launchticket), [`StartResult`](#startresult), [`Process`](core.md#process)
 
 Starts `program`, parking until the child is running.
 
@@ -246,6 +293,8 @@ Any number of tasks may be starting a program at one time. The runtime
 queues a few launches at once, and a call that finds the queue full
 parks until there is room.
 
+[Source of `startUntil`](../../stdlib/process_async.mdk#L394)
+
 ### `StopResult`
 
 ```
@@ -254,6 +303,8 @@ data StopResult
   | Killed ExitStatus
   | KillTimedOut
 ```
+
+Types: [`ExitStatus`](process.md#exitstatus)
 
 How `terminateUntil` ended.
 
@@ -264,12 +315,16 @@ process.
 
 Instances: `Eq`, `Debug`
 
+[Source of `StopResult`](../../stdlib/process_async.mdk#L482)
+
 ### `terminateUntil`
 
 ```
 terminateUntil : Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
 terminateUntil p grace deadline
 ```
+
+Types: [`Process`](core.md#process), [`Duration`](time.duration.md#duration), [`Deadline`](async.deadline.md#deadline), [`Async`](async.md#async-1), [`Result`](core.md#result), [`ProcessError`](process.md#processerror), [`StopResult`](#stopresult)
 
 Stops the child: asks it to exit, waits up to `grace`, and kills it
 when it has not.
@@ -288,4 +343,6 @@ and is not itself cancelled, by a token or with the task that asked for
 it. A child started with `process.OwnGroup`
 takes its group with it. A signal or wait that fails is an `Err`, and so
 is stopping a child that has already been collected.
+
+[Source of `terminateUntil`](../../stdlib/process_async.mdk#L505)
 

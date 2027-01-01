@@ -2,6 +2,13 @@
 
 A mutable string of bytes, fixed at its allocated length.
 
+Import it in either form:
+
+```
+import mut_bytes                         -- MutBytes.setInPlace
+import mut_bytes.{MutBytes, setInPlace}  -- setInPlace
+```
+
 `MutBytes` is the mutable sibling of `bytes.Bytes` and the way to build a
 byte string a byte at a time. `make` allocates `n` zero bytes,
 `setInPlace` writes one, `fillInPlace` writes them all, `blitInPlace`
@@ -36,6 +43,8 @@ it back as a `Bytes` with `freeze`.
 
 Instances: [`Index`](#index-mutbytes-int-u8), [`Debug`](#debug-mutbytes)
 
+[Source of `MutBytes`](../../stdlib/mut_bytes.mdk#L41)
+
 ## Allocation
 
 ### `make`
@@ -54,6 +63,8 @@ Panics when `n` is negative.
 0
 ```
 
+[Source of `make`](../../stdlib/mut_bytes.mdk#L51)
+
 ## Reading
 
 ### `length`
@@ -69,12 +80,16 @@ The number of bytes in the buffer, fixed when it was allocated.
 4
 ```
 
+[Source of `length`](../../stdlib/mut_bytes.mdk#L65)
+
 ### `get`
 
 ```
 get : Int -> MutBytes -> Option U8
 get i _
 ```
+
+Types: [`Option`](core.md#option)
 
 The byte at index `i`, or `None` when `i` is out of range.
 
@@ -89,6 +104,8 @@ None
 > get (-1) (make 2)
 None
 ```
+
+[Source of `get`](../../stdlib/mut_bytes.mdk#L80)
 
 ## Writing
 
@@ -108,6 +125,8 @@ Panics when `i` is out of range.
 65
 ```
 
+[Source of `setInPlace`](../../stdlib/mut_bytes.mdk#L110)
+
 ### `fillInPlace`
 
 ```
@@ -121,6 +140,8 @@ Replaces every byte with `v`.
 > let mb = make 3 in let _ = fillInPlace 7 mb in debug mb
 "MutBytes \"070707\""
 ```
+
+[Source of `fillInPlace`](../../stdlib/mut_bytes.mdk#L122)
 
 ### `blitInPlace`
 
@@ -145,6 +166,8 @@ Every source byte is read as it was before any byte was written.
 "MutBytes \"01010200\""
 ```
 
+[Source of `blitInPlace`](../../stdlib/mut_bytes.mdk#L149)
+
 ## Crossing to `Bytes`
 
 ### `freeze`
@@ -152,6 +175,8 @@ Every source byte is read as it was before any byte was written.
 ```
 freeze : MutBytes -> Bytes
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 The bytes of the buffer as an immutable `Bytes`.
 
@@ -164,12 +189,16 @@ The result is a copy, so a write to the buffer afterwards does not reach it.
 [|0|]
 ```
 
+[Source of `freeze`](../../stdlib/mut_bytes.mdk#L175)
+
 ### `thaw`
 
 ```
 thaw : Bytes -> MutBytes
 thaw b
 ```
+
+Types: [`Bytes`](bytes.md#bytes-1)
 
 A mutable copy of `b`.
 
@@ -179,6 +208,8 @@ A write to the result does not reach `b`.
 > let b = encodeUtf8 "hi" in let mb = thaw b in let _ = setInPlace 0 65 mb in (toArray b, toArray (freeze mb))
 ([|104, 105|], [|65, 105|])
 ```
+
+[Source of `thaw`](../../stdlib/mut_bytes.mdk#L186)
 
 ## Runtime interop
 
@@ -199,6 +230,8 @@ by the other. The whole block becomes the byte string.
 72
 ```
 
+[Source of `adoptByteBlockUnsafe`](../../stdlib/mut_bytes.mdk#L209)
+
 ### `lendByteBlockUnsafe`
 
 ```
@@ -217,6 +250,8 @@ holds, so read it before the buffer is written again.
 5
 ```
 
+[Source of `lendByteBlockUnsafe`](../../stdlib/mut_bytes.mdk#L222)
+
 ## Instances
 
 ### `Index MutBytes Int U8`
@@ -224,6 +259,8 @@ holds, so read it before the buffer is written again.
 ```
 impl Index MutBytes Int U8
 ```
+
+Types: [`Index`](core.md#index)
 
 `mb[i]` reads the byte at `i` in `O(1)`.
 
@@ -235,11 +272,15 @@ Panics with an index error when `i` is out of range; `get` is the
 8
 ```
 
+[Source of `Index MutBytes Int U8`](../../stdlib/mut_bytes.mdk#L95)
+
 ### `Debug MutBytes`
 
 ```
 impl Debug MutBytes
 ```
+
+Types: [`Debug`](core.md#debug)
 
 Renders as `MutBytes "<hex>"`, in the lowercase hex form `Debug Bytes`
 uses, from the buffer's current contents.
@@ -250,4 +291,6 @@ uses, from the buffer's current contents.
 > let mb = make 2 in let _ = setInPlace 0 255 mb in debug mb
 "MutBytes \"ff00\""
 ```
+
+[Source of `Debug MutBytes`](../../stdlib/mut_bytes.mdk#L233)
 

@@ -2,6 +2,13 @@
 
 Measures how long a function takes to run and how much it allocates.
 
+Import it in either form:
+
+```
+import benchmark        -- Benchmark.run
+import benchmark.{run}  -- run
+```
+
 `run` takes a name and a function of `Unit`, runs the function many times
 and returns a `Measurement`: the median time per run over several samples,
 the time per run of each sample, the number of timed runs, and the bytes
@@ -46,11 +53,15 @@ data Options
   = Options { budget : Duration, samples : Int }
 ```
 
+Types: [`Duration`](time.duration.md#duration)
+
 How long to measure, and into how many samples to divide that time.
 
 A `samples` below `1` counts as `1`.
 
 Instances: `Eq`, `Debug`
+
+[Source of `Options`](../../stdlib/benchmark.mdk#L50)
 
 ### `options`
 
@@ -58,10 +69,14 @@ Instances: `Eq`, `Debug`
 options : Options
 ```
 
+Types: [`Options`](#options)
+
 One second in ten samples.
 
 Change a field with a record update, as in
 `{ Benchmark.options | budget = Duration.millis 200 }`.
+
+[Source of `options`](../../stdlib/benchmark.mdk#L59)
 
 ### `Measurement`
 
@@ -79,6 +94,8 @@ in the order taken. `bytesPerRun` is the bytes allocated per timed run.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-measurement)
 
+[Source of `Measurement`](../../stdlib/benchmark.mdk#L69)
+
 ### `run`
 
 ```
@@ -86,9 +103,13 @@ run : String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWr
 run label f
 ```
 
+Types: [`Measurement`](#measurement)
+
 Times `f` under the default `options`.
 
 See `runWith` for how the runs are chosen.
+
+[Source of `run`](../../stdlib/benchmark.mdk#L80)
 
 ### `runWith`
 
@@ -97,6 +118,8 @@ runWith : Options -> String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, F
 runWith opts label f
 ```
 
+Types: [`Options`](#options), [`Measurement`](#measurement)
+
 Times `f` under the options `opts`.
 
 The run count grows from one until one batch of runs lasts the budget
@@ -104,6 +127,8 @@ divided by the number of samples. The function then runs that many times
 per sample, for the given number of samples. Sampling stops early, after
 at least one sample, once it has taken twice the budget. When a single
 run already takes the whole budget, that run is the only sample.
+
+[Source of `runWith`](../../stdlib/benchmark.mdk#L93)
 
 ### `allocated`
 
@@ -119,6 +144,8 @@ The function runs once more before the `n` counted runs, to warm up. An
 kilobytes at least: the counter moves a block at a time, so a small
 allocation can read as `0.0`.
 
+[Source of `allocated`](../../stdlib/benchmark.mdk#L114)
+
 ## Rendering
 
 ### `table`
@@ -127,6 +154,8 @@ allocation can read as `0.0`.
 table : List Measurement -> String
 table ms
 ```
+
+Types: [`Measurement`](#measurement)
 
 The measurements as an aligned table, one row each under a header row.
 
@@ -140,6 +169,8 @@ newline, with none after the last.
 ["name    runs  time/run  fastest to slowest  B/run", "fib 20   480    565 µs  543 µs to 590 µs        0", "sum     9390   29.8 µs  24.9 µs to 31 µs       64"]
 ```
 
+[Source of `table`](../../stdlib/benchmark.mdk#L229)
+
 ### `json`
 
 ```
@@ -147,8 +178,12 @@ json : Measurement -> Json
 json m
 ```
 
+Types: [`Measurement`](#measurement), [`Json`](json.md#json-1)
+
 The measurement as a JSON object whose members are the record's fields,
 with `sampleNanos` as an array.
+
+[Source of `json`](../../stdlib/benchmark.mdk#L239)
 
 ## Instances
 
@@ -158,10 +193,14 @@ with `sampleNanos` as an array.
 impl Display Measurement
 ```
 
+Types: [`Display`](core.md#display), [`Measurement`](#measurement)
+
 One line with the columns of a `table` row.
 
 ```medaka
 > display (Measurement { name = "fib 20", runs = 480, nanosPerRun = 565000.0, sampleNanos = [543000.0, 590000.0], bytesPerRun = 0.0 })
 "fib 20   480 runs   565 µs/run (543 µs to 590 µs)   0 B/run"
 ```
+
+[Source of `Display Measurement`](../../stdlib/benchmark.mdk#L253)
 

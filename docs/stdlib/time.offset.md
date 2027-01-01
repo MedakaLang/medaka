@@ -2,6 +2,13 @@
 
 A fixed offset from UTC.
 
+Import it in either form:
+
+```
+import time.offset                        -- Offset.fromMinutes
+import time.offset.{Offset, fromMinutes}  -- fromMinutes
+```
+
 An `Offset` says how far a local clock is ahead of UTC, or behind it, in
 whole minutes: `+02:00` is 120 and `-05:30` is -330. `fromMinutes` builds
 one, `toMinutes` reads it back and `utc` is the offset of 0.
@@ -24,6 +31,8 @@ East of Greenwich is positive.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-offset)
 
+[Source of `Offset`](../../stdlib/time/offset.mdk#L18)
+
 ## `utc`
 
 ```
@@ -37,12 +46,16 @@ The offset of UTC itself, 0 minutes.
 0
 ```
 
+[Source of `utc`](../../stdlib/time/offset.mdk#L24)
+
 ## `fromMinutes`
 
 ```
 fromMinutes : Int -> Option Offset
 fromMinutes n
 ```
+
+Types: [`Option`](core.md#option)
 
 The offset a number of minutes east of UTC, west when the number is
 negative, or `None` when it is beyond 23 hours and 59 minutes.
@@ -55,6 +68,8 @@ Some "-05:30"
 > fromMinutes 1440
 None
 ```
+
+[Source of `fromMinutes`](../../stdlib/time/offset.mdk#L37)
 
 ## `toMinutes`
 
@@ -69,6 +84,8 @@ The minutes the offset is east of UTC, negative when it is west.
 0
 ```
 
+[Source of `toMinutes`](../../stdlib/time/offset.mdk#L45)
+
 ## Instances
 
 ### `Display Offset`
@@ -77,6 +94,10 @@ The minutes the offset is east of UTC, negative when it is west.
 impl Display Offset
 ```
 
+Types: [`Display`](core.md#display)
+
 `display` renders an offset as RFC 3339 writes it: `Z` for `utc`, and
 otherwise a sign, two digits of hours, a colon and two digits of minutes.
+
+[Source of `Display Offset`](../../stdlib/time/offset.mdk#L51)
 

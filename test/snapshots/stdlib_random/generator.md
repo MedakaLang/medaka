@@ -1,8 +1,9 @@
 # META
-source_lines=260
+source_lines=261
 stages=DESUGAR,MARK
 # SOURCE
-{- | Random values from a generator that is a value.
+{- | Random values without effects: each call takes a generator and returns a
+   value and the next generator.
 
    A `Generator` is the state of a random stream. `fromSeed` makes one, and
    each drawing function takes a generator and answers the value it drew

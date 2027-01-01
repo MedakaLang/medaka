@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
    operation gives up.
 
    Make one with `after`, or with `at` from a reading of the monotonic
-   clock. To bound a task by it, write `async.until (wait deadline) task`:
+   clock. `Async.until (Deadline.wait deadline) task` bounds a task by it:
    the task is cancelled once the deadline has passed, and the answer is
    then `None`. One deadline can bound several tasks in turn. It does not
    start over, so together they stop at the same moment. The operations of

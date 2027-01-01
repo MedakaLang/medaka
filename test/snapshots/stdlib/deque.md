@@ -2,7 +2,7 @@
 source_lines=297
 stages=DESUGAR,MARK
 # SOURCE
-{- | A persistent FIFO and double-ended queue.
+{- | An immutable queue that adds and removes at both ends.
 
    `Deque a` holds its elements in order from front to back. Pushing and
    popping at either end take amortized `O(1)` time, `peekFront` and

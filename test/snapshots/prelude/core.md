@@ -3,8 +3,8 @@ source_lines=2732
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
-{- | The prelude: the types, interfaces, and functions every Medaka program
-   can use without an import.
+{- | The prelude: the basic types and interfaces, and the functions that work
+   on them.
 
    This module defines `Option`, `Result`, and `Ordering`; the interface
    hierarchy (`Eq`, `Ord`, `Semigroup`, `Monoid`, `Debug`, `Display`,
