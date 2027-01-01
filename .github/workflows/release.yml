@@ -65,7 +65,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libxml2 xz-utils binutils
+          sudo apt-get install -y --no-install-recommends libxml2 xz-utils binutils patchelf
           sh scripts/fetch_toolchain.sh "$RUNNER_TEMP/toolchain"
           tar -C "$RUNNER_TEMP" -cf toolchain.tar toolchain
 

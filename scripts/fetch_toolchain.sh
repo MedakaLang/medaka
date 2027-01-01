@@ -74,6 +74,9 @@ ldd "$WORK/out/bin/clang" "$WORK/out/bin/ld.lld" | sed -n 's/.*=> \(\/[^ ]*\) .*
       *) cp -L -- "$lib" "$WORK/out/lib/" ;;
     esac
   done
+# A program's search path is not used for what its libraries need in turn, so each library
+# gets one of its own.
+patchelf --set-rpath '$ORIGIN' "$WORK"/out/lib/*.so.*
 
 curl -fsSL --retry 3 -o "$WORK/out/LICENSE.TXT" \
   "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$VERSION/LICENSE.TXT"
