@@ -1,8 +1,8 @@
 # META
-source_lines=80
+source_lines=82
 stages=DESUGAR,MARK
 # SOURCE
-{- | Tasks that belong to the code that started them.
+{- | Starting tasks that all end before the block that started them returns.
 
    `scope` runs a body with a `Scope`, through which the body starts tasks
    with `Scope.spawn` and `Scope.spawnTask`. The scope ends only when its
@@ -12,16 +12,18 @@ stages=DESUGAR,MARK
    task: one that has to outlive the function that starts it is started
    through a `Scope` the function is given.
 
-       import async.{Async}
-       import async.scope.{Scope, scope}
+   ```medaka
+   import async.{Async}
+   import async.scope.{Scope, scope}
 
-       both : Async e a -> Async e b -> Async e (a, b)
-       both left right = scope (owner => defer
-         l <- Scope.spawnTask owner left
-         r <- Scope.spawnTask owner right
-         a <- Async.await l
-         b <- Async.await r
-         deferPure (a, b)) -}
+   both : Async e a -> Async e b -> Async e (a, b)
+   both left right = scope (owner => defer
+     l <- Scope.spawnTask owner left
+     r <- Scope.spawnTask owner right
+     a <- Async.await l
+     b <- Async.await r
+     deferPure (a, b))
+   ``` -}
 
 import async.{Async, Task, cancelScope, joinScope, spawnIn, spawnTaskIn}
 export import async.{Scope, scope}

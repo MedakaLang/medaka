@@ -16,6 +16,11 @@
        Err e => println e
    ```
 
+   `medaka run` refuses a program that starts another one, unless a policy
+   grants it: `medaka run --policy <file>`, with the program to start under
+   `Exec`. A program built with `medaka build` needs no policy. The operations
+   here work on Linux, and answer `Unsupported` on another platform.
+
    The rest of the module is for a child that this program talks to while it
    runs. `start` runs a program and answers a `Process`, a handle the caller
    owns until `dispose` releases it. `tryRead` and `tryWrite` move bytes
@@ -27,18 +32,15 @@
    `Process` and `LaunchTicket` are prelude types, in scope without an
    import. Each carries the program's path, the one its `Exec` effect names.
 
-   The child inherits nothing it is not given. The program is an absolute
-   path, run directly with no shell and no search of `PATH`; `run` and its
-   kin also take a name, as described there. Its environment is
-   exactly the `environment` list, and each of its standard streams is a pipe to
-   this program, the null device, or with `Inherit` this program's own stream,
-   which is what `spawnOptions` starts from. No other open file reaches it. An
-   `Exec` bound holds of the file that would run, with links resolved.
+   `start` needs the program's absolute path, and runs it directly, with no
+   shell and no search of `PATH`. `run` and `runAttached` also accept a name
+   such as `"git"`. An `Exec` bound holds of the file that would run, with
+   links resolved.
 
-   The operations work on Linux, in a program built with `medaka build` and
-   under `medaka run --policy <file>` when the policy grants `Exec` for the
-   program. Without a policy `medaka run` refuses a program that reaches
-   them, and on another platform they answer `Unsupported`. -}
+   The child inherits nothing it is not given. Its environment is exactly the
+   `environment` list, and each of its standard streams is a pipe to this
+   program, the null device, or with `Inherit` this program's own stream,
+   which is what `spawnOptions` starts from. No other open file reaches it. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B

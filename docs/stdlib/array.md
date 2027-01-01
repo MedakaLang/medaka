@@ -1,6 +1,6 @@
 # array
 
-Operations on `Array a`.
+Fixed-size arrays with constant-time indexing.
 
 Import it in either form:
 
@@ -9,8 +9,8 @@ import array         -- Array.sort
 import array.{sort}  -- sort
 ```
 
-An array is a fixed-size sequence with `O(1)` indexing, written
-`[|1, 2, 3|]`. The functions here return new arrays, except those whose
+The literal `[|1, 2, 3|]` is an array of three elements, and `arr[i]` reads
+one in `O(1)`. The functions here return new arrays, except those whose
 names say they work in place (`setInPlace`, `swapInPlace`, `fillInPlace`, `blitInPlace`,
 `sortInPlace`), which change the array they are given and return `Unit`.
 For an array that grows, see `vector`.

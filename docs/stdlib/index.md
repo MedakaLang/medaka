@@ -1,6 +1,6 @@
 # Library Index
 
-Each module has a page, which shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).
+Each module has a page. For a module that a program imports, the page shows how. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).
 
 ## Modules by purpose
 
@@ -8,7 +8,7 @@ Each module has a page, which shows how to import it. To find a function by the 
 
 Every file can use these names without an import.
 
-* [`core`](core.md): The prelude: the types, interfaces, and functions every Medaka program can use without an import.
+* [`core`](core.md): The prelude: the basic types and interfaces, and the functions that work on them.
 * [`runtime`](runtime.md): The functions built into the runtime: output, input, files, text and math.
 
 ### Text
@@ -16,7 +16,7 @@ Every file can use these names without an import.
 * [`string`](string.md): Operations on text: splitting, joining, searching, replacing and trimming.
 * [`char`](char.md): Operations on `Char`, one Unicode codepoint.
 * [`regex`](regex.md): Regular expressions, matched in linear time.
-* [`parser`](parser.md): Parsers for structured text, written as ordinary values.
+* [`parser`](parser.md): Building a parser for a text format out of smaller parsers.
 * [`grapheme`](grapheme.md): Unicode extended grapheme clusters.
 * [`diff`](diff.md): Differences between two sequences, and between two texts in the unified format that `diff -u` prints.
 
@@ -25,11 +25,11 @@ Every file can use these names without an import.
 * [`list`](list.md): Operations on lists: sorting, searching, splitting, grouping and zipping.
 * [`map`](map.md): An immutable map from keys to values, ordered by key.
 * [`set`](set.md): An immutable set of distinct elements, ordered by `Ord`.
-* [`array`](array.md): Operations on `Array a`.
+* [`array`](array.md): Fixed-size arrays with constant-time indexing.
 * [`vector`](vector.md): A growable, mutable array.
 * [`hash_map`](hash_map.md): A mutable hash table from keys to values.
 * [`hash_set`](hash_set.md): A mutable set of distinct elements, keyed by hash.
-* [`deque`](deque.md): A persistent FIFO and double-ended queue.
+* [`deque`](deque.md): An immutable queue that adds and removes at both ends.
 * [`heap`](heap.md): A persistent priority queue, smallest element first.
 * [`keyed_heap`](keyed_heap.md): A persistent priority queue in which every entry has a key.
 * [`non_empty`](non_empty.md): A list with at least one element.
@@ -40,7 +40,7 @@ Every file can use these names without an import.
 
 * [`fs`](fs.md): Files and directories: reading, writing, copying, listing, searching and removing them.
 * [`path`](path.md): File paths as text: joining them, taking them apart and simplifying them.
-* [`temp`](temp.md): Private temporary files and directories in a caller-selected directory.
+* [`temp`](temp.md): Private temporary files and directories, made in a directory you choose.
 * [`file`](file.md): Open files, read or written a piece at a time.
 * [`file_mode`](file_mode.md): Owner-only file permissions and private file writes.
 * [`io_error`](io_error.md): The error a file or network operation fails with.
@@ -51,10 +51,10 @@ Every file can use these names without an import.
 * [`env`](env.md): The process's environment: its variables, arguments, working directory and executable, and the machine it runs on.
 * [`io`](io.md): Printing to standard error, printing values for debugging, and running a command.
 * [`log`](log.md): Structured logging through a logger that the caller passes in as a value.
-* [`term`](term.md): What the program's three standard streams are connected to: a terminal or something else, how big the terminal is, and whether to color text written there.
+* [`term`](term.md): Whether input and output are connected to a terminal, how big the terminal is, and whether to use color.
 * [`term.style`](term.style.md): Text with colors and attributes such as bold, for a terminal.
 * [`process`](process.md): Running other programs, to their end or alongside this one.
-* [`signal`](signal.md): Signals: the short messages by which the operating system, or another program, asks this one to do something, most often to end.
+* [`signal`](signal.md): Handling signals, such as the one Ctrl-C sends, so that a program can clean up before it ends.
 
 ### Data formats
 
@@ -71,7 +71,7 @@ Every file can use these names without an import.
 * [`float`](float.md): Operations on `Float`: its text forms, rounding to an integer, and the tests for NaN and infinity.
 * [`math`](math.md): Floating-point math: angles, interpolation, logarithms and statistics.
 * [`random`](random.md): Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
-* [`random.generator`](random.generator.md): Random values from a generator that is a value.
+* [`random.generator`](random.generator.md): Random values without effects: each call takes a generator and returns a value and the next generator.
 * [`u8`](u8.md): Unsigned 8-bit integers, the `U8` type.
 * [`u16`](u16.md): Unsigned 16-bit integers, the `U16` type.
 * [`u32`](u32.md): Unsigned 32-bit integers, the `U32` type.
@@ -92,7 +92,7 @@ Every file can use these names without an import.
 ### Concurrency
 
 * [`async`](async.md): Cooperative concurrency: tasks that take turns on one thread.
-* [`async.scope`](async.scope.md): Tasks that belong to the code that started them.
+* [`async.scope`](async.scope.md): Starting tasks that all end before the block that started them returns.
 * [`async.channel`](async.channel.md): Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
 * [`async.task`](async.task.md): Waiting for a spawned task that may have been cancelled.
 * [`async.cancel_token`](async.cancel_token.md): Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
@@ -118,14 +118,14 @@ Every file can use these names without an import.
 
 * [`bytes`](bytes.md): An immutable string of bytes.
 * [`mut_bytes`](mut_bytes.md): A mutable string of bytes, fixed at its allocated length.
-* [`byte_builder`](byte_builder.md): A buffer for building byte arrays.
+* [`byte_builder`](byte_builder.md): Writing binary formats: integers and bytes, in either byte order.
 * [`byte_parser`](byte_parser.md): Parser combinators over `Bytes`.
 * [`hex`](hex.md): Hexadecimal encoding and decoding.
 * [`base64`](base64.md): Base64 encoding and decoding, per RFC 4648.
 * [`base32`](base32.md): Base32 encoding and decoding, per RFC 4648.
 * [`percent`](percent.md): Percent encoding for URI components.
 * [`crypto.sha256`](crypto.sha256.md): SHA-256 hashing of a byte string (FIPS 180-4).
-* [`crypto.sha256_fast`](crypto.sha256_fast.md): SHA-256 of non-secret data, computed in the runtime.
+* [`crypto.sha256_fast`](crypto.sha256_fast.md): Faster SHA-256, for data that is not secret.
 * [`crypto.hmac`](crypto.hmac.md): HMAC-SHA-256 (RFC 2104) over byte strings.
 * [`crypto.sha1`](crypto.sha1.md): SHA-1 hashing of a byte string (FIPS 180-4 §6.1, RFC 3174).
 * [`checksum.crc32`](checksum.crc32.md): The CRC-32 checksum of a byte string, the checksum of gzip, zip and PNG.
@@ -193,7 +193,7 @@ A command-line argument parser.
 
 ### [`array`](array.md)
 
-Operations on `Array a`.
+Fixed-size arrays with constant-time indexing.
 
 - [`singleton`](array.md#singleton): `a -> Array a`
 - [`make`](array.md#make): `Int -> a -> Array a`
@@ -330,7 +330,7 @@ Time limits for tasks: a `Deadline` is a moment after which an operation gives u
 
 ### [`async.scope`](async.scope.md)
 
-Tasks that belong to the code that started them.
+Starting tasks that all end before the block that started them returns.
 
 - [`Scope`](async.scope.md#scope): `data Scope  -- abstract: the constructors are not exported`
 - [`scope`](async.scope.md#scope-1): `(Scope -> Async e a) -> Async e a`
@@ -380,7 +380,7 @@ Measures how long a function takes to run and how much it allocates.
 
 ### [`byte_builder`](byte_builder.md)
 
-A buffer for building byte arrays.
+Writing binary formats: integers and bytes, in either byte order.
 
 - [`Builder`](byte_builder.md#builder): `data Builder  -- abstract: the constructors are not exported`
 - [`new`](byte_builder.md#new): `Unit -> Builder`
@@ -529,7 +529,7 @@ Table-driven CRC-32 checksums over any reflected polynomial.
 
 ### [`core`](core.md)
 
-The prelude: the types, interfaces, and functions every Medaka program can use without an import.
+The prelude: the basic types and interfaces, and the functions that work on them.
 
 - [`Ordering`](core.md#ordering): `data Ordering = Lt | Eq | Gt`
 - [`Option`](core.md#option): `data Option a = Some a | None`
@@ -730,7 +730,7 @@ SHA-256 hashing of a byte string (FIPS 180-4).
 
 ### [`crypto.sha256_fast`](crypto.sha256_fast.md)
 
-SHA-256 of non-secret data, computed in the runtime.
+Faster SHA-256, for data that is not secret.
 
 - [`digest`](crypto.sha256_fast.md#digest): `Bytes -> Bytes`
 
@@ -746,7 +746,7 @@ Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as 
 
 ### [`deque`](deque.md)
 
-A persistent FIFO and double-ended queue.
+An immutable queue that adds and removes at both ends.
 
 - [`Deque`](deque.md#deque-1): `data Deque a  -- abstract: the constructors are not exported`
 - [`fromList`](deque.md#fromlist): `List a -> Deque a`
@@ -1599,7 +1599,7 @@ A list with at least one element.
 
 ### [`parser`](parser.md)
 
-Parsers for structured text, written as ordinary values.
+Building a parser for a text format out of smaller parsers.
 
 - [`ParseError`](parser.md#parseerror): `data ParseError = ParseError { offset : Int, line : Int, column : Int, found : Option Char, expected : List String, messages : List String }`
 - [`ParserE`](parser.md#parsere): `data ParserE (e : Effect) a  -- abstract: the constructors are not exported`
@@ -1741,7 +1741,7 @@ Random values: integers and floats in a range, choices, shuffles and samples fro
 
 ### [`random.generator`](random.generator.md)
 
-Random values from a generator that is a value.
+Random values without effects: each call takes a generator and returns a value and the next generator.
 
 - [`Generator`](random.generator.md#generator): `data Generator  -- abstract: the constructors are not exported`
 - [`fromSeed`](random.generator.md#fromseed): `Int -> Generator`
@@ -2047,7 +2047,7 @@ An immutable set of distinct elements, ordered by `Ord`.
 
 ### [`signal`](signal.md)
 
-Signals: the short messages by which the operating system, or another program, asks this one to do something, most often to end.
+Handling signals, such as the one Ctrl-C sends, so that a program can clean up before it ends.
 
 - [`Signal`](signal.md#signal-1): `data Signal = Hangup | Interrupt | Terminate | User1 | User2 | WindowChange`
 - [`Watch`](signal.md#watch): `data Watch  -- abstract: the constructors are not exported`
@@ -2147,7 +2147,7 @@ Operations on text: splitting, joining, searching, replacing and trimming.
 
 ### [`temp`](temp.md)
 
-Private temporary files and directories in a caller-selected directory.
+Private temporary files and directories, made in a directory you choose.
 
 - [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result IoError String`
 - [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result IoError String`
@@ -2155,7 +2155,7 @@ Private temporary files and directories in a caller-selected directory.
 
 ### [`term`](term.md)
 
-What the program's three standard streams are connected to: a terminal or something else, how big the terminal is, and whether to color text written there.
+Whether input and output are connected to a terminal, how big the terminal is, and whether to use color.
 
 - [`Stream`](term.md#stream): `data Stream (e : Effect)  -- abstract: the constructors are not exported`
 - [`stdin`](term.md#stdin): `Stream <Stdin>`

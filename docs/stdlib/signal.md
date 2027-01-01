@@ -1,7 +1,7 @@
 # signal
 
-Signals: the short messages by which the operating system, or another
-program, asks this one to do something, most often to end.
+Handling signals, such as the one Ctrl-C sends, so that a program can
+clean up before it ends.
 
 Import it in either form:
 
@@ -9,6 +9,9 @@ Import it in either form:
 import signal               -- Signal.withCancel
 import signal.{withCancel}  -- withCancel
 ```
+
+A signal is a short message by which the operating system, or another
+program, asks this one to do something, most often to end.
 
 `withCancel` runs a task with a `CancelToken` of the `async.cancel_token`
 module that is cancelled when a signal arrives. Every operation holding
@@ -77,7 +80,7 @@ decides.
 
 Instances: `Eq`, `Ord`, `Debug`
 
-[Source of `Signal`](../../stdlib/signal.mdk#L61)
+[Source of `Signal`](../../stdlib/signal.mdk#L64)
 
 ## `Watch`
 
@@ -87,7 +90,7 @@ data Watch  -- abstract: the constructors are not exported
 
 An open watch: the signals a program asked for, from `withWatch`.
 
-[Source of `Watch`](../../stdlib/signal.mdk#L77)
+[Source of `Watch`](../../stdlib/signal.mdk#L80)
 
 ## `withCancel`
 
@@ -107,7 +110,7 @@ not kept waiting by a `body` that is slow to stop. When `body` has
 finished, the signals have their earlier effect again. The result is that
 of `body`, or the error that kept the signals from being watched.
 
-[Source of `withCancel`](../../stdlib/signal.mdk#L92)
+[Source of `withCancel`](../../stdlib/signal.mdk#L95)
 
 ## `withWatch`
 
@@ -125,7 +128,7 @@ effect again, and `next` answers `None` to a task that is still asking. A
 signal that was not taken by then is dropped. The result is that of `body`,
 or the error that kept the signals from being watched.
 
-[Source of `withWatch`](../../stdlib/signal.mdk#L115)
+[Source of `withWatch`](../../stdlib/signal.mdk#L118)
 
 ## `next`
 
@@ -141,5 +144,5 @@ The next signal `watch` was asked for, or `None` once the watch is over.
 The task parks until one arrives. When two tasks ask, each signal goes to
 one of them.
 
-[Source of `next`](../../stdlib/signal.mdk#L132)
+[Source of `next`](../../stdlib/signal.mdk#L135)
 

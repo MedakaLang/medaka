@@ -17,9 +17,9 @@ are shorter.
 `withReader`, `withWriter` and `withAppender` open a file, hand it to a
 callback, and close it when the callback returns, with an error or without.
 A reader or writer opened with `openReader`, `openWriter` or `openAppender`
-stays open until it is closed. Every read, write and seek checks the current
-authority for its path. Callers that share a handle across threads must
-serialize its operations, including close.
+stays open until it is closed. Every read, write and seek checks that the
+program may still use that path. Callers that share a handle across threads
+must serialize its operations, including close.
 
 These functions read the first block of a file, read its first line, and
 count its lines:

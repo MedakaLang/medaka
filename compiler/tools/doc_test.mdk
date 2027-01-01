@@ -6,16 +6,23 @@
 -- and what a library's pages and index say of imports, types and sources.
 
 import frontend.ast.{Decl(..)}
+import frontend.lexer.{collectComments, commentText}
+import fs.{walkFiles}
+import test_process.{underRoot}
 import frontend.parser.{parseWithPositions}
-import string.{countOccurrences, indexOf, lines}
+import string.{
+  countOccurrences, endsWith, indexOf, lines, startsWith, trimAscii
+}
+import list as L
 import set as S
 import test.{
-  expectAll, expectEqual, expectNone, expectTextContainsAll, expectTrue
+  expectAll, expectEqual, expectNone, expectTextContainsAll, expectTrue, fail
 }
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
-  expandBlockLines, ppTyP, renderIndex, renderInventory, renderLibrary,
-  reexportsLast, renderModulePage, renderSig, schemeIndex
+  expandBlockLines, fenceMarker, leadingSpaces, ppTyP, renderIndex,
+  renderInventory, renderLibrary, reexportsLast, renderModulePage, renderSig,
+  schemeIndex
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -230,6 +237,44 @@ test "a fenced block in a doc comment keeps its indentation" =
         "   ```",
         "  More.",
       ]))
+
+-- The lines of a block comment that start an example set off by indentation
+-- alone.  A page prints a line outside a fence without its indentation, so such
+-- an example reads as a paragraph there.
+unfencedExamples : String -> List String
+unfencedExamples comment =
+  let step (fence, afterBlank, found) line =
+    let text = trimAscii line
+    let isCode =
+      isNone fence && afterBlank && text /= "" && leadingSpaces line >= 7
+    let next = match fence
+      None => fenceMarker text
+      Some marker => if startsWith marker text then None else fence
+    (next, text == "", if isCode then text :: found else found)
+  match fold step (None, False, []) (lines comment)
+    (_, _, found) => L.reverse found
+
+test "an example set off by indentation alone is found" =
+  expectEqual
+    ["f x ="]
+    (unfencedExamples
+      "{- | Prose.\n\n   ```medaka\n\n       kept\n   ```\n\n   - item\n     more\n\n       f x =\n         x + 1 -}")
+
+test "every example in a doc comment of the standard library is in a fence" =
+  match walkFiles (underRoot "stdlib")
+    Err e => fail (display e)
+    Ok files =>
+      expectEqual
+        []
+        (flatMap
+          (file =>
+            resultOr "" (readFile file)
+              |> collectComments
+              |> map commentText
+              |> filter (startsWith "{- |")
+              |> flatMap unfencedExamples
+              |> map (text => "\{file}: \{text}"))
+          (filter (endsWith ".mdk") files))
 
 test "a parse failure is reported with the file path" =
   match docParseError "pkg/bad.mdk" "x = (\n"

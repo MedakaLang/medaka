@@ -1,6 +1,6 @@
 # deque
 
-A persistent FIFO and double-ended queue.
+An immutable queue that adds and removes at both ends.
 
 Import it in either form:
 

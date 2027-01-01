@@ -1,6 +1,6 @@
 # parser
 
-Parsers for structured text, written as ordinary values.
+Building a parser for a text format out of smaller parsers.
 
 Import it in either form:
 

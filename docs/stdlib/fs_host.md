@@ -2,7 +2,7 @@
 
 The file primitives under a second name, for `fs` to call.
 
-This is a support module, written for the library itself and its tests. Programs rarely import it.
+This is a support module, written for the library itself and its tests.
 
 A program has no use for this module. `fs` has the same operations with a
 typed error, and the primitives themselves are in scope without an import:

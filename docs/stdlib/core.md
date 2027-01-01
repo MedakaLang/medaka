@@ -1,7 +1,7 @@
 # core
 
-The prelude: the types, interfaces, and functions every Medaka program
-can use without an import.
+The prelude: the basic types and interfaces, and the functions that work
+on them.
 
 Every file can use the names on this page without an import.
 

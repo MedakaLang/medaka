@@ -2,7 +2,7 @@
 
 The environment primitives under a second name, for `env` to call.
 
-This is a support module, written for the library itself and its tests. Programs rarely import it.
+This is a support module, written for the library itself and its tests.
 
 A program has no use for this module. Call `env`, or the primitives
 themselves, which are in scope without an import: `argsRaw` here is the

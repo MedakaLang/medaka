@@ -2,7 +2,7 @@
 source_lines=140
 stages=DESUGAR,MARK
 # SOURCE
-{- | Private temporary files and directories in a caller-selected directory.
+{- | Private temporary files and directories, made in a directory you choose.
 
    `createFileIn` and `createDirIn` create an entry and return its path.
    The caller owns the entry and removes it when finished. Use `withFileIn`

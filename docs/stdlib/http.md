@@ -20,9 +20,9 @@ target. Header fields keep their received order and duplicates, bodies
 stay raw bytes with any chunked coding removed, and whether the
 connection stays open is reported as a `Bool`.
 
-Every size and count the framer bounds is an exported `max*` value with
-a matching `check*` predicate, so a caller can test a limit without
-building a request that reaches it.
+Each limit on a size or a count is an exported `max*` value with a
+matching `check*` function, so a caller can test a limit without building
+a request that reaches it.
 
 ## Resource limits
 
@@ -162,7 +162,7 @@ checkRequestBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxRequestBytes`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 ```medaka
 > isOk (checkRequestBytes maxRequestBytes)
@@ -181,7 +181,7 @@ checkHeaderBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxHeaderBytes`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 [Source of `checkHeaderBytes`](../../stdlib/http.mdk#L118)
 
@@ -195,7 +195,7 @@ checkBodyBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
-the framer reports otherwise.
+parsing reports otherwise.
 
 [Source of `checkBodyBytes`](../../stdlib/http.mdk#L129)
 
@@ -209,7 +209,7 @@ checkRequestLineBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxRequestLineBytes`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 [Source of `checkRequestLineBytes`](../../stdlib/http.mdk#L139)
 
@@ -223,7 +223,7 @@ checkResponseStatusLineBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxResponseStatusLineBytes`, `Err` with
-the diagnostic the framer reports otherwise.
+the diagnostic parsing reports otherwise.
 
 [Source of `checkResponseStatusLineBytes`](../../stdlib/http.mdk#L149)
 
@@ -237,7 +237,7 @@ checkResponseChunkBytes size
 Types: [`Result`](core.md#result)
 
 `Ok` when `size` is within `maxResponseChunkBytes`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 [Source of `checkResponseChunkBytes`](../../stdlib/http.mdk#L159)
 
@@ -251,7 +251,7 @@ checkHeaderFields count
 Types: [`Result`](core.md#result)
 
 `Ok` when `count` is within `maxHeaderFields`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 [Source of `checkHeaderFields`](../../stdlib/http.mdk#L169)
 
@@ -265,7 +265,7 @@ checkTrailerFields count
 Types: [`Result`](core.md#result)
 
 `Ok` when `count` is within `maxTrailerFields`, `Err` with the
-diagnostic the framer reports otherwise.
+diagnostic parsing reports otherwise.
 
 [Source of `checkTrailerFields`](../../stdlib/http.mdk#L179)
 
@@ -279,7 +279,7 @@ checkChunks count
 Types: [`Result`](core.md#result)
 
 `Ok` when `count` is within `maxChunks`, `Err` with the diagnostic
-the framer reports otherwise.
+parsing reports otherwise.
 
 [Source of `checkChunks`](../../stdlib/http.mdk#L189)
 

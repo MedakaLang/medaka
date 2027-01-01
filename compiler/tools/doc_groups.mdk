@@ -227,17 +227,12 @@ export
 importNotes : String -> List String
 importNotes name =
   let support =
-    if isSupport name then
-      [
-        "This is a support module, written for the library itself and its tests. Programs rarely import it.",
-      ]
-    else
-      []
-  support
-    ++ (match membersShown name
-      Some (shown@(_ :: _)) =>
-        ["Import it in either form:", importForms name shown]
-      _ => [])
+    "This is a support module, written for the library itself and its tests."
+  match membersShown name
+    Some (shown@(_ :: _)) =>
+      (if isSupport name then ["\{support} Programs rarely import it."] else [])
+        ++ ["Import it in either form:", importForms name shown]
+    _ => if isSupport name then [support] else []
 
 -- Each form on a line of its own, with a comment saying how the last member shown
 -- is written after it.  The fence has no label, as a signature's has none: an

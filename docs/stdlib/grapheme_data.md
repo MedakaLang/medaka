@@ -2,7 +2,7 @@
 
 Unicode 17.0.0 grapheme break property tables.
 
-This is a support module, written for the library itself and its tests. Programs rarely import it.
+This is a support module, written for the library itself and its tests.
 
 `grapheme` reads these tables to split text into the characters a person
 sees, and is the module a program imports. The terms for the data are in

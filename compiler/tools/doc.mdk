@@ -2186,7 +2186,7 @@ renderIndex mds = match indexGroups mds
 
 indexLead : String
 indexLead =
-  "Each module has a page, which shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
+  "Each module has a page. For a module that a program imports, the page shows how. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
 
 -- The groups of `moduleGroups` with the modules of [mds] that are in each.  A
 -- module of the standard library that is in none is in a group of its own.

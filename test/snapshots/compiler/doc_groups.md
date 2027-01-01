@@ -1,5 +1,5 @@
 # META
-source_lines=263
+source_lines=258
 stages=DESUGAR,MARK
 # SOURCE
 -- The standard library's modules grouped by purpose, for the reference that
@@ -231,17 +231,12 @@ export
 importNotes : String -> List String
 importNotes name =
   let support =
-    if isSupport name then
-      [
-        "This is a support module, written for the library itself and its tests. Programs rarely import it.",
-      ]
-    else
-      []
-  support
-    ++ (match membersShown name
-      Some (shown@(_ :: _)) =>
-        ["Import it in either form:", importForms name shown]
-      _ => [])
+    "This is a support module, written for the library itself and its tests."
+  match membersShown name
+    Some (shown@(_ :: _)) =>
+      (if isSupport name then ["\{support} Programs rarely import it."] else [])
+        ++ ["Import it in either form:", importForms name shown]
+    _ => if isSupport name then [support] else []
 
 -- Each form on a line of its own, with a comment saying how the last member shown
 -- is written after it.  The fence has no label, as a signature's has none: an
@@ -284,7 +279,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DTypeSig false "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSupport" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EVar "filter") (ELam ((PVar "g")) (EBinOp "==" (EFieldAccess (EVar "g") "title") (EVar "supportTitle"))))) (EApp (EVar "any") (ELam ((PVar "g")) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name")))) (EFieldAccess (EVar "g") "modules"))))))
 (DTypeSig true "importNotes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (ELit (LString "This is a support module, written for the library itself and its tests. Programs rarely import it."))) (EListLit))) (DoExpr (EBinOp "++" (EVar "support") (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown")))) (arm PWild () (EListLit)))))))
+(DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (ELit (LString "This is a support module, written for the library itself and its tests."))) (DoExpr (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EBinOp "++" (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "support"))) (ELit (LString " Programs rarely import it.")))) (EListLit)) (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown"))))) (arm PWild () (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EVar "support")) (EListLit)))))))
 (DTypeSig false "importForms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "importForms" ((PVar "name") (PVar "shown")) (EBlock (DoLet false false (PVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "picked") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "shown")))) (ELit (LString "}")))) (DoLet false false (PVar "member") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EBinOp "|>" (EApp (EVar "last") (EVar "shown")) (EApp (EVar "map") (EVar "withoutConstructors"))))) (DoLet false false (PVar "width") (EApp (EApp (EVar "max") (EApp (EVar "stringLength") (EVar "whole"))) (EApp (EVar "stringLength") (EVar "picked")))) (DoLet false true (PVar "row") (ELam ((PTuple (PVar "written") (PVar "use"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padRight") (EVar "width")) (ELit (LChar " "))) (EVar "written")))) (ELit (LString "  -- "))) (EApp (EVar "$core.display") (EVar "use"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "```"))) (EApp (EApp (EVar "map") (EVar "row")) (EListLit (ETuple (EVar "whole") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "name")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (ETuple (EVar "picked") (EVar "member"))))) (EListLit (ELit (LString "```"))))))))
 (DTypeSig false "withoutConstructors" (TyFun (TyCon "String") (TyCon "String")))
@@ -308,7 +303,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DTypeSig false "isSupport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSupport" ((PVar "name")) (EBinOp "|>" (EBinOp "|>" (EVar "moduleGroups") (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EBinOp "==" (EFieldAccess (EVar "g") "title") (EVar "supportTitle"))))) (EApp (EDictApp "any") (ELam ((PVar "g")) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "name")))) (EFieldAccess (EVar "g") "modules"))))))
 (DTypeSig true "importNotes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (ELit (LString "This is a support module, written for the library itself and its tests. Programs rarely import it."))) (EListLit))) (DoExpr (EBinOp "++" (EVar "support") (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown")))) (arm PWild () (EListLit)))))))
+(DFunDef false "importNotes" ((PVar "name")) (EBlock (DoLet false false (PVar "support") (ELit (LString "This is a support module, written for the library itself and its tests."))) (DoExpr (EMatch (EApp (EVar "membersShown") (EVar "name")) (arm (PCon "Some" (PAs "shown" (PCons PWild PWild))) () (EBinOp "++" (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "support"))) (ELit (LString " Programs rarely import it.")))) (EListLit)) (EListLit (ELit (LString "Import it in either form:")) (EApp (EApp (EVar "importForms") (EVar "name")) (EVar "shown"))))) (arm PWild () (EIf (EApp (EVar "isSupport") (EVar "name")) (EListLit (EVar "support")) (EListLit)))))))
 (DTypeSig false "importForms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "importForms" ((PVar "name") (PVar "shown")) (EBlock (DoLet false false (PVar "whole") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "picked") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "shown")))) (ELit (LString "}")))) (DoLet false false (PVar "member") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EBinOp "|>" (EApp (EVar "last") (EVar "shown")) (EApp (EMethodRef "map") (EVar "withoutConstructors"))))) (DoLet false false (PVar "width") (EApp (EApp (EMethodRef "max") (EApp (EVar "stringLength") (EVar "whole"))) (EApp (EVar "stringLength") (EVar "picked")))) (DoLet false true (PVar "row") (ELam ((PTuple (PVar "written") (PVar "use"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "padRight") (EVar "width")) (ELit (LChar " "))) (EVar "written")))) (ELit (LString "  -- "))) (EApp (EVar "$core.display") (EVar "use"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "```"))) (EApp (EApp (EMethodRef "map") (EVar "row")) (EListLit (ETuple (EVar "whole") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "moduleQualifier") (EVar "name")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "member"))) (ELit (LString "")))) (ETuple (EVar "picked") (EVar "member"))))) (EListLit (ELit (LString "```"))))))))
 (DTypeSig false "withoutConstructors" (TyFun (TyCon "String") (TyCon "String")))

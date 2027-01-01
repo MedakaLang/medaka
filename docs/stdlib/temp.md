@@ -1,6 +1,6 @@
 # temp
 
-Private temporary files and directories in a caller-selected directory.
+Private temporary files and directories, made in a directory you choose.
 
 Import it in either form:
 

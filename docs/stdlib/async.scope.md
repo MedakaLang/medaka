@@ -1,6 +1,6 @@
 # async.scope
 
-Tasks that belong to the code that started them.
+Starting tasks that all end before the block that started them returns.
 
 Import it in either form:
 
@@ -17,16 +17,18 @@ takes the tasks of its scopes with it. There is no other way to start a
 task: one that has to outlive the function that starts it is started
 through a `Scope` the function is given.
 
+```medaka
 import async.{Async}
 import async.scope.{Scope, scope}
 
 both : Async e a -> Async e b -> Async e (a, b)
 both left right = scope (owner => defer
-l <- Scope.spawnTask owner left
-r <- Scope.spawnTask owner right
-a <- Async.await l
-b <- Async.await r
-deferPure (a, b))
+  l <- Scope.spawnTask owner left
+  r <- Scope.spawnTask owner right
+  a <- Async.await l
+  b <- Async.await r
+  deferPure (a, b))
+```
 
 ## `Scope`
 
@@ -34,7 +36,7 @@ deferPure (a, b))
 data Scope  -- abstract: the constructors are not exported
 ```
 
-[Source of `Scope`](../../stdlib/async/scope.mdk#L23)
+[Source of `Scope`](../../stdlib/async/scope.mdk#L25)
 
 ## `scope`
 
@@ -44,7 +46,7 @@ scope : (Scope -> Async e a) -> Async e a
 
 Types: [`Async`](async.md#async-1)
 
-[Source of `scope`](../../stdlib/async/scope.mdk#L23)
+[Source of `scope`](../../stdlib/async/scope.mdk#L25)
 
 ## `spawn`
 
@@ -73,7 +75,7 @@ protected opens a scope of its own inside the `async.shield`.
 ["child"]
 ```
 
-[Source of `spawn`](../../stdlib/async/scope.mdk#L40)
+[Source of `spawn`](../../stdlib/async/scope.mdk#L42)
 
 ## `spawnTask`
 
@@ -95,7 +97,7 @@ with `spawn` does.
 7
 ```
 
-[Source of `spawnTask`](../../stdlib/async/scope.mdk#L52)
+[Source of `spawnTask`](../../stdlib/async/scope.mdk#L54)
 
 ## `cancel`
 
@@ -120,7 +122,7 @@ its start.
 "ended"
 ```
 
-[Source of `cancel`](../../stdlib/async/scope.mdk#L67)
+[Source of `cancel`](../../stdlib/async/scope.mdk#L69)
 
 ## `join`
 
@@ -141,5 +143,5 @@ task of the scope that calls it waits for itself, which never ends.
 ["after", "child"]
 ```
 
-[Source of `join`](../../stdlib/async/scope.mdk#L78)
+[Source of `join`](../../stdlib/async/scope.mdk#L80)
 

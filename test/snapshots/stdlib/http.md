@@ -15,9 +15,9 @@ stages=DESUGAR,MARK
    stay raw bytes with any chunked coding removed, and whether the
    connection stays open is reported as a `Bool`.
 
-   Every size and count the framer bounds is an exported `max*` value with
-   a matching `check*` predicate, so a caller can test a limit without
-   building a request that reaches it. -}
+   Each limit on a size or a count is an exported `max*` value with a
+   matching `check*` function, so a caller can test a limit without building
+   a request that reaches it. -}
 
 import byte_builder.{Builder, emitBytes, buildBytes, new}
 import bytes as B
@@ -105,7 +105,7 @@ maxRawBodyBytes : Int
 maxRawBodyBytes = 5242880
 
 {- | `Ok` when `size` is within `maxRequestBytes`, `Err` with the
-   diagnostic the framer reports otherwise.
+   diagnostic parsing reports otherwise.
 
    > isOk (checkRequestBytes maxRequestBytes)
    True -}
@@ -118,7 +118,7 @@ checkRequestBytes size =
     Ok ()
 
 -- | `Ok` when `size` is within `maxHeaderBytes`, `Err` with the
--- diagnostic the framer reports otherwise.
+-- diagnostic parsing reports otherwise.
 export
 checkHeaderBytes : Int -> Result String Unit
 checkHeaderBytes size =
@@ -129,7 +129,7 @@ checkHeaderBytes size =
     Ok ()
 
 -- | `Ok` when `size` is within `maxBodyBytes`, `Err` with the diagnostic
--- the framer reports otherwise.
+-- parsing reports otherwise.
 export
 checkBodyBytes : Int -> Result String Unit
 checkBodyBytes size =
@@ -139,7 +139,7 @@ checkBodyBytes size =
     Ok ()
 
 -- | `Ok` when `size` is within `maxRequestLineBytes`, `Err` with the
--- diagnostic the framer reports otherwise.
+-- diagnostic parsing reports otherwise.
 export
 checkRequestLineBytes : Int -> Result String Unit
 checkRequestLineBytes size =
@@ -149,7 +149,7 @@ checkRequestLineBytes size =
     Ok ()
 
 -- | `Ok` when `size` is within `maxResponseStatusLineBytes`, `Err` with
--- the diagnostic the framer reports otherwise.
+-- the diagnostic parsing reports otherwise.
 export
 checkResponseStatusLineBytes : Int -> Result String Unit
 checkResponseStatusLineBytes size =
@@ -159,7 +159,7 @@ checkResponseStatusLineBytes size =
     Ok ()
 
 -- | `Ok` when `size` is within `maxResponseChunkBytes`, `Err` with the
--- diagnostic the framer reports otherwise.
+-- diagnostic parsing reports otherwise.
 export
 checkResponseChunkBytes : Int -> Result String Unit
 checkResponseChunkBytes size =
@@ -169,7 +169,7 @@ checkResponseChunkBytes size =
     Ok ()
 
 -- | `Ok` when `count` is within `maxHeaderFields`, `Err` with the
--- diagnostic the framer reports otherwise.
+-- diagnostic parsing reports otherwise.
 export
 checkHeaderFields : Int -> Result String Unit
 checkHeaderFields count =
@@ -179,7 +179,7 @@ checkHeaderFields count =
     Ok ()
 
 -- | `Ok` when `count` is within `maxTrailerFields`, `Err` with the
--- diagnostic the framer reports otherwise.
+-- diagnostic parsing reports otherwise.
 export
 checkTrailerFields : Int -> Result String Unit
 checkTrailerFields count =
@@ -189,7 +189,7 @@ checkTrailerFields count =
     Ok ()
 
 -- | `Ok` when `count` is within `maxChunks`, `Err` with the diagnostic
--- the framer reports otherwise.
+-- parsing reports otherwise.
 export
 checkChunks : Int -> Result String Unit
 checkChunks count =

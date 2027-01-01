@@ -1,6 +1,6 @@
 # byte_builder
 
-A buffer for building byte arrays.
+Writing binary formats: integers and bytes, in either byte order.
 
 Import it in either form:
 

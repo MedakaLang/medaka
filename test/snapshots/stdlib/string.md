@@ -1252,20 +1252,20 @@ unwords parts = join " " parts
 
 {- | The text with the indentation its lines share removed.
 
-   Drops one leading `\n` first, so a raw block whose text starts on the line
-   after its opening quotes reads naturally. Then, as Python's
-   `dedent`: a line of spaces and tabs only becomes empty, and the
-   longest run of leading spaces and tabs that every other line starts with is
-   removed. A tab is not a space, so a margin that mixes the two removes
-   nothing. Lines end at `\n` alone, so a `\r` before it is ordinary content.
+   Drops one leading `\n` first. Then, as Python's `dedent`: a line of spaces
+   and tabs only becomes empty, and the longest run of leading spaces and tabs
+   that every other line starts with is removed. A tab is not a space, so a
+   margin that mixes the two removes nothing. Lines end at `\n` alone, so a
+   `\r` before it is ordinary content.
 
-   That leading newline is what lets a raw block be indented under its
-   opening quotes:
+   A raw block can start on the line after its opening quotes, indented:
 
-       dedent r"""
-           foo = 1
-           bar = 2
-           """
+   ```medaka
+   dedent r"""
+       foo = 1
+       bar = 2
+       """
+   ```
 
    > dedent "\n    foo = 1\n    bar = 2\n"
    "foo = 1\nbar = 2\n" -}

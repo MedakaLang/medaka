@@ -1,6 +1,7 @@
 # random.generator
 
-Random values from a generator that is a value.
+Random values without effects: each call takes a generator and returns a
+value and the next generator.
 
 Import it in either form:
 
@@ -37,7 +38,7 @@ Two generators are equal when they will draw the same values.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Generator`](../../stdlib/random/generator.mdk#L31)
+[Source of `Generator`](../../stdlib/random/generator.mdk#L32)
 
 ## `fromSeed`
 
@@ -53,7 +54,7 @@ The generator for a seed.
 6
 ```
 
-[Source of `fromSeed`](../../stdlib/random/generator.mdk#L37)
+[Source of `fromSeed`](../../stdlib/random/generator.mdk#L38)
 
 ## `split`
 
@@ -72,7 +73,7 @@ and the second carries on from the one given.
 False
 ```
 
-[Source of `split`](../../stdlib/random/generator.mdk#L56)
+[Source of `split`](../../stdlib/random/generator.mdk#L57)
 
 ## `intBetween`
 
@@ -92,7 +93,7 @@ was given.
 6
 ```
 
-[Source of `intBetween`](../../stdlib/random/generator.mdk#L106)
+[Source of `intBetween`](../../stdlib/random/generator.mdk#L107)
 
 ## `float`
 
@@ -108,7 +109,7 @@ A random `Float` in `[0, 1)`: a uniform multiple of `2^-53`.
 0.7248717246943267
 ```
 
-[Source of `float`](../../stdlib/random/generator.mdk#L125)
+[Source of `float`](../../stdlib/random/generator.mdk#L126)
 
 ## `floatBetween`
 
@@ -128,7 +129,7 @@ was given.
 1.7248717246943266
 ```
 
-[Source of `floatBetween`](../../stdlib/random/generator.mdk#L139)
+[Source of `floatBetween`](../../stdlib/random/generator.mdk#L140)
 
 ## `bool`
 
@@ -144,7 +145,7 @@ A fair coin.
 True
 ```
 
-[Source of `bool`](../../stdlib/random/generator.mdk#L155)
+[Source of `bool`](../../stdlib/random/generator.mdk#L156)
 
 ## `choice`
 
@@ -165,7 +166,7 @@ None
 Some 7
 ```
 
-[Source of `choice`](../../stdlib/random/generator.mdk#L168)
+[Source of `choice`](../../stdlib/random/generator.mdk#L169)
 
 ## `shuffle`
 
@@ -183,7 +184,7 @@ The list in a uniformly random order.
 [7]
 ```
 
-[Source of `shuffle`](../../stdlib/random/generator.mdk#L224)
+[Source of `shuffle`](../../stdlib/random/generator.mdk#L225)
 
 ## `sample`
 
@@ -204,7 +205,7 @@ shuffled.
 [7]
 ```
 
-[Source of `sample`](../../stdlib/random/generator.mdk#L237)
+[Source of `sample`](../../stdlib/random/generator.mdk#L238)
 
 ## `bytes`
 
@@ -223,5 +224,5 @@ generator it was given.
 Bytes "d71c02cb"
 ```
 
-[Source of `bytes`](../../stdlib/random/generator.mdk#L253)
+[Source of `bytes`](../../stdlib/random/generator.mdk#L254)
 

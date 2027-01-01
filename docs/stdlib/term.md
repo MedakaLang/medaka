@@ -1,8 +1,7 @@
 # term
 
-What the program's three standard streams are connected to: a terminal
-or something else, how big the terminal is, and whether to color text
-written there.
+Whether input and output are connected to a terminal, how big the terminal
+is, and whether to use color.
 
 Import it in either form:
 
@@ -11,11 +10,12 @@ import term                 -- Term.colorEnabled
 import term.{colorEnabled}  -- colorEnabled
 ```
 
-A terminal is a text screen with a person in front of it. The same stream
-may instead be a file or a pipe to another program, where the escapes that
-color text are only noise. `connected` tells the two apart, `size` gives
-the terminal's width and height, and `colorEnabled` gives the usual default
-for color, which a user can override with environment variables.
+A terminal is a text screen with a person in front of it. A program's
+standard input, output or error may instead be a file or a pipe to another
+program, where the escapes that color text are only noise. `connected`
+tells the two apart, `size` gives the terminal's width and height, and
+`colorEnabled` gives the usual default for color, which a user can override
+with environment variables.
 
 The module `term.style` makes the colored text. `term.style.paint` takes a
 `Bool` that turns color off, so a program asks once and passes the answer
