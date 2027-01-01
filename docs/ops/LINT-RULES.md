@@ -16,21 +16,21 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-destructure-in-param`](#rule-destructure-in-param) | universal | style | gated | fixable | file |
 | [`rule-missing-signature`](#rule-missing-signature) | universal | style | gated | not-fixable | file |
 | [`rule-not-eq`](#rule-not-eq) | universal | style | gated | fixable | file |
-| [`rule-bool-simplify`](#rule-bool-simplify) | universal | complexity | gated | fixable | file |
+| [`rule-bool-simplify`](#rule-bool-simplify) | universal | complexity | gated | fixable-sometimes-unsafe | file |
 | [`rule-rem-parity`](#rule-rem-parity) | universal | style | gated | fixable-unsafe | file |
-| [`rule-double-reverse`](#rule-double-reverse) | universal | complexity | gated | fixable | file |
-| [`rule-fuse-list-pipeline`](#rule-fuse-list-pipeline) | universal | perf | gated | fixable | file |
+| [`rule-double-reverse`](#rule-double-reverse) | universal | complexity | gated | fixable-sometimes-unsafe | file |
+| [`rule-fuse-list-pipeline`](#rule-fuse-list-pipeline) | universal | perf | gated | fixable-sometimes-unsafe | file |
 | [`rule-when-unless`](#rule-when-unless) | universal | style | gated | fixable | file |
 | [`rule-complement-predicate`](#rule-complement-predicate) | universal | style | gated | fixable-unsafe | file |
-| [`rule-match-to-map`](#rule-match-to-map) | universal | style | gated | fixable | file |
-| [`rule-option-eliminators`](#rule-option-eliminators) | universal | style | gated | fixable | file |
+| [`rule-match-to-map`](#rule-match-to-map) | universal | style | gated | fixable-sometimes-unsafe | file |
+| [`rule-option-eliminators`](#rule-option-eliminators) | universal | style | gated | fixable-sometimes-unsafe | file |
 | [`rule-eager-default`](#rule-eager-default) | universal | perf | gated | fixable-unsafe | file |
 | [`rule-bind-chain-to-do`](#rule-bind-chain-to-do) | universal | complexity | gated | not-fixable | file |
 | [`rule-dead-code`](#rule-dead-code) | universal | suspicious | gated | not-fixable | file |
 | [`rule-unused-import`](#rule-unused-import) | universal | style | gated | fixable | file |
 | [`rule-unused-param`](#rule-unused-param) | universal | style | gated | fixable | file |
 | [`rule-unused-local`](#rule-unused-local) | universal | style | gated | not-fixable | file |
-| [`rule-concat-to-interp`](#rule-concat-to-interp) | universal | style | gated | fixable | file |
+| [`rule-concat-to-interp`](#rule-concat-to-interp) | universal | style | gated | fixable-sometimes-unsafe | file |
 | [`rule-self-shadow-extern`](#rule-self-shadow-extern) | universal | correctness | gated | not-fixable | file |
 | [`rule-prefer-assign-op`](#rule-prefer-assign-op) | universal | style | gated | fixable | file |
 | [`rule-let-underscore-unit`](#rule-let-underscore-unit) | universal | style | gated | fixable | file |
@@ -93,414 +93,605 @@ After:
 
 hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)
 
-A hand-written `Eq`, `Ord` or `Debug` impl that does exactly what `deriving` would generate is code that can drift from the type. Derive it instead. An impl that does anything else, such as an order of its own, is not reported.
+A hand-written `impl` of `Eq`, `Ord` or `Debug` that does what `deriving` would generate. It has to be edited each time the type changes, and a forgotten case gives wrong answers. Derive the interface. An `impl` that does something else, such as sorting in an order of its own, is not reported.
 
 ```
 Before:
+  data Color = Red | Green
+
   impl Eq Color where
     eq Red Red = True
     eq Green Green = True
     eq _ _ = False
+
+  main = println (Red == Green)
 After:
   data Color = Red | Green deriving (Eq)
+
+  main = println (Red == Green)
 ```
 
 ## rule-stdlib-reimpl
 
 top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)
 
-A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.
+A top-level function with the type signature of a library function and a name that contains that function's name, as in `reverseList` or `take2`. Most of the time it is the library function written again, so call that one. If yours does something else, a different name keeps readers from confusing the two.
+
+A function that only passes its arguments on to the library function is not reported, and neither is one that calls it as a step of a longer calculation. Functions of the specialized modules, such as `regex`, `path` and `json`, are suggested only when the name of your function or file mentions the module.
 
 ```
 Before:
-  sumAll : List Int -> Int
-  sumAll xs = foldl (+) 0 xs
+  reverseList : List a -> List a
+  reverseList [] = []
+  reverseList (x :: xs) = reverseList xs ++ [x]
+
+  main = println (reverseList [1, 2, 3])
 After:
-  use `sum` from the stdlib
+  import list.{reverse}
+
+  main = println (reverse [1, 2, 3])
 ```
 
 ## rule-bind-then-destructure
 
 do-bind then immediately destructures the bound var with an irrefutable single-arm `match`. Inline the pattern into the bind
 
-A `do` bind that immediately destructures the bound variable with an irrefutable single-arm `match` can put the pattern in the bind itself.
+In a `do` block, a value is bound with `<-` and the next line takes it apart with a `match` that has a single arm and cannot fail. The pattern can stand to the left of the `<-`.
 
 ```
 Before:
-  p <- getPair
-  match p
-    (a, b) => use a b
+  size : Option (Int, Int) -> Option Int
+  size found = do
+    pair <- found
+    match pair
+      (width, height) => pure (width * height)
+
+  main = println (debug (size (Some (3, 4))))
 After:
-  (a, b) <- getPair
-  use a b
+  size : Option (Int, Int) -> Option Int
+  size found = do
+    (width, height) <- found
+    pure (width * height)
+
+  main = println (debug (size (Some (3, 4))))
 ```
 
 ## rule-lambda-section
 
 lambda whose body is a single binary op on its parameter(s). Prefer an operator section (STYLE "Dogfooding")
 
-A lambda whose body is a single binary operator applied to its parameter is an operator section. The section is shorter and names no throwaway variable.
+A lambda that applies one operator to its parameter. An operator section is shorter and needs no name for the parameter.
 
 ```
 Before:
-  map (x => x + 1) xs
+  main = println (map (x => x + 1) [1, 2, 3])
 After:
-  map (+ 1) xs
+  main = println (map (+ 1) [1, 2, 3])
 ```
 
 ## rule-if-max-min
 
 if-then-else selects the larger/smaller of the same two operands. Prefer `max`/`min`
 
-An `if` that picks the larger or smaller of two operands is `max` or `min`.
+An `if` that compares two values and returns the larger or the smaller one. Call `max` or `min`. An `if` that compares with a literal, as in `if x < 0 then 0 else x`, is not reported.
 
 ```
 Before:
-  if a > b then a else b
+  longer : Int -> Int -> Int
+  longer a b = if a > b then a else b
+
+  main = println (longer 3 4)
 After:
-  max a b
+  longer : Int -> Int -> Int
+  longer a b = max a b
+
+  main = println (longer 3 4)
 ```
 
 ## rule-andthen-pure-map
 
 monadic bind whose continuation just wraps a pure transformation (`andThen m (x => pure body)`). Prefer `map` (functor law: m >>= (pure . f) ≡ fmap f m)
 
-A monadic bind whose continuation only wraps a pure transformation in `pure` is `map`, by the functor law `m >>= (pure . f) == fmap f m`.
+An `andThen` whose function does nothing but wrap its result in `pure`. `map` applies a function inside an `Option`, a `Result` or a similar type without the wrapping.
 
 ```
 Before:
-  andThen m (x => pure (f x))
+  nextPort : Option Int -> Option Int
+  nextPort port = andThen port (n => pure (n + 1))
+
+  main = println (debug (nextPort (Some 80)))
 After:
-  map f m
+  nextPort : Option Int -> Option Int
+  nextPort port = map (+ 1) port
+
+  main = println (debug (nextPort (Some 80)))
 ```
 
 ## rule-destructure-in-param
 
 function body is a single-arm `match` on a bare parameter with an irrefutable pattern (tuple/record/single-ctor). Destructure directly in the parameter position
 
-A function body that is a single-arm `match` on a bare parameter with an irrefutable pattern (tuple, record, single-constructor) can destructure in the parameter position.
+A function whose whole body is a `match` on one of its parameters, with a single arm that cannot fail. Put the pattern where the parameter is. A constructor pattern counts when the file itself declares the type and the type has no other constructor.
 
 ```
 Before:
-  f p = match p
-    (a, b) => a + b
+  area : (Int, Int) -> Int
+  area size = match size
+    (width, height) => width * height
+
+  main = println (area (3, 4))
 After:
-  f (a, b) = a + b
+  area : (Int, Int) -> Int
+  area (width, height) = width * height
+
+  main = println (area (3, 4))
 ```
 
 ## rule-missing-signature
 
 top-level value/function binding has no sibling type signature (name : Type). Add one (Haskell -Wmissing-signatures)
 
-A top-level binding without a sibling type signature has an inferred type that changes silently when its body does. Write the signature.
+A top-level definition without a type signature. The compiler works the type out from the body, so an edit to the body can change the type, and the error then appears in the code that calls the function. `medaka check` prints the type of each definition, which you can copy.
 
 ```
 Before:
   double x = x * 2
+
+  main = println (double 4)
 After:
   double : Int -> Int
   double x = x * 2
+
+  main = println (double 4)
 ```
 
 ## rule-not-eq
 
 negated equality `not (a == b)` / `not (a /= b)`. Prefer `a /= b` / `a == b`
 
-A negated equality test has a direct operator.
+`not` in front of a comparison with `==` or `/=`. Use the other operator.
 
 ```
 Before:
-  not (a == b)
+  isOpen : String -> Bool
+  isOpen status = not (status == "closed")
+
+  main = println (isOpen "new")
 After:
-  a /= b
+  isOpen : String -> Bool
+  isOpen status = status /= "closed"
+
+  main = println (isOpen "new")
 ```
 
 ## rule-bool-simplify
 
 redundant boolean shape (`if c then True else False`, `x == True`, `not (not x)`, …). Simplify
 
-A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent. A fix that leaves an operand without the operation that made it a `Bool` is unsafe unless the enclosing declaration has a signature or the operand says its own type.
+A condition with a part that changes nothing, as in `if c then True else False`, `c == True` and `not (not c)`. Each means `c`.
 
 ```
 Before:
-  if ok then True else False
+  isAdult : Int -> Bool
+  isAdult age = if age >= 18 then True else False
+
+  main = println (isAdult 20)
 After:
-  ok
+  isAdult : Int -> Bool
+  isAdult age = age >= 18
+
+  main = println (isAdult 20)
 ```
 
 ## rule-rem-parity
 
 `n % 2 == 0` / `n % 2 /= 0` parity test. Prefer `isEven n` / `isOdd n`
 
-A remainder-by-two comparison against zero is a parity test; the prelude names it.
+A comparison of `n % 2` with 0. Call `isEven` or `isOdd`. A comparison with 1 is not reported, because it asks something else: `-3 % 2` is `-1`, so `n % 2 == 1` is false for negative odd numbers.
 
 ```
 Before:
-  n % 2 == 0
+  main = println (filter (n => n % 2 == 0) [1, 2, 3, 4])
 After:
-  isEven n
+  main = println (filter isEven [1, 2, 3, 4])
 ```
 
 ## rule-double-reverse
 
 `reverse (reverse x)` is `x`. Drop the double reversal
 
-Reversing a list twice returns the original list after two traversals. `reverse` is the one of `list`. The fix drops what made the value a list, so it is unsafe unless the enclosing declaration has a signature or the value says its own type.
+A list reversed twice, which gives back the list you started with.
 
 ```
 Before:
-  reverse (reverse xs)
+  import list.{reverse}
+
+  main = println (reverse (reverse [1, 2, 3]))
 After:
-  xs
+  main = println [1, 2, 3]
 ```
 
 ## rule-fuse-list-pipeline
 
 a traversal with a single stdlib name: `somes (map f xs)`, `length (filter p xs)`, `length xs == 0`, `xs == []`
 
-Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass. The fix for `somes (map f xs)` (`somes` of `list`) drops what made `xs` a list, so it is unsafe unless the enclosing declaration has a signature or `xs` says its own type.
+Two list functions in a row where one function does the work of both. The first of the two builds a whole list, or counts one, only for the second to look at.
+
+| Instead of | Write |
+|---|---|
+| `length (filter p xs)` | `count p xs` |
+| `isEmpty (filter p xs)` | `not (any p xs)` |
+| `length xs == 0`, `xs == []` | `isEmpty xs` |
+| `length xs > 0`, `xs /= []` | `not (isEmpty xs)` |
+| `head (reverse xs)` | `last xs` |
+| `somes (map f xs)` | `filterMap f xs` |
+| `map f (map g xs)` | `map (g >> f) xs` |
 
 ```
 Before:
-  length (filter p xs)
-  length xs == 0
-  xs == []
+  passed : List Int -> Int
+  passed scores = length (filter (>= 50) scores)
+
+  main = println (passed [40, 50, 60])
 After:
-  count p xs
-  isEmpty xs
-  isEmpty xs
+  passed : List Int -> Int
+  passed scores = count (>= 50) scores
+
+  main = println (passed [40, 50, 60])
 ```
 
 ## rule-when-unless
 
 `if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`
 
-An `if` with `pure ()` in one branch is `when` or `unless`. Both are functions, which evaluate the action before the condition decides, so the fix is offered only where the action is a name or a literal.
+An `if` with `pure ()` in one branch. `when` runs its second argument if the condition holds, and `unless` if it does not. Both are ordinary functions, so the argument is computed before the condition is looked at. A call there would then always run, and the rule offers a fix only where the argument is a name or a literal.
 
 ```
 Before:
-  if b then act else pure ()
+  verify : Bool -> Result String Unit -> Result String Unit
+  verify strict verdict = if strict then verdict else pure ()
+
+  main = println (debug (verify False (Err "no signature")))
 After:
-  when b act
+  verify : Bool -> Result String Unit -> Result String Unit
+  verify strict verdict = when strict verdict
+
+  main = println (debug (verify False (Err "no signature")))
 ```
 
 ## rule-complement-predicate
 
 `not (p x)` where `p` has a defined complement predicate (`isEmptyL`/`isSome`/`isOk` & inverses). Call the complement directly
 
-Negating a predicate that has a defined complement (`isSome` and `isNone`, `isOk` and `isErr`) is clearer as a call to the complement.
+`not` in front of `isSome`, `isNone`, `isOk` or `isErr`. Each of these has an opposite that says the same in one word.
 
 ```
 Before:
-  not (isSome x)
+  main = println (not (isSome (Some 3)))
 After:
-  isNone x
+  main = println (isNone (Some 3))
 ```
 
 ## rule-match-to-map
 
 2-arm `match` on Option/Result that reconstructs the failure ctor and re-wraps the success ctor. That IS a functor `map` (hlint 'use fmap')
 
-A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map`. The constructors say what type is matched on and `map` does not, so the fix is unsafe unless the enclosing declaration has a signature or the scrutinee says its own type.
+A `match` on an `Option` or a `Result` that changes the value inside `Some` or `Ok` and passes `None` or `Err` on as it is. `map` does that.
 
 ```
 Before:
-  match r
-    Ok v => Ok (f v)
-    Err e => Err e
+  withTax : Option Int -> Option Int
+  withTax price = match price
+    Some p => Some (p + 5)
+    None => None
+
+  main = println (debug (withTax (Some 20)))
 After:
-  map f r
+  withTax : Option Int -> Option Int
+  withTax price = map (+ 5) price
+
+  main = println (debug (withTax (Some 20)))
 ```
 
 ## rule-option-eliminators
 
 2-arm `match` on an Option/Result that unwraps with a literal, constructor or local-variable default, panics with a message, or answers whether it is `Some`. The prelude names these: `optionOr`, `optionOrPanic`, `isSome`, `isNone`, `resultOr`
 
-A two-arm `match` that returns the payload of `Some`/`Ok` and otherwise a literal, a nullary constructor or a local variable is `optionOr`/`resultOr`; one that otherwise panics with a message is `optionOrPanic`; one that only answers `True`/`False` is `isSome`/`isNone`. A default that is a call or a top-level value is left alone: the function form evaluates it eagerly. The `optionOrPanic` fix needs `--unsafe-fixes`, because a native panic through it loses the call site's location.
+A `match` on an `Option` or a `Result` that a library function already performs. Which one depends on the two arms:
+
+- The value from `Some` or `Ok`, and otherwise a literal or a variable: `optionOr` or `resultOr`.
+- The value from `Some`, and otherwise a `panic`: `optionOrPanic`. This fix is unsafe, because a compiled program then reports the panic without the line it came from.
+- `True` and `False`: `isSome`, `isNone`, `isOk` or `isErr`.
+
+A `match` whose other arm calls a function is not reported. `optionOr` computes its default every time, and the `match` computes it only when it is needed.
 
 ```
 Before:
-  match o
-    Some x => x
-    None => 0
+  port : Option Int -> Int
+  port given = match given
+    Some n => n
+    None => 8080
+
+  main = println (port None)
 After:
-  optionOr 0 o
+  port : Option Int -> Int
+  port given = optionOr 8080 given
+
+  main = println (port None)
 ```
 
 ## rule-eager-default
 
-a call passed as the default of `optionOr`/`resultOr`, or as the argument of `whenL False`: it runs although its result is discarded. Use `optionOrElse`/`resultOrElse`
+a call passed as the default of `optionOr`/`resultOr`: it runs although its result may be discarded. Use `optionOrElse`/`resultOrElse`
 
-`optionOr d o` and `resultOr d r` are ordinary calls, so `d` is evaluated before the call even when `o` is `Some` or `r` is `Ok`. A default that is a call is wasted work on every hit, and an effect or a panic in it happens anyway. `optionOrElse` and `resultOrElse` take a function that runs on the miss only. A literal, a variable, a tuple, an operator expression or a constructor application is not reported, and neither is a partial application such as `map (optionOr d) xs`, which the lazy form would run once per miss.
+A function call as the default of `optionOr` or `resultOr`. Arguments are computed before the function is called, so the default is worked out even when there is a value to return, and anything it prints or any panic in it happens each time. `optionOrElse` and `resultOrElse` take a function and call it only when they need it.
 
-`whenL False (f x)` is reported without a fix: its argument is evaluated although the guard is `False`.
+A default that is a literal, a variable, a tuple, an operator expression or a constructor is not reported. Neither is `map (optionOr d) xs`, where the lazy form would work the default out once for every missing element.
 
 ```
 Before:
-  optionOr (freshVar ctx ()) (lookup n sub)
+  slowDefault : Unit -> Int
+  slowDefault () = sum [1..=1000]
+
+  main = println (optionOr (slowDefault ()) (Some 3))
 After:
-  optionOrElse (_ => freshVar ctx ()) (lookup n sub)
+  slowDefault : Unit -> Int
+  slowDefault () = sum [1..=1000]
+
+  main = println (optionOrElse (_ => slowDefault ()) (Some 3))
 ```
 
 ## rule-bind-chain-to-do
 
 deep (≥3) nested Result/Option passthrough-bind `match` pyramid. Rewrite as a `do` block (suggest-only)
 
-Three or more nested `match` arms that each pass a `Result` or `Option` failure straight through form a pyramid. A `do` block flattens it. The rule only suggests; it has no fixer.
+Three or more `match` expressions inside one another, each passing `None` or `Err` on unchanged. In a `do` block a line with `<-` takes the value out and stops at the first failure, so the steps read from top to bottom.
 
 ```
 Before:
-  match a
-    Ok x => match b x
-      Ok y => match c y
-        Ok z => Ok z
-        Err e => Err e
-      Err e => Err e
-    Err e => Err e
+  half : Int -> Option Int
+  half n = if isEven n then Some (n / 2) else None
+
+  eighth : Int -> Option Int
+  eighth n = match half n
+    None => None
+    Some a => match half a
+      None => None
+      Some b => match half b
+        None => None
+        Some c => if c > 0 then Some c else None
+
+  main = println (debug (eighth 40))
 After:
-  do
-    x <- a
-    y <- b x
-    c y
+  half : Int -> Option Int
+  half n = if isEven n then Some (n / 2) else None
+
+  eighth : Int -> Option Int
+  eighth n = do
+    a <- half n
+    b <- half a
+    c <- half b
+    if c > 0 then Some c else None
+
+  main = println (debug (eighth 40))
 ```
 
 ## rule-dead-code
 
 private (unexported) top-level binding is unreachable from the file's exports/main/doctests. Dead code (Haskell -Wunused-top-binds)
 
-A private top-level binding that nothing reachable from the file's exports, `main` or doctests uses is dead code. Delete it or export it.
+A top-level definition that is not exported and that nothing uses, whether an exported definition, `main`, a test or an example in a doc comment. A definition used only by another unused one is reported too. Delete it, or export it if other modules should have it.
 
 ```
 Before:
-  helper x = x + 1   -- never called
+  double : Int -> Int
+  double x = x * 2
+
+  triple : Int -> Int
+  triple x = x * 3
+
+  main = println (double 4)
 After:
-  (binding removed)
+  double : Int -> Int
+  double x = x * 2
+
+  main = println (double 4)
 ```
 
 ## rule-unused-import
 
 an imported name that nothing in the file uses
 
-A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. `--fix` leaves a name that the file's `*_test.mdk` sibling imports through the file: import it there from its defining module first. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.
+A name in the list of an `import m.{...}` that the file does not use. A use in a type signature, a test or an example in a doc comment counts. Imports without a list are not checked, and neither are `T(..)` and names that a `public import` passes on.
+
+The fix takes the name out of the list. When none of the names is used it removes the line, or leaves `import m` if the file writes `M.name` somewhere. Two cases are left for you to decide:
+
+- A test file `foo_test.mdk` may get the name through `foo.mdk`. Import it in the test first, and the fix then applies.
+- An import also brings in the fields of the module's records. A line whose names are all unused is not reported while the file reads a field that might come from there.
 
 ```
 Before:
-  import list.{sort, unique}
-  main = sort [2, 1]
+  import list.{reverse, sort}
+
+  main = println (sort [3, 1, 2])
 After:
   import list.{sort}
-  main = sort [2, 1]
+
+  main = println (sort [3, 1, 2])
 ```
 
 ## rule-unused-param
 
 a function, method or `prop` parameter that nothing in its clause uses
 
-A parameter that no use in its clause resolves to is dead weight, and a reader cannot tell it from one that matters. Renaming it `_name` says it is intentionally unused, and a name starting with `_` is not reported. Function, impl-method, interface-default, `prop`, `where` and top-level `let rec` clause parameters are checked; the parameters of a `let rec` written inside a block, and lambda, `let`, match-arm and `do`-bind binders, are not. The fix renames every place the binder is written (each alternative of an or-pattern names it). An unused as-binder `x@p` is not renamed: the fix drops `x@` and keeps the pattern. The rename is only suggested, not applied, when `_name` is already used in the declaration, and for a record pun, where renaming the binder would rename the field: the suggestion then reads `field = _name`.
+A parameter that the function does not use. Delete it if the function never needed it. If it has to stay, for instance because a callback must take two arguments, put an underscore in front of its name: `_height`. Names that start with `_` are not reported.
+
+Parameters of functions, methods, `where` definitions and properties are checked. Those of lambdas are not, and neither are names in `match` arms. In `all@(x :: xs)` with `all` unused, the fix removes `all@`. Where the new name would clash with another, or the name is also the name of a record field, the rule gives its suggestion and changes nothing.
 
 ```
 Before:
-  area w h = w * 2
+  price : Int -> Int -> Int
+  price amount discount = amount * 3
+
+  main = println (price 4 1)
 After:
-  area w _h = w * 2
+  price : Int -> Int -> Int
+  price amount _discount = amount * 3
+
+  main = println (price 4 1)
 ```
 
 ## rule-unused-local
 
 a `let` or `<-` binder that nothing reads
 
-A `let` or `<-` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` or `_ <-` in `do` code and a bare statement elsewhere. Only `let` binders and the `<-` binders of a `do` block are checked; parameter, lambda, match-arm and guard binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.
+A name bound with `let` or `<-` that nothing uses afterwards. Either the line can go, or some later line was meant to use the name and uses another. There is no automatic fix, because the right-hand side may print or write something. To run it for that effect alone, write it on a line of its own, or as `_ <- step` in a `do` block. Names that start with `_` are not reported.
 
 ```
 Before:
-  let total = sum xs
-  count xs
+  average : List Int -> Int
+  average xs =
+    let total = sum xs
+    let size = length xs
+    sum xs / size
+
+  main = println (average [1, 2, 3])
 After:
-  count xs
+  average : List Int -> Int
+  average xs =
+    let total = sum xs
+    let size = length xs
+    total / size
+
+  main = println (average [1, 2, 3])
 ```
 
 ## rule-concat-to-interp
 
 `++` chain mixing string literals and expressions. Prefer string interpolation `"…\{e}…"` (hlint 'use interpolation')
 
-A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.
+A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\{...}`, the text reads as it will print. A chain with a single value, such as `"hello, " ++ name`, is not reported.
 
 ```
 Before:
-  "n = " ++ show n ++ "!"
+  greet : String -> String -> String
+  greet first last = "hello, " ++ first ++ " " ++ last ++ "!"
+
+  main = println (greet "Ada" "Lovelace")
 After:
-  "n = \{show n}!"
+  greet : String -> String -> String
+  greet first last = "hello, \{first} \{last}!"
+
+  main = println (greet "Ada" "Lovelace")
 ```
 
 ## rule-self-shadow-extern
 
 top-level binding unconditionally forwards to itself (`f s = f s`, `x = x`) — an infinite self-recursion, not a forward to a same-named extern (#266)
 
-A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call.
+A definition that only calls itself with the same arguments, so it never returns. This happens when a wrapper is given the name of the function it wraps: inside the module, the name means the new definition. Give the wrapper a name of its own.
 
 ```
 Before:
-  strLen s = strLen s
+  stringLength : String -> Int
+  stringLength s = stringLength s
+
+  main = println (stringLength "abc")
 After:
-  call the extern under its real name
+  size : String -> Int
+  size s = stringLength s
+
+  main = println (size "abc")
 ```
 
 ## rule-prefer-assign-op
 
 `setRef r v` (predates the `:=` write operator), or a `:=` write bound to a wildcard `let _ =`. Prefer `r := v` as a statement
 
-`setRef r v` predates the `:=` write operator, and a `:=` write bound to a wildcard `let _ =` is a statement in disguise.
+A `Ref` written with `setRef`, or a `:=` with `let _ =` in front of it. `counter := 1` is a statement and needs neither.
 
 ```
 Before:
-  setRef counter 1
+  main =
+    let counter = Ref 0
+    setRef counter 1
+    println !counter
 After:
-  counter := 1
+  main =
+    let counter = Ref 0
+    counter := 1
+    println !counter
 ```
 
 ## rule-let-underscore-unit
 
 `let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`
 
-A call whose declared result is Unit has no value to bind, so `let _ =` in front of it says nothing. In a plain block the call is a statement on its own; `do` blocks keep `let _ =`. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.
+`let _ =` in front of a call that returns `Unit`. There is no result to drop, so the call can stand on its own line. In a `do` block `let _ =` is needed and is not reported.
+
+The rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `M.save`, are left alone.
 
 ```
 Before:
-  let _ = writeLine out "done"
-  count xs
+  log : String -> <Stdout> Unit
+  log text = println "log: \{text}"
+
+  main =
+    let _ = log "started"
+    println "ready"
 After:
-  writeLine out "done"
-  count xs
+  log : String -> <Stdout> Unit
+  log text = println "log: \{text}"
+
+  main =
+    log "started"
+    println "ready"
 ```
 
 ## rule-discarded-result
 
 `let _ = e` on a call that returns a Result or an Option, in a plain block. Propagate it, handle it or name the discard
 
-A call whose declared result is a `Result` or an `Option` carries a failure or an absence, and `let _ =` throws it away unread. In a plain block the error must be propagated (the enclosing function's type permits `?`, a match or `andThen`, or its signature changes with its callers), or the discard named with `bestEffort "<reason>"`, whose reason says why this error is ignorable. A discarded `Option` has a `None` case to handle, or the call is rewritten so the result is not discarded. `do` blocks are not checked, nor is a list of results or a result dropped inside another function. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.
+`let _ =` in front of a call that returns a `Result` or an `Option`. If the call fails, nobody finds out. Handle the failure with a `match`, or return it to the caller. When an error really does not matter, say why with `bestEffort`, which takes the reason and the `Result`.
+
+The rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `Fs.writeFile`, are left alone, and so is a call inside a `do` block.
 
 ```
 Before:
-  let _ = writeFile path text
-  next ()
+  import fs.{writeFile}
+
+  main =
+    let _ = writeFile "cache.txt" "42"
+    println "done"
 After:
-  bestEffort "the scratch file is advisory" (writeFile path text)
-  next ()
+  import fs.{writeFile}
+
+  main =
+    bestEffort "a missing cache is rebuilt" (writeFile "cache.txt" "42")
+    println "done"
 ```
 
 ## rule-foldable-on-result
 
 a function of a `Foldable` container (`length`, `any`, `fold`, `sum`, ...) called on a Result, which holds one element or none. Match on the Result or propagate its error first
 
-`Result e` is `Foldable`: an `Ok` holds one element and an `Err` holds none. So `length (parseRows text)`, where `parseRows` returns `Result String (List Row)`, typechecks and answers 1 or 0, never the number of rows, and a failure reads as an empty container. The call is reported when the function takes its container by a `Foldable` constraint (a method of `Foldable`, or a function signed `Foldable t => ...`) and the argument in that position is an `Ok` or `Err`, or a saturated call whose declared result is a `Result`; a call written with `|>` is read the same way. A name, a field and any other expression whose type is only inferred are not reported, and neither is an `Option`, whose reading as zero or one element is a documented use.
+A `Result` passed to a function that works on collections, such as `length`, `sum` or `isEmpty`. A `Result` counts as a collection of one element when it is `Ok` and of none when it is `Err`. So `length` of a `Result` that holds a list answers 1, whatever the length of the list, and an error looks like an empty list. Take the value out first.
+
+The argument is reported when it is an `Ok`, an `Err` or a call to a function whose signature says it returns a `Result`. A variable is not, and neither is an `Option`, which is often used as a collection on purpose.
 
 ```
 Before:
-  println (length (parseRows text))
+  parseRows : String -> Result String (List String)
+  parseRows text = if text == "" then Err "no rows" else Ok [text]
+
+  main = println (length (parseRows "a"))
 After:
-  match parseRows text
+  parseRows : String -> Result String (List String)
+  parseRows text = if text == "" then Err "no rows" else Ok [text]
+
+  main = match parseRows "a"
     Ok rows => println (length rows)
-    Err e => ePutStrLn e
+    Err message => println message
 ```
 
 ## rule-promissory-reader
@@ -521,90 +712,156 @@ After:
 
 first-match probe staircase (≥2 nested `None`/`Err` fallthrough re-probes, each success arm handing its payload straight back). Where the probes are pure and cheap, rewrite with the lazy `orElseWith` / `findMap` (suggest-only)
 
-Two or more nested `None`/`Err` fall-through re-probes, each success arm handing its payload straight back, are a first-match search. Suggest-only.
+Two or more `match` expressions inside one another that try one thing after another and return the first `Some` or `Ok`. `orElseWith` tries the next one only when the one before gave `None`. For a `Result` use `resultOrElse`, and `findMap` when the same function is tried on each element of a list.
 
-`orElse a b` takes VALUES, so every probe runs. Use the lazy forms for each probe after the first: `orElseWith a (_ => probe)` for `Option`, `optionOrElse (_ => probe) opt`, `resultOrElse (err => probe) res` for `Result`, or `findMap` when the probes are one function over a list.
-
-No rewrite applies when a later probe is expensive, effectful, or the enclosing function's own recursion; a staircase whose later probe calls the enclosing function is not reported.
+`orElse` without `With` computes both alternatives every time. A chain whose later step calls the enclosing function itself is not reported.
 
 ```
 Before:
-  match probeA x
-    Some v => Some v
-    None => match probeB x
-      Some v => Some v
-      None => probeC x
+  import int.{parse}
+
+  port : String -> String -> Option Int
+  port flag setting = match parse flag
+    Some n => Some n
+    None => match parse setting
+      Some n => Some n
+      None => parse "8080"
+
+  main = println (debug (port "" "80"))
 After:
-  orElseWith (probeA x) (_ => orElseWith (probeB x) (_ => probeC x))
+  import int.{parse}
+
+  port : String -> String -> Option Int
+  port flag setting =
+    orElseWith (parse flag) (_ => orElseWith (parse setting) (_ => parse "8080"))
+
+  main = println (debug (port "" "80"))
 ```
 
 ## rule-clone-type
 
 two-constructor `data` with `Option`'s or `Result`'s constructor arities and no `impl` in the declaring file. Prefer the stdlib type (suggest-only)
 
-A two-constructor `data` with the arities of `Option` or `Result` and no `impl` in its file duplicates the stdlib type and loses its instances. Suggest-only.
+A `data` type with two constructors that hold what `Option` holds, nothing or one value, or what `Result` holds, one value in each. The library's functions for `Option` and `Result` do not work on it. Use the library type. A type that has an `impl` in the same file is not reported, and neither is one that contains itself.
 
 ```
 Before:
-  data Maybe2 a = Nope | Yep a
+  data Lookup = Missing | Found String
+
+  describe : Lookup -> String
+  describe Missing = "nothing"
+  describe (Found name) = name
+
+  main = println (describe (Found "Ada"))
 After:
-  use `Option a`
+  describe : Option String -> String
+  describe None = "nothing"
+  describe (Some name) = name
+
+  main = println (describe (Some "Ada"))
 ```
 
 ## rule-param-clump
 
 four or more parameters travel together through four or more functions of the file. Name the concept they form and pass it as a record
 
-Parameters that appear side by side in signature after signature form a concept the program has not named. Every function that needs one of them has to spell out all of them, and adding one more touches every signature. Give the concept a record and pass that. Name the one thing the parameters are: when they form several, write several small records, not one catch-all context record.
+Four or more parameters that appear together in the signatures of at least four functions. Each of those functions spells them all out, and a new one has to be added everywhere. Put them in a record and pass the record. If they describe more than one thing, make a small record for each.
 
-A parameter is matched by its name and its declared type together, so order does not matter and a leading underscore is ignored. A parameter does not count when a function's clauses give it different names, or when fewer than two thirds of the calls between the functions that share it pass it on unchanged: that is the state of a loop, such as a position or an accumulator.
-
-One finding is reported per group, on the signature of its first function. The group is the four parameters shared by the most functions, with every other parameter all of those functions share. A function or a parameter already reported is not counted again.
+Parameters are matched by name and type, in any order. They are not counted when the functions call each other with changed values, as a loop does with a position or a total. Each group is reported once, at the signature of its first function.
 
 ```
 Before:
-  serve : Dir -> Store -> Limiter -> Census -> Request -> Response
-  reply : Dir -> Store -> Limiter -> Census -> Response -> Unit
-  retry : Dir -> Store -> Limiter -> Census -> Int -> Unit
-  close : Dir -> Store -> Limiter -> Census -> Unit
+  open : String -> Int -> String -> String -> String
+  open host port user key = "open \{host}:\{port} \{user} \{key}"
+
+  send : String -> Int -> String -> String -> String -> String
+  send host port user key body = "\{host}:\{port} \{user} \{key} \{body}"
+
+  ping : String -> Int -> String -> String -> Int -> String
+  ping host port user key n = "\{host}:\{port} \{user} \{key} \{n}"
+
+  close : String -> Int -> String -> String -> String
+  close host port user key = "close \{host}:\{port} \{user} \{key}"
+
+  main =
+    println (open "a.org" 80 "ada" "k1")
+    println (send "a.org" 80 "ada" "k1" "hi")
+    println (ping "a.org" 80 "ada" "k1" 3)
+    println (close "a.org" 80 "ada" "k1")
 After:
-  data Service = Service { dir : Dir, store : Store, limiter : Limiter, census : Census }
-  serve : Service -> Request -> Response
-  reply : Service -> Response -> Unit
-  retry : Service -> Int -> Unit
-  close : Service -> Unit
+  data Link = Link { host : String, port : Int, user : String, key : String }
+
+  place : Link -> String
+  place link = "\{link.host}:\{link.port} \{link.user} \{link.key}"
+
+  open : Link -> String
+  open link = "open \{place link}"
+
+  send : Link -> String -> String
+  send link body = "\{place link} \{body}"
+
+  ping : Link -> Int -> String
+  ping link n = "\{place link} \{n}"
+
+  close : Link -> String
+  close link = "close \{place link}"
+
+  main =
+    let link = Link { host = "a.org", port = 80, user = "ada", key = "k1" }
+    println (open link)
+    println (send link "hi")
+    println (ping link 3)
+    println (close link)
 ```
 
 ## rule-clause-map
 
 two-clause `[]`/`(x :: xs)` recursion that conses a per-element transform onto the recursive call — a hand-written `map` (suggest-only)
 
-A two-clause `[]` / `(x :: xs)` recursion that conses a per-element transform onto the recursive call is a hand-written `map`. Suggest-only.
+A function with a clause for `[]` and a clause for `x :: xs` that applies one function to each element and calls itself on the rest. That is `map`.
 
 ```
 Before:
-  go [] = []
-  go (x :: xs) = f x :: go xs
+  double : Int -> Int
+  double n = n * 2
+
+  doubleAll : List Int -> List Int
+  doubleAll [] = []
+  doubleAll (x :: xs) = double x :: doubleAll xs
+
+  main = println (doubleAll [1, 2, 3])
 After:
-  map f
+  double : Int -> Int
+  double n = n * 2
+
+  doubleAll : List Int -> List Int
+  doubleAll xs = map double xs
+
+  main = println (doubleAll [1, 2, 3])
 ```
 
 ## rule-list-recursion
 
 recursion over a list is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call it
 
-A top-level function with one clause for the empty list and one for `x :: xs`, whose self-call changes nothing but the list, is a library function with its argument written into the body. The library's name says what the loop does before a reader has checked the recursion. The names found are `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` and `zipWith`; `rule-clause-map` finds a `map` whose step is one call on the element (`f x :: go xs`), and this rule finds the others. `sum` with an expression for each element is `sum (map f xs)`.
+A function with a clause for `[]` and a clause for `x :: xs` that a library function already covers: `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` or `zipWith`. The message names the one to use. With it, a reader knows what the loop does before reading the details.
 
-A function is not reported when its step clause matches only some elements, when the self-call changes another argument besides the list (except the one accumulator of a `fold`), when the tail is used outside the self-call, when a branch does two self-calls, or when the module itself defines the function that would be suggested. A local `go` is not looked at.
+A function is not reported when the second clause fits only some elements, when the recursive call changes another argument besides the list and one running result, when a branch calls the function twice, or when the rest of the list is used for something else as well. Helper functions inside another function are not checked.
 
 ```
 Before:
-  openGates _ [] = []
-  openGates rows (g :: gs)
-    | isClosed g rows = openGates rows gs
-    | otherwise = g :: openGates rows gs
+  passing : List Int -> List Int
+  passing [] = []
+  passing (x :: xs)
+    | x >= 50 = x :: passing xs
+    | otherwise = passing xs
+
+  main = println (passing [40, 50, 60])
 After:
-  openGates rows gs = filter (g => not (isClosed g rows)) gs
+  passing : List Int -> List Int
+  passing xs = filter (>= 50) xs
+
+  main = println (passing [40, 50, 60])
 ```
 
 ## rule-tuple-result
@@ -645,14 +902,46 @@ After:
 
 top-level function body is structurally identical to another top-level function in the SAME file (copy-paste; consolidate) — the in-file counterpart of the cross-file rule of the same name
 
-Two top-level functions in the same file with structurally identical bodies (location-stripped, above a complexity floor) are copy-paste. Consolidate them. The cross-file arm of the same rule compares across files.
+Two top-level functions with the same body, in one file or in two files of the project. A correction to one of them is easily forgotten in the other. Keep one and call it from both places. Very short bodies are not compared.
 
 ```
 Before:
-  f x = big x
-  g y = big y   -- same body shape
+  ticketSize : Int -> String
+  ticketSize n =
+    if n > 640 then
+      "wide"
+    else if n > 320 then
+      "narrow"
+    else if n > 80 then
+      "tiny"
+    else
+      "hidden"
+
+  posterSize : Int -> String
+  posterSize n =
+    if n > 640 then
+      "wide"
+    else if n > 320 then
+      "narrow"
+    else if n > 80 then
+      "tiny"
+    else
+      "hidden"
+
+  main = println (ticketSize 400 ++ posterSize 90)
 After:
-  one function, called twice
+  sizeName : Int -> String
+  sizeName n =
+    if n > 640 then
+      "wide"
+    else if n > 320 then
+      "narrow"
+    else if n > 80 then
+      "tiny"
+    else
+      "hidden"
+
+  main = println (sizeName 400 ++ sizeName 90)
 ```
 
 ## rule-directive-reason
@@ -673,39 +962,49 @@ After:
 
 a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern
 
-A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.
+A string literal given to `compile` or `compileOrPanic` that is not a valid regular expression. The call would fail each time the program reaches it. The message says what is wrong with the expression.
 
 ```
 Before:
-  compileOrPanic "(unclosed"
+  import regex.{compileOrPanic, isMatch}
+
+  main = println (isMatch (compileOrPanic r"(\d+") "42")
 After:
-  compileOrPanic "(closed)"
+  import regex.{compileOrPanic, isMatch}
+
+  main = println (isMatch (compileOrPanic r"(\d+)") "42")
 ```
 
 ## rule-shell-interpolation
 
 `${x}` in a string literal prints as written. Prefer the interpolation `\{x}`
 
-Medaka interpolates with `\{x}`; `${x}`, the form of the shell and of JavaScript, is ordinary text and prints as written. The rule reads a one-line literal whose `${...}` holds a name, or a field path, that the file binds before it. It leaves alone a name the file does not bind, a raw string, a literal of several lines, and a name the literal itself assigns, as a shell command does. The fix changes what the program prints, so it needs `--unsafe-fixes`.
+A string that contains `${name}`, the form that shells and JavaScript use, where `name` is a variable of the program. Medaka prints those characters as they are. Its own form is `\{name}`. Names that the file does not define are left alone, and so are raw strings, strings of several lines, and names that the string itself assigns, as a shell command may. The fix is unsafe because it changes what the program prints.
 
 ```
 Before:
-  "exit ${code}"
+  report : Int -> String
+  report code = "exit ${code}"
+
+  main = println (report 2)
 After:
-  "exit \{code}"
+  report : Int -> String
+  report code = "exit \{code}"
+
+  main = println (report 2)
 ```
 
 ## rule-hashed-raw-block
 
 a `r#"…"#` literal whose text begins and ends with `""`, the quotes of a block written as text
 
-In `r#"…"#` everything between `r#"` and `"#` is text, and it may run over any number of lines. So the three quotes of a block are not delimiters there: `r#"""x"""#` is the text `""x""`, not `x`. The form is one quote on each side. A text that does begin and end with two double quotes keeps the literal, and silences the rule with `-- lint-disable-next-line rule-hashed-raw-block` and a reason.
+A raw string written as `r#"""..."""#`. Everything between `r#"` and `"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and put `-- lint-disable-next-line rule-hashed-raw-block` above it.
 
 ```
 Before:
-  r#"""x"""#
+  main = println r#"""say "hi" """#
 After:
-  r#"x"#
+  main = println r#"say "hi" "#
 ```
 
 ## rule-test-bool-literal-equal
@@ -785,58 +1084,106 @@ After:
 
 a module declares a top-level `isOk`/`isErr`/`isSome`/`isNone`, shadowing the prelude function of that name (suggest-only)
 
-A module that declares a top-level `isOk`, `isErr`, `isSome` or `isNone` shadows the prelude function of that name for the rest of the file, while every other module keeps calling the prelude one. A module that declares the `Option` or `Result` type itself, as the prelude does, is not shadowing the names over that type. Suggest-only. Delete the local copy when it behaves like the prelude one; otherwise rename it to say what it tests.
+A top-level function called `isOk`, `isErr`, `isSome` or `isNone`. These names come with every module, and in this file they now mean something else. Delete the function if it does the same as the library's. Otherwise give it a name that says what it tests.
 
 ```
 Before:
-  isSome o = o == 1
+  isOk : Int -> Bool
+  isOk status = status == 200
+
+  main = println (isOk 404)
 After:
-  isOne o = o == 1
+  isSuccess : Int -> Bool
+  isSuccess status = status == 200
+
+  main = println (isSuccess 404)
 ```
 
 ## rule-accumulator-append
 
 `acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder
 
-Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`, unless the fold starts from `empty` and nothing shows the accumulator to be a list or a string. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.
+A loop that builds a result by adding to its end: `go (acc ++ [x]) xs`, `r := !r ++ e` in a function that calls itself, or a `fold` with `acc ++ ...`. Each step copies everything collected so far, so twice as many elements take four times as long. This holds for a `List`, a `String` and `Bytes`.
 
-Cons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.
+Put new elements at the front with `::` and call `reverse` once at the end. For text, collect the pieces in a list and join them once with `concat` or `joinWith`. Adding to the front with `e ++ acc` is not reported. If the loop only ever runs a few times, keep it and put `-- lint-disable-next-line rule-accumulator-append` above it, with the reason.
 
 ```
 Before:
-  go acc (x :: xs) = go (acc ++ [f x]) xs
+  squares : List Int -> Int -> List Int
+  squares acc n = if n == 0 then acc else squares (acc ++ [n * n]) (n - 1)
+
+  main = println (squares [] 5)
 After:
-  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end
+  import list.{reverse}
+
+  squares : List Int -> Int -> List Int
+  squares acc n = if n == 0 then reverse acc else squares (n * n :: acc) (n - 1)
+
+  main = println (squares [] 5)
 ```
 
 ## rule-reslice-in-loop
 
 a loop parameter re-sliced from its start on every step: quadratic on some engines and access patterns. Walk a `StrCursor`, or convert with `toChars` once
 
-A self-recursive loop that passes a `String`, `Array` or `Bytes` parameter on unchanged while another argument advances, and slices that parameter by the advancing index, starts from the front of the parameter on every step. The rule reports the String externs `stringSlice` and `charAtStr` on such a parameter, and `slice`, `sliceClamped`, `drop` and `a.[lo..hi]` on a parameter whose declared type, in the enclosing top-level signature, is `String`, `Array` or `Bytes`. A `List` parameter is skipped (`drop` on a list is the loop itself), and so is a slice whose bounds mention no advancing name. A partial application and a call to a different function (mutual recursion) are not self-calls. `stringSliceBytes` is not reported: it copies only the piece and does not walk the string.
+A function that calls itself with a position that moves forward and, at each step, cuts a piece out of the same text at that position. For a `String`, finding the position can mean walking from the start of the text at every step, and the loop then takes four times as long on a text of twice the length. A compiled program remembers its last position in one string, so a single scan forward is fast there. It is slow when the loop reads two strings in turn or goes backward, and always when the program runs as WebAssembly. Cutting the rest of the text off at each step copies that rest every time.
 
-For a `String`, `stringSlice` and `charAtStr` locate their offset from the front of the string. On the native runtime a forward scan of one string is linear, because the runtime keeps a cursor cache for one string; the loop is quadratic when it alternates between two strings, goes backward or slices the tail, and on the WasmGC engine, which has no cache, even a forward scan is quadratic. Walk a `StrCursor` (`startCursor`, `nextChar`, `sliceBetween`), or convert once with `toChars` and index the `Array`. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-reslice-in-loop` with the bound as its reason.
+Reported are `stringSlice` and `charAtStr`, and `slice`, `sliceClamped`, `drop` and `a.[lo..hi]` when the signature says the argument is a `String`, an `Array` or `Bytes`. `drop` on a `List` is fine and is not reported.
+
+Turn the text into an array once with `toChars` and read from that, or walk it with a `StrCursor` (`startCursor`, `nextChar`, `sliceBetween`). If the text is always short, keep the loop and put `-- lint-disable-next-line rule-reslice-in-loop` above it, with the reason.
 
 ```
 Before:
-  go s i = if i < stringLength s then stringSlice i (i + 1) s :: go s (i + 1) else []
+  countA : String -> Int -> Int -> Int
+  countA s i found =
+    if i == stringLength s then
+      found
+    else if stringSlice i (i + 1) s == "a" then
+      countA s (i + 1) (found + 1)
+    else
+      countA s (i + 1) found
+
+  main = println (countA "banana" 0 0)
 After:
-  go cs i = if i < length cs then cs.[i] :: go cs (i + 1) else []  -- with `cs = toChars s`
+  import string.{toChars}
+
+  countA : Array Char -> Int -> Int -> Int
+  countA cs i found =
+    if i == length cs then
+      found
+    else if cs[i] == 'a' then
+      countA cs (i + 1) (found + 1)
+    else
+      countA cs (i + 1) found
+
+  main = println (countA (toChars "banana") 0 0)
 ```
 
 ## rule-list-as-set
 
 a `List` a loop grows and membership-tests on every step: each test walks the whole list. Keep a `Set` or `Map` beside it, or build the set once
 
-A membership test on a `List` (`contains`, `elem`, `notElem`, `lookupAssoc`, `lookup`, or a hand-rolled function of the file that walks a list and returns `Bool` or `Option`) walks the list. When a loop grows the list and tests it on every step, the loop does work quadratic in the number of steps. The rule reports a membership test whose container is a parameter that a self-call of the same function passes grown (`x :: seen`, `seen ++ xs`, `xs ++ seen`, a `let` bound to one of those, or a helper of the file that returns its argument grown), and a test on the accumulator of a fold lambda that returns the accumulator grown. A test made by a helper of the same file that the loop calls with the list is reported at the call. A container that is only passed on unchanged or shrinks is not reported, nor is one held in a `Ref`, a record field or a top-level table, nor a test two helpers away, nor a test in a clause without a self-call of a function that calls itself at most once per step, which runs once. A partial application and a call to a different function (mutual recursion) are not self-calls. A name bound to something else in the file (a parameter called `contains`, `string.contains`) is not a membership test. `*_test.mdk` files are not checked, nor is a file whose text holds none of the words `contains`, `elem` and `lookup`: there a hand-rolled membership function goes unreported.
+A loop that adds to a list and, at each step, searches that list with `contains`, `elem`, `notElem` or `lookup`, or with a function of the file that does the same. Each search walks the whole list, so twice as many steps take four times as long. Keep the elements in a `Set`, or the pairs in a `Map`.
 
-Keep the names in a `Set` (or the pairs in a `Map`) beside the list, or build the set once before the loop. A list whose length is small and fixed can carry a `-- lint-disable-next-line rule-list-as-set` with the bound as its reason.
+A list that does not grow in the loop is not reported, and neither is one kept in a `Ref` or a record field. Test files are not checked. If the list stays short, keep it and put `-- lint-disable-next-line rule-list-as-set` above the line, with the reason.
 
 ```
 Before:
-  go seen (x :: xs) = if contains x seen then go seen xs else go (x :: seen) xs
+  countUnique : List String -> List String -> Int
+  countUnique seen [] = length seen
+  countUnique seen (x :: xs) =
+    if elem x seen then countUnique seen xs else countUnique (x :: seen) xs
+
+  main = println (countUnique [] ["a", "b", "a"])
 After:
-  go seen (x :: xs) = if has x seen then go seen xs else go (insert x seen) xs  -- with `seen : Set String`
+  import set.{Set, empty, has, insert}
+
+  countUnique : Set String -> List String -> Int
+  countUnique seen [] = length seen
+  countUnique seen (x :: xs) =
+    if has x seen then countUnique seen xs else countUnique (insert x seen) xs
+
+  main = println (countUnique empty ["a", "b", "a"])
 ```
 
 ## rule-walker-wildcard

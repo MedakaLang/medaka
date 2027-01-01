@@ -30,7 +30,7 @@ rule =
       summary =
         "top-level binding unconditionally forwards to itself (`f s = f s`, `x = x`) — an infinite self-recursion, not a forward to a same-named extern (#266)",
       doc =
-        "A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call.\n\nBefore:\n  strLen s = strLen s\nAfter:\n  call the extern under its real name",
+        "A definition that only calls itself with the same arguments, so it never returns. This happens when a wrapper is given the name of the function it wraps: inside the module, the name means the new definition. Give the wrapper a name of its own.\n\nBefore:\n  stringLength : String -> Int\n  stringLength s = stringLength s\n\n  main = println (stringLength \"abc\")\nAfter:\n  size : String -> Int\n  size s = stringLength s\n\n  main = println (size \"abc\")",
       category = Correctness,
       scope = Universal,
       ratchet = Gated,

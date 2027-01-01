@@ -35,7 +35,7 @@ import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, lastValue,
   withStrictDash
 }
-import driver.source_read.{readOnceFault, readTargetE}
+import driver.source_read.{readOnceFault, readTargetE, unreadableLine}
 import driver.entry_file.{typedFile}
 import driver.front_gate.{GateAsk(..), envelopeWithNotes}
 import driver.diagnostic_value.{
@@ -213,7 +213,7 @@ export
 buildInputFault : String -> String -> <IO> Option String
 buildInputFault verb input =
   if not (fileExists input) then
-    Some ("error: no such file: " ++ input)
+    Some (unreadableLine "error: no such file: \{input}")
   else if isDir input == Ok True then
     Some "medaka \{verb}: \{input}: Is a directory"
   else

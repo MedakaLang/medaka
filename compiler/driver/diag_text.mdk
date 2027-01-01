@@ -236,7 +236,10 @@ ppDiagOrBare render d = render d
 
 isLoadFault : DiagId -> Bool
 isLoadFault (Coded c) =
-  c == RModuleLoad || c == RPackageManifest || c == RTestModuleImport
+  c == RModuleLoad
+    || c == RPackageManifest
+    || c == RTestModuleImport
+    || c == RFileNotUtf8
 isLoadFault (LintRule _) = False
 
 -- The errors [ds] of one file as the command line prints them.

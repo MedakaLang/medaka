@@ -33,7 +33,7 @@ rule =
       summary =
         "top-level value/function binding has no sibling type signature (name : Type). Add one (Haskell -Wmissing-signatures)",
       doc =
-        "A top-level binding without a sibling type signature has an inferred type that changes silently when its body does. Write the signature.\n\nBefore:\n  double x = x * 2\nAfter:\n  double : Int -> Int\n  double x = x * 2",
+        "A top-level definition without a type signature. The compiler works the type out from the body, so an edit to the body can change the type, and the error then appears in the code that calls the function. `medaka check` prints the type of each definition, which you can copy.\n\nBefore:\n  double x = x * 2\n\n  main = println (double 4)\nAfter:\n  double : Int -> Int\n  double x = x * 2\n\n  main = println (double 4)",
       category = Style,
       scope = Universal,
       ratchet = Gated,

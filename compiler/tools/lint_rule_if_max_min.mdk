@@ -43,7 +43,7 @@ rule =
       summary =
         "if-then-else selects the larger/smaller of the same two operands. Prefer `max`/`min`",
       doc =
-        "An `if` that picks the larger or smaller of two operands is `max` or `min`.\n\nBefore:\n  if a > b then a else b\nAfter:\n  max a b",
+        "An `if` that compares two values and returns the larger or the smaller one. Call `max` or `min`. An `if` that compares with a literal, as in `if x < 0 then 0 else x`, is not reported.\n\nBefore:\n  longer : Int -> Int -> Int\n  longer a b = if a > b then a else b\n\n  main = println (longer 3 4)\nAfter:\n  longer : Int -> Int -> Int\n  longer a b = max a b\n\n  main = println (longer 3 4)",
       category = Style,
       scope = Universal,
       ratchet = Gated,

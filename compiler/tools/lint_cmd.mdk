@@ -251,6 +251,7 @@ categoryText Style = "style"
 
 fixabilityText : Fixability -> String
 fixabilityText Fixable = "fixable"
+fixabilityText FixableSometimesUnsafe = "fixable-sometimes-unsafe"
 fixabilityText FixableUnsafe = "fixable-unsafe"
 fixabilityText SuggestOnly = "suggest-only"
 fixabilityText NotFixable = "not-fixable"
@@ -441,7 +442,14 @@ rulesReferenceMarkdown =
           "warning: main.mdk:1:4: [rule-not-eq] negated equality. Rewrite as '1 /= 2'",
           "```",
           "",
-          "`medaka lint --fix` rewrites what it can. The rules marked *yes* below are fixed by that command. Those marked *unsafe* also need `--unsafe-fixes`, because the new code can behave differently or need a type annotation; read the result before you keep it. To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.",
+          "To keep one piece of code as it is, put `-- lint-disable-next-line rule-not-eq` on the line above it. `--disable=rule-not-eq` turns a rule off for one run, and `--only=rule-not-eq` runs it alone.",
+          "",
+          "`medaka lint --fix` rewrites what it can. The last column of the table says what it does for each rule:",
+          "",
+          "- *yes*: the command makes the change.",
+          "- *unsafe*: the change can make the program behave differently, so the command makes it only with `--unsafe-fixes`. Read the result before you keep it.",
+          "- *yes, sometimes unsafe*: in some places the old code was the only thing that told the compiler a type. `if x then True else False` says that `x` is a `Bool`, and `x` alone does not. There the change needs `--unsafe-fixes` too. Giving the function a type signature makes it safe.",
+          "- *no*: you make the change yourself.",
           "",
           "| Rule | Kind | Fix |",
           "|---|---|---|",
@@ -457,7 +465,7 @@ referenceTableRow row =
 
 referenceSection : RuleRow -> List String
 referenceSection row =
-  ["", "## `\{row.rrMeta.name}`", ""] ++ docBody row.rrMeta.doc
+  ["", "## `\{row.rrMeta.name}`", ""] ++ referenceBody row.rrMeta.doc
 
 referenceKind : Category -> String
 referenceKind Perf = "performance"
@@ -465,9 +473,29 @@ referenceKind other = categoryText other
 
 referenceFix : Fixability -> String
 referenceFix Fixable = "yes"
+referenceFix FixableSometimesUnsafe = "yes, sometimes unsafe"
 referenceFix FixableUnsafe = "unsafe"
 referenceFix SuggestOnly = "no"
 referenceFix NotFixable = "no"
+
+-- The prose of a universal rule, then its two programs as `medaka` blocks, without the
+-- indent they have in `--explain`.
+referenceBody : String -> List String
+referenceBody doc = match Str.splitOnce "\n\nBefore:\n" doc
+  None => [doc]
+  Some (prose, example) =>
+    let (before, after) =
+      optionOr (example, "") (Str.splitOnce "\nAfter:\n" example)
+    [prose, "", "Before:", ""]
+      ++ programBlock before
+      ++ ["", "After:", ""]
+      ++ programBlock after
+
+programBlock : String -> List String
+programBlock program =
+  ["```medaka"]
+    ++ map (l => optionOr l (Str.stripPrefix "  " l)) (Str.lines program)
+    ++ ["```"]
 
 -- Prose before the first `Before:` stays prose; the example goes in a fence.
 docBody : String -> List String

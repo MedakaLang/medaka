@@ -1,9 +1,11 @@
--- Gate-test for docs/reference/errors.md, the page that explains the diagnostic codes.
+-- Gate-test for the two pages that explain what `medaka` reports:
+-- docs/reference/errors.md and docs/reference/lint-rules.md.
 --
 -- Every code of the registry table in compiler/DIAGNOSTIC-CODES-DESIGN.md a program can
 -- cause has an entry, and the rest are in `unexplained`. Every example runs: a block
 -- labelled `medaka-nocheck: CODE` must produce CODE, and a `medaka` or `medaka-project`
--- block must check with no error and no warning.
+-- block must check with no error and no warning. Each lint rule's first program must be
+-- reported by that rule and its second must not.
 --
 -- `--native`: it spawns `medaka`, which the interpreter does not bind.
 
@@ -13,7 +15,7 @@ import list.{
 }
 import string.{
   contains, endsWith, join, lines, split, startsWith, stripPrefix, stripSuffix,
-  toLower, trim
+  replaceAll, toLower, trim
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
@@ -71,33 +73,40 @@ ticked s = do
   rest <- stripPrefix "`" s
   stripSuffix "`" rest
 
+-- The code of an entry's heading in errors.md.
 headingCode : String -> Option String
-headingCode l = andThen (stripPrefix "## " l) ticked
+headingCode l = andThen (stripPrefix "### " l) ticked
 
--- The codes the contents list links, in its order.
-contentsCodes : List String -> List String
-contentsCodes ls =
-  let body =
-    takeWhile (l => headingCode l == None) (dropWhile (/= "## Contents") ls)
-  flatMap linkedCodes body
+-- The rule of an entry's heading in lint-rules.md.
+headingRule : String -> Option String
+headingRule l = andThen (stripPrefix "## " l) ticked
 
-linkedCodes : String -> List String
-linkedCodes l = filterMap linkedCode (split "[`" l)
+-- The groups of errors.md: the headings that stand above entries.
+groupNames : List String -> List String
+groupNames ls = filterMap (stripPrefix "## ") (filter (/= "## Contents") ls)
 
-linkedCode : String -> Option String
-linkedCode piece = match split "`](#" piece
-  [code, rest] if startsWith "\{toLower code})" rest => Some code
-  _ => None
+-- The lines of the contents list.
+contentsLines : List String -> List String
+contentsLines ls =
+  filter
+    (startsWith "- ")
+    (takeWhile
+      (l => not (startsWith "## " l))
+      (drop 1 (dropWhile (/= "## Contents") ls)))
+
+-- The line of the contents list that links the group [name].
+contentsLine : String -> String
+contentsLine name = "- [\{name}](#\{replaceAll " " "-" (toLower name)})"
 
 -- One program of the page: the code of its section, the label of its fence, its text.
 data Example = Example { section : String, label : String, body : List String }
 
--- Every fenced block under a code's heading, in page order.
-examples : List String -> List Example
-examples ls = go "" ls
+-- Every fenced block under a heading that `entry` reads, in page order.
+examples : (String -> Option String) -> List String -> List Example
+examples entry ls = go "" ls
   where
     go _ [] = []
-    go code (l :: rest) = match (headingCode l, stripPrefix "```" l)
+    go code (l :: rest) = match (entry l, stripPrefix "```" l)
       (Some c, _) => go c rest
       (_, Some label) =>
         let body = takeWhile (/= "```") rest
@@ -190,8 +199,10 @@ test "every printable code has an entry or is listed as unexplained" =
       (sort (entries ++ unexplained)),
   ]
 
-test "the contents list links every entry in page order" =
-  expectEqual (filterMap headingCode (page ())) (contentsCodes (page ()))
+test "the contents list links every group in page order" =
+  expectEqual
+    (map contentsLine (groupNames (page ())))
+    (contentsLines (page ()))
 
 test "an example that fails names its section's code" =
   expectEach
@@ -199,11 +210,13 @@ test "an example that fails names its section's code" =
       (e => match promise e.label
         Gives code => [(e.section, expectEqual e.section code)]
         _ => [])
-      (examples (page ())))
+      (examples headingCode (page ())))
 
 test "every example does what its label says" =
   let programs =
-    filter (e => promise e.label /= NotAProgram) (examples (page ()))
+    filter
+      (e => promise e.label /= NotAProgram)
+      (examples headingCode (page ()))
   let numbered = indexed programs
   withScratchDir (dir =>
     let entries = map (writeExample dir) numbered
@@ -216,4 +229,45 @@ test "every example does what its label says" =
           expectAtLeast 80 (length programs),
           expectEach (map (n => (nameOf n, gradeCheck dir ls n)) check),
           expectEach (map (n => (nameOf n, gradeRun dir n)) run),
+        ])
+
+-- The reports of `medaka lint` on `programs`, each in a directory of its own.
+lintLines : List String -> <Exec, Env> List String
+lintLines entries = match boundedVerb (medakaBin ()) ("lint" :: entries)
+  Err e => panic "cannot lint the examples: \{e}"
+  Ok (_, out, err) => lines out ++ lines err
+
+-- Whether `medaka lint` reports the example's own rule in it.
+ruleFires : String -> List String -> (Int, Example) -> Bool
+ruleFires dir ls numbered =
+  any
+    (l =>
+      contains "\{exampleDir dir numbered}/" l
+        && contains "[\{(snd numbered).section}]" l)
+    ls
+
+test "every lint rule reports its first program and not its second" =
+  let ls = linesOf "docs/reference/lint-rules.md"
+  let programs = filter (e => e.section /= "") (examples headingRule ls)
+  let numbered = indexed programs
+  let (before, after) = partition (n => isEven (fst n)) numbered
+  let rules = filterMap headingRule ls
+  withScratchDir (dir =>
+    let entries = map (writeExample dir) numbered
+    let (firsts, seconds) = partition (e => isEven (fst e)) (indexed entries)
+    let reports = lintLines (map snd firsts)
+    let rest = lintLines (map snd seconds)
+    match boundedVerb (medakaBin ()) ("check" :: entries)
+      Err e => fail "cannot check the examples: \{e}"
+      Ok (_, out, err) =>
+        let checked = lines out ++ lines err
+        expectAll [
+          expectAtLeast 40 (length rules),
+          expectEqual rules (map (n => (snd n).section) before),
+          expectEqual rules (map (n => (snd n).section) after),
+          expectEach (map (n => (nameOf n, gradeCheck dir checked n)) numbered),
+          expectEqual
+            []
+            (map nameOf (filter (n => not (ruleFires dir reports n)) before)),
+          expectEqual [] (map nameOf (filter (ruleFires dir rest) after)),
         ])

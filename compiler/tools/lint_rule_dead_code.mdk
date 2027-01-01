@@ -40,7 +40,7 @@ rule =
       summary =
         "private (unexported) top-level binding is unreachable from the file's exports/main/doctests. Dead code (Haskell -Wunused-top-binds)",
       doc =
-        "A private top-level binding that nothing reachable from the file's exports, `main` or doctests uses is dead code. Delete it or export it.\n\nBefore:\n  helper x = x + 1   -- never called\nAfter:\n  (binding removed)",
+        "A top-level definition that is not exported and that nothing uses, whether an exported definition, `main`, a test or an example in a doc comment. A definition used only by another unused one is reported too. Delete it, or export it if other modules should have it.\n\nBefore:\n  double : Int -> Int\n  double x = x * 2\n\n  triple : Int -> Int\n  triple x = x * 3\n\n  main = println (double 4)\nAfter:\n  double : Int -> Int\n  double x = x * 2\n\n  main = println (double 4)",
       category = Suspicious,
       scope = Universal,
       ratchet = Gated,

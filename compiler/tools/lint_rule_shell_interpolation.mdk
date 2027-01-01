@@ -26,7 +26,7 @@ rule =
       summary =
         "`${x}` in a string literal prints as written. Prefer the interpolation `\\{x}`",
       doc =
-        "Medaka interpolates with `\\{x}`; `${x}`, the form of the shell and of JavaScript, is ordinary text and prints as written. The rule reads a one-line literal whose `${...}` holds a name, or a field path, that the file binds before it. It leaves alone a name the file does not bind, a raw string, a literal of several lines, and a name the literal itself assigns, as a shell command does. The fix changes what the program prints, so it needs `--unsafe-fixes`.\n\nBefore:\n  \"exit ${code}\"\nAfter:\n  \"exit \\{code}\"",
+        "A string that contains `${name}`, the form that shells and JavaScript use, where `name` is a variable of the program. Medaka prints those characters as they are. Its own form is `\\{name}`. Names that the file does not define are left alone, and so are raw strings, strings of several lines, and names that the string itself assigns, as a shell command may. The fix is unsafe because it changes what the program prints.\n\nBefore:\n  report : Int -> String\n  report code = \"exit ${code}\"\n\n  main = println (report 2)\nAfter:\n  report : Int -> String\n  report code = \"exit \\{code}\"\n\n  main = println (report 2)",
       category = Suspicious,
       scope = Universal,
       ratchet = Gated,

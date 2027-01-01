@@ -22,7 +22,7 @@ rule =
       summary =
         "a `r#\"…\"#` literal whose text begins and ends with `\"\"`, the quotes of a block written as text",
       doc =
-        "In `r#\"…\"#` everything between `r#\"` and `\"#` is text, and it may run over any number of lines. So the three quotes of a block are not delimiters there: `r#\"\"\"x\"\"\"#` is the text `\"\"x\"\"`, not `x`. The form is one quote on each side. A text that does begin and end with two double quotes keeps the literal, and silences the rule with `-- lint-disable-next-line rule-hashed-raw-block` and a reason.\n\nBefore:\n  r#\"\"\"x\"\"\"#\nAfter:\n  r#\"x\"#",
+        "A raw string written as `r#\"\"\"...\"\"\"#`. Everything between `r#\"` and `\"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and put `-- lint-disable-next-line rule-hashed-raw-block` above it.\n\nBefore:\n  main = println r#\"\"\"say \"hi\" \"\"\"#\nAfter:\n  main = println r#\"say \"hi\" \"#",
       category = Suspicious,
       scope = Universal,
       ratchet = Gated,
