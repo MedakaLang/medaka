@@ -345,7 +345,7 @@ async function main() {
       const bareAdv = await page.evaluate(async (u) => (await fetch(u)).status, base + '/advanced/');
       check('bare /advanced/ route serves a directory index (200)', bareAdv === 200, `status ${bareAdv}`);
       const advToGuide = await page.evaluate(() => document.querySelector('article a[href^="../guide/"]')?.getAttribute('href') ?? null);
-      check('advanced landing page links into the guide on this origin', !!advToGuide && advToGuide.endsWith('.html'), String(advToGuide));
+      check('advanced landing page links into the guide on this origin', !!advToGuide, String(advToGuide));
       if (advToGuide) {
         const advToGuideStatus = await page.evaluate(async (h) => (await fetch(h)).status, advToGuide);
         check(`that cross-link resolves (${advToGuide} -> ${advToGuideStatus})`, advToGuideStatus === 200);
@@ -359,9 +359,9 @@ async function main() {
       check('chapter page has a heading', chapterH1.length > 0, chapterH1);
       const chapterBlocks = await page.$$eval('.codeblock.kind-medaka', (els) => els.length);
       check(`chapter page renders medaka code blocks (got ${chapterBlocks})`, chapterBlocks > 0);
-      const backHref = await page.getAttribute('.site-nav-back', 'href');
+      const backHref = await page.getAttribute('.site-home', 'href');
       const backStatus = await page.evaluate(async (h) => (await fetch(h)).status, backHref);
-      check(`guide "← Playground" back link resolves (${backHref} -> ${backStatus})`, backStatus === 200);
+      check(`guide link home resolves (${backHref} -> ${backStatus})`, backStatus === 200);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/09_guide_chapter.png` });
 
       // The rendered doc pages carry the other header (render_docs.mjs .site-nav);
@@ -484,8 +484,8 @@ async function main() {
       // synthetic index has ~28 plain page links and no #anchors at all.
       const idxStatus = (await page.goto(base + '/stdlib/', { waitUntil: 'domcontentloaded' })).status();
       check('/stdlib/ index page loads (200)', idxStatus === 200, `status ${idxStatus}`);
-      const entries = await page.$$eval('li > a[href*=".html#"]', (as) =>
-        as.map((a) => a.getAttribute('href')));
+      const entries = await page.$$eval('article a[href*="#"]', (as) =>
+        as.map((a) => a.getAttribute('href')).filter((h) => /^[\w.]+#/.test(h)));
       check(`/stdlib/ index is the generated reference (got ${entries.length} entry links)`,
         entries.length > 100, `${entries.length} entry links`);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/12_stdlib_index.png` });
@@ -517,9 +517,9 @@ async function main() {
         check(`deep entry link #${frag} resolves to a heading on ${modulePage}`, anchorOk);
 
         // The way back out. A reference a reader cannot leave is a dead end.
-        const backHref = await page.getAttribute('.site-nav-back', 'href');
+        const backHref = await page.getAttribute('.site-home', 'href');
         const backStatus = await page.evaluate(async (h) => (await fetch(h)).status, backHref);
-        check(`stdlib "← Playground" back link resolves (${backHref} -> ${backStatus})`, backStatus === 200);
+        check(`stdlib link home resolves (${backHref} -> ${backStatus})`, backStatus === 200);
         await page.screenshot({ path: `${SCREENSHOT_DIR}/13_stdlib_module.png` });
       }
     }
