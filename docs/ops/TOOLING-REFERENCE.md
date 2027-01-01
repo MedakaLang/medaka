@@ -92,6 +92,10 @@ else from that directory.
   none, is compiled again.
 - Every cache failure is fail-open: the build falls back to the inline compile.
 
+A native build runs the C compiler `CC` names. With `CC` unset it runs the clang a
+release package carries in `toolchain/bin` beside `medaka`, and in a checkout the
+`clang` on `PATH`.
+
 By default a native build links the program and the runtime through one ThinLTO
 link, so the runtime's small helpers inline into the program. `MEDAKA_NO_LTO=1`
 (any non-empty value) forces the plain, non-ThinLTO link instead, for a consumer

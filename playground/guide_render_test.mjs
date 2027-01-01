@@ -24,9 +24,10 @@
 //
 // What it proves
 //   1. every non-excluded source `.md` produced exactly one `.html` page
-//   2. NO relative `.md` href survives into the rendered HTML — the 44 cross-
-//      chapter links are rewritten to their `.html` targets
-//   3. every internal `href="X.html"` names a page that was actually emitted
+//   2. NO relative `.md` href survives into the rendered HTML but the page's link
+//      to its own Markdown copy — cross-chapter links name the page
+//   3. every internal `href="X"` names a page that was actually emitted, without
+//      the `.html` that the host would redirect
 //   4. every heading carries a stable, unique `id`, and every TOC entry points at
 //      one that exists on that page
 //   5. every page is non-empty (a blanked chapter is a failure, not a pass)
@@ -37,7 +38,7 @@
 //      `pg-run` / `pg-not-runnable` classes, and the split the render produced
 //      equals `classifyRunnable` recomputed independently over each block's
 //      recovered `data-source` (§7.4's ▶-button promise, asserted at PR time)
-//   9. every internal `href="X.html#frag"` resolves to a real heading id on the
+//   9. every internal `href="X#frag"` resolves to a real heading id on the
 //      TARGET page X — not merely to an emitted page, and not merely to the
 //      citing page's own TOC (check 4)
 //  10. syntax highlighting is LOSSLESS — stripping the `<span class="tok-...">`
@@ -56,8 +57,15 @@
 //  14. every link into a `--sibling` doc set names a page that set renders
 //      (a source `.md` exists and is not in its `--sibling-exclude` list), and
 //      on a synthetic pair of doc sets an existing page is rewritten to its
-//      `.html` while a missing page, an excluded page and an undeclared
+//      address while a missing page, an excluded page and an undeclared
 //      directory are left for the repository rule
+//  15. the page list's groups, its hidden pages, --page and --route
+//  16. page structure, on a synthetic page (site_check.mjs `pageFaults`, which
+//      site_check.mjs runs over every real page), with a fault planted for each
+//  17. which blocks are tab stops and which get copy buttons, and under what name
+//  18. the Markdown copy beside each page
+//  19. every colour of theme.css, by arithmetic, on each background it is put on
+//  20. docs.js: a stored theme, storage switched off, a refused copy, scrolling
 
 import { readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname, basename } from 'node:path';
@@ -65,11 +73,14 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import { renderDocSet, classifyRunnable, decodeEntities, shippedModules } from './render_docs.mjs';
+import { pageFaults } from './site_check.mjs';
+import { THEME_INIT, siteNav } from './site_shell.mjs';
+import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds } from './docs.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
 
-const KNOWN_LANGS = new Set(['medaka', 'medaka-expect', 'medaka-project', 'medaka-nocheck', 'toml', 'plain']);
+const KNOWN_LANGS = new Set(['medaka', 'medaka-expect', 'medaka-project', 'medaka-nocheck', 'toml', 'sh', 'text', 'python', 'plain']);
 
 let failures = 0;
 const check = (ok, what) => {
@@ -91,6 +102,10 @@ let title = 'The Medaka Guide';
 // render_docs.mjs: a link into a sibling doc set is rewritten to that set's
 // rendered page instead of the repository. Check 14 grades the rewrite.
 const siblings = [];
+const routes = [];
+const extraPages = [];
+// The builder's --no-run-links: no block carries a runnability footer.
+let runLinks = true;
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--src') src = resolve(process.argv[++i]);
   else if (process.argv[i] === '--dist') distDir = resolve(process.argv[++i]);
@@ -102,6 +117,13 @@ for (let i = 2; i < process.argv.length; i++) {
     if (eq <= 0 || eq === v.length - 1) { console.error(`--sibling needs name=href, got: ${v}`); process.exit(2); }
     siblings.push({ name: v.slice(0, eq), href: v.slice(eq + 1).replace(/\/+$/, ''), exclude: [] });
   }
+  else if (process.argv[i] === '--route' || process.argv[i] === '--page') {
+    const [a, b] = process.argv[i + 1].split('=');
+    if (process.argv[i] === '--route') routes.push({ path: a, href: b });
+    else extraPages.push({ name: a, path: b });
+    i++;
+  }
+  else if (process.argv[i] === '--no-run-links') runLinks = false;
   else if (process.argv[i] === '--sibling-exclude') {
     const v = process.argv[++i];
     const eq = v.indexOf('=');
@@ -137,6 +159,207 @@ function doctestFenceBodies(markdown) {
   return bodies;
 }
 
+const refuses = (run, pattern) => {
+  try { run(); return false; } catch (err) { return pattern.test(err.message); }
+};
+
+// ── 15. page list, --page, --route ──────────────────────────────────────────
+function pageListAndRoutes(dir) {
+  const set = join(dir, 'docs', 'set');
+  mkdirSync(set, { recursive: true });
+  mkdirSync(join(dir, 'elsewhere'));
+  const write = (path, text) => writeFileSync(join(dir, path), text);
+  write('docs/set/a.md', '# A\n\nSee [spec](../../elsewhere/SPEC.md#cut--here) and [other](../../elsewhere/OTHER.md).\n');
+  write('docs/set/b.md', '# B\n\nText.\n');
+  write('docs/set/c.md', '# C\n\nText.\n');
+  write('docs/set/inner.md', '# Inner\n\nText.\n');
+  write('elsewhere/SPEC.md', '# Spec\n\n## Cut — here\n\nSee [a](../docs/set/a.md) and [next door](OTHER.md).\n');
+  write('elsewhere/OTHER.md', '# Other\n');
+  const base = { src: set, out: join(dir, 'out'), title: 'Set', repoUrl: 'https://repo', repoRoot: dir,
+    siteUrl: 'https://example.com/set', runLinks: false };
+  renderDocSet({ ...base,
+    sidebarGroups: [{ label: 'First', names: ['c', 'not-written-yet'] }, { label: 'Empty', names: ['nor-this'] }, { label: 'Rest', names: ['*'] }],
+    sidebarHide: ['inner'], extraPages: [{ name: 'spec', path: 'elsewhere/SPEC.md' }] });
+  const read = (f) => readFileSync(join(dir, 'out', f), 'utf8');
+  const a = read('a.html');
+  const listed = [...a.match(/<nav class="chapters"[\s\S]*?<\/nav>/)[0].matchAll(/nav-group"[^>]*>([^<]*)|<li><a href="([^"]*)"/g)].map((m) => m[1] ?? m[2]);
+  check(listed.join(' ') === 'First c Rest a b spec', `page list: groups in order, \`*\` for the rest, hidden and unwritten pages absent (got ${listed.join(' ')})`);
+  check(/pager-prev" href="c"/.test(a) && /pager-next" href="b"/.test(a), 'page list: previous and next follow it');
+  check(existsSync(join(dir, 'out', 'inner.html')) && /content="noindex"/.test(read('inner.html')) && !/class="pager"/.test(read('inner.html')),
+    'a hidden page is rendered, marked noindex, and has no previous or next');
+  check(!/content="noindex"/.test(a), 'a listed page is not marked noindex');
+  check(read('index.html').includes('<h2>First</h2>') && !read('index.html').includes('inner'), 'the synthetic index shows the same groups');
+  check(a.includes('href="spec#cut-here"'), '--page: a link to the file goes to its page, with a GitHub-style #a--b anchor made ours');
+  check(read('spec.html').includes('id="cut-here"'), '--page: and that anchor is there');
+  check(a.includes('href="https://repo/elsewhere/OTHER.md"'), 'a file no set renders goes to the repository');
+  check(read('spec.html').includes('href="a"') && read('spec.html').includes('href="https://repo/elsewhere/OTHER.md"'),
+    '--page: links in the page are read from where its source is');
+  check(/<a href="https:\/\/github\.com\/MedakaLang\/medaka\/blob\/main\/elsewhere\/SPEC\.md">View source/.test(read('spec.html')),
+    '--page: the source link names the file it was rendered from');
+  renderDocSet({ ...base, out: join(dir, 'out2'), routes: [{ path: 'elsewhere/SPEC.md', href: '../ref/spec' }] });
+  check(readFileSync(join(dir, 'out2', 'a.html'), 'utf8').includes('href="../ref/spec#cut-here"'), '--route: a link to the file goes to the other set\'s page');
+  check(refuses(() => renderDocSet({ ...base, sidebarGroups: [{ label: 'One', names: ['a'] }] }), /no --sidebar-group lists/),
+    'a page that no group lists is refused, not dropped');
+  check(refuses(() => renderDocSet({ ...base, sidebarHide: ['gone'] }), /not a page of this set/), 'hiding a page that is not there is refused');
+  note('page list groups, hidden pages, --page and --route behave as documented');
+}
+
+// ── 16, 17, 18. one page with everything on it ──────────────────────────────
+function pageStructure(dir) {
+  const set = join(dir, 'set');
+  mkdirSync(set, { recursive: true });
+  const wide = `long = "${'x'.repeat(80)}"`;
+  writeFileSync(join(set, 'p.md'), [
+    '# The `p` page', '<!-- description: A page. -->', 'Mail ada@example.com. See [q](q.md#part) and `[not](a.md)`.',
+    '## One `thing`', '```medaka', 'banner : String', 'banner = "hi"', 'main = println banner', '```',
+    '```medaka-expect', 'hi', '```', '```medaka', wide, '```', '```medaka', 'main = println 1', '```', '```toml', 'name = "x"', '```',
+    '```sh', 'medaka run x.mdk', '```', '```', 'banner : String', '```', '```medaka', '> f 1', '2', '```',
+    '## Two', '| a | b |', '|---|---|', '| 1 | 2 |', ''].join('\n'));
+  writeFileSync(join(set, 'q.md'), '# Q\n\n## Part\n\nText.\n\n```\n[raw](q.md)\n```\n\n## Another\n');
+  const out = join(dir, 'out');
+  const stamp = { version: '9.9', commit: 'a'.repeat(40), date: '2026-01-02' };
+  renderDocSet({ src: set, out, title: 'Set', repoUrl: 'https://repo', repoRoot: REPO_ROOT, siteUrl: 'https://example.com/guide', stamp });
+  const html = readFileSync(join(out, 'p.html'), 'utf8');
+  const nav = siteNav(REPO_ROOT).map((i) => i.label);
+
+  const clean = pageFaults(html, nav);
+  check(clean.length === 0, `structure: a rendered page has no fault (${clean.join('; ')})`);
+  // Each fault planted once: a check that cannot fail proves nothing.
+  const plant = (from, to, want) => {
+    const broken = html.replace(from, to);
+    check(broken !== html && pageFaults(broken, nav).some((f) => f.includes(want)), `structure: a page broken by ${from} is reported ("${want}")`);
+  };
+  plant('<h1 ', '<p>Contents</p><h1 ', 'does not open on its title');
+  plant('<article ', `${'<a href="x">x</a>'.repeat(30)}<article `, 'tab stops before the article');
+  plant('href="#content"', 'href="#main"', 'does not land on the article');
+  plant('id="one-thing">', 'id="one-thing"><a class="anchor" aria-label="Permalink">#</a>', 'has a link in its name');
+  plant('aria-label="Link to section Two"', 'aria-label="Permalink"', 'permalink named');
+  plant('<p class="codeblock-caption">Output</p>', '', 'caption');
+  plant(/ tabindex="0" role="region" aria-label="[^"]*"/, '', 'scrolling region');
+  plant('<!--email_off-->', '', 'ada@example.com');
+  plant('rel="canonical"', 'rel="other"', 'canonical');
+  plant('rel="icon"', 'rel="other"', 'icon');
+  plant('type="text/markdown"', 'type="x"', 'Markdown copy');
+  plant('<li><a href="../blog/">Blog</a></li>', '', 'site navigation');
+  plant('</article>', '<iframe src="x"></iframe></article>', 'iframe with no title');
+  plant(THEME_INIT, '', 'theme before its stylesheets');
+  check(html.includes('id="one-thing">One <code>thing</code></h2><a class="anchor" href="#one-thing" aria-label="Link to section One thing">'),
+    'structure: the permalink follows the heading and names it');
+  check(html.includes('<details class="toc">') && html.indexOf('<details class="toc">') > html.indexOf('</h1>'),
+    'structure: "On this page" is a closed <details> after the title');
+  check(html.includes('version 9.9 at commit') && html.includes(`/commit/${stamp.commit}`) && html.includes('<time datetime="2026-01-02">January 2, 2026</time>'),
+    'structure: the footer names the version, the commit and its date');
+  check(/guide\/" aria-current="true"/.test(html) && /<a href="p" aria-current="page"/.test(html), 'structure: the page marks its section and itself as current');
+  note('page structure: a rendered page is clean, and each planted fault is reported');
+
+  const blocks = [...html.matchAll(/<div class="codeblock kind-(\w+)"[^>]*?(?: data-copy="([^"]*)")?>(?:<p[^>]*>Output<\/p>)?<pre([^>]*)>/g)];
+  const copies = blocks.map(([, kind, name]) => `${kind}:${name ?? '-'}`).join(' ');
+  check(copies === 'medaka:banner output:- medaka:long medaka:One thing toml:One thing (2) shell:One thing (3) plain:- medaka:-',
+    `copy buttons: programs, manifests and commands, each with its own name; not output, signatures or doctests (got ${copies})`);
+  const stops = blocks.map(([, , , attrs]) => (/tabindex="0"/.test(attrs) ? 1 : 0)).join('');
+  check(stops === '00100000', `tab stops: only the block with a line too long for a narrow window (got ${stops})`);
+  check(blocks.every(([, , , attrs]) => /data-scroll-label="[^"]+"/.test(attrs)), 'tab stops: docs.js can measure every block');
+  note('code blocks: tab stops and copy names are as documented');
+
+  const md = readFileSync(join(out, 'p.md'), 'utf8');
+  check(md.startsWith('# The `p` page\n') && md.includes('[q](https://example.com/guide/q.md#part)'), 'Markdown copy: its links go to the other pages\' copies');
+  check(md.includes('`[not](a.md)`') && readFileSync(join(out, 'q.md'), 'utf8').includes('\n[raw](q.md)\n'), 'Markdown copy: code is left as it is');
+  check(!md.includes('<!--') && md.includes('banner = "hi"') && md.includes(`commit ${stamp.commit}, 2026-01-02`), 'Markdown copy: no authoring comments, and it names its commit');
+  check(readFileSync(join(out, 'index.md'), 'utf8').includes('- [Q](https://example.com/guide/q.md)'), 'Markdown copy: the synthetic index has one');
+  check(html.includes('<link rel="alternate" type="text/markdown" href="p.md">'), 'Markdown copy: the page names it');
+  note('Markdown copies resolve their links and leave code alone');
+}
+
+// ── 19. contrast, by arithmetic over theme.css ──────────────────────────────
+function themeContrast() {
+  const noComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = noComments(readFileSync(join(HERE, 'theme.css'), 'utf8'));
+  const colours = new Map([...css.matchAll(/--([\w-]+):\s*light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/gi)].map((m) => [m[1], [m[2], m[3]]]));
+  check([...css.matchAll(/light-dark\(/g)].length === colours.size, 'theme: every light-dark() is a pair of #rrggbb colours');
+  const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  let pairs = 0;
+  let lowest = Infinity;
+  const need = (fg, bgs, min) => {
+    for (const bg of bgs) ['light', 'dark'].forEach((theme, i) => {
+      if (!colours.has(fg) || !colours.has(bg)) return check(false, `theme: --${fg} on --${bg}: no such colour`);
+      const ratio = contrast(colours.get(fg)[i], colours.get(bg)[i]);
+      pairs++;
+      if (min === 4.5) lowest = Math.min(lowest, ratio);
+      check(ratio >= min, `theme ${theme}: --${fg} on --${bg} is ${ratio.toFixed(2)}:1, needs ${min}:1`);
+    });
+  };
+  const surfaces = ['bg', 'panel', 'panel-2', 'code-bg'];
+  // `--ink` is also the colour of code no token class covers.
+  const code = ['ink', ...[...colours.keys()].filter((n) => n.startsWith('tok-'))];
+  for (const fg of code) need(fg, ['code-bg', 'code-active', 'selection'], 4.5);
+  for (const fg of ['ink', 'muted', 'faint', 'accent', 'accent-bright', 'ok', 'err']) need(fg, surfaces, 4.5);
+  need('accent', ['selection'], 4.5);
+  need('on-accent', ['accent-deep'], 4.5);
+  for (const fg of ['control-line', 'accent']) need(fg, surfaces, 3);
+
+  // A class the highlighter emits and the page does not colour shows as plain text.
+  const sheet = readFileSync(join(HERE, 'docs.css'), 'utf8');
+  const classes = [...readFileSync(join(HERE, 'highlight_medaka.mjs'), 'utf8').match(/TOKEN_CLASSES = new Set\(\[([\s\S]*?)\]\)/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  check(classes.length > 10, `theme: read ${classes.length} token classes out of highlight_medaka.mjs`);
+  for (const c of classes) check(colours.has(`tok-${c}`) && sheet.includes(`.tok-${c} {`), `theme: token class ${c} has a colour and a rule`);
+  // The dark column is what the editor paints.
+  const editor = readFileSync(join(HERE, 'medaka_lang.js'), 'utf8').toLowerCase();
+  const inEditor = (hex) => editor.includes(hex);
+  const darkOnly = classes.filter((c) => !inEditor(colours.get(`tok-${c}`)[1].toLowerCase()));
+  const adopted = editor.includes('var(--tok-');
+  check(adopted || darkOnly.length === 0, `theme: the dark syntax colours are the editor's (not so: ${darkOnly.join(', ')})`);
+
+  check(/pre code \{ font-size: inherit; \}/.test(sheet), 'styles: code in a block is not made smaller twice');
+  for (const rule of [/@media \(forced-colors: active\)/, /@media print/, /overflow-wrap: anywhere/, /\.anchor:focus \{ opacity: 1; \}/]) {
+    check(rule.test(sheet), `styles: docs.css has ${rule.source}`);
+  }
+  check(!/:[^;{}]*(?:#[0-9a-f]{3,8}\b|rgba?\()/i.test(noComments(sheet)),
+    'styles: docs.css names no colour of its own');
+  note(`theme: ${pairs} colour pairs meet their minimum; the lowest for text is ${lowest.toFixed(2)}:1`);
+}
+
+// ── 20. docs.js, with the few parts of a document its functions touch ───────
+async function pageScript() {
+  const store = (value) => () => ({ getItem: (k) => (k === THEME_KEY ? value : null) });
+  check(savedTheme(store('dark')) === 'dark' && savedTheme(store('light')) === 'light', 'docs.js: a stored theme is read back');
+  check(savedTheme(store('plaid')) === 'system' && savedTheme(store(null)) === 'system', 'docs.js: anything else is the system theme');
+  check(savedTheme(() => { throw new Error('denied'); }) === 'system', 'docs.js: with storage switched off, the system theme');
+  check(THEME_INIT.includes(`'${THEME_KEY}'`), 'the start-up script reads the key docs.js writes');
+  for (const [value, want] of [['light', 'light'], ['plaid', undefined]]) {
+    const document = { documentElement: { dataset: {} } };
+    new Function('localStorage', 'document', THEME_INIT)(store(value)(), document);
+    check(document.documentElement.dataset.theme === want, `the start-up script: stored "${value}" gives ${want}`);
+  }
+  const root = { dataset: { theme: 'dark' } };
+  applyTheme(root, 'light');
+  check(root.dataset.theme === 'light', 'docs.js: a chosen theme is set on the root');
+  applyTheme(root, 'system');
+  check(!('theme' in root.dataset), 'docs.js: the system theme leaves nothing on the root');
+
+  const block = { querySelector: () => ({ textContent: 'main = 1' }) };
+  let text = null;
+  check(await copyBlock(block, { writeText: async (t) => { text = t; } }) === true && text === 'main = 1', 'docs.js: copying takes the block\'s text');
+  check(await copyBlock(block, { writeText: async () => { throw new Error('denied'); } }) === false
+    && await copyBlock(block, undefined) === false, 'docs.js: a refused or absent clipboard is reported, not thrown');
+
+  const element = (dataset = {}) => {
+    const attrs = new Map();
+    return { dataset, attrs, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };
+  };
+  const pre = element({ scrollRole: 'group', scrollLabel: 'Code: f' });
+  setScrollable(pre, true);
+  check(pre.attrs.get('tabindex') === '0' && pre.attrs.get('aria-label') === 'Code: f', 'docs.js: a block that scrolls is a named tab stop');
+  setScrollable(pre, false);
+  check(pre.attrs.size === 0, 'docs.js: a block that fits is not');
+  const frame = element();
+  titleEmbeds({ querySelectorAll: (q) => (q === 'iframe:not([title])' ? [frame] : []) });
+  check(frame.attrs.get('title')?.length > 0, 'docs.js: an embed\'s iframe is given a title');
+  note('docs.js: theme, copy, scrolling and embeds behave as documented');
+}
+
 const scratch = mkdtempSync(join(tmpdir(), 'guide-render-'));
 try {
   // ── 1. render ─────────────────────────────────────────────────────────────
@@ -144,7 +367,7 @@ try {
   let pages;
   try {
     pages = renderDocSet({
-      src, out, exclude, title, siblings,
+      src, out, exclude, title, siblings, routes, extraPages, runLinks,
       repoUrl: 'https://github.com/MedakaLang/medaka/blob/main',
       // Derived from --src rather than pinned to this checkout, so pointing the
       // gate at a scratch COPY of a doc set (the red-before-green demonstration)
@@ -157,7 +380,8 @@ try {
     process.exit(1);
   }
 
-  const sources = readdirSync(src).filter((f) => f.endsWith('.md') && !exclude.includes(f)).sort();
+  const sources = [...readdirSync(src).filter((f) => f.endsWith('.md') && !exclude.includes(f)).sort(),
+    ...extraPages.map((p) => `${p.name}.md`)];
   check(pages.length === sources.length,
     `page count ${pages.length} == source count ${sources.length}`);
   const emitted = new Set(readdirSync(out).filter((f) => f.endsWith('.html')));
@@ -194,7 +418,7 @@ try {
   // Group 5 is the `<code>` BODY, which since F-guide-syntax-highlight is no
   // longer plain-escaped text but token `<span>`s (playground/highlight_medaka.mjs).
   // Check 10 grades it against group 4 (`data-source`); the footer is now group 6.
-  const BLOCK_RE = /<div class="codeblock kind-([a-z]+)" data-lang="([^"]*)" data-fence="([^"]*)" data-source="([\s\S]*?)"><pre[^>]*><code[^>]*>([\s\S]*?)<\/code><\/pre>([\s\S]*?)<\/div>\n/g;
+  const BLOCK_RE = /<div class="codeblock kind-([a-z]+)" data-lang="([^"]*)" data-fence="([^"]*)" data-source="([\s\S]*?)"(?: data-copy="[^"]*")?>(?:<p class="codeblock-caption">Output<\/p>)?<pre[^>]*><code[^>]*>([\s\S]*?)<\/code><\/pre>([\s\S]*?)<\/div>\n/g;
 
   for (const page of pages) {
     const html = readFileSync(join(out, page.outFile), 'utf8');
@@ -203,16 +427,17 @@ try {
     // 2. no relative .md href survived. (Absolute repository URLs legitimately
     // end in .md — those are OUT of the doc set and are not rewrites.)
     const relMd = [...html.matchAll(/href="([^"]*\.md[^"]*)"/g)]
-      .map((m) => m[1]).filter((h) => !/^[a-z][a-z0-9+.-]*:/i.test(h));
+      .map((m) => m[1]).filter((h) => !/^[a-z][a-z0-9+.-]*:/i.test(h) && h !== `${page.name}.md`);
     check(relMd.length === 0, `${where}: no relative .md href survives (found ${relMd.join(', ')})`);
 
-    // 3. every SIBLING .html href (no leading "../" — those deliberately leave the
-    //    doc set, e.g. S-2's "open in playground" / back-to-playground links)
-    //    names a page that was actually emitted.
-    for (const m of html.matchAll(/href="([^":#]+\.html)(#[^"]*)?"/g)) {
-      if (m[1].startsWith('../')) continue;
-      check(emitted.has(m[1]), `${where}: internal link ${m[1]} names an emitted page`);
-      if (m[2]) fragmentRefs.push({ from: where, target: m[1], frag: m[2].slice(1) });
+    // 3. every href within the doc set (no leading "../" — those deliberately
+    //    leave it, and site_check.mjs follows them) names a page that was actually
+    //    emitted, and not by its `.html` address.
+    for (const m of html.matchAll(/<a\b[^>]*?\shref="([^":#]+)(#[^"]*)?"/g)) {
+      if (m[1].startsWith('../') || m[1].endsWith('.md')) continue;
+      const target = m[1] === './' ? 'index.html' : `${m[1]}.html`;
+      check(emitted.has(target), `${where}: internal link ${m[1]} names an emitted page`);
+      if (m[2]) fragmentRefs.push({ from: where, target, frag: m[2].slice(1) });
       totalLinksRewritten++;
     }
     // Same-page fragments (`href="#id"`) are graded by the same map, against
@@ -226,17 +451,17 @@ try {
     const ids = [...html.matchAll(/<h[1-6] id="([^"]+)"/g)].map((m) => m[1]);
     check(new Set(ids).size === ids.length, `${where}: heading ids are unique`);
     check(ids.length > 0, `${where}: has at least one anchored heading`);
-    check(page.toc.length > 0, `${where}: has a non-empty TOC`);
     const idSet = new Set(ids);
-    idSet.add('main');   // <main id="main">, the skip link's target on every page
+    idSet.add('content').add('pages');   // the skip links' targets on every page
     idsByPage.set(where, idSet);
     for (const entry of page.toc) {
       check(idSet.has(entry.id), `${where}: TOC entry #${entry.id} resolves to a heading`);
     }
-    check(html.includes('class="toc"'), `${where}: TOC is present in the emitted HTML`);
+    check(html.includes('class="toc"') === page.toc.length > 1,
+      `${where}: "On this page" is there when it has more than one entry (${page.toc.length})`);
 
     // 5. non-empty page.
-    const article = html.match(/<article>([\s\S]*)<\/article>/)?.[1] ?? '';
+    const article = html.match(/<article[^>]*>([\s\S]*)<\/article>/)?.[1] ?? '';
     const text = article.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
     check(text.length > 400, `${where}: article body is substantive (${text.length} chars)`);
 
@@ -246,7 +471,8 @@ try {
     //    (A leading `> ` allows for fences nested in a blockquote; unlabelled
     //    fences and 4-space-indented blocks also become codeblocks, hence `>=`
     //    on the total.)
-    const md = readFileSync(join(src, page.srcFile), 'utf8');
+    const extra = extraPages.find((p) => p.name === page.name);
+    const md = readFileSync(extra ? resolve(src, '..', '..', extra.path) : join(src, page.srcFile), 'utf8');
     const labelledOpens = (md.match(/^\s*(> )?```[A-Za-z]/gm) ?? []).length;
     const blocks = [...html.matchAll(BLOCK_RE)];
     const labelledBlocks = blocks.filter((b) => b[3] !== '').length;
@@ -300,6 +526,10 @@ try {
         doctestBlocksSeen++;
         continue;
       }
+      if (!runLinks) {
+        check(footer === '', `${where}: --no-run-links leaves codeblock (${lang}) with no footer`);
+        continue;
+      }
       const hasRun = /class="pg-run"/.test(footer);
       const hasNot = /class="pg-not-runnable"/.test(footer);
       check(hasRun !== hasNot,
@@ -348,7 +578,7 @@ try {
       }
     }
   }
-  note(`${totalLinksRewritten} internal .html link(s) all resolve to emitted pages`);
+  note(`${totalLinksRewritten} internal link(s) all resolve to emitted pages`);
   note(`${totalCodeblocks} code block(s) all carry a known data-lang and a recoverable data-source`);
   note(`${totalHighlighted} kind-medaka block(s) carry ${spanCount} token span(s); `
     + `every code body strips back to its data-source exactly`);
@@ -370,9 +600,8 @@ try {
     check(ownIndex.outFile === 'index.html', `index.md renders to index.html`);
     check(indexOnDisk === ownIndex.html,
       `index.html on disk IS the render of index.md (not the synthetic chapter list)`);
-    // An interface's methods are rows nested under its own.
-    const srcLinks = (readFileSync(join(src, 'index.md'), 'utf8').match(/^ *- \[/gm) ?? []).length;
-    const outLinks = [...indexOnDisk.matchAll(/<li><a href="([^":#]+\.html)#/g)].length;
+    const srcLinks = (readFileSync(join(src, 'index.md'), 'utf8').match(/\]\([\w.]+\.md#/g) ?? []).length;
+    const outLinks = [...indexOnDisk.matchAll(/<a href="[\w.]+#/g)].length;
     check(outLinks === srcLinks,
       `index.html carries all ${srcLinks} of index.md's entry links (found ${outLinks})`);
     note(`index.html is index.md's own render, with ${outLinks} entry link(s) — `
@@ -415,12 +644,13 @@ try {
     const html = readFileSync(join(out, page.outFile), 'utf8');
     for (const { name, href, exclude } of siblings) {
       const esc = href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      for (const m of html.matchAll(new RegExp(`href="${esc}/([^"/#]+)\\.html(#[^"]*)?"`, 'g'))) {
+      const article = html.match(/<article[^>]*>([\s\S]*)<\/article>/)[1];
+      for (const m of article.matchAll(new RegExp(`href="${esc}/([^"/#]*)(#[^"]*)?"`, 'g'))) {
         siblingLinks++;
-        const source = resolve(src, '..', name, `${m[1]}.md`);
-        check(existsSync(source), `${page.outFile}: sibling link ${href}/${m[1]}.html has a source page docs/${name}/${m[1]}.md`);
-        check(!exclude.includes(`${m[1]}.md`),
-          `${page.outFile}: sibling link ${href}/${m[1]}.html names a page the sibling's builder renders (not in its exclude list)`);
+        const target = `${m[1] || 'index'}.md`;
+        check(existsSync(resolve(src, '..', name, target)), `${page.outFile}: sibling link ${href}/${m[1]} has a source page docs/${name}/${target}`);
+        check(!exclude.includes(target),
+          `${page.outFile}: sibling link ${href}/${m[1]} names a page the sibling's builder renders (not in its exclude list)`);
       }
     }
   }
@@ -429,9 +659,9 @@ try {
   }
   // The positive and negative controls, on a synthetic pair of doc sets, so the
   // assertion does not depend on the graded corpus happening to contain a
-  // cross-set link: an existing sibling page IS rewritten to its .html, and a
+  // cross-set link: an existing sibling page IS rewritten to its address, and a
   // missing or excluded one is NOT (it takes the repository rule, or stays put
-  // with no repo URL), never a fabricated .html.
+  // with no repo URL), never a fabricated one.
   const sibRoot = join(scratch, 'sib');
   mkdirSync(join(sibRoot, 'a'), { recursive: true });
   mkdirSync(join(sibRoot, 'b'), { recursive: true });
@@ -445,12 +675,12 @@ try {
     siblings: [{ name: 'b', href: '../b', exclude: ['PLAN.md'] }],
   });
   const sibHtml = readFileSync(join(sibOut, 'y.html'), 'utf8');
-  check(sibHtml.includes('href="../b/x.html#s"'),
-    'sibling control: a link to an existing sibling page is rewritten to its rendered .html (fragment kept)');
+  check(sibHtml.includes('href="../b/x#s"'),
+    'sibling control: a link to an existing sibling page is rewritten to its address (fragment kept)');
   check(sibHtml.includes('href="../b/missing.md"'),
-    'sibling control: a link to a MISSING sibling page is not rewritten to a fabricated .html');
+    'sibling control: a link to a MISSING sibling page is not rewritten to a fabricated address');
   check(sibHtml.includes('href="../b/PLAN.md"'),
-    'sibling control: a link to a sibling page its builder EXCLUDES is not rewritten to a fabricated .html');
+    'sibling control: a link to a sibling page its builder EXCLUDES is not rewritten to a fabricated address');
   check(sibHtml.includes('href="../c/z.md"'),
     'sibling control: a link into an undeclared directory is untouched');
   note('sibling doc-set rewriting: existing page rewritten; missing page, excluded page and undeclared set left alone');
@@ -501,7 +731,7 @@ try {
   const opt = join(scratch, 'opt');
   mkdirSync(opt, { recursive: true });
   writeFileSync(join(opt, '01-a.md'),
-    '# Alpha\n\nFirst *prose* paragraph, with a [link](https://example.com).\n\n```medaka\nmain = println 1\n```\n\n## Part\n\nMore.\n');
+    '# Alpha\n\nFirst *prose* paragraph, with a [link](https://example.com).\n\n```medaka\nmain = println 1\n```\n\n## Part\n\nMore.\n\n## Other\n');
   writeFileSync(join(opt, '02-b.md'),
     '# Beta\n\n<!-- description: Beta, described. -->\n<!-- og-image: beta.png -->\n'
     + '<!-- og-image-alt: Beta card. -->\n\nBody.\n');
@@ -522,9 +752,9 @@ try {
       && b.includes('<meta property="og:image:alt" content="Beta card.">'),
     'og: a page\'s description / og-image / og-image-alt comments override the doc set\'s');
   check(!/class="pg-(run|not-runnable)"/.test(a), '--no-run-links: no footer under a runnable block');
-  check(/class="pager-next" href="02-b.html"/.test(a) && !/pager-prev/.test(a),
+  check(/class="pager-next" href="02-b"/.test(a) && !/pager-prev/.test(a),
     'pager: the first chapter links forward only');
-  check(/class="pager-prev" href="01-a.html"/.test(b) && !/pager-next/.test(b),
+  check(/class="pager-prev" href="01-a"/.test(b) && !/pager-next/.test(b),
     'pager: the last chapter links back only');
   const optOff = join(scratch, 'optoff');
   renderDocSet({ src: opt, out: optOff, exclude: [], title: 'Opt', repoUrl: '', repoRoot: REPO_ROOT, pager: false });
@@ -537,6 +767,11 @@ try {
   renderDocSet({ src: opt, out: optNoToc, exclude: [], title: 'Opt', repoUrl: '', repoRoot: REPO_ROOT, toc: false });
   check(!/class="toc"/.test(readFileSync(join(optNoToc, '01-a.html'), 'utf8')), '--no-toc: no "On this page" box');
   note('link-preview tags, --no-run-links, the pager and --no-toc behave as documented');
+
+  pageListAndRoutes(join(scratch, 'list'));
+  pageStructure(join(scratch, 'page'));
+  themeContrast();
+  await pageScript();
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

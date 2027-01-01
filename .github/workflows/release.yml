@@ -1,179 +1,268 @@
 name: Release
 
-# #74 D4 (native distribution, release workflow; tracking #2514). Builds,
-# smoke-tests, and — on a real `v*` tag only — publishes S-1's dist tarball
-# (scripts/make_dist.sh) for linux-x86_64 and macos-arm64, with sha256
-# checksums, attached to a GitHub release.
+# Builds the packages people download, tries each on clean machines, and, for a
+# `v*` tag only, publishes them as a GitHub pre-release with SHA-256 sums.
+# The steps of a release: docs/ops/RELEASING.md.
 #
-# Hand-written, NOT generated. `ci.yml` is the ONLY generated workflow
-# (`make gen-ci` from `test/gates.toml`, S-2) — do not fold this file into
-# that generator or add its steps to `test/gates.toml`; this is release
-# packaging, not a compiler-correctness gate.
+# Hand-written, not generated (`make gen-ci` owns only ci.yml).
 #
-# ── two-arm design, load-bearing for how this file gets validated at all ────
+# The pull_request arm builds and tries every package and cannot publish: the
+# `publish` job asks for a tag ref, which a pull request never has. Its
+# packages are kept as artifacts for a week, which is how a build is tried by
+# hand before a release:
+#     gh run download <run> -n medaka-macos-arm64
 #
-# `workflow_dispatch` is UNAVAILABLE for a workflow that isn't already on the
-# default branch, so a brand-new release.yml cannot be manually triggered
-# until it merges. The only way to exercise build+smoke-test before that is
-# the `pull_request:` arm below, narrowly paths-filtered to this file plus
-# the two S-1 scripts it drives. That arm can build and smoke-test BOTH
-# platforms but can never reach the `publish` job — that job is guarded by a
-# REF check (`startsWith(github.ref, 'refs/tags/')`), not an input or
-# variable any workflow_call/manual trigger could flip, so a PR — even one
-# from a fork, which never has write access to secrets/GITHUB_TOKEN by
-# default — cannot publish anything under any circumstance.
-#
-# The `push: tags: ['v*']` arm is what actually builds AND publishes. A tag
-# is `v` followed by the version the tagged commit's `medaka --version`
-# reports (`v0.1.0-preview.N`); each build job refuses any other tag before
-# it packages anything. The steps of a release: docs/ops/RELEASING.md.
+# What a package needs of the system (docs/ops/DISTRIBUTION-DESIGN.md):
+#   Linux  glibc 2.34, from building on AlmaLinux 9. Its clang and lld are LLVM's
+#          own binaries (scripts/fetch_toolchain.sh), which also build the package.
+#   macOS  MACOSX_DEPLOYMENT_TARGET below. Unset, a binary asks for the version
+#          of the machine that built it.
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/make_dist.sh'
+      - 'scripts/fetch_toolchain.sh'
+      - 'scripts/try_package.sh'
+      - 'scripts/install.sh'
       - 'test/dist_install_smoke_test.mdk'
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
-  # ── linux-x86_64 ─────────────────────────────────────────────────────────
-  linux:
-    name: build + smoke-test (linux-x86_64)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
+  # LLVM's programs need the libstdc++ of Ubuntu 22.04, which the build system of
+  # the next job is too old to have.
+  toolchain:
+    name: toolchain (${{ matrix.package }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: linux-x86_64, runner: ubuntu-22.04 }
+          - { package: linux-arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup medaka (toolchain + build)
-        uses: ./.github/actions/setup-medaka
+      - name: Restore the toolchain
+        id: cache
+        uses: actions/cache@v4
         with:
-          binary: build
+          path: toolchain.tar
+          key: release-toolchain-${{ matrix.package }}-${{ hashFiles('scripts/fetch_toolchain.sh') }}
+
+      - name: Fetch clang and lld
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libxml2 xz-utils binutils patchelf
+          sh scripts/fetch_toolchain.sh "$RUNNER_TEMP/toolchain"
+          tar -C "$RUNNER_TEMP" -cf toolchain.tar toolchain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-${{ matrix.package }}
+          path: toolchain.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: build (${{ matrix.package }})
+    needs: toolchain
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: linux-x86_64, runner: ubuntu-latest }
+          - { package: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: almalinux:9
+      # Docker's default profile answers ENOSYS to clone3, which `process` starts
+      # programs with, and the smoke test starts one.
+      options: --security-opt seccomp=unconfined
+    timeout-minutes: 45
+    steps:
+      - name: Install build tools
+        run: dnf install -y --setopt=install_weak_deps=False make gcc git patch diffutils findutils perl gzip which
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: toolchain-${{ matrix.package }}
+
+      - name: Build medaka (cold bootstrap from seed)
+        run: |
+          set -eu
+          tar -C /opt -xf toolchain.tar
+          rm toolchain.tar
+          git config --global --add safe.directory "$PWD"
+          {
+            echo "CC=/opt/toolchain/bin/clang"
+            echo "MEDAKA_LLVM_BINDIR=/opt/toolchain/bin"
+            echo "MEDAKA_DIST_TOOLCHAIN=/opt/toolchain"
+          } >> "$GITHUB_ENV"
+          echo /opt/toolchain/bin >> "$GITHUB_PATH"
+          CC=/opt/toolchain/bin/clang MEDAKA_LLVM_BINDIR=/opt/toolchain/bin \
+            PATH="/opt/toolchain/bin:$PATH" make medaka
 
       - name: The tag names the version the binary reports
         if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          set -eu
-          reported="v$(./medaka --version | awk '{print $2}')"
-          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME, but this commit's medaka --version reports $reported: a release commit sets medakaVersion first (docs/ops/RELEASING.md)" >&2
-            exit 1
-          fi
+        run: sh scripts/check_release_tag.sh "$GITHUB_REF_NAME"
 
-      - name: make dist
+      - name: Package
         run: make dist
 
-      - name: Smoke-test the produced tarball
+      - name: Smoke-test the package
         run: DIST_TARBALL="$PWD/$(ls dist/*.tar.gz)" ./medaka test --native test/dist_install_smoke_test.mdk
 
-      - name: Upload tarball
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: dist-linux-x86_64
+          name: medaka-${{ matrix.package }}
           path: dist/*.tar.gz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
-  # ── macos-arm64 ──────────────────────────────────────────────────────────
-  #
-  # `setup-medaka` is Linux/apt-only (grep -n apt-get finds it, no
-  # brew/Darwin branch) — it cannot be reused here. `macos-14` ships Xcode
-  # Command Line Tools (clang) preinstalled; libgc is the one dependency this
-  # job installs itself.
-  #
-  # Pre-licensed fallback: if `macos-14` proves unschedulable for this org
-  # (policy/billing), this job stays present and correct in the workflow — a
-  # green linux run alone discharges the acceptance criterion, and the
-  # runner-unavailability evidence goes in the slice report. Deleting this
-  # job to force green is NOT licensed.
   macos:
-    name: build + smoke-test (macos-arm64)
-    runs-on: macos-14
-    timeout-minutes: 25
-    permissions:
-      contents: read
+    name: build (macos-arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libgc (Xcode CLT already provides clang)
-        run: brew install bdw-gc
+      # The vendored libgc is the only one a package may link: with Homebrew's
+      # installed, a failed build of ours would fall back to it unnoticed.
+      - name: Remove Homebrew's libgc
+        run: brew uninstall --ignore-dependencies bdw-gc || true
 
       - name: Build medaka (cold bootstrap from seed)
         run: make medaka
 
       - name: The tag names the version the binary reports
         if: startsWith(github.ref, 'refs/tags/')
+        run: sh scripts/check_release_tag.sh "$GITHUB_REF_NAME"
+
+      - name: The binaries run on the macOS the package promises
         run: |
           set -eu
-          reported="v$(./medaka --version | awk '{print $2}')"
-          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME, but this commit's medaka --version reports $reported: a release commit sets medakaVersion first (docs/ops/RELEASING.md)" >&2
-            exit 1
-          fi
+          for f in medaka medaka_emitter; do
+            min="$(otool -l "$f" | awk '$1 == "minos" { print $2; exit }')"
+            echo "$f needs macOS $min"
+            [ "$min" = "$MACOSX_DEPLOYMENT_TARGET" ]
+          done
 
-      - name: make dist
+      - name: Package
         run: make dist
 
-      - name: Smoke-test the produced tarball
+      - name: Smoke-test the package
         run: DIST_TARBALL="$PWD/$(ls dist/*.tar.gz)" ./medaka test --native test/dist_install_smoke_test.mdk
 
-      - name: Upload tarball
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: dist-macos-arm64
+          name: medaka-macos-arm64
           path: dist/*.tar.gz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
-  # ── publish (tag-triggered only) ────────────────────────────────────────
-  #
-  # `needs: [linux, macos]` plus the ref guard below is the ONLY thing that
-  # can ever run this job's body. The `pull_request:` arm cannot satisfy the
-  # ref guard under any circumstance, so this job is written and reviewed
-  # here but genuinely unexercised by this slice — the PR arm proves build +
-  # smoke-test on both platforms; publishing itself is proven only when Val
-  # pushes a real `v*` tag.
+  # Each package, on systems that have never held a checkout.
+  try-linux:
+    name: try ${{ matrix.package }} on ${{ matrix.image }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [linux-x86_64, linux-arm64]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12', 'debian:13', 'fedora:latest', 'almalinux:9', 'amazonlinux:2023']
+        include:
+          - { package: linux-x86_64, runner: ubuntu-latest }
+          - { package: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: medaka-${{ matrix.package }}
+          path: dist
+
+      - name: Try the package
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" \
+            '${{ matrix.image }}' sh /scripts/try_package.sh "/dist/$(ls dist)"
+
+  try-macos:
+    name: try macos-arm64 on ${{ matrix.runner }}
+    needs: macos
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: medaka-macos-arm64
+          path: dist
+
+      - name: Try the package
+        run: |
+          brew uninstall --ignore-dependencies bdw-gc || true
+          sh scripts/try_package.sh "$PWD/dist/$(ls dist)"
+
   publish:
     name: publish GitHub release
-    needs: [linux, macos]
+    needs: [linux, macos, try-linux, try-macos]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download linux tarball
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: dist-linux-x86_64
+          pattern: medaka-*
+          merge-multiple: true
           path: dist
 
-      - name: Download macos tarball
-        uses: actions/download-artifact@v4
-        with:
-          name: dist-macos-arm64
-          path: dist
+      - name: Compute SHA-256 sums
+        run: cd dist && sha256sum -- *.tar.gz | tee SHA256SUMS
 
-      # Checksums computed over the exact files downloaded above (the same
-      # bytes each platform job uploaded, not a copy or an intermediate).
-      - name: Compute sha256 checksums
+      # A tag that already has a release is refused (#2534): its files are what
+      # people have installed.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          cd dist
-          sha256sum *.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Create/update GitHub release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          files: |
-            dist/*.tar.gz
-            dist/SHA256SUMS
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::$GITHUB_REF_NAME already has a release; publish the next number instead"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title "Medaka ${GITHUB_REF_NAME#v}" \
+            --notes "See CHANGELOG.md at this tag." dist/*.tar.gz dist/SHA256SUMS

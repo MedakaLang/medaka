@@ -35,7 +35,7 @@
 #      notes build_stdlib_docs.sh excludes are NOT published
 #   4. EVERY entry link resolves — target page 200 AND the #anchor is a real
 #      heading id on that page. The whole set, one fetch per distinct page.
-#   5. the stylesheet and the "<- Playground" back link resolve
+#   5. the stylesheets and the link home resolve
 #
 # Exit 0 = every check passed. Exit 1 = at least one failed, and each failure is
 # named individually above the summary. Exit 2 = the origin was unreachable, or
@@ -105,9 +105,9 @@ pass "$BASE/stdlib/ -> 200"
 # -- 2. it is the GENERATED index, not the synthetic chapter list -------------
 echo
 echo "2. the served index is the generated library index"
-want_entries="$(grep -cE '^ *- \[' "$DOCS/index.md" || true)"
-# Entry links as render_docs.mjs emits them: <li><a href="mod.html#anchor">.
-grep -oE '<li><a href="[^":#]+\.html#[^"]*"' "$idx" | sed -E 's/^<li><a href="//; s/"$//' > "$WORK/links.txt" || true
+want_entries="$({ grep -oE '\]\([a-z0-9_.]+\.md#[^)]+\)' "$DOCS/index.md" || true; } | wc -l | tr -d ' ')"
+# Entry links as render_docs.mjs emits them: <a href="mod#anchor">.
+grep -oE '<a href="[a-z0-9_.]+#[^"]*"' "$idx" | sed -E 's/^<a href="//; s/"$//' > "$WORK/links.txt" || true
 got_entries="$(wc -l < "$WORK/links.txt" | tr -d ' ')"
 if [ "$got_entries" = "$want_entries" ]; then
   pass "$got_entries entry links served == $want_entries entries in docs/stdlib/index.md"
@@ -125,8 +125,8 @@ fi
 # against the served set as multisets (sorted comparison; duplicates in
 # index.md, e.g. two names sharing one anchor, are expected and must match
 # on both sides, not just be deduped away).
-grep -E '^ *- \[' "$DOCS/index.md" | grep -oE '\]\([^)]+\)' \
-  | sed -E 's/^\]\(//; s/\)$//; s/\.md#/.html#/' | sort > "$WORK/want_links.txt"
+grep -oE '\]\([a-z0-9_.]+\.md#[^)]+\)' "$DOCS/index.md" \
+  | sed -E 's/^\]\(//; s/\)$//; s/\.md#/#/' | sort > "$WORK/want_links.txt"
 sort "$WORK/links.txt" > "$WORK/got_links.txt"
 added=0; missing_links=0
 while IFS= read -r l; do
@@ -229,15 +229,17 @@ fi
 
 # -- 5. stylesheet + back link -----------------------------------------------
 echo
-echo "5. stylesheet and back-to-playground link"
-css="$(sed -n 's/.*<link rel="stylesheet" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
-css="${css:-guide.css}"
-st="$(fetch "$BASE/stdlib/$css" /dev/null)"
-if [ "$st" = "200" ]; then pass "stylesheet /stdlib/$css -> 200"; else fail "stylesheet /stdlib/$css -> HTTP $st"; fi
+echo "5. stylesheets and the link home"
+sheets="$(sed -n 's/.*<link rel="stylesheet" href="\([^"]*\)".*/\1/p' "$idx")"
+[ -n "$sheets" ] || fail "the served index links no stylesheet"
+for css in $sheets; do
+  st="$(fetch "$BASE/stdlib/$css" /dev/null)"
+  if [ "$st" = "200" ]; then pass "stylesheet /stdlib/$css -> 200"; else fail "stylesheet /stdlib/$css -> HTTP $st"; fi
+done
 
-back="$(sed -n 's/.*class="site-nav-back" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
+back="$(sed -n 's/.*class="site-home" href="\([^"]*\)".*/\1/p' "$idx" | head -1)"
 if [ -z "$back" ]; then
-  fail "the served index has no \"<- Playground\" back link"
+  fail "the served index has no link home"
 else
   case "$back" in
     http*) burl="$back" ;;
@@ -246,7 +248,7 @@ else
     *)     burl="$BASE/stdlib/$back" ;;
   esac
   st="$(fetch "$burl" /dev/null)"
-  if [ "$st" = "200" ]; then pass "back link $back -> $burl -> 200"; else fail "back link $back -> $burl -> HTTP $st"; fi
+  if [ "$st" = "200" ]; then pass "link home $back -> $burl -> 200"; else fail "link home $back -> $burl -> HTTP $st"; fi
 fi
 
 # -- verdict -----------------------------------------------------------------
