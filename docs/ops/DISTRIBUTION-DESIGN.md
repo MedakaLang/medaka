@@ -5,6 +5,40 @@
 > path of the 0.1.0 funnel ([`RELEASE-0.1.0-PLAN.md`](./RELEASE-0.1.0-PLAN.md) §W1).
 > Windows is explicitly out of scope.
 
+## What a package holds, and what it asks of a system
+
+Decided 2026-12-31, on the model of Rust and Swift: a package carries the compiler's own
+LLVM pieces and its libraries, and the system gives the C development files, which are tied
+to it.
+
+| | Linux (x86_64, arm64) | macOS (arm64) |
+|---|---|---|
+| In the package | `medaka`, `medaka_emitter`, `stdlib/`, `runtime/` with `libgc.a`, and `toolchain/`: clang and lld | the same without `toolchain/` |
+| Needed by `run`, `check`, `fmt`, `lint`, `repl`, `lsp` | glibc 2.34 | macOS 14 |
+| Needed by `build` and `test` as well | the system's C development files: `build-essential`, or `gcc` on Fedora and RHEL | Apple's Command Line Tools |
+
+- **The compiler is pinned on Linux.** `medaka build` reads `CC`, then `toolchain/bin/clang`
+  under its root, then `clang` on `PATH` (`buildCc`, `compiler/driver/clang_flags.mdk`). A
+  system's clang may be one our IR does not work with: clang 14 cannot read it, and clang 22
+  makes programs that crash
+  ([#6301 (compiled code crashes under clang 22)](https://github.com/MedakaLang/medaka/issues/6301)).
+- **The pinned clang and lld are LLVM's release binaries**, checked by SHA-256 and trimmed to
+  the two programs and the libraries they need (`scripts/fetch_toolchain.sh`). They need glibc
+  2.34, which sets the floor of a package.
+- **`medaka` is built on AlmaLinux 9**, whose glibc is 2.34, since a binary asks for the glibc
+  it was linked with. Ubuntu 22.04, Debian 12, RHEL 9, Amazon Linux 2023 and later systems run
+  it. Alpine's musl does not.
+- **macOS has no carried clang**, because a link there needs Apple's SDK, which comes with a
+  clang. The package is built with `MACOSX_DEPLOYMENT_TARGET=14.0`.
+- **No notarization.** The linker signs an arm64 binary ad hoc, and a file fetched with `curl`
+  is not quarantined. A package downloaded with a browser is, and Gatekeeper stops it until
+  `xattr -dr com.apple.quarantine <dir>`.
+
+`.github/workflows/release.yml` builds the packages and runs each on systems that never held a
+checkout (`scripts/try_package.sh`) before it publishes.
+
+The rest of this document is the design as it stood before that.
+
 **Status:** PARTIAL — D0-D2 DONE (Linux build spike, exe-relative stdlib
 discovery, big-stack pthread + native TMC parity — see §5 below for commit SHAs);
 D3 (install layout / package manager) and D4 (release CI matrix) remain open; D5 is

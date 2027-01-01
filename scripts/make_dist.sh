@@ -15,6 +15,12 @@
 # documents it serves and the installer (docs/ops/MCP.md). It is compiled under
 # MEDAKA_STRICT=1, so a `medaka` older than its sources is refused, not packaged.
 #
+# `runtime/bdwgc/prefix` is the libgc this tree links (runtime/bdwgc/build.sh), so a build from
+# the package needs none installed. MEDAKA_DIST_TOOLCHAIN names a directory made by
+# scripts/fetch_toolchain.sh, which becomes `toolchain/`: the clang and lld that `medaka build`
+# and `medaka test` then run. A Linux release has one; on macOS Apple's Command Line Tools give
+# the compiler, and the SDK it needs, so a package there has none.
+#
 # Requires `medaka` and `medaka_emitter` already built (`make medaka`) — this
 # script does not build them itself.
 #
@@ -25,7 +31,8 @@
 # it (used for a dev/CI build whose checked-out `medaka` predates this run).
 #
 # Usage: sh scripts/make_dist.sh [output-dir]
-#   MEDAKA_DIST_VERSION  override the version string embedded in the artifact name
+#   MEDAKA_DIST_VERSION    override the version string embedded in the artifact name
+#   MEDAKA_DIST_TOOLCHAIN  the clang and lld to carry (Linux)
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -64,12 +71,18 @@ esac
 
 ARTIFACT="medaka-${VERSION}-${OS_NAME}-${ARCH_NAME}"
 
-for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc" "$REPO_ROOT/agent-service/main.mdk" "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT/docs/guide" "$REPO_ROOT/docs/advanced" "$REPO_ROOT/compiler/DIAGNOSTIC-CODES-DESIGN.md"; do
+for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/runtime/bdwgc/prefix/include/gc.h" "$REPO_ROOT/runtime/bdwgc/prefix/lib/libgc.a" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc" "$REPO_ROOT/agent-service/main.mdk" "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT/docs/guide" "$REPO_ROOT/docs/advanced" "$REPO_ROOT/compiler/DIAGNOSTIC-CODES-DESIGN.md"; do
   if [ ! -e "$f" ]; then
     echo "make_dist.sh: missing $f — run 'make medaka' first" >&2
     exit 1
   fi
 done
+
+TOOLCHAIN="${MEDAKA_DIST_TOOLCHAIN:-}"
+if [ -n "$TOOLCHAIN" ] && { [ ! -x "$TOOLCHAIN/bin/clang" ] || [ ! -x "$TOOLCHAIN/bin/ld.lld" ]; }; then
+  echo "make_dist.sh: $TOOLCHAIN holds no bin/clang and bin/ld.lld — make it with scripts/fetch_toolchain.sh" >&2
+  exit 1
+fi
 
 mkdir -p "$OUT_DIR"
 STAGE="$(mktemp -d)"
@@ -85,6 +98,10 @@ cp "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "
 cp "$REPO_ROOT/runtime/medaka_abi.h" "$TREE/runtime/medaka_abi.h"
 mkdir -p "$TREE/runtime/vm"
 cp "$REPO_ROOT"/runtime/vm/*.c "$REPO_ROOT"/runtime/vm/*.h "$TREE/runtime/vm/"
+mkdir -p "$TREE/runtime/bdwgc/prefix/lib"
+cp -R "$REPO_ROOT/runtime/bdwgc/prefix/include" "$TREE/runtime/bdwgc/prefix/include"
+cp "$REPO_ROOT/runtime/bdwgc/prefix/lib/libgc.a" "$TREE/runtime/bdwgc/prefix/lib/"
+[ -z "$TOOLCHAIN" ] || cp -R "$TOOLCHAIN" "$TREE/toolchain"
 cp "$REPO_ROOT/LICENSE" "$TREE/LICENSE"
 cp "$REPO_ROOT/LICENSE-bdwgc" "$TREE/LICENSE-bdwgc"
 
@@ -113,14 +130,23 @@ env -u MEDAKA_ROOT "$TREE/medaka" --version |
 # irrelevant once shipped (764 KB of the 8.6 MB tree, #2514 review F-7).
 find "$TREE/stdlib" \( -name '*.lextok.golden' -o -name '*.test.golden' \) -delete
 
-# Whether this medaka carries libgc inside it (build_native_medaka.sh links the
-# archive when the install has one) decides what the README promises. `nm` exists
-# on both platforms; Mach-O prefixes C symbols with `_`.
-if nm "$REPO_ROOT/medaka" 2>/dev/null | grep -Eq ' [Tt] _?GC_malloc$'; then
-  GC_REQ="\`medaka\` carries the Boehm GC (\`libgc\`) inside it."
+# The README promises a medaka that needs no libgc installed. `nm` exists on both
+# platforms; Mach-O prefixes C symbols with `_`. Its output is read whole: a
+# `grep -q` that stops early would fail `nm` on a closed pipe.
+if [ "$(nm "$REPO_ROOT/medaka" 2>/dev/null | grep -Ec ' [Tt] _?GC_malloc$')" = 0 ]; then
+  echo "make_dist.sh: $REPO_ROOT/medaka does not carry libgc inside it; build it where runtime/bdwgc/build.sh succeeds" >&2
+  exit 1
+fi
+
+if [ "$OS_NAME" = macos ]; then
+  BUILD_REQ="Apple's Command Line Tools: \`xcode-select --install\`."
+elif [ -n "$TOOLCHAIN" ]; then
+  BUILD_REQ="your system's C development files: \`apt install build-essential\`
+  (Debian, Ubuntu) or \`dnf install gcc\` (Fedora, RHEL). The compiler and
+  linker themselves are in \`toolchain/\`; \`CC\` names another clang."
 else
-  GC_REQ="\`medaka\` is dynamically linked against the Boehm GC (\`libgc\`); most Linux
-  distributions and macOS via Homebrew (\`brew install bdw-gc\`) already have it."
+  BUILD_REQ="\`clang\` on \$PATH and your system's C development files
+  (\`apt install clang build-essential\`)."
 fi
 
 cat > "$TREE/README.md" <<README
@@ -131,12 +157,9 @@ directory, or move the whole directory anywhere and run it from there.
 
 ## Requirements
 
-- \`medaka run\`/\`medaka check\` etc. need no additional runtime dependency —
-  $GC_REQ
-- \`medaka build\` additionally needs \`clang\` on \$PATH, and libgc's headers
-  and library at build time (Debian/Ubuntu: \`apt install libgc-dev\`; macOS:
-  \`brew install bdw-gc\`). When that install ships \`libgc.a\`, the programs
-  it builds carry libgc inside them too.
+- \`medaka run\`, \`check\`, \`fmt\`, \`lint\`, \`repl\` and \`lsp\` need nothing more.
+- \`medaka build\` and \`medaka test\` compile native code, and need
+  $BUILD_REQ
 
 ## For coding agents
 

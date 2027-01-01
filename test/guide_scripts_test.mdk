@@ -1,6 +1,7 @@
--- Gate-test for docs/guide/11-writing-scripts.md.
+-- Gate-test for docs/guide/11-writing-scripts.md, the idiom table of
+-- docs/guide/from-python.md and the whole program of docs/guide/one-page.md.
 --
--- Every program the page shows lives under test/guide_scripts/ and runs here
+-- Every program the scripts chapter shows lives under test/guide_scripts/ and runs here
 -- through the compiled binary, in an empty scratch directory, against its
 -- recorded `.out` file. The page is then required to contain each source and
 -- each recorded output verbatim, so the page and the tested code cannot drift
@@ -35,6 +36,14 @@ dirRel = "test/guide_scripts"
 
 pageRel : String
 pageRel = "docs/guide/11-writing-scripts.md"
+
+-- The page that holds the table of Python and shell idioms.
+idiomsRel : String
+idiomsRel = "docs/guide/from-python.md"
+
+-- The page that shows `active.mdk` whole.
+onePageRel : String
+onePageRel = "docs/guide/one-page.md"
 
 chomp : String -> String
 chomp s = optionOr s (stripSuffix "\n" s)
@@ -123,8 +132,11 @@ rejectedAll name body needles = withBinAndFile
     Ok (_, _, err) => expectTextContainsAll needles err)
 
 pageText : Unit -> <FileRead, IO> Result String String
-pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
-  Err e => Err "cannot read \{pageRel}: \{e}"
+pageText _ = pageTextOf pageRel
+
+pageTextOf : String -> <FileRead, IO> Result String String
+pageTextOf rel = match readFile "\{medakaRoot ()}/\{rel}"
+  Err e => Err "cannot read \{rel}: \{e}"
   Ok text => Ok (replaceAll "\\|" "|" text)
 
 -- # Quoted compiler messages
@@ -307,7 +319,7 @@ everyFile =
     ++ built
     ++ supervising
     ++ map fst rejections
-    ++ ["stdin_empty", "stdin_bytes", "limit_json"]
+    ++ ["stdin_empty", "stdin_bytes", "limit_json", "active"]
 
 -- A shell body run from the checkout's root under the policy agents' scripts
 -- run under. In it, $0 is the medaka binary.
@@ -365,6 +377,14 @@ test "medaka run refuses the program that reaches runCommand, and names the poli
     rejected "run_compare" (runIn "") "then run `<bin>`",
   ]
 
+test "the idiom page shows the policy of the table's second program" = match (
+  pageTextOf idiomsRel,
+  readFile (fixture "cheat_proc.toml"),
+)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok policy) => expectTextContainsAll [chomp policy] page
+
 test "the page shows the policy of each program that starts a process" =
   match pageText ()
     Err e => fail e
@@ -377,7 +397,7 @@ test "the page shows the policy of each program that starts a process" =
               Err e => fail e
               Ok policy => expectTextContainsAll [chomp policy] page,
           ))
-          (built ++ supervising))
+          (filter (/= "cheat_proc") (built ++ supervising)))
 
 test "each rejected program fails with the message the page quotes" =
   expectEach
@@ -801,8 +821,8 @@ cheatParts name = do
     [setup, cells] => Ok (setup, filter (l => trim l /= "") (lines cells))
     _ => Err "\{name}.mdk: expected exactly one `-- cells` marker"
 
-test "the page shows each cheat-sheet setup and each cell verbatim" =
-  match pageText ()
+test "the idiom page shows each cheat-sheet setup and each cell verbatim" =
+  match pageTextOf idiomsRel
     Err e => fail e
     Ok page => match (cheatParts "cheat", cheatParts "cheat_proc")
       (Ok (setup1, cells1), Ok (setup2, cells2)) => expectAll [
@@ -847,6 +867,42 @@ test "the page covers each first-round-trip topic" = match pageText ()
       page
 
 -- Every file under test/guide_scripts is named above, and every name exists.
+-- The input, and the two runs, that the one-page sheet shows under `active`.
+activeUsers : String
+activeUsers =
+  "{\"users\": [{\"name\": \"Lin\", \"active\": true}, {\"name\": \"Bo\", \"active\": false}]}"
+
+activeRefusal : String
+activeRefusal = "active: empty.json: no \"users\" array\n"
+
+activeOn : String -> String
+activeOn given =
+  "echo '\{activeUsers}' > users.json; echo '{}' > empty.json; MEDAKA_STRICT=1 \"$0\" run \"$1\" \{given}"
+
+test "the one-page sheet's whole program does what the sheet shows" = withBinAndFile
+  "active"
+  (bin file => match (pageTextOf onePageRel, readFile file)
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok page, Ok source) => expectAll [
+      expectTextContainsAll
+        [
+          source,
+          "$ cat users.json\n\{activeUsers}\n$ medaka run active.mdk users.json\nLin\n",
+          "empty.json; echo \"exit $?\"\n\{activeRefusal}exit 1\n",
+        ]
+        page,
+      expectEqual
+        (Ok (0, "Lin\n", ""))
+        (spawnBody bin file (activeOn "users.json")),
+      expectEqual
+        (Ok (1, "", activeRefusal))
+        (spawnBody bin file (activeOn "empty.json")),
+      expectEqual
+        (Ok (2, "", "usage: active <users.json>\n"))
+        (spawnBody bin file (activeOn "")),
+    ])
+
 test "test/guide_scripts holds exactly the programs this test names" =
   match mapErr display (walkFiles "\{medakaRoot ()}/\{dirRel}")
     Err e => fail e
@@ -911,7 +967,7 @@ cheatRows =
     (filter (l => trim l /= "") (lines (dedent cheatRowsText)))
 
 test "each cheat-sheet cell sits in the table row of its Python or shell idiom" =
-  match pageText ()
+  match pageTextOf idiomsRel
     Err e => fail e
     Ok page => match (cheatParts "cheat", cheatParts "cheat_proc")
       (Ok (_, cells1), Ok (_, cells2)) =>

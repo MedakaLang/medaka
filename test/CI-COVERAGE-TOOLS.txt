@@ -368,6 +368,12 @@ scripts/ci_shard_cost          derives ci.yml's per-job wall-clock table from re
                                Asserts nothing about the compiler; a `cost-status: findings`
                                line is data for that job, not a suite failure.
 scripts/docker-dev             runs the build inside a Linux container. A dev wrapper.
+scripts/fetch_toolchain        downloads and trims the clang and lld a Linux release package carries
+scripts/check_release_tag      release.yml's refusal of a tag that is not the version the binary reports
+scripts/install                installs a release package for one user (the `curl | sh` script).
+                               Tested by test/dist_install_smoke_test.mdk.
+scripts/try_package            tries a release package on a clean system. It installs software, so
+                               release.yml runs it in containers; it is not for a gate shard.
 scripts/make_dist              packages a relocatable install tree into a dist tarball
                                (#74 D3, S-1-dist-tarball). A dev/release packaging tool, not
                                a gate — the assertion that the tarball it produces actually
@@ -651,8 +657,9 @@ test/stdlib_suite_test.mdk     the floor gate for the whole stdlib/ suite (#3214
                                yet), which reds the required ci-gen-drift context. Its behavior IS
                                asserted: the Makefile `test:` target names it explicitly, so
                                `make test` runs it, and CI's `inlang` job runs `make test`.
-test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, run against their recorded
-                               output, and the check that the page holds each one verbatim.
+test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md, from-python.md and one-page.md,
+                               run against their recorded output, and the check that the
+                               pages hold each one verbatim.
                                Deliberately not a test/gates.toml `run` target, for the same
                                reason as test/stdlib_suite_test.mdk above: a brand-new gate hits
                                [W-SHARD-DERIVED]'s hard refusal. Its behavior IS asserted: the
@@ -660,7 +667,7 @@ test/guide_scripts_test.mdk    the programs on docs/guide/11-writing-scripts.md,
                                `make test` runs it. CI's `inlang` job runs `make test` on the
                                merge queue, on a PR that touches compiler/, stdlib/, runtime/,
                                the Makefile or a build script, and on a PR that touches the
-                               guide page or test/guide_scripts/* (the `inlang_corpora` arm of
+                               guide pages or test/guide_scripts/* (the `inlang_corpora` arm of
                                .github/workflows/ci.yml's classifier).
 test/exec_bound_test.mdk       what an `Exec` bound admits when the program runs, built and under a policy,
                                over the programs of test/exec_bound_fixtures/. Deliberately not a
