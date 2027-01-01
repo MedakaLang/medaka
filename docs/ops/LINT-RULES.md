@@ -93,7 +93,7 @@ After:
 
 hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)
 
-A hand-written `impl` of `Eq`, `Ord` or `Debug` that does what `deriving` would generate. It has to be edited each time the type changes, and a forgotten case gives wrong answers. Derive the interface. An `impl` that does something else, such as sorting in an order of its own, is not reported.
+A hand-written `impl` of `Eq`, `Ord` or `Debug` that does what `deriving` would generate. It has to be edited each time the type changes, and a forgotten case gives wrong answers. Derive the interface. Keep an `impl` that does something else, such as sorting in an order of its own.
 
 ```
 Before:
@@ -117,7 +117,7 @@ top-level function reimplements a stdlib function under a different name (same d
 
 A top-level function with the type signature of a library function and a name that contains that function's name, as in `reverseList` or `take2`. Most of the time it is the library function written again, so call that one. If yours does something else, a different name keeps readers from confusing the two.
 
-A function that only passes its arguments on to the library function is not reported, and neither is one that calls it as a step of a longer calculation. Functions of the specialized modules, such as `regex`, `path` and `json`, are suggested only when the name of your function or file mentions the module.
+A function of yours may call the library function, directly or as one step of a longer calculation. Functions of the specialized modules, such as `regex`, `path` and `json`, are suggested only when the name of your function or file mentions the module.
 
 ```
 Before:
@@ -173,7 +173,7 @@ After:
 
 if-then-else selects the larger/smaller of the same two operands. Prefer `max`/`min`
 
-An `if` that compares two values and returns the larger or the smaller one. Call `max` or `min`. An `if` that compares with a literal, as in `if x < 0 then 0 else x`, is not reported.
+An `if` that compares two values and returns the larger or the smaller one. Call `max` or `min`.
 
 ```
 Before:
@@ -287,7 +287,7 @@ After:
 
 `n % 2 == 0` / `n % 2 /= 0` parity test. Prefer `isEven n` / `isOdd n`
 
-A comparison of `n % 2` with 0. Call `isEven` or `isOdd`. A comparison with 1 is not reported, because it asks something else: `-3 % 2` is `-1`, so `n % 2 == 1` is false for negative odd numbers.
+A comparison of `n % 2` with 0. Call `isEven` or `isOdd`. `n % 2 == 1` is a different question, because `-3 % 2` is `-1`: it is false for negative odd numbers.
 
 ```
 Before:
@@ -344,7 +344,7 @@ After:
 
 `if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`
 
-An `if` with `pure ()` in one branch. `when` runs its second argument if the condition holds, and `unless` if it does not. Both are ordinary functions, so the argument is computed before the condition is looked at. A call there would then always run, and the rule offers a fix only where the argument is a name or a literal.
+An `if` with `pure ()` in one branch. `when ok step` returns `step` if `ok` is true and `pure ()` if it is not; `unless` is the opposite. Both are ordinary functions, so a call written as the second argument runs either way. The rule therefore offers a fix only where that argument is a name or a literal.
 
 ```
 Before:
@@ -380,17 +380,17 @@ A `match` on an `Option` or a `Result` that changes the value inside `Some` or `
 
 ```
 Before:
-  withTax : Option Int -> Option Int
-  withTax price = match price
+  withDelivery : Option Int -> Option Int
+  withDelivery price = match price
     Some p => Some (p + 5)
     None => None
 
-  main = println (debug (withTax (Some 20)))
+  main = println (debug (withDelivery (Some 20)))
 After:
-  withTax : Option Int -> Option Int
-  withTax price = map (+ 5) price
+  withDelivery : Option Int -> Option Int
+  withDelivery price = map (+ 5) price
 
-  main = println (debug (withTax (Some 20)))
+  main = println (debug (withDelivery (Some 20)))
 ```
 
 ## rule-option-eliminators
@@ -403,7 +403,7 @@ A `match` on an `Option` or a `Result` that a library function already performs.
 - The value from `Some`, and otherwise a `panic`: `optionOrPanic`. This fix is unsafe, because a compiled program then reports the panic without the line it came from.
 - `True` and `False`: `isSome`, `isNone`, `isOk` or `isErr`.
 
-A `match` whose other arm calls a function is not reported. `optionOr` computes its default every time, and the `match` computes it only when it is needed.
+If the other arm calls a function, keep the `match`. It makes the call only when the value is missing, and `optionOr` would make it every time.
 
 ```
 Before:
@@ -424,9 +424,7 @@ After:
 
 a call passed as the default of `optionOr`/`resultOr`: it runs although its result may be discarded. Use `optionOrElse`/`resultOrElse`
 
-A function call as the default of `optionOr` or `resultOr`. Arguments are computed before the function is called, so the default is worked out even when there is a value to return, and anything it prints or any panic in it happens each time. `optionOrElse` and `resultOrElse` take a function and call it only when they need it.
-
-A default that is a literal, a variable, a tuple, an operator expression or a constructor is not reported. Neither is `map (optionOr d) xs`, where the lazy form would work the default out once for every missing element.
+A function call as the default of `optionOr` or `resultOr`. Arguments are computed before the function is called, so the default is worked out even when there is a value to return, and anything it prints or any panic in it happens each time. `optionOrElse` and `resultOrElse` take a function and call it only when they need it. A literal or a variable is fine as a default.
 
 ```
 Before:
@@ -502,12 +500,12 @@ After:
 
 an imported name that nothing in the file uses
 
-A name in the list of an `import m.{...}` that the file does not use. A use in a type signature, a test or an example in a doc comment counts. Imports without a list are not checked, and neither are `T(..)` and names that a `public import` passes on.
+A name in the list of an `import m.{...}` that the file does not use. A use in a type signature, a test or an example in a doc comment counts. Only names in such a list are checked, except `T(..)` and the names that a `public import` passes on.
 
 The fix takes the name out of the list. When none of the names is used it removes the line, or leaves `import m` if the file writes `M.name` somewhere. Two cases are left for you to decide:
 
 - A test file `foo_test.mdk` may get the name through `foo.mdk`. Import it in the test first, and the fix then applies.
-- An import also brings in the fields of the module's records. A line whose names are all unused is not reported while the file reads a field that might come from there.
+- An import also brings in the fields of the module's records. While the file reads a field that might come from there, the rule accepts a line whose names are all unused.
 
 ```
 Before:
@@ -524,9 +522,9 @@ After:
 
 a function, method or `prop` parameter that nothing in its clause uses
 
-A parameter that the function does not use. Delete it if the function never needed it. If it has to stay, for instance because a callback must take two arguments, put an underscore in front of its name: `_height`. Names that start with `_` are not reported.
+A parameter that the function does not use. Delete it if the function never needed it. If it has to stay, for instance because a callback must take two arguments, put an underscore in front of its name, as in `_height`.
 
-Parameters of functions, methods, `where` definitions and properties are checked. Those of lambdas are not, and neither are names in `match` arms. In `all@(x :: xs)` with `all` unused, the fix removes `all@`. Where the new name would clash with another, or the name is also the name of a record field, the rule gives its suggestion and changes nothing.
+The parameters of lambdas and the names in `match` arms are not checked. In `all@(x :: xs)` with `all` unused, the fix removes `all@`. Where the new name would clash with another, or the name is also the name of a record field, the rule gives its suggestion and changes nothing.
 
 ```
 Before:
@@ -545,7 +543,7 @@ After:
 
 a `let` or `<-` binder that nothing reads
 
-A name bound with `let` or `<-` that nothing uses afterwards. Either the line can go, or some later line was meant to use the name and uses another. There is no automatic fix, because the right-hand side may print or write something. To run it for that effect alone, write it on a line of its own, or as `_ <- step` in a `do` block. Names that start with `_` are not reported.
+A name bound with `let` or `<-` that nothing uses afterwards. Either the line can go, or some later line was meant to use the name and uses another. There is no automatic fix, because the right-hand side may print or write something. To run it for that effect alone, write it on a line of its own, or as `_ <- step` in a `do` block. To keep the name, put an underscore in front of it.
 
 ```
 Before:
@@ -570,7 +568,7 @@ After:
 
 `++` chain mixing string literals and expressions. Prefer string interpolation `"…\{e}…"` (hlint 'use interpolation')
 
-A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\{...}`, the text reads as it will print. A chain with a single value, such as `"hello, " ++ name`, is not reported.
+A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\{...}`, the text reads as it will print. With a single value, as in `"hello, " ++ name`, either form is fine.
 
 ```
 Before:
@@ -627,9 +625,9 @@ After:
 
 `let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`
 
-`let _ =` in front of a call that returns `Unit`. There is no result to drop, so the call can stand on its own line. In a `do` block `let _ =` is needed and is not reported.
+`let _ =` in front of a call that returns `Unit`. There is no result to drop, so the call can stand on its own line. Inside a `do` block, keep it: a call cannot stand alone there unless it gives the block's own type.
 
-The rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `M.save`, are left alone.
+Only calls of functions with a type signature are checked, and only when every argument is given. Interface methods and qualified names such as `M.save` are skipped.
 
 ```
 Before:
@@ -654,7 +652,7 @@ After:
 
 `let _ =` in front of a call that returns a `Result` or an `Option`. If the call fails, nobody finds out. Handle the failure with a `match`, or return it to the caller. When an error really does not matter, say why with `bestEffort`, which takes the reason and the `Result`.
 
-The rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `Fs.writeFile`, are left alone, and so is a call inside a `do` block.
+This rule checks the same calls as `rule-let-underscore-unit`, so it can miss a dropped error.
 
 ```
 Before:
@@ -677,7 +675,7 @@ a function of a `Foldable` container (`length`, `any`, `fold`, `sum`, ...) calle
 
 A `Result` passed to a function that works on collections, such as `length`, `sum` or `isEmpty`. A `Result` counts as a collection of one element when it is `Ok` and of none when it is `Err`. So `length` of a `Result` that holds a list answers 1, whatever the length of the list, and an error looks like an empty list. Take the value out first.
 
-The argument is reported when it is an `Ok`, an `Err` or a call to a function whose signature says it returns a `Result`. A variable is not, and neither is an `Option`, which is often used as a collection on purpose.
+The rule finds an `Ok`, an `Err` or a call to a function whose signature says it returns a `Result`. It does not know the type of a variable, so check those yourself.
 
 ```
 Before:
@@ -714,7 +712,7 @@ first-match probe staircase (≥2 nested `None`/`Err` fallthrough re-probes, eac
 
 Two or more `match` expressions inside one another that try one thing after another and return the first `Some` or `Ok`. `orElseWith` tries the next one only when the one before gave `None`. For a `Result` use `resultOrElse`, and `findMap` when the same function is tried on each element of a list.
 
-`orElse` without `With` computes both alternatives every time. A chain whose later step calls the enclosing function itself is not reported.
+`orElse` without `With` computes both alternatives every time.
 
 ```
 Before:
@@ -742,7 +740,7 @@ After:
 
 two-constructor `data` with `Option`'s or `Result`'s constructor arities and no `impl` in the declaring file. Prefer the stdlib type (suggest-only)
 
-A `data` type with two constructors that hold what `Option` holds, nothing or one value, or what `Result` holds, one value in each. The library's functions for `Option` and `Result` do not work on it. Use the library type. A type that has an `impl` in the same file is not reported, and neither is one that contains itself.
+A `data` type with two constructors that hold what `Option` holds, nothing or one value, or what `Result` holds, one value in each. The library's functions for `Option` and `Result` do not work on it. Use the library type. If your type needs an `impl` of its own, keep it: the rule accepts a type with an `impl` in the same file.
 
 ```
 Before:
@@ -844,9 +842,7 @@ After:
 
 recursion over a list is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call it
 
-A function with a clause for `[]` and a clause for `x :: xs` that a library function already covers: `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` or `zipWith`. The message names the one to use. With it, a reader knows what the loop does before reading the details.
-
-A function is not reported when the second clause fits only some elements, when the recursive call changes another argument besides the list and one running result, when a branch calls the function twice, or when the rest of the list is used for something else as well. Helper functions inside another function are not checked.
+A function with a clause for `[]` and a clause for `x :: xs` that a library function already covers: `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` or `zipWith`. The message names the one to use. With it, a reader knows what the loop does before reading the details. A loop that does more than one of these functions can do is fine as it is.
 
 ```
 Before:
@@ -998,7 +994,7 @@ After:
 
 a `r#"…"#` literal whose text begins and ends with `""`, the quotes of a block written as text
 
-A raw string written as `r#"""..."""#`. Everything between `r#"` and `"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and put `-- lint-disable-next-line rule-hashed-raw-block` above it.
+A raw string written as `r#"""..."""#`. Everything between `r#"` and `"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and turn the rule off for it.
 
 ```
 Before:
@@ -1105,7 +1101,7 @@ After:
 
 A loop that builds a result by adding to its end: `go (acc ++ [x]) xs`, `r := !r ++ e` in a function that calls itself, or a `fold` with `acc ++ ...`. Each step copies everything collected so far, so twice as many elements take four times as long. This holds for a `List`, a `String` and `Bytes`.
 
-Put new elements at the front with `::` and call `reverse` once at the end. For text, collect the pieces in a list and join them once with `concat` or `joinWith`. Adding to the front with `e ++ acc` is not reported. If the loop only ever runs a few times, keep it and put `-- lint-disable-next-line rule-accumulator-append` above it, with the reason.
+Put new elements at the front with `::` and call `reverse` once at the end. For text, collect the pieces in a list and join them once with `concat` or `joinWith`. If the loop only ever runs a few times, keep it and turn the rule off for that line.
 
 ```
 Before:
@@ -1126,11 +1122,11 @@ After:
 
 a loop parameter re-sliced from its start on every step: quadratic on some engines and access patterns. Walk a `StrCursor`, or convert with `toChars` once
 
-A function that calls itself with a position that moves forward and, at each step, cuts a piece out of the same text at that position. For a `String`, finding the position can mean walking from the start of the text at every step, and the loop then takes four times as long on a text of twice the length. A compiled program remembers its last position in one string, so a single scan forward is fast there. It is slow when the loop reads two strings in turn or goes backward, and always when the program runs as WebAssembly. Cutting the rest of the text off at each step copies that rest every time.
+A loop that cuts a piece out of the same text at each step, at a position that moves forward. Finding position `i` in a `String` can mean walking there from the start, so a text twice as long can take four times as long. A compiled program remembers the last position it found in one string, and a loop that only goes forward through that string is fast. The same loop is slow when it reads two strings in turn, and always when the program runs as WebAssembly. Cutting off the rest of the text at each step copies that rest every time.
 
-Reported are `stringSlice` and `charAtStr`, and `slice`, `sliceClamped`, `drop` and `a.[lo..hi]` when the signature says the argument is a `String`, an `Array` or `Bytes`. `drop` on a `List` is fine and is not reported.
+The rule looks for `stringSlice` and `charAtStr`, and for `slice`, `sliceClamped`, `drop` and `a.[lo..hi]` when the signature says the argument is a `String`, an `Array` or `Bytes`. `drop` on a `List` copies nothing, so it is fine.
 
-Turn the text into an array once with `toChars` and read from that, or walk it with a `StrCursor` (`startCursor`, `nextChar`, `sliceBetween`). If the text is always short, keep the loop and put `-- lint-disable-next-line rule-reslice-in-loop` above it, with the reason.
+Turn the text into an array once with `toChars` and read from that, or walk it with a `StrCursor` (`startCursor`, `nextChar`, `sliceBetween`). If the text is always short, keep the loop and turn the rule off for that line.
 
 ```
 Before:
@@ -1163,9 +1159,7 @@ After:
 
 a `List` a loop grows and membership-tests on every step: each test walks the whole list. Keep a `Set` or `Map` beside it, or build the set once
 
-A loop that adds to a list and, at each step, searches that list with `contains`, `elem`, `notElem` or `lookup`, or with a function of the file that does the same. Each search walks the whole list, so twice as many steps take four times as long. Keep the elements in a `Set`, or the pairs in a `Map`.
-
-A list that does not grow in the loop is not reported, and neither is one kept in a `Ref` or a record field. Test files are not checked. If the list stays short, keep it and put `-- lint-disable-next-line rule-list-as-set` above the line, with the reason.
+A loop that adds to a list and, at each step, searches that list with `contains`, `elem`, `notElem` or `lookup`, or with a function of the file that does the same. Each search walks the whole list, so twice as many steps take four times as long. Keep the elements in a `Set`, or the pairs in a `Map`. If the list stays short, keep it and turn the rule off for that line.
 
 ```
 Before:

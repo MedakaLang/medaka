@@ -42,7 +42,7 @@ rule =
       summary =
         "`let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`",
       doc =
-        "`let _ =` in front of a call that returns `Unit`. There is no result to drop, so the call can stand on its own line. In a `do` block `let _ =` is needed and is not reported.\n\nThe rule goes by the function's type signature. A call is reported only when it gives every argument to a function that has one. Calls of interface methods and of names written with their module, such as `M.save`, are left alone.\n\nBefore:\n  log : String -> <Stdout> Unit\n  log text = println \"log: \\{text}\"\n\n  main =\n    let _ = log \"started\"\n    println \"ready\"\nAfter:\n  log : String -> <Stdout> Unit\n  log text = println \"log: \\{text}\"\n\n  main =\n    log \"started\"\n    println \"ready\"",
+        "`let _ =` in front of a call that returns `Unit`. There is no result to drop, so the call can stand on its own line. Inside a `do` block, keep it: a call cannot stand alone there unless it gives the block's own type.\n\nOnly calls of functions with a type signature are checked, and only when every argument is given. Interface methods and qualified names such as `M.save` are skipped.\n\nBefore:\n  log : String -> <Stdout> Unit\n  log text = println \"log: \\{text}\"\n\n  main =\n    let _ = log \"started\"\n    println \"ready\"\nAfter:\n  log : String -> <Stdout> Unit\n  log text = println \"log: \\{text}\"\n\n  main =\n    log \"started\"\n    println \"ready\"",
       category = Style,
       scope = Universal,
       ratchet = Gated,

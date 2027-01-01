@@ -55,7 +55,7 @@ rule =
       summary =
         "2-arm `match` on Option/Result that reconstructs the failure ctor and re-wraps the success ctor. That IS a functor `map` (hlint 'use fmap')",
       doc =
-        "A `match` on an `Option` or a `Result` that changes the value inside `Some` or `Ok` and passes `None` or `Err` on as it is. `map` does that.\n\nBefore:\n  withTax : Option Int -> Option Int\n  withTax price = match price\n    Some p => Some (p + 5)\n    None => None\n\n  main = println (debug (withTax (Some 20)))\nAfter:\n  withTax : Option Int -> Option Int\n  withTax price = map (+ 5) price\n\n  main = println (debug (withTax (Some 20)))",
+        "A `match` on an `Option` or a `Result` that changes the value inside `Some` or `Ok` and passes `None` or `Err` on as it is. `map` does that.\n\nBefore:\n  withDelivery : Option Int -> Option Int\n  withDelivery price = match price\n    Some p => Some (p + 5)\n    None => None\n\n  main = println (debug (withDelivery (Some 20)))\nAfter:\n  withDelivery : Option Int -> Option Int\n  withDelivery price = map (+ 5) price\n\n  main = println (debug (withDelivery (Some 20)))",
       category = Style,
       scope = Universal,
       ratchet = Gated,

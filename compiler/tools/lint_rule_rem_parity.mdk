@@ -39,7 +39,7 @@ rule =
       summary =
         "`n % 2 == 0` / `n % 2 /= 0` parity test. Prefer `isEven n` / `isOdd n`",
       doc =
-        "A comparison of `n % 2` with 0. Call `isEven` or `isOdd`. A comparison with 1 is not reported, because it asks something else: `-3 % 2` is `-1`, so `n % 2 == 1` is false for negative odd numbers.\n\nBefore:\n  main = println (filter (n => n % 2 == 0) [1, 2, 3, 4])\nAfter:\n  main = println (filter isEven [1, 2, 3, 4])",
+        "A comparison of `n % 2` with 0. Call `isEven` or `isOdd`. `n % 2 == 1` is a different question, because `-3 % 2` is `-1`: it is false for negative odd numbers.\n\nBefore:\n  main = println (filter (n => n % 2 == 0) [1, 2, 3, 4])\nAfter:\n  main = println (filter isEven [1, 2, 3, 4])",
       category = Style,
       scope = Universal,
       ratchet = Gated,

@@ -22,7 +22,7 @@ rule =
       summary =
         "a `r#\"…\"#` literal whose text begins and ends with `\"\"`, the quotes of a block written as text",
       doc =
-        "A raw string written as `r#\"\"\"...\"\"\"#`. Everything between `r#\"` and `\"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and put `-- lint-disable-next-line rule-hashed-raw-block` above it.\n\nBefore:\n  main = println r#\"\"\"say \"hi\" \"\"\"#\nAfter:\n  main = println r#\"say \"hi\" \"#",
+        "A raw string written as `r#\"\"\"...\"\"\"#`. Everything between `r#\"` and `\"#` belongs to the text, so the two extra quotes at each end are printed. Use one quote on each side; the text may still run over several lines. If the text is meant to start and end with two quotes, keep the literal and turn the rule off for it.\n\nBefore:\n  main = println r#\"\"\"say \"hi\" \"\"\"#\nAfter:\n  main = println r#\"say \"hi\" \"#",
       category = Suspicious,
       scope = Universal,
       ratchet = Gated,

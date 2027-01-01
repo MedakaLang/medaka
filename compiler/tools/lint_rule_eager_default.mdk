@@ -47,7 +47,7 @@ rule =
       summary =
         "a call passed as the default of `optionOr`/`resultOr`: it runs although its result may be discarded. Use `optionOrElse`/`resultOrElse`",
       doc =
-        "A function call as the default of `optionOr` or `resultOr`. Arguments are computed before the function is called, so the default is worked out even when there is a value to return, and anything it prints or any panic in it happens each time. `optionOrElse` and `resultOrElse` take a function and call it only when they need it.\n\nA default that is a literal, a variable, a tuple, an operator expression or a constructor is not reported. Neither is `map (optionOr d) xs`, where the lazy form would work the default out once for every missing element.\n\nBefore:\n  slowDefault : Unit -> Int\n  slowDefault () = sum [1..=1000]\n\n  main = println (optionOr (slowDefault ()) (Some 3))\nAfter:\n  slowDefault : Unit -> Int\n  slowDefault () = sum [1..=1000]\n\n  main = println (optionOrElse (_ => slowDefault ()) (Some 3))",
+        "A function call as the default of `optionOr` or `resultOr`. Arguments are computed before the function is called, so the default is worked out even when there is a value to return, and anything it prints or any panic in it happens each time. `optionOrElse` and `resultOrElse` take a function and call it only when they need it. A literal or a variable is fine as a default.\n\nBefore:\n  slowDefault : Unit -> Int\n  slowDefault () = sum [1..=1000]\n\n  main = println (optionOr (slowDefault ()) (Some 3))\nAfter:\n  slowDefault : Unit -> Int\n  slowDefault () = sum [1..=1000]\n\n  main = println (optionOrElse (_ => slowDefault ()) (Some 3))",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
