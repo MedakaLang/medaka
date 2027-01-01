@@ -4,7 +4,7 @@
 # The assertions themselves live in playground/guide_render_test.mjs (S-1,
 # #2386): it renders docs/guide into a scratch directory and grades the
 # properties the deployed site depends on — one page per source chapter, no
-# surviving relative `.md` href, every internal link naming an emitted page,
+# surviving relative `.md` href but a page's own Markdown copy, every internal link naming an emitted page,
 # unique heading ids with a resolving TOC, non-empty articles, one known-lang
 # codeblock per source fence, and an unknown fence label REFUSED rather than
 # rendered as prose.
@@ -18,15 +18,18 @@
 #
 # It also makes the renderer's inputs DERIVABLE by preflight: this file's live
 # references to playground/guide_render_test.mjs, playground/render_docs.mjs,
-# playground/build_guide.sh, playground/build_advanced_docs.sh and
-# playground/build_stdlib_docs.sh are what test/preflight.sh's `_consumes` scan
-# reads to map a change in any of those five back to this gate. Do not demote
-# those paths to prose-only mentions.
+# playground/site_check.mjs, playground/build_guide.sh,
+# playground/build_advanced_docs.sh, playground/build_stdlib_docs.sh and
+# playground/build_reference_docs.sh are what test/preflight.sh's `_consumes` scan
+# reads to map a change in any of those back to this gate. Do not demote those
+# paths to prose-only mentions.
 #
-# THREE DOC SETS, ONE MACHINE. The renderer is doc-set-agnostic by design, and
-# it has three real callers: docs/guide, docs/stdlib (#2384, rendered by
-# playground/build_stdlib_docs.sh) and docs/advanced (the Advanced Topics
-# section, playground/build_advanced_docs.sh). All are graded here, by the same
+# FOUR DOC SETS, ONE MACHINE. The renderer is doc-set-agnostic by design, and
+# it has four callers graded here: docs/guide, docs/stdlib (#2384, rendered by
+# playground/build_stdlib_docs.sh), docs/advanced (the Advanced Topics
+# section, playground/build_advanced_docs.sh) and docs/reference with
+# docs/spec/SYNTAX.md (playground/build_reference_docs.sh). The blog, the fifth,
+# is checked by build_site.sh. All are graded, by the same
 # assertions, because they exercise different halves of the renderer — the guide
 # and the advanced set have no `index.md` (so they take the SYNTHETIC index arm)
 # and no doctests (so every `medaka` fence takes the FOOTER arm), and the stdlib
@@ -45,23 +48,26 @@ RENDERER="$ROOT/playground/render_docs.mjs"
 BUILDER="$ROOT/playground/build_guide.sh"
 ADVANCED_BUILDER="$ROOT/playground/build_advanced_docs.sh"
 STDLIB_BUILDER="$ROOT/playground/build_stdlib_docs.sh"
+REFERENCE_BUILDER="$ROOT/playground/build_reference_docs.sh"
+SITE_CHECK="$ROOT/playground/site_check.mjs"
 MARKED="$ROOT/playground/vendor/marked/marked.js"
 SRC="$ROOT/docs/guide"
 ADVANCED_SRC="$ROOT/docs/advanced"
 STDLIB_SRC="$ROOT/docs/stdlib"
+REFERENCE_SRC="$ROOT/docs/reference"
 # The three hand-written design notes docs/stdlib carries alongside the
 # generated reference. Kept in step with build_stdlib_docs.sh's --exclude by
 # being read back OUT of it, not by a second hand-typed copy here.
 STDLIB_EXCLUDE="$(sed -n 's/^  --exclude \(.*\) \\$/\1/p' "$STDLIB_BUILDER")"
 
 fail=0
-for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$MARKED"; do
+for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER" "$SITE_CHECK" "$MARKED"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: missing ${f#"$ROOT"/}" >&2
     fail=1
   fi
 done
-for d in "$SRC" "$ADVANCED_SRC" "$STDLIB_SRC"; do
+for d in "$SRC" "$ADVANCED_SRC" "$STDLIB_SRC" "$REFERENCE_SRC"; do
   if [ ! -d "$d" ]; then
     echo "FAIL: missing ${d#"$ROOT"/}" >&2
     fail=1
@@ -78,18 +84,22 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-# Each arm passes the SAME --sibling / --sibling-exclude pairs its builder passes
+# Each arm passes the SAME --sibling / --sibling-exclude / --route / --page its builder passes
 # to the renderer, READ OUT OF THE BUILDER (the same discipline as
 # STDLIB_EXCLUDE above): a hand-typed second copy here would grade the cross-set
 # links (check 14) under a rule the deploy render might no longer apply. The
 # values carry no spaces, so the unquoted expansion splits into arguments.
 sibling_args() {
-  sed -n 's/^  \(--sibling[-a-z]*\) "\([^"]*\)" \\$/\1 \2/p' "$1" | tr '\n' ' '
+  sed -n -e 's/^  \(--sibling[-a-z]*\) "\([^"]*\)".*$/\1 \2/p' \
+    -e 's/^  \(--route\) "\([^"]*\)" \\$/\1 \2/p' \
+    -e 's/^  \(--page\) \([^ ]*\) \\$/\1 \2/p' \
+    -e 's/^  \(--no-run-links\) \\$/\1/p' "$1" | tr '\n' ' '
 }
 GUIDE_SIBLINGS="$(sibling_args "$BUILDER")"
 ADVANCED_SIBLINGS="$(sibling_args "$ADVANCED_BUILDER")"
 STDLIB_SIBLINGS="$(sibling_args "$STDLIB_BUILDER")"
-for pair in "$BUILDER:$GUIDE_SIBLINGS" "$ADVANCED_BUILDER:$ADVANCED_SIBLINGS" "$STDLIB_BUILDER:$STDLIB_SIBLINGS"; do
+REFERENCE_SIBLINGS="$(sibling_args "$REFERENCE_BUILDER")"
+for pair in "$BUILDER:$GUIDE_SIBLINGS" "$ADVANCED_BUILDER:$ADVANCED_SIBLINGS" "$STDLIB_BUILDER:$STDLIB_SIBLINGS" "$REFERENCE_BUILDER:$REFERENCE_SIBLINGS"; do
   case "$pair" in
     *:*--sibling*) ;;
     *) echo "FAIL: could not read any --sibling pair out of ${pair%%:*}" >&2; exit 1 ;;
@@ -105,9 +115,9 @@ own_exclude() {
   sed -n 's/^  --exclude \(.*\) \\$/\1/p' "$1"
 }
 claimed_exclude() {
-  sed -n "s/^  --sibling-exclude \"$2=\([^\"]*\)\" \\\\\$/\1/p" "$1"
+  sed -n "s/^  --sibling-exclude \"$2=\([^\"]*\)\".*\$/\1/p" "$1"
 }
-for claimer in "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER"; do
+for claimer in "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER"; do
   for target in "guide:$BUILDER" "advanced:$ADVANCED_BUILDER" "stdlib:$STDLIB_BUILDER"; do
     name="${target%%:*}"
     owner="${target#*:}"
@@ -138,6 +148,11 @@ echo "-- stdlib reference render assertions (same harness, docs/stdlib)"
 # shellcheck disable=SC2086
 node "$TEST" --src "$STDLIB_SRC" --exclude "$STDLIB_EXCLUDE" \
   --title "The Medaka Standard Library" $STDLIB_SIBLINGS || exit 1
+
+echo "-- reference section render assertions (same harness, docs/reference)"
+# shellcheck disable=SC2086
+node "$TEST" --src "$REFERENCE_SRC" --exclude "" \
+  --title "Medaka Reference" $REFERENCE_SIBLINGS || exit 1
 
 # The renderer is doc-set-agnostic on purpose (build_guide.sh is a thin entry
 # point over it, and the stdlib reference is meant to reuse the same machine,
@@ -227,4 +242,18 @@ fi
 
 stdlib_pages="$(ls "$OUT/stdlib"/*.html | wc -l | tr -d ' ')"
 echo "-- build_stdlib_docs.sh emitted $stdlib_pages page(s) + guide.css"
+
+echo "-- build_reference_docs.sh end-to-end into a scratch out-dir"
+bash "$REFERENCE_BUILDER" "$REFERENCE_SRC" "$OUT/reference" >/dev/null || {
+  echo "FAIL: build_reference_docs.sh exited non-zero" >&2
+  exit 1
+}
+for f in index.html syntax.html guide.css; do
+  [ -f "$OUT/reference/$f" ] || { echo "FAIL: build_reference_docs.sh did not emit $f" >&2; exit 1; }
+done
+
+# The four sets side by side, as they are deployed: every link between them, and
+# the structure of every page.
+echo "-- site_check.mjs over the four rendered sets"
+node "$SITE_CHECK" "$OUT" || exit 1
 echo "PASS: diff_compiler_guide_render"

@@ -38,7 +38,7 @@ What parses, what it means, formal semantics. Read here first for "does X exist 
 | [`MANIFEST.md`](spec/MANIFEST.md) | medaka.toml: the manifest schema | CURRENT |
 | [`SHADOW-SEMANTICS.md`](spec/SHADOW-SEMANTICS.md) | Name Resolution Semantics (the lexical ladder) | specification, ruled by Val 2026-11-04 |
 | [`STYLE.md`](spec/STYLE.md) | Medaka style guide | — |
-| [`SYNTAX.md`](spec/SYNTAX.md) | SYNTAX.md — Medaka construct cheat-sheet | — |
+| [`SYNTAX.md`](spec/SYNTAX.md) | Syntax | — |
 | [`WASM-SEMANTICS.md`](spec/WASM-SEMANTICS.md) | WasmGC Backend Semantics: the physical-encoding + host-boundary supplement | specification |
 | [`language-design.md`](spec/language-design.md) | Medaka Language Design Document | PARTIAL |
 

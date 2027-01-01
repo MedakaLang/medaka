@@ -63,6 +63,12 @@ const MIME = {
   '.wasm': 'application/wasm',
   '.mdk':  'text/plain; charset=utf-8',
   '.ico':  'image/x-icon',
+  '.svg':  'image/svg+xml',
+  '.png':  'image/png',
+  '.jpg':  'image/jpeg',
+  '.xml':  'application/xml',
+  '.json': 'application/json',
+  '.md':   'text/markdown; charset=utf-8',
 };
 
 // ── Static file handler ───────────────────────────────────────────────────────
@@ -74,7 +80,7 @@ function handleStatic(req, res) {
   // route the deploy does not actually have.
   const cleanPath = req.url.split('?')[0].replace(/\/$/, '/index.html');
   // Resolve canonically: join first, then resolve to collapse any '..' segments.
-  const filePath = path.resolve(path.join(PLAYGROUND, cleanPath));
+  let filePath = path.resolve(path.join(PLAYGROUND, cleanPath));
 
   // Security: prevent path traversal outside playground/.
   if (!filePath.startsWith(PLAYGROUND + path.sep) && filePath !== PLAYGROUND) {
@@ -82,6 +88,11 @@ function handleStatic(req, res) {
     res.end('Forbidden');
     return;
   }
+
+  // Pages are linked without their extension, and the host serves `x.html` at
+  // `/guide/x`. A name can hold a dot (`/stdlib/async.task`), so the test is
+  // whether the file is there.
+  if (!fs.existsSync(filePath) && fs.existsSync(filePath + '.html')) filePath += '.html';
 
   fs.readFile(filePath, (err, data) => {
     if (err) {
