@@ -2,10 +2,9 @@
 
 A script here is a program you write once, run, and throw away: edit a file, count
 what is in a directory, run a command and compare what it printed, turn a log into
-a report. This chapter shows the four jobs scripts are mostly made of, each as a
-complete program, then lists the things that cost most people a failed run the first
-time, and what `medaka run` cannot do. The Python and shell idioms with their Medaka
-spelling are in [Coming from Python](from-python.md).
+a report. This chapter shows such jobs as complete programs, then lists the mistakes
+that are easy to make the first time and what `medaka run` cannot do. The Python and
+shell idioms with their Medaka spelling are in [Coming from Python](from-python.md).
 
 Every program in this chapter is a real file, run by the test suite, and the text
 on this page is checked against those files. Where a program needs a policy file

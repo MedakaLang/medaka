@@ -43,8 +43,8 @@ You will meet these differences first:
 - Arguments are separated by spaces. `takeWhile (/= ' ') line` passes two of them, and the
   parentheses are there for grouping.
 - There is no `for`. `each f xs` runs a function on every element, and `map`, `filter` and
-  `fold` build a new value. `countOn` returns a finished `Map`, where the `Counter` is
-  updated as it goes. For a variable that changes, use a [`Ref`](02-expressions.md#mutable-state-goes-in-a-ref).
+  `fold` build a new value. `countOn` does the job of `Counter` and returns a
+  `Map`. For a variable that changes, use a [`Ref`](02-expressions.md#mutable-state-goes-in-a-ref).
 - A missing file does not raise. `readLines` returns `Err e` or `Ok lines`, and you match
   on that to get at the lines. Where Python code would let the exception end the script,
   write `resultOrPanic "reading the log" (readLines "app.log")`.
@@ -154,4 +154,4 @@ main =
 | `os.utime(p, (t, t))`, `touch -d @t p` | – | `resultOrPanic "touch" (setModifiedTime "notes.txt" 1700000000.5)` |
 
 Where a count is shared (the three string idioms), the three were counted together.
-A cell that prints nothing, such as the `makeDirAll` one, is a statement whose effect is the point.
+Cells that print nothing, such as the `makeDirAll` one, are run for what they change on disk.

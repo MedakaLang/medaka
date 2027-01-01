@@ -1,7 +1,7 @@
 # Medaka in one page
 
-The syntax and library names you need for a first program are below, with a table of
-habits from other languages that Medaka does not accept. The [guide](00-introduction.md) explains
+This page has the syntax and library names you need for a first program. A table near the
+end translates common Haskell, OCaml, Rust and Python forms. The [guide](00-introduction.md) explains
 everything here at length. Medaka is experimental (0.1.0 preview), and its library still
 changes.
 
@@ -85,11 +85,13 @@ Medaka has no null and no exceptions. A value that may be missing is an `Option 
 
 ## Blocks and `do`
 
-Statements indented by the same amount run in order, and that is all a program needs in
-order to print, read and write. Bind a name in such a block with `let`.
+Statements at the same indentation run in order. Printing and file access need no `do`.
+Bind a name in such a block with `let`.
 
 `do` is for steps that each return an `Option` or a `Result` (or another `Thenable`). It
-binds with `<-`, and it stops at the first `None` or `Err`.
+binds with `<-`, and it stops at the first `None` or `Err`. Its last line is another such
+step, or `pure x` to return a plain value. `map` and `flatMap` also work on an `Option` or
+a `Result`, so `map (+ 1) (Some 2)` is `Some 3`.
 
 ```medaka
 import int
@@ -144,8 +146,9 @@ green Green
 ["a", "b"]
 ```
 
-`debug` is a function of the interface `Debug`, and `display` of `Display`. A type without
-`impl Display` cannot be given to `println`; print `debug value` instead.
+`debug` comes from the interface `Debug` and `display` from `Display`. To print a type
+with `println`, derive `Display` or write an `impl`; otherwise print `debug value`. A
+derived `Display` looks like `debug` without the quotes around strings.
 
 ## Lists, arrays and maps
 
@@ -170,9 +173,26 @@ main =
 (Some 36, [(ada, 36), (alan, 41)])
 ```
 
-`[1, 2]` is a linked list and `[|1, 2|]` is an array. `map`, `filter`, `fold`, `length`
-and `each` accept either. The functions of the `list` module accept only lists, so convert
-with `toList` first. A JSON array needs this, because `JArray` holds an `Array`.
+`[1, 2]` is a linked list and `[|1, 2|]` is an array. `map`, `fold`, `each`, `length`,
+`any`, `find` and `sum` accept either. `filter` and `filterMap` accept an array only in a
+file that imports `array`, and `flatMap` never does. The functions of the `list` module
+take lists, so convert with `toList` first. `JArray` holds an `Array`, so a JSON array
+needs this too.
+
+To write JSON, build a `Json` value and render it:
+
+```medaka
+import json
+
+main =
+  let tags = Json.jArray (map Json.JString ["new", "blue"])
+  let user = Json.jObject [("name", Json.JString "Ada"), ("tags", tags)]
+  println (Json.render user)
+```
+
+```medaka-expect
+{"name":"Ada","tags":["new","blue"]}
+```
 
 ## Imports
 
@@ -183,7 +203,7 @@ with `toList` first. A JSON array needs this, because `JArray` holds an `Array`.
 | `import string as S` | `S.trim` and the rest, but not `String.trim` |
 
 The qualifier is the module's name in CamelCase: `HashMap.` for `hash_map`, `Date.` for
-`time.date`. It reaches only what the module itself exports. `map`, `length`, `sum` and
+`time.date`. A qualifier covers only names the module itself exports. `map`, `length`, `sum` and
 `find` belong to the prelude, so after `import list` you can write `List.sort` but
 `List.map` is an error; write `map`.
 
@@ -197,22 +217,27 @@ These names need no import:
 
 These do:
 
-- `list`: `sort sortOn reverse take drop zip head last unique`
-- `string`: `split join trim lines words contains startsWith replaceAll toUpper length`
+- `list`: `sort reverse take drop zip head last unique`, and
+  `sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a`
+- `string`: `split join trim lines words contains startsWith endsWith replaceAll toUpper length`
 - `int`, `float`: `Int.parse`, `Float.parse` (each returns an `Option`)
 - `map`: `get insert entries fromList groupOn`
 - `io`: `eprintln`
-- `fs`: `listDir walkFiles readLines makeDirAll`, which fail with the type `IoError` of
-  `io_error`, where `readFile` and `writeFile` of the prelude fail with a `String`
+- `json`: `parse get asString asInt asArray jObject jArray render`
+- `fs`: `listDir readLines makeDirAll walkFiles`. `walkFiles root` lists every file under
+  a directory; a function that returns its result can be typed
+  `String -> <FileRead> Result IoError (List String)`. The error type of all four is
+  `IoError`, which you import from `io_error`. The error from `readFile` and `writeFile`
+  is a `String`.
 
 A file `shapes.mdk` is the module `shapes`. Other files can import the definitions it marks
 `export`, and a type with its constructors if it is a `public export data`.
 
 ## Effects
 
-The labels in angle brackets before a result type say what the function may do outside the
-program. A signature with no brackets says it does none of these things. The compiler
-rejects a body that does more than its signature says.
+The labels in angle brackets before a result type list the I/O the function may do. The
+compiler rejects a body that does more than its signature says, and a signature with no
+brackets allows no I/O at all.
 
 ```medaka
 save : String -> String -> <FileWrite> Result String Unit
@@ -249,6 +274,16 @@ hello
 If you leave a signature off, `medaka check` prints the one it inferred, effects included,
 and you can paste that line in. Changing a `Ref` is not an effect: after `let n = Ref 0`,
 write `n := !n + 1`.
+
+`medaka run` refuses a program that calls `runCommand`. Either build it with
+`medaka build`, or write a policy that lists every label it uses and run it with
+`medaka run --policy policy.toml file.mdk`:
+
+```toml
+[agent.capabilities]
+Exec = ["git"]
+Stdout = true
+```
 
 ## Tests
 
@@ -312,6 +347,7 @@ run path = match flatMap namesIn (readFile path)
     eprintln "active: \{path}: \{why}"
     exit 1
 
+main : <FileRead, Stdout, Stderr> Unit
 main = match args ()
   [path] => run path
   _ =>

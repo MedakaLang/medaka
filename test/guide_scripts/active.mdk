@@ -22,6 +22,7 @@ run path = match flatMap namesIn (readFile path)
     eprintln "active: \{path}: \{why}"
     exit 1
 
+main : <FileRead, Stdout, Stderr> Unit
 main = match args ()
   [path] => run path
   _ =>

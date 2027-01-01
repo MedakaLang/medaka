@@ -102,8 +102,8 @@ The chapters build on each other, so the first time through, read them in order.
    files.
 10. [Tooling & Workflow](10-tooling-and-workflow.md). The `check`, `fmt`, `lint`,
     and `test` loop.
-11. [Writing a script in Medaka](11-writing-scripts.md). Four worked scripts, and the
-    mistakes that cost a failed run.
+11. [Writing a script in Medaka](11-writing-scripts.md). Worked scripts, and the
+    mistakes that are easy to make the first time.
 
 When you have finished, [Advanced Topics](../advanced/00-about.md) goes deeper
 into one feature at a time, starting with effects.
