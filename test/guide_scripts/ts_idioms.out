@@ -19,7 +19,7 @@ True
 True
 [3, 1, 2, 4]
 [1, 2, 3]
-[User { name = "Ada", email = None }]
+[User { name = "Ada", email = None }, User { name = "Bo", email = Some "bo@example.com" }]
 "3, 1, 2"
 ["a", "b"]
 Some 36
@@ -29,6 +29,6 @@ Some 42
 "[3,1,2]"
 Ok [1]
 [2, 4]
-Err "config: ENOENT: missing.json: No such file or directory"
+Err "ENOENT: config.json: No such file or directory"
 None
 []

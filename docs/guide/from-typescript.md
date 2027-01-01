@@ -130,7 +130,10 @@ double n = defer
 
 main =
   let user = User { name = "Ada", email = None }
+  let other = User { name = "Bo", email = Some "bo@example.com" }
+  let users = [other, user]
   let xs = [3, 1, 2]
+  let x = 3.14159
   let v = Vector.fromList xs
   let ages = Map { "ada" => 36 }
 ```
@@ -140,12 +143,12 @@ main =
 | `` `${user.name}: ${xs.length}` `` | `"\{user.name}: \{length xs}"` |
 | `console.log(user)` | `println (debug user)` |
 | `{ ...user, name: "Bo" }` | `{ user \| name = "Bo" }` |
-| `isDeepStrictEqual(a, b)` | `user == { user \| name = "Bo" }` |
+| `isDeepStrictEqual(user, other)` | `user == other` |
 | `user.email ?? "none"` | `optionOr "none" user.email` |
 | `user.email?.length` | `map String.length user.email` |
 | `xs.length ? "some" : "none"` | `if isEmpty xs then "none" else "some"` |
 | `for (const x of xs) console.log(x)` | `each println xs` |
-| `xs.forEach((x, i) => …)` | `each ((i, x) => println "\{i}: \{x}") (indexed xs)` |
+| `` xs.forEach((x, i) => console.log(`${i}: ${x}`)) `` | `each ((i, x) => println "\{i}: \{x}") (indexed xs)` |
 | `xs.map(x => x * 2)` | `map (* 2) xs` |
 | `xs.filter(x => x > 1)` | `filter (> 1) xs` |
 | `xs.reduce((a, x) => a + x, 0)` | `fold (+) 0 xs` |
@@ -154,22 +157,22 @@ main =
 | `xs.some(x => x > 2)` | `any (> 2) xs` |
 | `[...xs, 4]` | `xs ++ [4]` |
 | `xs.toSorted((a, b) => a - b)` | `sort xs` |
-| `users.toSorted((a, b) => a.name.localeCompare(b.name))` | `sortOn (u => u.name) [user]` |
+| `users.toSorted((a, b) => a.name.localeCompare(b.name))` | `sortOn (u => u.name) users` |
 | `v.push(4)` | `Vector.pushInPlace 4 v` |
 | `xs.join(", ")` | `join ", " (map display xs)` |
 | `"a,b".split(",")` | `split "," "a,b"` |
 | `ages.get("ada")` | `Map.get "ada" ages` |
 | `[...ages.entries()]` | `Map.entries ages` |
 | `Number.parseInt("42", 10)` | `Int.parse "42"` |
-| `x.toFixed(2)` | `Float.toFixed 2 3.14159` |
+| `x.toFixed(2)` | `Float.toFixed 2 x` |
 | `JSON.stringify(xs)` | `Json.render (Json.jArray (map Json.JInt xs))` |
 | `JSON.parse("[1]")` | `Json.parse "[1]"` |
 | `await Promise.all([double(1), double(2)])` | `run (concurrent [double 1, double 2])` |
-| `try { readFileSync(p, "utf8") } catch (e) { … }` | `mapErr (e => "config: \{e}") (readFile "missing.json")` |
-| `process.env.NAME` | `Env.get "NO_SUCH_VARIABLE"` |
+| `try { readFileSync("config.json", "utf8") } catch (e) { … }` | `readFile "config.json"` |
+| `process.env.NAME` | `Env.get "NAME"` |
 | `process.argv.slice(2)` | `args ()` |
 
 Three rows give different answers on some input. `Int.parse "42px"` is `None`, where
 `parseInt` gives 42. `String.length` counts an emoji such as 👍 as 1, where `.length` gives 2.
-Strings sort by character code, so every capital comes before every small letter, which
-`localeCompare` does not do.
+Strings sort by character code, so `"Zoo"` comes before `"apple"` and `"École"` after
+`"zebra"`. `localeCompare` orders them as a dictionary would.
