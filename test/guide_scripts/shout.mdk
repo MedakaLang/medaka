@@ -1,0 +1,35 @@
+import async.{Async, liftIO}
+import async.scope.{Scope, scope}
+import bytes as B
+import io_error.{IoError}
+import net.{Connection, listen, listenPort}
+import net_async as Net
+import string.{toUpper}
+
+shout : Connection h -> Async <Clock, Net h | e> (Result IoError Unit)
+shout conn = deferThen (Net.recv conn 1024) (received => match received
+  Ok bytes => Net.sendString conn (toUpper (optionOr "?" (B.decodeUtf8 bytes)))
+  Err e => deferPure (Err e))
+
+ask : Int -> String -> Async <Clock, Net "127.0.0.1" | e> String
+ask port text = defer
+  opened <- Net.connect "127.0.0.1" port
+  match opened
+    Err e => deferPure "cannot connect: \{e}"
+    Ok conn => defer
+      _ <- Net.sendString conn text
+      reply <- Net.recv conn 1024
+      _ <- Net.close conn
+      deferPure (match reply
+        Ok bytes => optionOr "?" (B.decodeUtf8 bytes)
+        Err e => "no reply: \{e}")
+
+main : Async <Clock, Net "127.0.0.1", Stdout> Unit
+main = match listen "127.0.0.1" 0
+  Err e => liftIO (_ => println "cannot listen: \{e}")
+  Ok listener => scope (owner => defer
+    Scope.spawn owner (deferMap (_ => ()) (Net.serve listener shout))
+    answer <- ask (resultOr 0 (listenPort listener)) "hello"
+    liftIO (_ => println answer)
+    _ <- Net.closeListener listener
+    deferPure ())

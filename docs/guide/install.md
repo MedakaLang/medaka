@@ -6,7 +6,7 @@ it from source, on Linux or macOS. To try the language without building anything
 
 ## What you need
 
-- On Linux, glibc 2.36 or later. Debian 12 and Ubuntu 24.04 have it; Ubuntu 22.04 does not.
+- On Linux, glibc 2.34 or later. Ubuntu 22.04 and AlmaLinux 9 are new enough.
 - clang. On Linux use version 21, with the LLD and LLVM tools of the same version. On
   macOS use Apple's, from the Xcode Command Line Tools.
 - The Boehm garbage collector, packaged as `libgc-dev` on Debian and Ubuntu and as `bdw-gc`

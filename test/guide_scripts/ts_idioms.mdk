@@ -1,0 +1,55 @@
+import async.{Async, concurrent, run, sleep}
+import env
+import float
+import int
+import json
+import list.{indexed, sort, sortOn}
+import map.{Map}
+import string.{join, split}
+import time.duration.{millis}
+import vector
+
+data User = { name : String, email : Option String } deriving (Debug, Eq)
+
+double : Int -> Async <Clock | e> Int
+double n = defer
+  sleep (millis 10)
+  deferPure (n * 2)
+
+main =
+  let user = User { name = "Ada", email = None }
+  let xs = [3, 1, 2]
+  let v = Vector.fromList xs
+  let ages = Map { "ada" => 36 }
+  -- cells
+  println "\{user.name}: \{length xs}"
+  println (debug user)
+  println (debug { user | name = "Bo" })
+  println (user == { user | name = "Bo" })
+  println (optionOr "none" user.email)
+  println (map String.length user.email)
+  println (if isEmpty xs then "none" else "some")
+  each println xs
+  each ((i, x) => println "\{i}: \{x}") (indexed xs)
+  println (map (* 2) xs)
+  println (filter (> 1) xs)
+  println (fold (+) 0 xs)
+  println (find (> 1) xs)
+  println (elem 2 xs)
+  println (any (> 2) xs)
+  println (xs ++ [4])
+  println (sort xs)
+  println (debug (sortOn (u => u.name) [user]))
+  Vector.pushInPlace 4 v
+  println (join ", " (map display xs))
+  println (split "," "a,b")
+  println (Map.get "ada" ages)
+  println (Map.entries ages)
+  println (Int.parse "42")
+  println (Float.toFixed 2 3.14159)
+  println (Json.render (Json.jArray (map Json.JInt xs)))
+  println (debug (Json.parse "[1]"))
+  println (run (concurrent [double 1, double 2]))
+  println (mapErr (e => "config: \{e}") (readFile "missing.json"))
+  println (debug (Env.get "NO_SUCH_VARIABLE"))
+  println (debug (args ()))

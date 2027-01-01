@@ -113,6 +113,9 @@ verbatim.
 - `install.md`: building from source, and editors.
 - `from-python.md`: the table of Python and shell idioms, held to
   `test/guide_scripts/cheat.mdk` and `cheat_proc.mdk`.
+- `recipes.md`: ten complete programs for common jobs that chapter 11 does not cover.
+- `from-rust.md`, `from-typescript.md`: what differs for those readers, and a table of
+  idioms held to `test/guide_scripts/rust_idioms.mdk` and `ts_idioms.mdk`.
 - `haskell-ocaml-delta.md`: what differs for Haskell and OCaml readers.
 
 ---

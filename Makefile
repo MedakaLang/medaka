@@ -351,8 +351,8 @@ inlang-backend-llvm-native-tests:
 inlang-tools-target-native-tests:
 	./medaka test --native compiler/tools/engine_table_test.mdk compiler/tools/target_check_test.mdk
 
-## The programs on docs/guide/11-writing-scripts.md, from-python.md and
-## one-page.md live under test/guide_scripts/; no entry imports the test that
+## Programs on docs/guide/11-writing-scripts.md, from-python.md, from-rust.md,
+## from-typescript.md, one-page.md and recipes.md live under test/guide_scripts/; no entry imports the test that
 ## runs them and checks the pages against them. Native: it spawns `medaka` and `sh`.
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
