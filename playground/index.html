@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Medaka programming language</title>
   <link rel="canonical" href="https://medaka-lang.dev/">
-  <meta name="description" content="Medaka is a strict functional language with type inference and row-polymorphic effects that can name files and hosts. Try it in your browser.">
+  <meta name="description" content="Medaka is a functional language with type inference and an effect system: a function's type can say which files and hosts it uses. Try it in your browser.">
 
   <!-- Link preview. og:image must be an ABSOLUTE url — scrapers do not
        resolve relative ones — so it is pinned to the production origin and
@@ -18,7 +18,7 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Medaka, a practical functional language. A short program defining a Shape type and computing areas.">
   <meta property="og:title" content="Medaka">
-  <meta property="og:description" content="Medaka is a strict functional language with type inference and row-polymorphic effects that can name files and hosts. Try it in your browser.">
+  <meta property="og:description" content="Medaka is a functional language with type inference and an effect system: a function's type can say which files and hosts it uses. Try it in your browser.">
   <meta name="twitter:card" content="summary_large_image">
   <!-- The three site comments are filled in by render_docs.mjs (TEMPLATES): by
        build_site.sh for the deploy, by server.js for the dev tree. -->
@@ -282,13 +282,13 @@
 
     <section class="intro" aria-label="About Medaka">
       <h1>The Medaka programming language</h1>
-      <p>Medaka is a strict functional language with Hindley–Milner inference, higher-kinded type classes (called interfaces) and row-polymorphic effects. There are no handlers and no IO monad. Rows track I/O; mutation, panics and divergence are untracked.</p>
-      <p>An effect can carry a bound. <code>readFile "config/\{name}.toml"</code> has the inferred effect <code>&lt;FileRead "config/*"&gt;</code>, which a function declared <code>&lt;FileRead "public/*"&gt;</code> may not perform. The bound also holds at run time: the name <code>"../secret"</code> gets an <code>Err</code>.</p>
-      <p>The compiler is written in Medaka, targets LLVM and WebAssembly, and runs in this page. Medaka is experimental (0.1.0 preview) and is installed from source.</p>
+      <p>Medaka is a functional language with type inference, pattern matching, type classes and an effect system. If a function prints or reads a file, its type says so, and the compiler infers effects along with the rest of the type. There is no IO monad: you call <code>println</code> like any other function.</p>
+      <p>Effects can name the files and hosts they apply to. A function that calls <code>readFile "config/\{name}.toml"</code> has the effect <code>&lt;FileRead "config/*"&gt;</code>, so it can read files under <code>config/</code> and no others. This is also checked while the program runs: the name <code>"../secret"</code> gives an error.</p>
+      <p>Medaka compiles to native code and to WebAssembly. Its compiler is written in Medaka and runs in this page. The language is experimental (0.1.0 preview) and is installed from source.</p>
       <ul class="intro-links">
         <li><a href="/guide/install">Install Medaka</a></li>
-        <li><a href="/guide/haskell-ocaml-delta">For Haskell and OCaml readers</a></li>
-        <li><a href="/advanced/effects-1-rows">Effects in depth</a></li>
+        <li><a href="/guide/">Read the guide</a></li>
+        <li><a href="/advanced/effects-1-rows">How effects work</a></li>
         <li><a href="/guide/one-page">Medaka in one page</a></li>
       </ul>
     </section>
