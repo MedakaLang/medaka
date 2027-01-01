@@ -16,7 +16,7 @@ instead of relying only on headless-logic tests
 3. Syntax highlighting is active (>5 highlighted `<span>`s, >=3 distinct
    token colors).
 4. The default sample program runs (`#run-btn` click) and the unified
-   `#console` pane shows the expected stdout plus a "compiled & ran in NN ms"
+   `#console` pane shows the expected stdout plus a "Compiled and ran in NN ms"
    meta line.
 5. Injecting a type-error buffer (`main = println (1 + "hello")`) produces an
    inline squiggle (`.cm-lintRange-error`), a gutter marker
@@ -41,8 +41,9 @@ tab stop; Escape then Tab leaves the editor, and the page says so; Ctrl+Enter
 leaves the program unchanged; a type error reaches the live region and the list of
 problems, and F8 goes to it; F2 gives the type at the cursor and Escape closes it;
 an edited program survives a change of example unless the visitor agrees; the
-editor and the console stay usable at 320x256; and the code stays readable under a
-selection.
+editor and the console stay usable at 320x256; the code stays readable under a
+selection; a browser without WasmGC gets an alert; and a Run after a failed download
+starts over.
 
 ### Cross-engine smoke (`smoke.spec.mjs`)
 
@@ -55,8 +56,8 @@ the worker script, so a missing `_headers` rule kills Run on every iOS browser
 while every Chrome check stays green (#3881). Per engine it asserts:
 
 1. the page is `crossOriginIsolated`;
-2. the default program prints `total: 47` and the `✓ compiled &
-   ran` line (`compiler-worker.js`);
+2. the default program prints `total: 47` and the `Compiled and ran in`
+   line (`compiler-worker.js`);
 3. a type error gets an inline squiggle without clicking Run
    (`language-worker.js`, the other module worker);
 4. `test/async_fixtures/overlap_sleeps.mdk` prints `overlapped`;

@@ -13,7 +13,7 @@ if (!BASE_URL || !SCREENSHOT_DIR) {
 }
 
 // The edit the default example's comment proposes, and what the checker then says.
-const EDITED = TEXT_EXAMPLES.effects.replace('-- println', 'println');
+const EDITED = TEXT_EXAMPLES.effects.replace(/^( *)--(?=println)/m, '$1');
 const EDIT_LINE = EDITED.split('\n').findIndex((l) => l.includes('println "adding')) + 1;
 const EDIT_ERROR = 'performs <Stdout> where only <> is allowed';
 
@@ -125,7 +125,7 @@ async function running(page) {
   console.log('Test: Ctrl+Enter and the Run button');
   await focusEditor(page, 3);
   await page.keyboard.press('Control+Enter');
-  await page.waitForFunction(() => document.getElementById('console').textContent.includes('compiled & ran'),
+  await page.waitForFunction(() => document.getElementById('console').textContent.includes('Compiled and ran'),
     null, { timeout: 60000 });
   check('Ctrl+Enter runs the program once',
     (await page.textContent('#console')).split('total: 47').length === 2, await page.textContent('#console'));
@@ -245,7 +245,7 @@ async function smallWindow(browser) {
   }));
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Control+Enter');
-  await page.waitForFunction(() => document.getElementById('console').textContent.includes('compiled & ran'),
+  await page.waitForFunction(() => document.getElementById('console').textContent.includes('Compiled and ran'),
     null, { timeout: 60000 });
   await page.waitForTimeout(200);
   check('a Run brings the console into view', await page.evaluate(() => {
@@ -253,6 +253,51 @@ async function smallWindow(browser) {
     return r.top >= 0 && r.top < innerHeight && r.bottom <= innerHeight;
   }));
   await page.screenshot({ path: `${SCREENSHOT_DIR}/a11y_320x256.png` });
+  await page.context().close();
+}
+
+async function noWasmGC(browser) {
+  console.log('Test: a browser without WasmGC');
+  const page = await (await browser.newContext()).newPage();
+  await page.addInitScript(() => { WebAssembly.validate = () => false; });
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  const alert = page.getByRole('alert');
+  await alert.filter({ hasText: 'WasmGC' }).waitFor({ timeout: 15000 }).catch(() => { /* recorded below */ });
+  check('an alert says why the playground cannot run', /does not support WasmGC/.test(await alert.textContent()));
+  await page.context().close();
+}
+
+// A Run must always end in words: after a failed download the next one starts over,
+// and one in flight when the example changes does not print under the new program.
+async function runsThatGoWrong(browser) {
+  console.log('Test: a failed download, and an example changed during a compile');
+  const page = await (await browser.newContext()).newPage();
+  let down = true;
+  await page.route('**/dist/core.mdk', (route) => (down ? route.abort() : route.continue()));
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  const status = (text) => page.waitForFunction((t) => document.getElementById('status').textContent.startsWith(t),
+    text, { timeout: 60000 }).then(() => true, () => false);
+  await page.click('#run-btn');
+  check('a failed download is reported', await status('could not load the compiler: '), await page.textContent('#status'));
+  down = false;
+  await page.click('#run-btn');
+  check('the next Run downloads again and finishes', await status('finished'), await page.textContent('#status'));
+  await setSource(page, EDITED);
+  check('live checking starts then too', await announced(page, EDIT_ERROR), await page.textContent('#announcer'));
+  await setSource(page, TEXT_EXAMPLES.effects);
+  await page.evaluate(() => {
+    document.getElementById('run-btn').click();
+    const picker = document.getElementById('example-select');
+    picker.value = 'hello';
+    picker.dispatchEvent(new Event('change'));
+  });
+  await page.waitForTimeout(3000);
+  check('the old program prints nothing under the new example',
+    await source(page) === TEXT_EXAMPLES.hello && await page.textContent('#console') === '', await page.textContent('#console'));
+  await page.click('#run-btn');
+  check('and the new one runs', await status('finished')
+    && (await page.textContent('#console')).includes('hello from Medaka!'), await page.textContent('#console'));
   await page.context().close();
 }
 
@@ -272,6 +317,8 @@ try {
   await examples(page);
   await selectionContrast(page);
   await smallWindow(browser);
+  await noWasmGC(browser);
+  await runsThatGoWrong(browser);
 } catch (e) {
   console.error('Harness error:', e.message);
   failures++;

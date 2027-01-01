@@ -151,7 +151,8 @@ window.__mdkLang = langService;
 // ── Engine gate ───────────────────────────────────────────────────────────────
 const gcOk = hasWasmGC();
 if (!gcOk) {
-  gcBanner.style.display = 'block';
+  gcBanner.textContent = 'This browser cannot run the playground because it does not support WasmGC. '
+    + 'Recent versions of Chrome, Firefox and Safari (18.2 or later) do.';
   setAvailable(runBtn, false);
 }
 
@@ -370,9 +371,11 @@ async function loadAssets() {
       wat2wasmResp.arrayBuffer(),
     ]);
     cachedAssets = { wasm, runtime, core, wat2wasmBytes, extra, coreInterface, compilerFingerprint };
-    assetsLoading = null;
     return cachedAssets;
   })();
+  // A failed load is forgotten too, so that the next Run tries again.
+  const settled = () => { assetsLoading = null; };
+  assetsLoading.then(settled, settled);
 
   return assetsLoading;
 }
@@ -392,7 +395,7 @@ function getLanguageWorker() {
         onAnalyzeDone();
       }
     };
-    langWorker.onerror = () => { langReady = false; langWorker = null; };
+    langWorker.onerror = () => { langReady = false; langWorker = null; analyzeInFlight = false; };
   }
   return langWorker;
 }
@@ -504,7 +507,7 @@ function displayState({ state, continuous, message, shown, presented }) {
   } else if (state === 'done') {
     const ms = Math.round(performance.now() - runningStartedAt);
     setStatus('finished', 'ok');
-    appendConsole('con-meta', '✓ compiled & ran in ' + ms + ' ms · WasmGC, fully in your browser');
+    appendConsole('con-meta', 'Compiled and ran in ' + ms + ' ms.');
     if (canvasPanel.hidden) reveal(consolePane.parentElement);
   } else if (state === 'stopped') setStatus('stopped');
   else setStatus(state === 'paused' ? 'paused' : 'running…');
@@ -588,17 +591,19 @@ async function runProgram() {
   setAvailable(stopBtn, true);
   hidePause(true);
   setStatus('loading compiler…');
-  runningStartedAt = performance.now();
   const source = getValue(view);
   let assets;
   try { assets = await loadAssets(); }
   catch (error) {
     if (generation !== runGeneration) return;
     endRun();
-    setStatus('asset load failed: ' + error.message, 'error');
+    setStatus('could not load the compiler: ' + error.message, 'error');
     return;
   }
   if (generation !== runGeneration) return;
+  // The first load may have failed, or the worker since: live checking starts here too.
+  if (!langWorker) initLanguageService();
+  runningStartedAt = performance.now();
   setStatus('compiling…');
   activeCompile = generation;
   let reply;
@@ -613,11 +618,16 @@ async function runProgram() {
   if (generation !== runGeneration || reply.kind === 'cancelled') return;
   activeCompile = null;
   const result = reply.result;
-  const problems = applyDiagnostics(result.diagnostics?.files);
-  listProblems(problems);
+  const files = result.diagnostics?.files;
+  const problems = problemList(source, files);
+  // After an edit made during the compile these places are not the editor's any more.
+  if (getValue(view) === source) {
+    applyDiagnostics(files);
+    listProblems(problems);
+  }
   printProblems(problems);
   if (!result.ok) {
-    if (problems.length === 0) appendConsole('con-problem', 'compile failed (no diagnostics)');
+    if (problems.length === 0) appendConsole('con-problem', 'The compiler failed without giving a reason. This is a bug in Medaka.');
     endRun();
     setStatus('compile error', 'error');
     reveal(consolePane.parentElement);
@@ -672,6 +682,7 @@ exampleSelect.addEventListener('change', () => {
     return;
   }
   pickedExample = exampleSelect.value;
+  stopProgram(); // its output would land under the new example
   setValue(view, src);
   window.history.replaceState(null, '', '#example=' + encodeURIComponent(pickedExample));
   clearConsole();

@@ -109,7 +109,7 @@ async function main() {
     const big = await runToEnd(page, PRINT_N(60000, '  panic "boom-after-big"\n'), 60000);
     check('panic after the cap is shown', big.includes('[output truncated') && big.includes('runtime error [E-PANIC]: boom-after-big'), JSON.stringify(big.slice(-200)));
     const exact = await runToEnd(page, PRINT_N(50000, ''), 60000);
-    check('exactly the cap prints no truncation notice', !exact.includes('[output truncated') && exact.includes('compiled & ran'), JSON.stringify(exact.slice(-200)));
+    check('exactly the cap prints no truncation notice', !exact.includes('[output truncated') && exact.includes('Compiled and ran'), JSON.stringify(exact.slice(-200)));
   } catch (e) {
     console.error('Harness error:', e.message);
     failures++;

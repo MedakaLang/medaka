@@ -434,7 +434,7 @@ probe.
 - **The playground e2e suite** (`playground/e2e/`) gains one spec beside
   `runaway.spec.mjs`: a program that prints, sleeps 200 ms twice under
   `concurrent`, and prints again; the page must show all lines, in order,
-  within the limit, with the "compiled & ran" footer. A second case sleeps 15 s
+  within the limit, with the "Compiled and ran" footer. A second case sleeps 15 s
   and must show the existing `stopped after 10 s (the playground's time limit)`
   message with the pre-sleep output intact.
 

@@ -154,7 +154,7 @@ async function main() {
     const consoleText = (await page.$eval('#console', (el) => el.textContent)).trim();
     check('console contains "hello from Medaka!"', consoleText.includes('hello from Medaka!'), consoleText);
     check('console contains sum result "15"', consoleText.includes('15'), consoleText);
-    check('console shows a compiled&ran meta line', consoleText.includes('compiled & ran in'), consoleText);
+    check('console shows the finish line', consoleText.includes('Compiled and ran in'), consoleText);
     await page.screenshot({ path: `${SCREENSHOT_DIR}/03_run_output.png` });
 
     // ── Test 4: type error -> inline squiggle + gutter marker + console problem
@@ -549,7 +549,7 @@ async function main() {
           && !stdin.includes('compiler trap'), JSON.stringify(stdin));
       const asy = await runBattery(page, '64_async_defer');
       check('64 import async: the deferred program runs and prints 3',
-        /(^|\n)3\n/.test(asy) && asy.includes('compiled & ran')
+        /(^|\n)3\n/.test(asy) && asy.includes('Compiled and ran')
           && !asy.includes('native-only'), JSON.stringify(asy));
       const inf = await runBattery(page, '51_infinite_loop', 40000);
       check('51 infinite loop: states the time limit',
@@ -569,7 +569,7 @@ async function main() {
       const t0 = Date.now();
       await page.click('#run-btn');
       await page.waitForFunction(
-        () => document.querySelector('#console').textContent.includes('compiled & ran'),
+        () => document.querySelector('#console').textContent.includes('Compiled and ran'),
         null, { timeout: 60000 });
       const ms = Date.now() - t0;
       check(`5,000 lines rendered in ${ms} ms (ceiling 8000 ms)`, ms < 8000);

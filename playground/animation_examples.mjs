@@ -4,13 +4,14 @@
 export const TEXT_EXAMPLES = {
   effects: `-- A function's type lists its effects in angle brackets.
 -- \`report\` lists <Stdout>, so it may print. \`total\` may not.
--- Press Run. Then delete the \`--\` before \`println\` for a type error.
+-- Press Run. Then delete the \`--\` in \`total\`. The compiler rejects the program,
+-- because \`total\` does not list <Stdout>.
 
 data Expense = Expense { item : String, amount : Int }
 
 total : List Expense -> Int
 total expenses =
-  -- println "adding up \\{length expenses} expenses"
+  --println "adding up \\{length expenses} expenses"
   sum (map (e => e.amount) expenses)
 
 report : List Expense -> <Stdout> Unit
@@ -31,7 +32,7 @@ main =
   println (map (x => x * 2) [1, 2, 3, 4, 5])
   println "hello from Medaka!"
 `,
-  shapes: `-- A tiny shape calculator
+  shapes: `-- Areas of circles and rectangles, by pattern matching
 data Shape = Circle Float | Rect Float Float
 
 area : Shape -> Float
@@ -42,7 +43,7 @@ main =
   let shapes = [Circle 1.0, Rect 3.0 4.0]
   println "areas: \\{map area shapes}"
 `,
-  pipeline: `-- Recursion + a map/filter/fold pipeline
+  pipeline: `-- Fibonacci numbers, then \`filter\` and \`fold\` over the list
 fib : Int -> Int
 fib 0 = 0
 fib 1 = 1

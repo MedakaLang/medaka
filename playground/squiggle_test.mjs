@@ -103,7 +103,7 @@ console.log('\n=== Stage-S2 squiggle round-trip ===\n');
     if (r.ok) ok('example ' + id + ' has no problems');
     else no('example ' + id, JSON.stringify(r.diagnostics).slice(0, 200));
   }
-  const edited = TEXT_EXAMPLES.effects.replace('-- println', 'println');
+  const edited = TEXT_EXAMPLES.effects.replace(/^( *)--(?=println)/m, '$1'); // only the `--`
   const [p] = problemList(edited, (await analyze(edited, { wasm, stdlib })).diagnostics.files);
   const line = edited.split('\n')[p.line - 1];
   if (line.includes('println "adding up') && p.message === 'performs <Stdout> where only <> is allowed')

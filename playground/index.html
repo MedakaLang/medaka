@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>The Medaka programming language</title>
   <link rel="canonical" href="https://medaka-lang.dev/">
-  <meta name="description" content="Medaka is a practical functional language with static types, interfaces, and effects. Try it in your browser: the compiler runs client-side as WebAssembly.">
+  <meta name="description" content="Medaka is a statically typed functional language in which a function's type lists the I/O it may do. Try it in your browser.">
   <meta name="theme-color" content="#121826">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 
@@ -20,7 +20,7 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Medaka, a practical functional language. A short program defining a Shape type and computing areas.">
   <meta property="og:title" content="Medaka">
-  <meta property="og:description" content="Medaka is a practical functional language with static types, interfaces, and effects. Try it in your browser: the compiler runs client-side as WebAssembly.">
+  <meta property="og:description" content="Medaka is a statically typed functional language in which a function's type lists the I/O it may do. Try it in your browser.">
   <meta name="twitter:card" content="summary_large_image">
   <!-- Resolve the `codemirror` bare specifier to the vendored single-ESM bundle
        (no serve-time bundler; mirrors how wat2wasm is vendored). Must precede
@@ -74,8 +74,7 @@
       clip-path: inset(50%); white-space: nowrap;
     }
 
-    #gc-banner {
-      display: none;
+    #gc-banner:not(:empty) {
       background: #5a1a1a;
       color: #ffb3b3;
       padding: 8px 16px;
@@ -352,9 +351,9 @@
   </style>
 </head>
 <body>
-  <div id="gc-banner" role="alert">
-    WasmGC is not supported in this browser. Use a current Chrome or Firefox (2024+).
-  </div>
+  <!-- Filled by main.js. An alert is read out when text enters it, so the empty box
+       is in the page from the start. -->
+  <div id="gc-banner" role="alert"></div>
 
   <a class="skip-link" href="#editor">Skip to the editor</a>
   <header class="b-head">
@@ -371,7 +370,7 @@
   <main id="main" class="b-wrap">
 
     <section class="intro" aria-label="About Medaka">
-      <p>Medaka is a statically typed functional language whose types also say what code may do outside the program. A function that returns <code>&lt;FileRead "config/*"&gt; String</code> can read files under <code>config/</code>, but it cannot write a file or open a socket, and the compiler checks that. A type with no angle brackets means no I/O.</p>
+      <p>Medaka is a statically typed functional language. A function's type also lists the I/O it may do, such as reading files or opening sockets. For example, a function with the result type <code>&lt;FileRead "config/*"&gt; String</code> can read files under <code>config/</code>, but the compiler rejects it if it tries to write a file or open a socket. A function whose type has no angle brackets does no I/O.</p>
       <p>Medaka is experimental (0.1.0 preview) and is installed from source. Its compiler also runs in this page.</p>
       <ul class="intro-links">
         <li><a href="/guide/install">Install Medaka</a></li>

@@ -13,7 +13,7 @@
 // stays green (#3881). The checks below are the ones that go red when that
 // happens:
 //   1. the page is crossOriginIsolated;
-//   2. the default program runs to its output and the "compiled & ran" footer
+//   2. the default program runs to its output and the "Compiled and ran" footer
 //      (compiler-worker.js, which imports compile.mjs and wat2wasm.js);
 //   3. a type error gets an inline diagnostic (language-worker.js, the other
 //      module worker; Run is not clicked, so nothing else can produce it);
@@ -44,7 +44,7 @@ const EXPECTED_FAIL = {};
 
 // stdout of the default program (EXAMPLES.shapes in main.js), as `medaka run` prints it.
 const DEFAULT_OUTPUT = 'lunch: 11\ntotal: 47\n';
-const FOOTER = '✓ compiled & ran in ';
+const FOOTER = 'Compiled and ran in ';
 const TYPE_ERROR_SAMPLE = 'main = println (1 + "hello")\n';
 const OVERLAP = fs.readFileSync(
   new URL('../../test/async_fixtures/overlap_sleeps.mdk', import.meta.url), 'utf8');

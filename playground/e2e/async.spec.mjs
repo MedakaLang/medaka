@@ -6,7 +6,7 @@
 // the no-isolation case is skipped.
 //
 // (a) two 200 ms sleeps under `concurrent`: every line shows, in order, with the
-//     "compiled & ran" footer.
+//     "Compiled and ran" footer.
 // (b) a 15 s sleep hits the 10 s limit; the pre-sleep output survives and the page
 //     stays responsive while the worker waits (Atomics.wait, or suspended under JSPI).
 // (b2) 300 lines printed before a 15 s sleep all show after the stop.
@@ -104,7 +104,7 @@ async function main() {
     await sleep(300);
     const a = await consoleText(page);
     check('before/after in order with the footer',
-      /before\nafter\n/.test(a) && a.includes('compiled & ran'), JSON.stringify(a.slice(-200)));
+      /before\nafter\n/.test(a) && a.includes('Compiled and ran'), JSON.stringify(a.slice(-200)));
 
     console.log('Test: a 15 s sleep stops at the limit with earlier output intact');
     await startRun(page, prog([0], 15000));
