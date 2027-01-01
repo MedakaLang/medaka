@@ -1,3 +1,64 @@
+// The programs of the playground's Example menu. The first is the one the page
+// opens with. squiggle_test.mjs compiles each text example and makes the edit that
+// the first one's comment proposes.
+export const TEXT_EXAMPLES = {
+  effects: `-- A function's type lists its effects in angle brackets.
+-- \`report\` lists <Stdout>, so it may print. \`total\` may not.
+-- Press Run. Then delete the \`--\` in \`total\`. The compiler rejects the program,
+-- because \`total\` does not list <Stdout>.
+
+data Expense = Expense { item : String, amount : Int }
+
+total : List Expense -> Int
+total expenses =
+  --println "adding up \\{length expenses} expenses"
+  sum (map (e => e.amount) expenses)
+
+report : List Expense -> <Stdout> Unit
+report expenses =
+  each (e => println "\\{e.item}: \\{e.amount}") expenses
+  println "total: \\{total expenses}"
+
+main = report [
+  Expense { item = "coffee", amount = 4 },
+  Expense { item = "train", amount = 32 },
+  Expense { item = "lunch", amount = 11 },
+]
+`,
+  hello: `-- Medaka playground: edit this program and press Run.
+
+main =
+  println (sum [1, 2, 3, 4, 5])
+  println (map (x => x * 2) [1, 2, 3, 4, 5])
+  println "hello from Medaka!"
+`,
+  shapes: `-- Areas of circles and rectangles, by pattern matching
+data Shape = Circle Float | Rect Float Float
+
+area : Shape -> Float
+area (Circle r) = 3.14159 * r * r
+area (Rect w h) = w * h
+
+main =
+  let shapes = [Circle 1.0, Rect 3.0 4.0]
+  println "areas: \\{map area shapes}"
+`,
+  pipeline: `-- Fibonacci numbers, then \`filter\` and \`fold\` over the list
+fib : Int -> Int
+fib 0 = 0
+fib 1 = 1
+fib n = fib (n - 1) + fib (n - 2)
+
+main =
+  let fibs = map fib [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  let evens = filter (x => x % 2 == 0) fibs
+  let total = fold (acc x => acc + x) 0 fibs
+  println "fibs: \\{fibs}"
+  println "even fibs: \\{evens}"
+  println "sum: \\{total}"
+`,
+};
+
 export const ANIMATION_EXAMPLES = {
   cube: `-- Eight vertices and twelve edges, rotated before perspective projection.
 import animation.{animateWith, Frame}

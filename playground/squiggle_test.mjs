@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import { loadCompiler, analyze } from './compile.mjs';
-import { diagnosticsFromFiles, lineStarts, lcToOffset } from './diagnostics_map.js';
+import { diagnosticsFromFiles, lineStarts, lcToOffset, problemList, problemCount } from './diagnostics_map.js';
+import { TEXT_EXAMPLES } from './animation_examples.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const wasm   = await loadCompiler(join(__dirname, 'dist', 'playground.wasm'));
@@ -77,6 +78,37 @@ console.log('\n=== Stage-S2 squiggle round-trip ===\n');
       else no('empty span', JSON.stringify(d));
     }
   }
+}
+
+// ── the compiler's help line reaches the editor and the page's list ───────────
+{
+  const source = 'main = printn "hi"\n';
+  const files = (await analyze(source, { wasm, stdlib })).diagnostics.files;
+  const help = 'help: did you mean `print`?';
+  const [d] = diagnosticsFromFiles(source, files);
+  if (d.message.endsWith('\n' + help)) ok('editor message ends with ' + JSON.stringify(help));
+  else no('help line in the editor message', JSON.stringify(d.message));
+  const problems = problemList(source, files);
+  if (problems.length === 1 && problems[0].line === 1 && 'help: ' + problems[0].help === help)
+    ok('problem list has the place and the help');
+  else no('problem list', JSON.stringify(problems));
+  if (problemCount(problems) === '1 error' && problemCount([]) === 'no problems') ok('problemCount wording');
+  else no('problemCount', problemCount(problems));
+}
+
+// ── the example programs compile, and the first one's comment tells the truth ──
+{
+  for (const [id, source] of Object.entries(TEXT_EXAMPLES)) {
+    const r = await analyze(source, { wasm, stdlib });
+    if (r.ok) ok('example ' + id + ' has no problems');
+    else no('example ' + id, JSON.stringify(r.diagnostics).slice(0, 200));
+  }
+  const edited = TEXT_EXAMPLES.effects.replace(/^( *)--(?=println)/m, '$1'); // only the `--`
+  const [p] = problemList(edited, (await analyze(edited, { wasm, stdlib })).diagnostics.files);
+  const line = edited.split('\n')[p.line - 1];
+  if (line.includes('println "adding up') && p.message === 'performs <Stdout> where only <> is allowed')
+    ok('the edit it proposes is reported at line ' + p.line);
+  else no('the edit the effects example proposes', JSON.stringify(p));
 }
 
 // ── clean program → zero diagnostics ──────────────────────────────────────────

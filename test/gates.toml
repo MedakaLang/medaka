@@ -4418,7 +4418,7 @@ kind = "exec"
 migration = "native-rewrite"
 run = "test/diff_compiler_guide_render.sh"
 oracles = []
-sources = ["test/diff_compiler_guide_render.sh", "playground/render_docs.mjs", "playground/medaka_host.mjs", "playground/build_guide.sh", "playground/build_advanced_docs.sh", "playground/build_stdlib_docs.sh", "playground/build_reference_docs.sh", "playground/guide_render_test.mjs", "playground/site_shell.mjs", "playground/site_check.mjs", "playground/highlight_medaka.mjs", "playground/medaka_lang.js", "playground/theme.css", "playground/docs.css", "playground/docs.js", "playground/vendor/marked/marked.js", "docs/guide/*.md", "docs/advanced/*.md", "docs/stdlib/*.md", "docs/reference/*.md", "docs/spec/SYNTAX.md"]
+sources = ["test/diff_compiler_guide_render.sh", "playground/render_docs.mjs", "playground/medaka_host.mjs", "playground/build_guide.sh", "playground/build_advanced_docs.sh", "playground/build_stdlib_docs.sh", "playground/build_reference_docs.sh", "playground/guide_render_test.mjs", "playground/site_shell.mjs", "playground/site_check.mjs", "playground/highlight_medaka.mjs", "playground/medaka_lang.js", "playground/editor.js", "playground/index.html", "playground/404.html", "playground/theme.css", "playground/site.css", "playground/docs.css", "playground/docs.js", "playground/vendor/marked/marked.js", "docs/guide/*.md", "docs/advanced/*.md", "docs/stdlib/*.md", "docs/reference/*.md", "docs/spec/SYNTAX.md"]
 corpus = ["docs/guide", "docs/advanced", "docs/stdlib", "docs/reference"]
 toolchain = ["node>=24"]
 prepare = []

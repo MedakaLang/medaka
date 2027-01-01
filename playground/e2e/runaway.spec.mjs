@@ -52,10 +52,10 @@ async function runToEnd(page, src, timeoutMs) {
     const v = window.__mdkView;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } });
   }, src);
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
   await page.click('#run-btn');
   await sleep(300);
-  await page.waitForSelector('#run-btn:not([disabled])', { timeout: timeoutMs });
+  await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: timeoutMs });
   await sleep(300);
   return page.evaluate(() => document.querySelector('#console').textContent);
 }
@@ -73,7 +73,7 @@ async function main() {
       const v = window.__mdkView;
       v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } });
     }, RUNAWAY);
-    await page.waitForSelector('#run-btn:not([disabled])', { timeout: 15000 });
+    await page.waitForSelector('#run-btn:not([aria-disabled="true"])', { timeout: 15000 });
     await page.click('#run-btn');
     const t0 = Date.now();
 
@@ -96,20 +96,20 @@ async function main() {
     check('page did not crash', !crashed);
     const lines = await page.evaluate(() => document.querySelector('#console').children.length).catch(() => -1);
     console.log(`  console span count after stop: ${lines}`);
-    const enabled = await page.evaluate(() => !document.querySelector('#run-btn').disabled).catch(() => false);
+    const enabled = await page.evaluate(() => document.querySelector('#run-btn').ariaDisabled !== 'true').catch(() => false);
     check('Run is re-enabled after the stop', enabled);
 
     console.log('Test: output printed before a hang is shown');
     const t = await runToEnd(page, SPIN + 'main =\n  println "a"\n  println "b"\n  println (spin 0)\n', 30000);
     check('stdout lines before a spin are all shown', /a\nb\n/.test(t) && t.includes(STOP_MSG), JSON.stringify(t.slice(0, 120)));
     const e = await runToEnd(page, SPIN + 'main =\n  println "a"\n  ePutStrLn "err-b"\n  println (spin 0)\n', 30000);
-    check('stderr line before a spin is shown', /a\nerr-b\n/.test(e) && e.includes(STOP_MSG), JSON.stringify(e.slice(0, 120)));
+    check('stderr line before a spin is shown, and named', /a\nstderr: err-b\n/.test(e) && e.includes(STOP_MSG), JSON.stringify(e.slice(0, 120)));
 
     console.log('Test: console cap edge cases');
     const big = await runToEnd(page, PRINT_N(60000, '  panic "boom-after-big"\n'), 60000);
     check('panic after the cap is shown', big.includes('[output truncated') && big.includes('runtime error [E-PANIC]: boom-after-big'), JSON.stringify(big.slice(-200)));
     const exact = await runToEnd(page, PRINT_N(50000, ''), 60000);
-    check('exactly the cap prints no truncation notice', !exact.includes('[output truncated') && exact.includes('compiled & ran'), JSON.stringify(exact.slice(-200)));
+    check('exactly the cap prints no truncation notice', !exact.includes('[output truncated') && exact.includes('Compiled and ran'), JSON.stringify(exact.slice(-200)));
   } catch (e) {
     console.error('Harness error:', e.message);
     failures++;

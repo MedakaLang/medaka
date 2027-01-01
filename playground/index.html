@@ -3,10 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Medaka</title>
-  <meta name="description" content="Medaka is a practical functional language with static types, interfaces, and effects. Try it in your browser: the compiler runs client-side as WebAssembly.">
-  <meta name="theme-color" content="#121826">
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <title>The Medaka programming language</title>
+  <link rel="canonical" href="https://medaka-lang.dev/">
+  <meta name="description" content="Medaka is a statically typed functional language in which a function's type lists the I/O it may do. Try it in your browser.">
 
   <!-- Link preview. og:image must be an ABSOLUTE url — scrapers do not
        resolve relative ones — so it is pinned to the production origin and
@@ -19,213 +18,102 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Medaka, a practical functional language. A short program defining a Shape type and computing areas.">
   <meta property="og:title" content="Medaka">
-  <meta property="og:description" content="Medaka is a practical functional language with static types, interfaces, and effects. Try it in your browser: the compiler runs client-side as WebAssembly.">
+  <meta property="og:description" content="Medaka is a statically typed functional language in which a function's type lists the I/O it may do. Try it in your browser.">
   <meta name="twitter:card" content="summary_large_image">
+  <!-- The three site comments are filled in by render_docs.mjs (TEMPLATES): by
+       build_site.sh for the deploy, by server.js for the dev tree. -->
+
   <!-- Resolve the `codemirror` bare specifier to the vendored single-ESM bundle
        (no serve-time bundler; mirrors how wat2wasm is vendored). Must precede
        any module script. -->
   <script type="importmap">
   { "imports": { "codemirror": "./vendor/codemirror/codemirror.js" } }
   </script>
+  <!-- site-head -->
   <style>
-    :root {
-      --bg: #121826;
-      --panel: #181f30;
-      --panel-2: #1e2638;
-      --line: #2b3550;
-      --ink: #e4e9f2;
-      --muted: #9ba6ba;
-      --faint: #8590a6;
-      --accent: #5fd38f;
-      --accent-bright: #8ee8b3;
-      --accent-deep: #2fae68;
-      --ok: #6fcf97;
-      --err: #f47067;
-      --code-bg: #0e1320;
-      --mono: "SF Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
-      --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
-    }
+    /* The colours are in theme.css; the base type, the focus ring, the header and
+       the footer in site.css. */
+    html { scroll-padding-top: .5rem; }
+    body { line-height: 1.5; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+    h1, h2, p, ul { margin: 0; padding: 0; }
+    /* The editor scrolls the page to the cursor and would put it under a header
+       that stays at the top. */
+    .site-nav { position: static; flex-shrink: 0; }
 
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    html { background: #0c1019; }
-
-    body {
-      font-family: var(--ui);
-      background: var(--bg);
-      color: var(--ink);
-      height: 100vh;
-      height: 100dvh;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    #gc-banner {
-      display: none;
-      background: #5a1a1a;
-      color: #ffb3b3;
-      padding: 8px 16px;
-      font-size: 0.85rem;
-      border-bottom: 1px solid #8b2222;
+    #gc-banner:not(:empty) {
+      background: var(--panel);
+      color: var(--err);
+      padding: 8px 20px;
+      font-size: 0.9rem;
+      border-bottom: 1px solid var(--err);
       flex-shrink: 0;
     }
 
-    /* ---------- quiet-column wrapper ---------- */
+    /* The page fills the viewport when it fits. The editor and the console have
+       minimum heights, so on a short window or at high zoom the page scrolls
+       instead of squeezing them. Their own content never sizes them
+       (`contain: size`): a long program or output scrolls in its pane. */
     .b-wrap {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
       width: min(1040px, 100%);
       margin: 0 auto;
-      padding: 0 20px 14px;
-      gap: 10px;
-      overflow: hidden;
-    }
-
-    /* ---------- header ---------- */
-    .b-head {
+      padding: 10px 20px 12px;
+      flex: 1 0 auto;
       display: flex;
-      align-items: baseline;
-      gap: 14px;
-      padding: 16px 0 6px;
-      flex-shrink: 0;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 10px;
     }
-    .wordmark { display: flex; align-items: center; gap: 8px; }
-    .wordmark svg { display: block; }
-    .wordmark .name {
-      margin: 0;
-      font: 600 1.02rem var(--mono);
-      line-height: 1;
-      color: var(--ink);
-      letter-spacing: 0.02em;
-      transform: translateY(-1.5px);
-    }
-    .b-head .tag { font-size: 0.8rem; color: var(--muted); }
-    .b-head .links { margin-left: auto; display: flex; gap: 16px; font-size: 0.78rem; }
-    .b-head .links a { color: var(--muted); text-decoration: none; padding: 6px 0; }
-    .b-head .links a:hover { color: var(--accent); }
-    .b-menu { display: none; margin-left: auto; position: relative; align-self: center; }
-    .b-menu summary {
-      list-style: none; cursor: pointer; color: var(--muted); font-size: 1.15rem; line-height: 1;
-      padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
-    }
-    .b-menu summary::-webkit-details-marker { display: none; }
-    .b-menu[open] summary { color: var(--ink); }
-    .b-menu-links {
-      position: absolute; right: 0; top: calc(100% + 8px); display: flex; flex-direction: column;
-      gap: 11px; min-width: 11rem; padding: 13px 16px; font-size: 0.95rem;
-      background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, .35); z-index: 20;
-    }
-    .b-menu-links a { color: var(--muted); text-decoration: none; padding: 4px 0; }
-    .b-menu-links a:hover { color: var(--accent); }
-    @media (max-width: 700px) {
-      .b-head .tag { display: none; }
-      .b-head .links { display: none; }
-      .b-menu { display: block; }
-      /* iOS Safari zooms the page when a focused control's text is under 16px. */
-      #example-select { font-size: 16px; }
-    }
-    .skip-link {
-      position: absolute; left: -999px; top: 8px; z-index: 30; padding: 8px 12px;
-      background: var(--panel); color: var(--ink); border: 1px solid var(--accent); border-radius: 6px;
-      text-decoration: none; font-size: 0.9rem;
-    }
-    .skip-link:focus { left: 12px; }
+    .site-footer { flex-shrink: 0; padding: .35rem 20px; }
+    .site-footer > div { max-width: 1000px; }
+    .site-footer p { margin: 0; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
     }
 
-    /* ---------- funnel strip ---------- */
-    #funnel-strip {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      padding: 9px 16px;
-      flex-shrink: 0;
-      background: linear-gradient(90deg, rgba(95,211,143,0.10), rgba(138,180,255,0.05) 70%, transparent);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      font-size: 0.8rem;
-      color: var(--muted);
+    /* ---------- introduction ---------- */
+    .intro { max-width: 52rem; font-size: 0.92rem; flex-shrink: 0; }
+    .intro h1 { font-size: 1.2rem; line-height: 1.3; margin-bottom: 3px; }
+    .intro p + p { margin-top: 4px; }
+    .intro code { font: 0.9em var(--mono); white-space: nowrap; }
+    .intro a { text-decoration: underline; text-underline-offset: 3px; }
+    .intro-links {
+      list-style: none; display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 4px; font-weight: 600;
     }
-    #funnel-strip b { color: var(--ink); font-weight: 600; }
-    #funnel-strip small { font-size: 0.8rem; }
-    #funnel-strip a {
-      color: var(--accent);
-      text-decoration: none;
-      margin-left: auto;
-      white-space: nowrap;
-      font-weight: 600; padding: 5px 0; }
-    #funnel-strip a:hover { color: var(--accent-bright); }
-    #funnel-dismiss {
-      color: var(--faint);
-      cursor: pointer;
-      padding: 0 2px;
-      background: none;
-      border: none;
-      font: inherit;
-      font-size: 0.9rem; min-width: 28px; min-height: 28px; }
-    #funnel-dismiss:hover { color: var(--ink); }
-    #funnel-strip.hidden { display: none; }
-    @media (max-width: 700px) {
-      #funnel-strip a { display: none; }
-    }
+    .intro-links a { display: inline-block; padding: 3px 0; }
 
     /* ---------- toolbar ---------- */
     .b-toolbar {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
       flex-shrink: 0;
     }
-    .chip {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      border: 1px solid var(--line);
+    .b-toolbar label { color: var(--muted); font: 500 0.82rem var(--ui); }
+    #example-select {
+      min-height: 30px;
+      padding: 4px 8px;
+      border: 1px solid var(--control-line);
+      border-radius: 6px;
       background: var(--panel-2);
       color: var(--ink);
-      border-radius: 6px;
-      padding: 5px 11px;
-      font: 500 0.8rem var(--ui);
+      font: 500 0.82rem var(--ui);
       cursor: pointer;
-      white-space: nowrap;
     }
-    .chip:hover { border-color: #3d4a68; }
-    .chip-label { color: var(--muted); }
-    .chip-value { color: var(--ink); }
-    .chip-caret { color: var(--muted); font-size: 0.62rem; }
-    /* Transparent select stretched over the whole chip so the entire chip
-       (label + value + caret) is the click target, not just the native widget. */
-    #example-select {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0;
-      cursor: pointer;
-      border: none;
-      -webkit-appearance: none;
-      appearance: none;
-    }
-    #example-select option { background: var(--panel-2); color: var(--ink); }
 
     .btn-ghost {
       background: transparent;
       color: var(--muted);
-      border: 1px solid var(--line);
+      border: 1px solid var(--control-line);
       border-radius: 6px;
+      min-height: 30px;
       padding: 6px 13px;
       font: 500 0.82rem var(--ui);
       cursor: pointer;
     }
-    .btn-ghost:hover { color: var(--ink); border-color: #3d4a68; }
-    .btn-ghost:disabled { color: var(--faint); cursor: not-allowed; opacity: 0.6; }
+    .btn-ghost:hover { color: var(--ink); }
+    /* Run, Stop and Pause keep their place in the tab order while unavailable, so
+       pressing one never drops the focus (main.js ignores the press). */
+    .btn-ghost[aria-disabled="true"] { color: var(--faint); border-color: var(--line); cursor: not-allowed; }
 
     .b-status {
       margin-left: auto;
@@ -238,10 +126,11 @@
 
     #run-btn {
       background: var(--accent-deep);
-      color: #0c1019;
-      border: none;
+      color: var(--on-accent);
+      border: 1px solid transparent;
       border-radius: 6px;
-      padding: 6px 18px;
+      min-height: 30px;
+      padding: 5px 18px;
       font: 600 0.84rem var(--ui);
       cursor: pointer;
       display: inline-flex;
@@ -250,49 +139,67 @@
       white-space: nowrap;
       transition: background 0.15s;
     }
-    #run-btn:hover:not(:disabled) { background: #3fc47a; }
-    #run-btn:disabled { background: #555; color: #999; cursor: not-allowed; }
+    #run-btn:hover:not([aria-disabled="true"]) { background: var(--accent-bright); }
+    #run-btn[aria-disabled="true"] { background: var(--line); color: var(--muted); cursor: not-allowed; }
     .kbd {
       font: 500 0.68rem var(--mono);
-      color: #0c1019;
-      border: 1px solid #0c101966;
+      border: 1px solid currentColor;
       border-radius: 4px;
       padding: 1px 5px;
-      background: transparent;
     }
+    @media (hover: none) and (pointer: coarse) { .kbd { display: none; } }
 
     /* ---------- editor ---------- */
     #workbench {
       display: flex;
-      flex: 2.2;
-      min-height: 0;
+      flex: 2.2 0 0px;
+      min-height: 200px;
       min-width: 0;
       gap: 10px;
     }
     #editor {
-      flex: 1 1 0;
+      flex: 1 1 0px;
+      contain: size;
+      display: flex;
       min-width: 0;
-      min-height: 0;
       background: var(--code-bg);
       border: 1px solid var(--line);
       border-radius: 8px;
-      overflow: hidden;
     }
-    #editor:focus-within { border-color: var(--accent); }
-    #editor .cm-editor { height: 100%; }
+    #editor:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
+    #editor .cm-editor { flex: 1 1 0px; min-width: 0; border-radius: 7px; overflow: hidden; }
     #editor .cm-editor.cm-focused { outline: none; }
+    .hint { font-size: 0.78rem; line-height: 1.5; color: var(--muted); flex-shrink: 0; }
+    kbd { font: 0.95em var(--mono); color: var(--ink); }
+
+    /* ---------- problems ---------- */
+    #problems {
+      flex-shrink: 0;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 14px;
+    }
+    #problems ul { list-style: none; max-height: 7.5rem; overflow-y: auto; padding: 3px; }
+    #problems li + li { margin-top: 6px; }
+    #problems button {
+      display: block; padding: 2px 0; min-height: 24px; border: none; background: none; text-align: left;
+      color: var(--warn); font: 0.82rem/1.5 var(--mono); cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere;
+      text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px;
+    }
+    #problems button:hover { text-decoration-color: currentColor; }
+    #problems p { font: 0.82rem/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
     /* ---------- unified console ---------- */
     #console-pane {
-      flex: 1;
+      flex: 1 0 0px;
       display: flex;
       flex-direction: column;
-      min-height: 60px;
+      min-height: 140px;
       background: var(--code-bg);
       border: 1px solid var(--line);
       border-radius: 8px;
       padding: 10px 14px;
-      overflow: hidden;
     }
     .con-label {
       font: 600 0.75rem var(--ui);
@@ -303,16 +210,19 @@
       flex-shrink: 0;
     }
     #console {
-      flex: 1;
+      flex: 1 1 0px;
+      contain: size;
       overflow-y: auto;
       font: 0.83rem/1.6 var(--mono);
       white-space: pre-wrap;
       word-break: break-word;
       color: var(--ink);
     }
-    #console .con-stdout { color: #d6dde8; }
-    #console .con-stderr { color: #f8a5a5; }
-    #console .con-problem { color: #ffb347; display: block; }
+    #console .con-stdout { color: var(--ink); }
+    #console .con-stderr { color: var(--err); }
+    #console:focus-visible { outline-offset: 4px; }
+    #console .con-problem { color: var(--warn); display: block; }
+    #console .con-help { color: var(--muted); display: block; }
     #console .con-meta { color: var(--faint); display: block; margin-top: 6px; }
     #canvas-pane {
       display: flex;
@@ -329,79 +239,71 @@
     #canvas-pane[hidden] { display: none; }
     #animation-canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; touch-action: none; }
     .b-wrap:has(#canvas-pane:not([hidden])) { width: min(1640px, 100%); }
-    #workbench:has(#canvas-pane:not([hidden])) { flex: 1; gap: 14px; }
+    #workbench:has(#canvas-pane:not([hidden])) { flex: 1 0 0px; min-height: 440px; gap: 14px; }
     #workbench:has(#canvas-pane:not([hidden])) #editor { flex: 3 1 0; }
     #workbench:has(#canvas-pane:not([hidden])) #canvas-pane { flex: 2 1 0; }
-    .b-wrap:has(#canvas-pane:not([hidden])) #console-pane { flex: 0 0 clamp(80px, 12vh, 120px); }
+    .b-wrap:has(#canvas-pane:not([hidden])) #console-pane { flex: 0 0 120px; min-height: 0; }
     @media (max-width: 1100px) {
-      body:has(#canvas-pane:not([hidden])) { height: auto; min-height: 100dvh; overflow: auto; }
-      .b-wrap:has(#canvas-pane:not([hidden])) { flex: none; overflow: visible; }
       #workbench:has(#canvas-pane:not([hidden])) { flex: none; flex-direction: column; }
       #workbench:has(#canvas-pane:not([hidden])) #editor { flex: none; height: max(320px, 52dvh); }
       #workbench:has(#canvas-pane:not([hidden])) #canvas-pane { flex: none; aspect-ratio: 16 / 9; }
     }
-    @media (max-width: 700px) {
-      .b-toolbar { flex-wrap: wrap; }
+
+    /* ---------- narrow windows ---------- */
+    @media (max-width: 820px) {
+      /* iOS Safari zooms the page when a focused control's text is under 16px. */
+      #example-select { font-size: 16px; }
+      #workbench { min-height: clamp(200px, 38dvh, 320px); }
+    }
+    @media (max-width: 520px) {
+      /* Two rows: the picker, Share and the status, then Stop and Run. */
+      .b-status { flex: 1 1 100px; min-width: 0; margin-left: 0; white-space: normal; }
+    }
+
+    /* Forced colours drop every background colour and image, so the states drawn
+       that way are drawn with a line here. */
+    @media (forced-colors: active) {
+      #run-btn { border-color: ButtonText; }
+      .b-toolbar [aria-disabled="true"] { color: GrayText; border-color: GrayText; }
+      #editor .cm-lint-marker { background: CanvasText; forced-color-adjust: none; }
+      #editor .cm-tooltip-autocomplete li[aria-selected] { outline: 2px solid Highlight; outline-offset: -2px; }
     }
   </style>
 </head>
 <body>
-  <div id="gc-banner">
-    WasmGC is not supported in this browser. Use a current Chrome or Firefox (2024+).
-  </div>
+  <!-- Filled by main.js. An alert is read out when text enters it, so the empty box
+       is in the page from the start. -->
+  <div id="gc-banner" role="alert"></div>
 
   <a class="skip-link" href="#editor">Skip to the editor</a>
-  <main id="main" class="b-wrap">
-    <header class="b-head">
-      <div class="wordmark">
-        <svg width="38" height="15" viewBox="120 380 760 300" aria-hidden="true"><path fill="var(--accent)" d="M654.7 405.5 c-16.6 3.7 -43.2 18.4 -60.7 33.1 c-3.7 2.8 -6.4 5.5 -7.4 6.4 c-1.8 0.9 -3.7 0.9 -18.4 -0.9 c-32.2 -4.6 -58.9 -7.4 -93.8 -9.2 c-23.0 -0.9 -87.4 -0.9 -113.1 -0.0 c-83.7 3.7 -162.8 14.7 -182.1 23.9 c-14.7 7.4 -21.1 20.2 -15.6 33.1 c10.1 21.1 69.9 54.3 121.4 68.0 c7.4 1.8 8.3 2.8 10.1 5.5 c6.4 10.1 23.0 24.8 34.9 31.3 c12.9 7.4 27.6 6.4 30.3 -0.9 c2.8 -6.4 -2.8 -12.9 -16.6 -21.1 c-3.7 -2.8 -7.4 -5.5 -7.4 -5.5 c0.0 -0.0 4.6 -0.0 9.2 -0.0 c5.5 -0.0 31.3 0.9 57.9 0.9 l48.7 -0.0 l2.8 2.8 c6.4 7.4 23.0 16.6 35.9 20.2 c8.3 1.8 28.5 1.8 41.4 -0.0 c32.2 -6.4 91.0 -22.1 129.7 -35.9 c14.7 -4.6 16.6 -5.5 19.3 -8.3 c1.8 -3.7 0.0 -7.4 -10.1 -13.8 l-8.3 -5.5 l12.9 -0.0 c14.7 -0.0 23.0 0.9 30.3 3.7 c1.8 1.8 10.1 7.4 17.5 12.9 c30.3 23.9 57.0 36.8 73.6 36.8 c15.6 -0.0 27.6 -16.6 34.0 -52.4 c1.8 -11.0 1.8 -42.3 0.0 -54.3 c-3.7 -23.0 -9.2 -33.1 -18.4 -38.6 c-3.7 -1.8 -5.5 -2.8 -12.9 -2.8 c-14.7 -0.0 -26.7 4.6 -60.7 23.0 c-11.0 5.5 -22.1 11.0 -24.8 12.0 c-10.1 2.8 -20.2 1.8 -47.8 -4.6 l-13.8 -3.7 l6.4 -0.0 c10.1 -0.9 12.9 -3.7 16.6 -17.5 c0.9 -5.5 1.8 -12.0 1.8 -18.4 c0.0 -7.4 0.0 -9.2 -1.8 -13.8 c-2.8 -5.5 -6.4 -7.4 -13.8 -7.4 c-3.7 -0.0 -6.4 -0.0 -7.4 0.9 Z"/></svg>
-        <h1 class="name">medaka</h1>
-      </div>
-      <span class="tag">a practical functional language</span>
-      <!-- Guide/Quickstart are SAME-ORIGIN: build_site.sh now renders docs/guide
-           into site/guide/ beside this page, and the guide's own pages link back
-           here ("← Playground", render_docs.mjs). No target="_blank": these are
-           part of the same site, not an outbound link.
-           The old "Quickstart" href pointed at
-           github.com/.../docs/guide/1.%20Quick%20Start.md — a file that has not
-           existed since the guide was renumbered to 00-…/01-…; it was a live 404
-           on the deployed site.
-           "Stdlib" is same-origin for the same reason (#2384): build_site.sh
-           now renders docs/stdlib into site/stdlib/, index.md and all, and
-           ./stdlib/index.html is the generated reference's own table of
-           contents. The old href pointed off-origin at docs/stdlib/STDLIB.md —
-           the "Plan" design document, which is not the reference, is known
-           stale (it still publishes `replaceWith`, renamed to `mapConst`), and
-           is one of the three notes build_stdlib_docs.sh deliberately does NOT
-           publish. -->
-      <div class="links"><a href="./guide/00-introduction.html">Guide</a><a href="./guide/01-quick-start.html">Quickstart</a><a href="./advanced/index.html">Advanced</a><a href="./stdlib/index.html">Stdlib</a><a href="./blog/index.html">Blog</a><a href="https://github.com/MedakaLang/medaka" target="_blank" rel="noopener">GitHub</a></div>
-      <!-- The same links again for phones, behind a hamburger (CSS shows one of
-           the two per width; see .b-menu). Keep both lists identical. -->
-      <details class="b-menu"><summary aria-label="Site menu">&#9776;</summary><nav class="b-menu-links" aria-label="Site"><a href="./guide/00-introduction.html">Guide</a><a href="./guide/01-quick-start.html">Quickstart</a><a href="./advanced/index.html">Advanced</a><a href="./stdlib/index.html">Stdlib</a><a href="./blog/index.html">Blog</a><a href="https://github.com/MedakaLang/medaka" target="_blank" rel="noopener">GitHub</a></nav></details>
-    </header>
+  <!-- site-header -->
 
-    <div id="funnel-strip">
-      <span><b>The full compiler runs in your browser.</b><br><small>Programs on this page are type-checked and compiled to WebAssembly locally. For project builds, file I/O, and editor tooling, install the native compiler.</small></span>
-      <a href="https://github.com/MedakaLang/medaka#install" target="_blank" rel="noopener">Install &rarr;</a>
-      <button id="funnel-dismiss" aria-label="Dismiss this notice">&#10005;</button>
-    </div>
+  <main id="main" class="b-wrap">
+
+    <section class="intro" aria-label="About Medaka">
+      <h1>The Medaka programming language</h1>
+      <p>Medaka is a statically typed functional language. A function's type also lists the I/O it may do, such as reading files or opening sockets. For example, a function with the result type <code>&lt;FileRead "config/*"&gt; String</code> can read files under <code>config/</code>, but the compiler rejects it if it tries to write a file or open a socket. A function whose type has no angle brackets does no I/O.</p>
+      <p>Medaka is experimental (0.1.0 preview) and is installed from source. Its compiler also runs in this page.</p>
+      <ul class="intro-links">
+        <li><a href="/guide/install">Install Medaka</a></li>
+        <li><a href="/guide/one-page">Medaka in one page</a></li>
+        <li><a href="/guide/">Read the guide</a></li>
+      </ul>
+    </section>
 
     <div class="b-toolbar">
-      <label class="chip" for="example-select">
-        <span class="chip-label">Examples</span>
-        <span id="example-label" class="chip-value">shapes</span>
-        <span class="chip-caret">&#9662;</span>
-        <select id="example-select">
-          <option value="hello">hello</option>
-          <option value="shapes" selected>shapes</option>
-          <option value="pipeline">pipeline</option>
-        </select>
-      </label>
-      <button id="share-btn" class="btn-ghost">Share</button>
-      <span id="status" class="b-status"></span>
-      <button id="pause-btn" class="btn-ghost" hidden>Pause</button>
-      <button id="stop-btn" class="btn-ghost" disabled>Stop</button>
-      <button id="run-btn">&#9654; Run <span class="kbd">&#8984;&#9166;</span></button>
+      <label for="example-select">Example</label>
+      <select id="example-select">
+        <option value="effects">effects</option>
+        <option value="hello">hello</option>
+        <option value="shapes">shapes</option>
+        <option value="pipeline">pipeline</option>
+      </select>
+      <button id="share-btn" class="btn-ghost" type="button">Share</button>
+      <span id="status" class="b-status" role="status"></span>
+      <button id="pause-btn" class="btn-ghost" type="button" hidden>Pause</button>
+      <button id="stop-btn" class="btn-ghost" type="button" aria-disabled="true">Stop</button>
+      <button id="run-btn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter"><span aria-hidden="true">&#9654;</span> Run <span id="run-keys" class="kbd" aria-hidden="true">Ctrl+Enter</span></button>
     </div>
 
     <div id="workbench">
@@ -410,11 +312,18 @@
         <canvas id="animation-canvas" role="img" aria-label="Medaka program drawing"></canvas>
       </div>
     </div>
-    <div id="console-pane">
-      <div class="con-label" id="console-label">Console</div>
+    <p class="hint"><span id="editor-hint">In the editor, <kbd>Tab</kbd> indents. Press <kbd>Esc</kbd>, then <kbd>Tab</kbd>, to leave it.</span> <kbd>F8</kbd> goes to the next problem and <kbd>F2</kbd> shows the type at the cursor.</p>
+    <section id="problems" aria-labelledby="problems-label" hidden>
+      <h2 class="con-label" id="problems-label"></h2>
+      <ul id="problems-list"></ul>
+    </section>
+    <section id="console-pane" aria-labelledby="console-label">
+      <h2 class="con-label" id="console-label">Console</h2>
       <div id="console" role="log" aria-live="polite" aria-labelledby="console-label" tabindex="0"></div>
-    </div>
+    </section>
+    <div id="announcer" class="visually-hidden" role="status"></div>
   </main>
+  <!-- site-footer -->
 
   <script type="module" src="main.js"></script>
 </body>
