@@ -28,6 +28,7 @@ on:
       - 'scripts/make_dist.sh'
       - 'scripts/fetch_toolchain.sh'
       - 'scripts/try_package.sh'
+      - 'scripts/install.sh'
       - 'test/dist_install_smoke_test.mdk'
 
 concurrency:

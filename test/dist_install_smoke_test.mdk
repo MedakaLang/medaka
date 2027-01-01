@@ -12,7 +12,8 @@
 
 import env
 import fs.{isDir, isFile, makeDirAll}
-import string.{trimRight}
+import list.{sort}
+import string.{contains, trimRight}
 import test_process.{underRoot, boundedVerb, withScratchDir}
 import test.{Expectation, fail, pass}
 
@@ -192,3 +193,125 @@ verdict (Ok _) = pass
 
 test "dist_install_smoke: tarball unpacks to a relocatable tree; run, build and execute with MEDAKA_ROOT unset" =
   withScratchDir (scratch => verdict (pipeline scratch))
+
+-- ── scripts/install.sh ───────────────────────────────────────────────────────
+--
+-- The installer with a `curl` that reads files and packages whose `medaka` is a
+-- shell script, so that what it does with a release is seen without one.
+
+-- Writes to the directory $1 a `curl` in bin/ that answers a release's address from
+-- site/, and the releases 1, 2 and 3 of the package in site/, where 3 has a
+-- checksum of other bytes and 4 a medaka that does not run.
+stageReleases : String
+stageReleases =
+  """
+  set -eu
+  cd "$1"
+  mkdir bin site
+  cat > bin/curl <<'CURL'
+#!/bin/sh
+out= url=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+case "$url" in
+  https://api.github.com/*) from=releases.json ;;
+  *) from="${url##*/releases/download/}" ;;
+esac
+cp "$(dirname "$0")/../site/$from" "$out" 2>/dev/null || exit 22
+CURL
+  chmod 755 bin/curl
+  for n in 1 2 3 4; do
+    v="0.1.0-preview.$n"
+    mkdir -p "site/v$v" "tree/medaka-$v"
+    printf '#!/bin/sh\\necho "medaka %s (test)"\\n' "$v" > "tree/medaka-$v/medaka"
+    [ "$n" != 4 ] || printf '#!/bin/sh\\necho "GLIBC_9.99 not found"; exit 1\\n' > "tree/medaka-$v/medaka"
+    chmod 755 "tree/medaka-$v/medaka"
+    for system in linux-x86_64 linux-arm64 macos-arm64; do
+      tar -C tree -czf "site/v$v/medaka-$v-$system.tar.gz" "medaka-$v"
+    done
+    (cd "site/v$v" && if command -v sha256sum >/dev/null; then sha256sum -- *.tar.gz; else shasum -a 256 -- *.tar.gz; fi > SHA256SUMS)
+  done
+  sed 's/^......../00000000/' site/v0.1.0-preview.3/SHA256SUMS > sums
+  mv sums site/v0.1.0-preview.3/SHA256SUMS
+  printf '[\\n  {\\n    "url": "x",\\n    "tag_name": "v0.1.0-preview.2",\\n    "name": "Medaka"\\n  }\\n]\\n' > site/releases.json
+  """
+
+-- Runs the installer over the staged releases: its exit code and what it printed.
+install : String -> List String -> <Exec, IO> Result String (Int, String)
+install scratch args = match (boundedVerb
+  "sh"
+  ([
+      "-c",
+      "here=\"$1\"; shift; PATH=\"$here/bin:$PATH\" exec sh \"$@\" 2>&1",
+      "install",
+      scratch,
+      underRoot "scripts/install.sh",
+      "--prefix",
+      "\{scratch}/home",
+    ]
+    ++ args))
+  Err e => Err "could not run install.sh: \{e}"
+  Ok (code, out, _) => Ok (code, out)
+
+-- The version the installed `medaka` link answers with.
+inUse : String -> <Exec> Result String String
+inUse scratch = do
+  (_, out, _) <- boundedVerb "\{scratch}/home/bin/medaka" ["--version"]
+  Ok (trimRight out)
+
+-- Installs with [args], wanting success and then [version] in use.
+installs : String -> List String -> String -> <Exec, IO> Result String Unit
+installs scratch args version = do
+  (code, out) <- install scratch args
+  _ <- if code /= 0 then Err "install \{debug args} failed: \{out}" else Ok ()
+  used <- inUse scratch
+  expectOut "medaka \{version} (test)" used
+
+-- Installs with [args], wanting a refusal that says [reason] and [version] still in use.
+refuses : String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String Unit
+refuses scratch args reason version = do
+  (code, out) <- install scratch args
+  _ <- if code == 0 || not (contains reason out) then
+    Err
+      "install \{debug args} should fail with '\{reason}', got \{intToString code}: \{out}"
+  else
+    Ok ()
+  used <- inUse scratch
+  expectOut "medaka \{version} (test)" used
+
+installerPipeline : String -> <Exec, IO, FileRead> Result String Unit
+installerPipeline scratch = do
+  (code, _, err) <- boundedVerb "sh" ["-c", stageReleases, "stage", scratch]
+  _ <- if code /= 0 then Err "could not stage the releases: \{err}" else Ok ()
+  _ <- installs scratch ["--version", "0.1.0-preview.1"] "0.1.0-preview.1"
+  _ <- installs scratch [] "0.1.0-preview.2"
+  _ <- installs scratch ["--version", "v0.1.0-preview.1"] "0.1.0-preview.1"
+  _ <- refuses
+    scratch
+    ["--version", "0.1.0-preview.3"]
+    "does not match its published SHA-256"
+    "0.1.0-preview.1"
+  _ <- refuses
+    scratch
+    ["--version", "0.1.0-preview.4"]
+    "does not run on this system: GLIBC_9.99 not found"
+    "0.1.0-preview.1"
+  _ <- refuses
+    scratch
+    ["--version", "0.1.0-preview.9"]
+    "could not download"
+    "0.1.0-preview.1"
+  kept <- mapErr display (listDir "\{scratch}/home/versions")
+  if sort kept == ["0.1.0-preview.1", "0.1.0-preview.2"] then
+    Ok ()
+  else
+    Err "versions/ holds \{debug kept}"
+
+test "install.sh takes the newest or a named release, and a bad one leaves the old in use" =
+  withScratchDir (scratch => verdict (installerPipeline scratch))

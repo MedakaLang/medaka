@@ -8,6 +8,7 @@
 # No clang is installed on Linux, so the one that runs is the package's own.
 set -eu
 
+here="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 tarball="$1"
 work="$(mktemp -d)"
 say() { printf '\n== %s\n' "$*"; }
@@ -30,10 +31,10 @@ if [ "$(uname -s)" = Linux ]; then
   have gzip || install_packages gzip gzip
 fi
 
-say "unpack"
-mkdir "$work/install" "$work/project"
-tar -C "$work/install" -xzf "$tarball"
-PATH="$(echo "$work"/install/medaka-*):$PATH"
+say "install"
+mkdir "$work/project"
+sh "$here/install.sh" --prefix "$work/install" --from "$tarball"
+PATH="$work/install/bin:$PATH"
 export PATH
 cd "$work/project"
 
