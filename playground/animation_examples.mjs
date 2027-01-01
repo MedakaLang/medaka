@@ -2,28 +2,27 @@
 // opens with. squiggle_test.mjs compiles each text example and makes the edit that
 // the first one's comment proposes.
 export const TEXT_EXAMPLES = {
-  effects: `-- A function's type lists its effects in angle brackets.
--- \`report\` lists <Stdout>, so it may print. \`total\` may not.
--- Press Run. Then delete the \`--\` in \`total\`. The compiler rejects the program,
--- because \`total\` does not list <Stdout>.
+  effects: `-- Rows are inferred: put the cursor on a name and press F2 for its type.
 
-data Expense = Expense { item : String, amount : Int }
+traced : String -> (a -> <e> b) -> a -> <Stdout | e> b
+traced name f x =
+  println "calling \\{name}"
+  f x
 
-total : List Expense -> Int
-total expenses =
-  --println "adding up \\{length expenses} expenses"
-  sum (map (e => e.amount) expenses)
+-- Inferred: String -> <FileRead "config/*"> Result String String
+loadConfig name = readFile ("config/" ++ name ++ ".toml")
 
-report : List Expense -> <Stdout> Unit
-report expenses =
-  each (e => println "\\{e.item}: \\{e.amount}") expenses
-  println "total: \\{total expenses}"
+-- The row is empty, so deleting the \`--\` below is a type error.
+total : List Int -> Int
+total xs =
+  --println "adding \\{xs}"
+  sum xs
 
-main = report [
-  Expense { item = "coffee", amount = 4 },
-  Expense { item = "train", amount = 32 },
-  Expense { item = "lunch", amount = 11 },
-]
+-- Here \`e\` is empty, then <FileRead "config/*">.
+-- The second call returns an \`Err\`: \`..\` leaves config/.
+main =
+  println (traced "total" total [4, 32, 11])
+  println (traced "loadConfig" loadConfig "../secret")
 `,
   hello: `-- Medaka playground: edit this program and press Run.
 

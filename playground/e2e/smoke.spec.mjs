@@ -43,7 +43,7 @@ if (!BASE_URL || !SCREENSHOT_DIR || !ENGINES[ENGINE]) {
 const EXPECTED_FAIL = {};
 
 // stdout of the default program (EXAMPLES.shapes in main.js), as `medaka run` prints it.
-const DEFAULT_OUTPUT = 'lunch: 11\ntotal: 47\n';
+const DEFAULT_OUTPUT = 'calling total\n47\n';
 const FOOTER = 'Compiled and ran in ';
 const TYPE_ERROR_SAMPLE = 'main = println (1 + "hello")\n';
 const OVERLAP = fs.readFileSync(
