@@ -775,18 +775,26 @@ function markdownFooter({ siteUrl, stamp }, name) {
 // ── contents ────────────────────────────────────────────────────────────────
 const tocEntry = (h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`;
 
-// The stage a diagnostic code's first letter stands for
-// (compiler/DIAGNOSTIC-CODES-DESIGN.md).
-const CODE_FAMILIES = { L: 'Token errors', P: 'Syntax errors', R: 'Name and module errors', T: 'Type errors',
-  W: 'Warnings', E: 'Run-time errors', B: 'Build errors' };
 const LONG_CONTENTS = 40;
 
-// "On this page", as list items. A catalog such as the diagnostic codes has one
-// `##` heading per entry and about two hundred of them; past LONG_CONTENTS those
-// are put in closed groups, by the family of the code, or else by the first letter
-// after whatever all the names share (`rule-`). A heading that is no catalog entry,
-// being more than one word, stays on its own.
+const tocGroup = (label, entries, count) => `<li><details class="toc-group">\n<summary>${label}: ${count}</summary>\n<ul>\n`
+  + `${entries.map(tocEntry).join('\n')}\n</ul>\n</details></li>`;
+
+// "On this page", as list items. A catalog has one heading per entry, which is a
+// single word, and past LONG_CONTENTS its entries are put in closed groups. Entries
+// that are `###` headings, as the diagnostic codes are, go under their `##` heading,
+// which the group lists first. Entries that are `##` headings are grouped by the
+// first letter after whatever all the names share (`rule-`), and a heading that is
+// no entry stays on its own.
 export function contentsList(toc) {
+  if (toc.filter((h) => h.depth === 3 && !/\s/.test(h.text)).length > LONG_CONTENTS) {
+    const parts = [];
+    for (const h of toc) {
+      if (h.depth === 2 || parts.length === 0) parts.push([h]);
+      else parts.at(-1).push(h);
+    }
+    return parts.map((p) => (p.length === 1 ? tocEntry(p[0]) : tocGroup(p[0].text, p, p.length - 1))).join('\n');
+  }
   const top = toc.filter((h) => h.depth === 2);
   const isEntry = (h) => h.depth === 2 && !/\s/.test(h.text);
   const names = top.filter(isEntry).map((h) => h.text);
@@ -797,14 +805,12 @@ export function contentsList(toc) {
   const items = [];
   for (const h of top) {
     if (!isEntry(h)) { items.push(tocEntry(h)); continue; }
-    const code = h.text.match(/^([A-Z])-[A-Z]/)?.[1];
-    const label = code ? `${CODE_FAMILIES[code] ?? 'Other codes'} (${code}-)` : `${shared}${h.text[shared.length]}…`;
+    const label = `${shared}${h.text[shared.length]}…`;
     if (!groups.has(label)) { groups.set(label, []); items.push(label); }
     groups.get(label).push(h);
   }
   return items.map((item) => (!groups.has(item) ? item
-    : `<li><details class="toc-group">\n<summary>${item}: ${groups.get(item).length}</summary>\n<ul>\n`
-      + `${groups.get(item).map(tocEntry).join('\n')}\n</ul>\n</details></li>`)).join('\n');
+    : tocGroup(item, groups.get(item), groups.get(item).length))).join('\n');
 }
 
 // ── page shell ──────────────────────────────────────────────────────────────

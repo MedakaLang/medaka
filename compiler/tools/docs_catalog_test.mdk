@@ -131,8 +131,8 @@ test "a code the compiler does not report says so" =
 test "a code is explained by its section of the errors page, when it has one" =
   let page = Str.join "\n" [
     "# Errors", "", "## One", "", "### `E-A`", "", "What it means.", "",
-    "#### Fix", "", "Do this.", "", "## Two", "", "Of a group.", "", "### `E-C`",
-    "", "Not asked for."
+    "#### Fix", "", "Do this.", "", "## Two", "", "Of a group.", "",
+    "### `E-C`", "", "Not asked for."
   ]
   let rows = ["| `E-A` | live | a thing |", "| `E-B` | live | old |"]
   let shown e = (e.id, e.file, e.line, e.body)
@@ -215,8 +215,9 @@ citedText : DocEntry -> String
 citedText e = match e.kind
   StdlibMethod => "`\{optionOr "" e.parent}`"
   StdlibModule | SyntaxSection | GuideSection => "# "
-  StdlibValue | StdlibType | StdlibInterface | StdlibInstance => "`\{e.name}`"
-  RemovedSyntax | DiagnosticCode | Idiom => "| "
+  StdlibValue | StdlibType | StdlibInterface | StdlibInstance | DiagnosticCode =>
+    "`\{e.name}`"
+  RemovedSyntax | Idiom => "| "
 
 test "every cited line holds what it is cited for" = onCheckout (catalog =>
   let files = unique (map (e => e.file) catalog.entries)

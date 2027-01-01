@@ -122,7 +122,7 @@ off (WCAG 2.1.4).
 
 `/reference/` is `docs/reference/*.md` plus the `--page` lines of
 `build_reference_docs.sh`, for pages whose source lives elsewhere. The header of that
-script says how a page joins. On a page with more than forty one-word `##` headings,
+script says how a page joins. On a page with more than forty one-word headings,
 such as the diagnostic codes, "On this page" puts them in closed groups, under the
 page's own `##` headings when the entries are `###` headings.
 
