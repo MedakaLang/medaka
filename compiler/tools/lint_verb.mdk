@@ -25,8 +25,8 @@ import tools.lint_baseline.{
 }
 import tools.lint_cmd.{
   explainRule, lintCacheCtx, renderRuleRowsJson, renderRuleRowsNames,
-  renderRuleRowsText, rulesPageMarkdown, selectRuleRows, runLintJsonCmd,
-  lintFilesToDiagTriples, baselineFileCodes, runProjectReport,
+  renderRuleRowsText, rulesPageMarkdown, rulesReferenceMarkdown, selectRuleRows,
+  runLintJsonCmd, lintFilesToDiagTriples, baselineFileCodes, runProjectReport,
   resolveLintTargets, lintFilesGo, LintRun(..), BaselineSource(..), lintRunOf,
   inactiveInternalRuleUse, settingsFault
 }
@@ -105,7 +105,9 @@ lintArgSpec =
         "report only the findings that the files changed since a commit added",
       value ["--since"] "REV" "with --changed: the commit to compare with",
       switch ["--list-rules"] "list every rule with its metadata",
-      switch ["--markdown"] "with --list-rules: render docs/ops/LINT-RULES.md",
+      switch
+        ["--markdown"]
+        "with --list-rules: render docs/ops/LINT-RULES.md, or docs/reference/lint-rules.md with --scope=universal",
       value
         ["--scope"]
         "universal|internal"
@@ -138,7 +140,8 @@ runLintCmd argv0 =
 
 -- Flags that mean nothing to a registry view are rejected rather than accepted
 -- and ignored.  `--json` is meaningful to `--list-rules` only, and `--markdown`
--- is the page renderer, so it takes no filter or format flag.
+-- renders a page, so it takes no format flag and no filter but `--scope=universal`,
+-- which names the page for users.
 lintRunFlags : List String
 lintRunFlags = [
   "--fix",
@@ -185,8 +188,12 @@ assertRegistryViewFlags mode banned a =
 
 assertMarkdownTakesNoFilter : Args -> <IO> Unit
 assertMarkdownTakesNoFilter a =
+  let scopes =
+    if flagValue "--scope" a == Some "universal" then [] else ["--scope"]
   let bad =
-    filter (flagGiven a) ["--json", "--names", "--scope", "--ratchet", "--tier"]
+    filter
+      (flagGiven a)
+      (["--json", "--names", "--ratchet", "--tier"] ++ scopes)
   if not (isEmpty bad) then
     dieMsg
       "medaka lint: \{joinWith ", " bad} cannot be combined with --markdown"
@@ -207,7 +214,10 @@ assertNoListOnlyFlags a =
 runLintListRules : Args -> <IO> Unit
 runLintListRules a =
   if flag "--markdown" a then
-    putStr rulesPageMarkdown
+    putStr (if isSome (flagValue "--scope" a) then
+      rulesReferenceMarkdown
+    else
+      rulesPageMarkdown)
   else
     let picked =
       selectRuleRows

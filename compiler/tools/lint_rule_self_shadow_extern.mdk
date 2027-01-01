@@ -30,7 +30,7 @@ rule =
       summary =
         "top-level binding unconditionally forwards to itself (`f s = f s`, `x = x`) — an infinite self-recursion, not a forward to a same-named extern (#266)",
       doc =
-        "A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call (#266).\n\nBefore:\n  strLen s = strLen s\nAfter:\n  call the extern under its real name",
+        "A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call.\n\nBefore:\n  strLen s = strLen s\nAfter:\n  call the extern under its real name",
       category = Correctness,
       scope = Universal,
       ratchet = Gated,

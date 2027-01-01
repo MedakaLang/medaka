@@ -41,7 +41,7 @@ rule =
       summary =
         "`not (p x)` where `p` has a defined complement predicate (`isEmptyL`/`isSome`/`isOk` & inverses). Call the complement directly",
       doc =
-        "Negating a predicate that has a defined complement (`isEmptyL`/`isSome`/`isOk` and their inverses) is clearer as a call to the complement.\n\nBefore:\n  not (isSome x)\nAfter:\n  isNone x",
+        "Negating a predicate that has a defined complement (`isSome` and `isNone`, `isOk` and `isErr`) is clearer as a call to the complement.\n\nBefore:\n  not (isSome x)\nAfter:\n  isNone x",
       category = Style,
       scope = Universal,
       ratchet = Gated,

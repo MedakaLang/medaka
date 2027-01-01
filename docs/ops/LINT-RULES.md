@@ -109,7 +109,7 @@ After:
 
 top-level function reimplements a stdlib function under a different name (same declared signature) (STYLE §7a)
 
-A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. The rule compares against the stdlib signature index. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.
+A top-level function whose declared signature equals that of an exported stdlib function, and whose body does the same work, reimplements the stdlib under another name. A function whose body calls the stdlib function as one part of a larger computation builds on it and is not flagged; one whose whole body is that call, its arguments forwarded, reordered or fixed, is. A candidate for an export of a domain module (regex, path, json and the like, anything but the list, text, number and container modules) must name that domain, in its own name or its file's. Call the stdlib function.
 
 ```
 Before:
@@ -192,7 +192,7 @@ After:
 
 top-level value/function binding has no sibling type signature (name : Type). Add one (Haskell -Wmissing-signatures)
 
-A top-level binding without a sibling type signature has an inferred type that changes silently when its body does. Write the signature (Haskell -Wmissing-signatures).
+A top-level binding without a sibling type signature has an inferred type that changes silently when its body does. Write the signature.
 
 ```
 Before:
@@ -288,7 +288,7 @@ After:
 
 `not (p x)` where `p` has a defined complement predicate (`isEmptyL`/`isSome`/`isOk` & inverses). Call the complement directly
 
-Negating a predicate that has a defined complement (`isEmptyL`/`isSome`/`isOk` and their inverses) is clearer as a call to the complement.
+Negating a predicate that has a defined complement (`isSome` and `isNone`, `isOk` and `isErr`) is clearer as a call to the complement.
 
 ```
 Before:
@@ -301,7 +301,7 @@ After:
 
 2-arm `match` on Option/Result that reconstructs the failure ctor and re-wraps the success ctor. That IS a functor `map` (hlint 'use fmap')
 
-A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map` (hlint "use fmap"). The constructors say what type is matched on and `map` does not, so the fix is unsafe unless the enclosing declaration has a signature or the scrutinee says its own type.
+A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map`. The constructors say what type is matched on and `map` does not, so the fix is unsafe unless the enclosing declaration has a signature or the scrutinee says its own type.
 
 ```
 Before:
@@ -368,7 +368,7 @@ After:
 
 private (unexported) top-level binding is unreachable from the file's exports/main/doctests. Dead code (Haskell -Wunused-top-binds)
 
-A private top-level binding that nothing reachable from the file's exports, `main` or doctests uses is dead code (Haskell -Wunused-top-binds). Delete it or export it.
+A private top-level binding that nothing reachable from the file's exports, `main` or doctests uses is dead code. Delete it or export it.
 
 ```
 Before:
@@ -436,7 +436,7 @@ After:
 
 top-level binding unconditionally forwards to itself (`f s = f s`, `x = x`) — an infinite self-recursion, not a forward to a same-named extern (#266)
 
-A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call (#266).
+A top-level binding that unconditionally forwards to itself (`f s = f s`, `x = x`) is an infinite recursion, usually an extern wrapper that forgot it shadows the extern it meant to call.
 
 ```
 Before:
