@@ -12,7 +12,7 @@
 //   node render_docs.mjs --src <dir> --out <dir> [options]
 //   node render_docs.mjs --fill <template.html> <out.html>
 //                      fill a hand-written page's <!-- site-head --> and
-//                      <!-- site-header --> comments (404.html)
+//                      <!-- site-header --> comments (404.html, search.html)
 //
 // Options
 //   --src <dir>        input directory to enumerate `*.md` from   (required)
@@ -783,6 +783,40 @@ function markdownFooter({ siteUrl, stamp }, name) {
   return `\n---\n\n${built}Web page: ${siteUrl}/${name === 'index' ? '' : name}\n`;
 }
 
+// ── contents ────────────────────────────────────────────────────────────────
+const tocEntry = (h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`;
+
+// The stage a diagnostic code's first letter stands for
+// (compiler/DIAGNOSTIC-CODES-DESIGN.md).
+const CODE_FAMILIES = { L: 'characters and tokens', P: 'syntax', R: 'names and modules', T: 'types', W: 'warnings', E: 'running', B: 'building' };
+const LONG_CONTENTS = 40;
+
+// "On this page", as list items. A catalog such as the diagnostic codes has one
+// `##` heading per entry and about two hundred of them; past LONG_CONTENTS those
+// are put in closed groups, by the family of the code, or else by the first letter
+// after whatever all the names share (`rule-`). A heading that is no catalog entry,
+// being more than one word, stays on its own.
+export function contentsList(toc) {
+  const top = toc.filter((h) => h.depth === 2);
+  const isEntry = (h) => h.depth === 2 && !/\s/.test(h.text);
+  const names = top.filter(isEntry).map((h) => h.text);
+  if (names.length <= LONG_CONTENTS) return toc.map(tocEntry).join('\n');
+  let shared = names[0].match(/^[^-]*-/)?.[0] ?? '';
+  if (!names.every((n) => n.startsWith(shared))) shared = '';
+  const groups = new Map();   // label → entries
+  const items = [];
+  for (const h of top) {
+    if (!isEntry(h)) { items.push(tocEntry(h)); continue; }
+    const code = h.text.match(/^([A-Z])-[A-Z]/)?.[1];
+    const label = code ? `${code}-: ${CODE_FAMILIES[code] ?? 'other'}` : `${shared}${h.text[shared.length]}…`;
+    if (!groups.has(label)) { groups.set(label, []); items.push(label); }
+    groups.get(label).push(h);
+  }
+  return items.map((item) => (!groups.has(item) ? item
+    : `<li><details class="toc-group">\n<summary>${item} (${groups.get(item).length})</summary>\n<ul>\n`
+      + `${groups.get(item).map(tocEntry).join('\n')}\n</ul>\n</details></li>`)).join('\n');
+}
+
 // ── page shell ──────────────────────────────────────────────────────────────
 function pageShell(set, { name, title, body, toc, ogImage, ogImageAlt, description, source }) {
   const at = set.sequence.findIndex((p) => p.name === name);
@@ -815,7 +849,7 @@ function pageShell(set, { name, title, body, toc, ogImage, ogImageAlt, descripti
   // "On this page" is there twice and the stylesheet shows one: a closed
   // <details> under the title, or the same list in the right margin of a wide
   // window. One entry is no list.
-  const entries = toc.map((h) => `<li class="toc-h${h.depth}"><a href="#${h.id}">${h.text}</a></li>`).join('\n');
+  const entries = contentsList(toc);
   const hasToc = toc.length > 1;
   const tocInline = `<details class="toc">\n<summary>On this page</summary>\n<ul>\n${entries}\n</ul>\n</details>\n`;
   const tocSide = `<nav class="toc toc-side" aria-labelledby="toc-title">\n`
@@ -891,12 +925,14 @@ function indexPage(set) {
   };
 }
 
-// 404.html is written by hand and served at any address, so its links start at
-// the root. Only the parts every page shares are filled in.
+// 404.html and search.html are written by hand. 404.html is served at any address,
+// so their links start at the root. Only the parts every page shares are filled in.
 export function fillTemplate(html, repoRoot) {
+  const bare = '<!-- site-header without search -->';
+  const search = !html.includes(bare);
   const parts = {
     '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
-    '<!-- site-header -->': siteHeader({ root: '/', repoRoot }),
+    [search ? '<!-- site-header -->' : bare]: siteHeader({ root: '/', repoRoot, search }),
   };
   for (const [mark, text] of Object.entries(parts)) {
     if (html.split(mark).length !== 2) throw new Error(`the template must contain ${mark} once`);

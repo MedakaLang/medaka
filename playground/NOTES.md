@@ -18,6 +18,12 @@ handoff contract for the slices that build on top of it.
 | `build_{guide,advanced_docs,stdlib_docs,reference_docs}.sh` | One entry point per doc set: `docs/guide` → `playground/site-guide/`, and so on. |
 | `guide_render_test.mjs` | Assertions over one doc set's render, the palette, and `docs.js`. |
 | `site_check.mjs` | Static checks over the rendered sets together: links between them, page structure. `build_site.sh` runs it too. |
+| `search.html`, `search.js` | The `/search` page. |
+| `search_rank.mjs` | What a query finds, best first: a pure function of the index and the query. |
+| `search_answers.mjs` | Queries no word match answers: symbols, and words from other languages. Hand-written. |
+| `build_search_index.mjs` | Writes `site/search-index.json` from `docs/stdlib/inventory.json` and the rendered pages. |
+| `search_test.mjs` | The queries with the first result each must have, and that the index misses no library name. |
+| `build_llms.mjs` | Writes `site/llms.txt`. |
 | `build_sitemap.mjs` | Writes `site/sitemap.xml` from the pages' canonical links. |
 
 Everything except `build_marked.sh` runs offline: `bash playground/build_guide.sh`
@@ -95,11 +101,27 @@ An anchor written for GitHub (`#removed--do-not-use`) becomes ours
 Each page has a Markdown copy beside it (`/guide/foo.md`): the source with its links
 made absolute, those to pages of the site going to their Markdown copies.
 
+## Search
+
+The field in every header is an ordinary form that requests `/search?q=…`. That page
+fetches the index (about 150 KB compressed; `search_test.mjs` holds the limit) and lists
+what `search_rank.mjs` finds; no other page fetches it. The header comment of
+`search_rank.mjs` gives the order of the classes of match.
+
+When a query finds the wrong thing, add it to `QUERIES` in `search_test.mjs` with the
+result it should have. If the answer is a page that uses none of the query's words, add a
+row to `search_answers.mjs`. The index build stops when a row names a section that is no
+longer there.
+
+There is no keyboard shortcut for the field: a single-key one needs a way to switch it
+off (WCAG 2.1.4).
+
 ## Adding a reference page
 
 `/reference/` is `docs/reference/*.md` plus the `--page` lines of
 `build_reference_docs.sh`, for pages whose source lives elsewhere. The header of that
-script says how a page joins.
+script says how a page joins. On a page with more than forty one-word `##` headings,
+such as a list of diagnostic codes, "On this page" puts them in closed groups.
 
 ## Where it runs
 

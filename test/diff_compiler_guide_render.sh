@@ -18,7 +18,7 @@
 #
 # It also makes the renderer's inputs DERIVABLE by preflight: this file's live
 # references to playground/guide_render_test.mjs, playground/render_docs.mjs,
-# playground/site_check.mjs, playground/build_guide.sh,
+# playground/site_check.mjs, playground/search_test.mjs, playground/build_guide.sh,
 # playground/build_advanced_docs.sh, playground/build_stdlib_docs.sh and
 # playground/build_reference_docs.sh are what test/preflight.sh's `_consumes` scan
 # reads to map a change in any of those back to this gate. Do not demote those
@@ -50,6 +50,7 @@ ADVANCED_BUILDER="$ROOT/playground/build_advanced_docs.sh"
 STDLIB_BUILDER="$ROOT/playground/build_stdlib_docs.sh"
 REFERENCE_BUILDER="$ROOT/playground/build_reference_docs.sh"
 SITE_CHECK="$ROOT/playground/site_check.mjs"
+SEARCH_TEST="$ROOT/playground/search_test.mjs"
 MARKED="$ROOT/playground/vendor/marked/marked.js"
 SRC="$ROOT/docs/guide"
 ADVANCED_SRC="$ROOT/docs/advanced"
@@ -61,7 +62,7 @@ REFERENCE_SRC="$ROOT/docs/reference"
 STDLIB_EXCLUDE="$(sed -n 's/^  --exclude \(.*\) \\$/\1/p' "$STDLIB_BUILDER")"
 
 fail=0
-for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER" "$SITE_CHECK" "$MARKED"; do
+for f in "$TEST" "$RENDERER" "$BUILDER" "$ADVANCED_BUILDER" "$STDLIB_BUILDER" "$REFERENCE_BUILDER" "$SITE_CHECK" "$SEARCH_TEST" "$MARKED"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: missing ${f#"$ROOT"/}" >&2
     fail=1
@@ -256,4 +257,7 @@ done
 # the structure of every page.
 echo "-- site_check.mjs over the four rendered sets"
 node "$SITE_CHECK" "$OUT" || exit 1
+
+echo "-- search over the four rendered sets"
+node "$SEARCH_TEST" "$OUT" || exit 1
 echo "PASS: diff_compiler_guide_render"

@@ -82,6 +82,7 @@ fi
 # Playwright release drives its own browser builds.
 WANT_PW="$(node -p 'require(process.argv[1]).devDependencies.playwright' "$HERE/package.json")"
 HAVE_PW="$(node -p 'require(process.argv[1]).version' "$HERE/node_modules/playwright/package.json" 2>/dev/null || echo none)"
+[ -d "$HERE/node_modules/axe-core" ] || HAVE_PW="none, or no axe-core"
 if [ "$HAVE_PW" != "$WANT_PW" ]; then
   echo "Installing e2e devDependencies (playwright $WANT_PW, found $HAVE_PW) ..."
   (cd "$HERE" && npm ci --no-audit --no-fund)

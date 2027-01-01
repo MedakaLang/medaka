@@ -80,6 +80,10 @@ export function pageFaults(html, navLabels) {
   const email = open.match(/[\w.+-]+@[\w-]+\.[\w.]+/);
   expect(!email, `has "${email?.[0]}" where Cloudflare would rewrite it as an email address`);
 
+  // The search form, in the header and in the menu, each field with its own label.
+  const forms = [...html.matchAll(/<form class="site-search" role="search" action="\.\.\/search" method="get">\n<label [^>]*for="([^"]+)">[^<]+<\/label>\n<input type="search" id="([^"]+)" name="q"/g)];
+  expect(forms.length === 2 && forms.every(([, label, id]) => label === id), `has ${forms.length} labelled search form(s), not 2`);
+
   const navs = [...html.matchAll(/<nav[^>]*aria-label="Site">([\s\S]*?)<\/nav>/g)];
   expect(navs.length === 2, `has ${navs.length} copies of the site navigation, not 2`);
   for (const [, nav] of navs) {
@@ -158,6 +162,9 @@ export function siteFaults(site, { complete = false } = {}) {
     if (/<!-- site-/.test(notFound)) report('/404.html', 'was not filled in');
     for (const [, href] of notFound.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
       if (!/^(?:https:\/\/|\/|#)/.test(href)) report('/404.html', `has the relative address ${href}; it is served at any depth`);
+    }
+    for (const f of ['search.html', 'search.js', 'search_rank.mjs', 'search-index.json', 'llms.txt']) {
+      if (!existsSync(join(site, f))) faults.push(`/${f}: is missing`);
     }
     const map = readFileSync(join(site, 'sitemap.xml'), 'utf8');
     for (const [path, page] of pages) {

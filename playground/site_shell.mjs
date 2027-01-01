@@ -49,8 +49,9 @@ export function headLinks(root, stylesheet) {
 }
 
 // `here` is the page's own path from the site's root ('guide/install'), which
-// marks the page's item, and its doc set's.
-export function siteHeader({ root, repoRoot, here = null }) {
+// marks the page's item, and its doc set's. `search` is false on /search, which is
+// the field.
+export function siteHeader({ root, repoRoot, here = null, search = true }) {
   const section = here === null ? null : here.split('/')[0];
   const items = siteNav(repoRoot).map((item) => {
     const current = here === null ? ''
@@ -58,8 +59,15 @@ export function siteHeader({ root, repoRoot, here = null }) {
       : item.section === section ? ' aria-current="true"' : '';
     return `<li><a href="${escapeHtml(item.url ?? root + item.path)}"${current}>${item.label}</a></li>`;
   }).join('\n');
-  // The list is there twice, as a row and as a menu, and the stylesheet shows one
-  // of them: a closed <details> cannot be opened from a stylesheet.
+  // An ordinary form that requests /search?q=…; it needs no script here.
+  const searchForm = (id) => (!search ? '' : `<form class="site-search" role="search" action="${root}search" method="get">
+<label class="visually-hidden" for="${id}">Search the documentation</label>
+<input type="search" id="${id}" name="q" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="submit">Search</button>
+</form>
+`);
+  // The list and the form are there twice, in the row and in a menu, and the
+  // stylesheet shows one of each: a closed <details> cannot be opened from a stylesheet.
   return `<header class="site-nav">
 <a class="site-home" href="${root}"><img src="${root}favicon.svg" alt="" width="24" height="24"><span>Medaka</span></a>
 <nav class="site-nav-links" aria-label="Site">
@@ -68,7 +76,7 @@ ${items}
 </ul>
 </nav>
 <div class="site-nav-tools">
-<div class="theme-control" hidden>
+${searchForm('site-search')}<div class="theme-control" hidden>
 <label class="visually-hidden" for="theme-select">Theme</label>
 <select id="theme-select">
 <option value="system">System theme</option>
@@ -78,11 +86,13 @@ ${items}
 </div>
 <details class="site-nav-menu">
 <summary>Menu</summary>
-<nav aria-label="Site">
+<div class="site-menu-panel">
+${searchForm('site-search-menu')}<nav aria-label="Site">
 <ul>
 ${items}
 </ul>
 </nav>
+</div>
 </details>
 </div>
 </header>`;

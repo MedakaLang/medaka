@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search — Medaka</title>
+<meta name="description" content="Search the Medaka guide, the standard library, and the reference.">
+<meta name="robots" content="noindex">
+<!-- site-head -->
+<script type="module" src="/search.js"></script>
+<!-- build_site.sh fills in the site comments with render_docs.mjs. The header here
+     has no search field of its own, because the page is one. search.js fills in the
+     results; without it, the links below are what the page offers. -->
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<!-- site-header without search -->
+<div class="layout">
+<main>
+<article id="content" tabindex="-1">
+<h1>Search</h1>
+<form class="search-form" role="search" action="/search" method="get">
+<label for="q">Search the documentation</label>
+<div>
+<input type="search" id="q" name="q" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="submit">Search</button>
+</div>
+</form>
+<p id="search-count" role="status"></p>
+<ol id="search-results"></ol>
+<div id="search-help">
+<noscript><p>Results are found by a script, and this browser is not running it.</p></noscript>
+<p>The <a href="/stdlib/">library index</a> lists every function and type by module.
+The <a href="/guide/">guide</a> and the <a href="/reference/">reference</a> each have a
+list of their pages.</p>
+</div>
+</article>
+</main>
+</div>
+<div class="visually-hidden" role="status" id="page-status"></div>
+</body>
+</html>

@@ -72,7 +72,7 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { renderDocSet, classifyRunnable, decodeEntities, shippedModules } from './render_docs.mjs';
+import { contentsList, renderDocSet, classifyRunnable, decodeEntities, shippedModules } from './render_docs.mjs';
 import { pageFaults } from './site_check.mjs';
 import { THEME_INIT, siteNav } from './site_shell.mjs';
 import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds } from './docs.js';
@@ -241,6 +241,7 @@ function pageStructure(dir) {
   plant('rel="icon"', 'rel="other"', 'icon');
   plant('type="text/markdown"', 'type="x"', 'Markdown copy');
   plant('<li><a href="../blog/">Blog</a></li>', '', 'site navigation');
+  plant('<label class="visually-hidden" for="site-search">', '<label class="visually-hidden" for="site">', 'labelled search form');
   plant('</article>', '<iframe src="x"></iframe></article>', 'iframe with no title');
   plant(THEME_INIT, '', 'theme before its stylesheets');
   check(html.includes('id="one-thing">One <code>thing</code></h2><a class="anchor" href="#one-thing" aria-label="Link to section One thing">'),
@@ -251,6 +252,19 @@ function pageStructure(dir) {
     'structure: the footer names the version, the commit and its date');
   check(/guide\/" aria-current="true"/.test(html) && /<a href="p" aria-current="page"/.test(html), 'structure: the page marks its section and itself as current');
   note('page structure: a rendered page is clean, and each planted fault is reported');
+
+  // A catalog page, such as the diagnostic codes, has too many headings to list flat.
+  const heading = (text) => ({ id: text.toLowerCase(), depth: 2, text });
+  const codes = ['How to read a code', ...['R', 'T'].flatMap((f) => Array.from({ length: 100 }, (_, i) => `${f}-CODE-${i}`))].map(heading);
+  const list = contentsList(codes);
+  const flat = list.replace(/<details[\s\S]*?<\/details>/g, '<details>');
+  check((list.match(/<a /g) ?? []).length === 201 && (flat.match(/<a /g) ?? []).length === 1 && (flat.match(/<details>/g) ?? []).length === 2,
+    'contents: 200 codes are in two closed groups, and a heading that is no code stays outside them');
+  check(list.includes('<summary>R-: names and modules (100)</summary>'), 'contents: a group says which codes it has and how many');
+  const rules = contentsList(Array.from({ length: 60 }, (_, i) => heading(`rule-${'abc'[i % 3]}x-${i}`)));
+  check((rules.match(/<details/g) ?? []).length === 3 && rules.includes('<summary>rule-a… (20)</summary>'), 'contents: other names are grouped by the first letter that differs');
+  check(!contentsList(codes.slice(0, 30)).includes('<details'), 'contents: a page of ordinary length is listed flat');
+  note('contents: a catalog page lists its headings in closed groups');
 
   const blocks = [...html.matchAll(/<div class="codeblock kind-(\w+)"[^>]*?(?: data-copy="([^"]*)")?>(?:<p[^>]*>Output<\/p>)?<pre([^>]*)>/g)];
   const copies = blocks.map(([, kind, name]) => `${kind}:${name ?? '-'}`).join(' ');
