@@ -1044,11 +1044,12 @@ main =
   println (fact 5)
 ```
 
-A local recursive function is bound with `let rec`:
+A function that calls itself has its parameters to the left of the `=`. With a
+lambda on the right it needs `let rec`.
 
 ```medaka
 main =
-  let rec fact = n => if n == 0 then 1 else n * fact (n - 1)
+  let fact n = if n == 0 then 1 else n * fact (n - 1)
   println (fact 5)
 ```
 
