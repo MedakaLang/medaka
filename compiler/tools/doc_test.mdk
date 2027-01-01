@@ -8,13 +8,14 @@
 import frontend.ast.{Decl(..)}
 import frontend.parser.{parseWithPositions}
 import string.{countOccurrences, indexOf, lines}
+import set as S
 import test.{
   expectAll, expectEqual, expectNone, expectTextContainsAll, expectTrue
 }
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
   expandBlockLines, ppTyP, renderIndex, renderInventory, renderLibrary,
-  renderModulePage
+  reexportsLast, renderModulePage, renderSig, schemeIndex
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -58,7 +59,7 @@ interfacePage =
     [
       DocEntry
         "Walk"
-        "interface Walk (t : Type -> Type)\n  walk : (b -> a -> <e> b) -> b -> t a -> <e> b\n  size : t a -> Int\n  gather : Monoid w => (a -> w) -> t a -> w\n  size : _"
+        "interface Walk (t : Type -> Type)\n  walk : (b -> a -> <e> b) -> b -> t a -> <e> b\n  size : t a -> Int  -- has a default\n  gather : Monoid w => (a -> w) -> t a -> w"
         ""
         "The interface."
         KPlain
@@ -83,7 +84,7 @@ test "the inventory has a line for each name, an interface's methods after it" =
   expectEqual
     [
       "[",
-      "{\"module\":\"m\",\"name\":\"Walk\",\"kind\":\"interface\",\"signature\":\"interface Walk t\\n  walk : t a -> Int\\n  stop : t a -> Bool\\n  stop : _\",\"summary\":\"Things to walk.\",\"doc\":\"Things to walk. `stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
+      "{\"module\":\"m\",\"name\":\"Walk\",\"kind\":\"interface\",\"signature\":\"interface Walk t\\n  walk : t a -> Int\\n  stop : t a -> Bool  -- has a default\",\"summary\":\"Things to walk.\",\"doc\":\"Things to walk. `stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"walk\",\"kind\":\"method\",\"signature\":\"walk : Walk t => t a -> Int\",\"parent\":\"Walk\",\"summary\":\"Things to walk.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"stop\",\"kind\":\"method\",\"signature\":\"stop : Walk t => t a -> Bool\",\"parent\":\"Walk\",\"summary\":\"`stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
       "{\"module\":\"m\",\"name\":\"go\",\"kind\":\"value\",\"signature\":\"go : Int -> Int\",\"call\":\"go n\",\"page\":\"m.md\",\"anchor\":\"go\"}",
@@ -98,7 +99,7 @@ test "the inventory has a line for each name, an interface's methods after it" =
           DocEntry "Part" "" "" "" KSection 1,
           DocEntry
             "Walk"
-            "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool\n  stop : _"
+            "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool  -- has a default"
             ""
             "Things to walk. `stop` ends it."
             KPlain
@@ -531,4 +532,39 @@ test "a page keeps the parentheses of a qualified type that is an argument" = ex
     expectEqual
       "(root : String @FileRead*) -> String @root"
       (signatureText "f : (root : String @FileRead*) -> String @root\n"),
+  ]
+
+-- The declaration of the first thing `src` exports, as a page prints it.
+signatureOf : String -> String
+signatureOf src = match fst (parseWithPositions src)
+  decl :: _ =>
+    optionOr "no entry" (map snd (renderSig False decl (schemeIndex [])))
+  [] => "no declaration"
+
+test "a method with a default body is listed once, and marked" =
+  expectEqual
+    "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool  -- has a default"
+    (signatureOf
+      "export interface Walk t where\n  walk : t a -> Int\n  stop : t a -> Bool\n  stop _ = True")
+
+test "a section that holds only re-exports comes after the module's own" =
+  let entry name line = DocEntry name "\{name} : Int" "" "" KPlain line
+  let section name line = DocEntry name "" "" "" KSection line
+  let names entries = map ((DocEntry name _ _ _ _ _) => name) entries
+  let lead = entry "lead" 1
+  expectAll [
+    expectEqual
+      ["lead", "Own", "own", "Mixed", "b", "mixed", "Re-exports", "a"]
+      (names
+        (reexportsLast (S.fromList [3, 7]) [
+          lead,
+          section "Re-exports" 2,
+          entry "a" 3,
+          section "Own" 4,
+          entry "own" 5,
+          section "Mixed" 6,
+          entry "b" 7,
+          entry "mixed" 8,
+        ])),
+    expectEqual ["lead"] (names (reexportsLast (S.fromList [1]) [lead])),
   ]

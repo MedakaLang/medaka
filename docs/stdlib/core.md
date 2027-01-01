@@ -169,18 +169,12 @@ A `Semigroup` with an identity element.
 ```
 interface Ord a
   compare : a -> a -> Ordering
-  lt : a -> a -> Bool
-  gt : a -> a -> Bool
-  lte : a -> a -> Bool
-  gte : a -> a -> Bool
-  min : a -> a -> a
-  max : a -> a -> a
-  lt : _
-  gt : _
-  lte : _
-  gte : _
-  min : _
-  max : _
+  lt : a -> a -> Bool  -- has a default
+  gt : a -> a -> Bool  -- has a default
+  lte : a -> a -> Bool  -- has a default
+  gte : a -> a -> Bool  -- has a default
+  min : a -> a -> a  -- has a default
+  max : a -> a -> a  -- has a default
 ```
 
 Types: [`Ordering`](#ordering)
@@ -916,10 +910,8 @@ None
 ```
 interface Bimappable p
   bimap : (a -> <e> c) -> (b -> <e> d) -> p a b -> <e> p c d
-  mapFirst : (a -> <e> c) -> p a b -> <e> p c b
-  mapFirst : _
-  mapSecond : (b -> <e> d) -> p a b -> <e> p a d
-  mapSecond : _
+  mapFirst : (a -> <e> c) -> p a b -> <e> p c b  -- has a default
+  mapSecond : (b -> <e> d) -> p a b -> <e> p a d  -- has a default
 ```
 
 Two-parameter types whose parameters can be mapped independently.
@@ -966,15 +958,11 @@ Instances: `Eq`, `Ord`, `Debug`, `Hashable`
 interface Foldable t
   fold : (b -> a -> <e> b) -> b -> t a -> <e> b
   foldRight : (a -> b -> <e> b) -> b -> t a -> <e> b
-  foldMap : Monoid m => (a -> <e> m) -> t a -> <e> m
-  foldUntil : (b -> a -> <e> ControlFlow b) -> b -> t a -> <e> b
+  foldMap : Monoid m => (a -> <e> m) -> t a -> <e> m  -- has a default
+  foldUntil : (b -> a -> <e> ControlFlow b) -> b -> t a -> <e> b  -- has a default
   toList : t a -> List a
-  isEmpty : t a -> Bool
-  length : t a -> Int
-  foldMap : _
-  foldUntil : _
-  length : _
-  isEmpty : _
+  isEmpty : t a -> Bool  -- has a default
+  length : t a -> Int  -- has a default
 ```
 
 Types: [`Monoid`](#monoid), [`ControlFlow`](#controlflow)
@@ -1007,8 +995,7 @@ leaving the remaining elements unvisited.
 ```
 interface Filterable f
   filterMap : (a -> <e> Option b) -> f a -> <e> f b
-  filter : (a -> <e> Bool) -> f a -> <e> f a
-  filter : _
+  filter : (a -> <e> Bool) -> f a -> <e> f a  -- has a default
 ```
 
 Types: [`Option`](#option)
@@ -1098,8 +1085,7 @@ code the compiler generates for that slice.
 ```
 interface Traversable t
   traverse : Thenable m => (a -> <e> m b) -> t a -> <e> m (t b)
-  sequence : Thenable m => t (m a) -> m (t a)
-  sequence : _
+  sequence : Thenable m => t (m a) -> m (t a)  -- has a default
 ```
 
 Types: [`Thenable`](#thenable)
@@ -1854,8 +1840,7 @@ Function application as a function: `apply f x` is `f x`.
 ```
 interface Arbitrary a
   arbitrary : Unit -> <Rand> a
-  shrink : a -> List a
-  shrink : _
+  shrink : a -> List a  -- has a default
 ```
 
 Types that can generate random values for property tests.
@@ -1950,8 +1935,7 @@ Instances: `Eq`, `Debug`
 ```
 interface Generic a
   toRep : a -> Rep
-  fromRep : Rep -> a
-  fromRep : _
+  fromRep : Rep -> a  -- has a default
 ```
 
 Types: [`Rep`](#rep)

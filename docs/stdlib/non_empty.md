@@ -14,8 +14,8 @@ makes `head`, `maximum`, and `minimum` total: they return the element
 itself rather than an `Option`. Build one with `singleton`, `fromList`,
 or the `NonEmpty` constructor.
 
-Import the module by name, `import non_empty`, and call `non_empty.head`
-and the rest qualified, since the names overlap with `list`'s.
+Many of these names are also in `list`. In a file that uses both, write
+`import non_empty` and then `NonEmpty.head`.
 
 ## `NonEmpty`
 

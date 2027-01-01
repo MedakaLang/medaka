@@ -19,50 +19,6 @@ The generic container operations (`map`, `filter`, `fold`, `length`, `elem`,
 `Traversable` interfaces) are defined in the prelude and work on lists
 without an import. This module holds what is specific to lists.
 
-## Re-exports
-
-### `Filterable`
-
-```
-interface Filterable f
-  filterMap : (a -> <e> Option b) -> f a -> <e> f b
-  filter : (a -> <e> Bool) -> f a -> <e> f a
-  filter : _
-```
-
-Types: [`Option`](core.md#option)
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
-
-[Source of `Filterable`](../../stdlib/list.mdk#L19)
-
-### `filter`
-
-```
-filter : Filterable f => (a -> <e> Bool) -> f a -> <e> f a
-```
-
-Types: [`Filterable`](#filterable)
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
-
-[Source of `filter`](../../stdlib/list.mdk#L19)
-
-### `filterMap`
-
-```
-filterMap : Filterable f => (a -> <e> Option b) -> f a -> <e> f b
-```
-
-Types: [`Filterable`](#filterable), [`Option`](core.md#option)
-
-Re-exported from the prelude so that `list.filter` and `list.filterMap`
-resolve when the module is imported qualified.
-
-[Source of `filterMap`](../../stdlib/list.mdk#L19)
-
 ## Construction
 
 ### `singleton`
@@ -1827,6 +1783,49 @@ A list of triples separated into three lists. The inverse of `zip3`.
 ```
 
 [Source of `unzip3`](../../stdlib/list.mdk#L1754)
+
+## Re-exports
+
+### `Filterable`
+
+```
+interface Filterable f
+  filterMap : (a -> <e> Option b) -> f a -> <e> f b
+  filter : (a -> <e> Bool) -> f a -> <e> f a  -- has a default
+```
+
+Types: [`Option`](core.md#option)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+[Source of `Filterable`](../../stdlib/list.mdk#L19)
+
+### `filter`
+
+```
+filter : Filterable f => (a -> <e> Bool) -> f a -> <e> f a
+```
+
+Types: [`Filterable`](#filterable)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+[Source of `filter`](../../stdlib/list.mdk#L19)
+
+### `filterMap`
+
+```
+filterMap : Filterable f => (a -> <e> Option b) -> f a -> <e> f b
+```
+
+Types: [`Filterable`](#filterable), [`Option`](core.md#option)
+
+The prelude's own, exported here as well so that `List.filter` and
+`List.filterMap` can be written after `import list`.
+
+[Source of `filterMap`](../../stdlib/list.mdk#L19)
 
 ## Instances
 

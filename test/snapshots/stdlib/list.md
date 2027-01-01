@@ -18,8 +18,8 @@ import core.{Ordering(..), Ord, Debug, Option, Result}
 
 -- # Re-exports
 
-{- | Re-exported from the prelude so that `list.filter` and `list.filterMap`
-   resolve when the module is imported qualified. -}
+{- | The prelude's own, exported here as well so that `List.filter` and
+   `List.filterMap` can be written after `import list`. -}
 export import core.{Filterable, filter, filterMap}
 
 -- `impl Eq (List a)`, `impl Ord (List a)` (lexicographic) and the other

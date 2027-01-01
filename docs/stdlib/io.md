@@ -20,28 +20,6 @@ Files are in `fs`, the program's arguments and environment variables in
 `process`. `ownerOnlyMode` and `isPrivateMode` are also exported here from
 `file_mode`.
 
-## File permissions
-
-### `ownerOnlyMode`
-
-```
-ownerOnlyMode : Int
-```
-
-See [file modes and private writes](file_mode.md).
-
-[Source of `ownerOnlyMode`](../../stdlib/io.mdk#L19)
-
-### `isPrivateMode`
-
-```
-isPrivateMode : Int -> Bool
-```
-
-See [file modes and private writes](file_mode.md).
-
-[Source of `isPrivateMode`](../../stdlib/io.mdk#L19)
-
 ## Standard error
 
 ### `eprint`
@@ -145,4 +123,26 @@ Ok (3, "", "err")
 ```
 
 [Source of `runVerb`](../../stdlib/io.mdk#L103)
+
+## File permissions
+
+### `ownerOnlyMode`
+
+```
+ownerOnlyMode : Int
+```
+
+See [file modes and private writes](file_mode.md).
+
+[Source of `ownerOnlyMode`](../../stdlib/io.mdk#L19)
+
+### `isPrivateMode`
+
+```
+isPrivateMode : Int -> Bool
+```
+
+See [file modes and private writes](file_mode.md).
+
+[Source of `isPrivateMode`](../../stdlib/io.mdk#L19)
 

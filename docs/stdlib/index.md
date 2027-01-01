@@ -1176,13 +1176,13 @@ Operations on `Int`: its text forms, exact division, and integer powers.
 
 Printing to standard error, printing values for debugging, and running a command.
 
-- [`ownerOnlyMode`](io.md#owneronlymode): `Int`
-- [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
 - [`eprint`](io.md#eprint): `Display a => a -> <Stderr> Unit`
 - [`eprintln`](io.md#eprintln): `Display a => a -> <Stderr> Unit`
 - [`inspect`](io.md#inspect): `Debug a => a -> <Stdout> Unit`
 - [`runCommandOk`](io.md#runcommandok): `(cmd : String) -> List String -> <Exec cmd> Result String (String, String)`
 - [`runVerb`](io.md#runverb): `(cmd : String) -> List String -> <Exec cmd> Result String (Int, String, String)`
+- [`ownerOnlyMode`](io.md#owneronlymode): `Int`
+- [`isPrivateMode`](io.md#isprivatemode): `Int -> Bool`
 
 ### [`io_error`](io_error.md)
 
@@ -1284,9 +1284,6 @@ A persistent priority queue in which every entry has a key.
 
 Operations on lists: sorting, searching, splitting, grouping and zipping.
 
-- [`Filterable`](list.md#filterable): `interface Filterable f`
-- [`filter`](list.md#filter): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
-- [`filterMap`](list.md#filtermap): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
 - [`singleton`](list.md#singleton): `a -> List a`
 - [`range`](list.md#range): `Int -> Int -> List Int`
 - [`rangeStep`](list.md#rangestep): `Int -> Int -> Int -> List Int`
@@ -1378,6 +1375,9 @@ Operations on lists: sorting, searching, splitting, grouping and zipping.
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`
 - [`unzip3`](list.md#unzip3): `List (a, b, c) -> (List a, List b, List c)`
+- [`Filterable`](list.md#filterable): `interface Filterable f`
+- [`filter`](list.md#filter): `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`
+- [`filterMap`](list.md#filtermap): `Filterable f => (a -> <e> Option b) -> f a -> <e> f b`
 
 ### [`log`](log.md)
 
