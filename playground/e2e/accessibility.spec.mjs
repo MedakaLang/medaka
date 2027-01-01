@@ -91,7 +91,7 @@ async function focusRings(page) {
   }
   const names = seen.map((s) => s.name);
   check(`the stops include the links, the toolbar, the editor, a problem and the console (${seen.length} stops)`,
-    ['Install', 'example-select', 'share-btn', 'run-btn', 'console'].every((n) => names.includes(n))
+    ['Install', 'theme-select', 'example-select', 'share-btn', 'run-btn', 'console'].every((n) => names.includes(n))
       && names.some((n) => n.startsWith('line ')), names.join(' | '));
   const hidden = seen.filter((s) => !s.ring || !s.onScreen).map((s) => s.name);
   check('each has a visible focus ring', hidden.length === 0, hidden.join(' | '));
@@ -202,29 +202,59 @@ async function examples(page) {
   check('an unedited example is replaced without a question', !again && await source(page) === TEXT_EXAMPLES.hello);
 }
 
-// WCAG 1.4.3 for every token colour under a selection: pure arithmetic on what
-// the browser computed.
-async function selectionContrast(page) {
-  console.log('Test: selected code stays readable');
-  await setSource(page, Object.values(TEXT_EXAMPLES).join('\n'));
-  const lowest = await page.evaluate(() => {
-    const rgb = (s) => s.match(/[\d.]+/g).slice(0, 3).map(Number);
-    const lum = (c) => c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--selection)';
-    document.body.append(probe);
-    const back = lum(rgb(getComputedStyle(probe).color));
-    probe.remove();
-    let worst = { ratio: Infinity };
-    for (const el of document.querySelectorAll('.cm-line span, .cm-line')) {
-      const ratio = (lum(rgb(getComputedStyle(el).color)) + 0.05) / (back + 0.05);
-      if (ratio < worst.ratio) worst = { ratio, text: el.textContent };
-    }
-    return worst;
-  });
-  check(`lowest contrast on the selection is at least 4.5 (${lowest.ratio.toFixed(2)})`, lowest.ratio >= 4.5,
-    JSON.stringify(lowest));
+// The colours are arithmetic on theme.css, which guide_render_test.mjs checks. This
+// checks that the editor paints those colours, in both themes, and follows the control.
+async function themes(browser) {
+  console.log('Test: light and dark');
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, colorScheme: 'light' });
+  const page = await ctx.newPage();
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  const look = async () => {
+    await setSource(page, Object.values(TEXT_EXAMPLES).join('\n') + '\nbad = nope\n');
+    await page.waitForSelector('.cm-lintRange-error', { timeout: 60000 });
+    await page.evaluate(() => {
+      const v = window.__mdkView;
+      v.dispatch({ selection: { anchor: 0, head: 3 } });
+      v.focus();
+    });
+    await page.waitForSelector('.cm-selectionBackground', { timeout: 5000 });
+    return page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('span'));
+      const named = (name) => { probe.style.color = `var(--${name})`; return getComputedStyle(probe).color; };
+      const style = (q) => getComputedStyle(document.querySelector(q));
+      const tokens = ['ink'];
+      for (const rule of [...document.styleSheets].find((s) => s.href?.endsWith('theme.css')).cssRules) {
+        for (const p of rule.style ?? []) if (p.startsWith('--tok-')) tokens.push(p.slice(2));
+      }
+      const allowed = new Set(tokens.map(named));
+      const other = [...document.querySelectorAll('.cm-line span')].map((el) => getComputedStyle(el).color).filter((c) => !allowed.has(c));
+      const wrong = Object.entries({
+        'the page': [getComputedStyle(document.body).backgroundColor, named('bg')],
+        'the editor': [style('.cm-editor').backgroundColor, named('code-bg')],
+        'the gutter': [style('.cm-gutters').backgroundColor, named('code-bg')],
+        'the selection': [style('.cm-selectionBackground').backgroundColor, named('selection')],
+        'the line under a selection': [style('.cm-activeLine').backgroundColor, 'rgba(0, 0, 0, 0)'],
+        'a squiggle': [style('.cm-lintRange-error').textDecorationColor, named('err')],
+      }).filter(([, [got, want]]) => got !== want).map(([what, pair]) => `${what}: ${pair.join(', not ')}`);
+      probe.remove();
+      return { wrong, other, tokens: tokens.length, page: getComputedStyle(document.body).backgroundColor };
+    });
+  };
+  const light = await look();
+  check('with a light system the page and the editor are light', light.wrong.length === 0 && light.tokens > 10
+    && light.other.length === 0, JSON.stringify(light));
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/a11y_light.png` });
+  await page.selectOption('#theme-select', 'dark');
+  const dark = await look();
+  check('the control turns both dark at once', dark.page !== light.page && dark.wrong.length === 0 && dark.other.length === 0,
+    JSON.stringify(dark));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  check('the choice is kept', await page.evaluate(() => document.documentElement.dataset.theme) === 'dark'
+    && await page.waitForFunction(() => document.getElementById('theme-select').value === 'dark', null, { timeout: 5000 }).then(() => true, () => false));
+  await page.selectOption('#theme-select', 'system');
+  check('and the system setting comes back', await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === light.page);
+  await ctx.close();
 }
 
 async function smallWindow(browser) {
@@ -301,6 +331,33 @@ async function runsThatGoWrong(browser) {
   await page.context().close();
 }
 
+// A compile that never answers: Stop ends it, says so, and the next Run has a new
+// compiler worker.
+async function stuckCompile(browser) {
+  console.log('Test: Stop during a compile that never answers');
+  const page = await (await browser.newContext()).newPage();
+  let silent = true;
+  await page.route('**/compiler-worker.js', async (route) => (silent
+    ? route.fulfill({ response: await route.fetch(), body: 'self.onmessage = () => {};' })
+    : route.continue()));
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  const status = (text) => page.waitForFunction((t) => document.getElementById('status').textContent === t,
+    text, { timeout: 60000 }).then(() => true, () => false);
+  await page.click('#run-btn');
+  check('the compile starts', await status('compiling…'), await page.textContent('#status'));
+  await page.waitForTimeout(1000);
+  silent = false;
+  await page.focus('#stop-btn');
+  await page.keyboard.press('Enter');
+  check('the status says what was stopped', await status('stopped while compiling; the program did not run'),
+    await page.textContent('#status'));
+  check('Run is available again', await page.getAttribute('#run-btn', 'aria-disabled') !== 'true');
+  await page.click('#run-btn');
+  check('the next Run finishes', await status('finished'), await page.textContent('#status'));
+  await page.context().close();
+}
+
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await open(browser, { width: 1300, height: 850 });
@@ -315,10 +372,11 @@ try {
   await problems(page);
   await types(page);
   await examples(page);
-  await selectionContrast(page);
+  await themes(browser);
   await smallWindow(browser);
   await noWasmGC(browser);
   await runsThatGoWrong(browser);
+  await stuckCompile(browser);
 } catch (e) {
   console.error('Harness error:', e.message);
   failures++;

@@ -127,64 +127,100 @@ function problemAtSelection(state) {
   return found;
 }
 
-// Editor chrome in the page's own colours (the custom properties of index.html).
+// Editor chrome in the page's own colours: every one is a custom property of
+// theme.css, so the editor follows the theme without being told. CodeMirror's own
+// light style lies under this, so every part it colours has a rule here.
+const CODE_FONT = { fontFamily: 'var(--mono)' };
+const squiggle = (colour) => ({
+  // CodeMirror's is an image, and an image cannot use a custom property.
+  backgroundImage: 'none',
+  textDecorationLine: 'underline',
+  textDecorationStyle: 'wavy',
+  textDecorationColor: colour,
+  textDecorationSkipInk: 'none',
+  textUnderlineOffset: '3px',
+});
+const gutterMark = (colour, shape) => ({ content: 'normal', width: '.7em', height: '.7em', margin: '.35em .15em', background: colour, ...shape });
 const medakaTheme = EditorView.theme({
   '&': {
-    color: 'var(--code-ink)',
+    color: 'var(--ink)',
     backgroundColor: 'var(--code-bg)',
     fontSize: '0.88rem',
   },
-  '.cm-scroller': {
-    fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', 'Menlo', monospace",
-    lineHeight: '1.55',
-  },
+  '.cm-scroller': { ...CODE_FONT, lineHeight: '1.55' },
   '&.cm-focused': { outline: 'none' },
   '.cm-content': { caretColor: 'var(--accent)' },
-  '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--accent)' },
+  '.cm-cursor, &.cm-focused .cm-cursor': { borderLeftColor: 'var(--accent)' },
+  '.cm-specialChar': { color: 'var(--err)' },
   '.cm-gutters': {
     backgroundColor: 'var(--code-bg)',
     color: 'var(--faint)',
     border: 'none',
-    borderRight: '1px solid var(--panel-2)',
+    borderRight: '1px solid var(--line)',
   },
-  '.cm-activeLineGutter': { backgroundColor: '#161d2c', color: 'var(--muted)' },
-  '.cm-activeLine': { backgroundColor: 'rgba(95,211,143,0.06)' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-    backgroundColor: 'var(--selection)',
+  '.cm-activeLineGutter': { backgroundColor: 'var(--code-active)', color: 'var(--muted)' },
+  '.cm-activeLine': { backgroundColor: 'var(--code-active)' },
+  // The selection is drawn behind the lines, and this would cover it.
+  '&.cm-selecting .cm-activeLine': { backgroundColor: 'transparent' },
+  // The long form is as specific as CodeMirror's own rule for a focused editor.
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': {
+    background: 'var(--selection)',
   },
-  '.cm-selectionMatch': { backgroundColor: 'rgba(138,180,255,0.20)' },
+  '.cm-selectionMatch': { backgroundColor: 'var(--code-match)' },
   '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
-    backgroundColor: 'rgba(95,211,143,0.22)',
-    outline: '1px solid rgba(95,211,143,0.5)',
+    backgroundColor: 'var(--code-match)',
+    outline: '1px solid var(--accent)',
   },
-  '.cm-lintRange-error': {
-    backgroundImage:
-      "url('data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"6\" height=\"3\"><path d=\"m0 3 l2 -2 l1 0 l-2 2 l1 0 l2 -2 l1 0 l-2 2\" fill=\"none\" stroke=\"%23eb5757\"/></svg>')",
+  '.cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket': {
+    backgroundColor: 'transparent',
+    outline: '1px solid var(--err)',
   },
-  '.cm-lintRange-warning': {
-    backgroundImage:
-      "url('data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"6\" height=\"3\"><path d=\"m0 3 l2 -2 l1 0 l-2 2 l1 0 l2 -2 l1 0 l-2 2\" fill=\"none\" stroke=\"%23ffb347\"/></svg>')",
+  '.cm-foldPlaceholder': {
+    backgroundColor: 'var(--panel-2)', border: '1px solid var(--control-line)', color: 'var(--muted)',
   },
+  '.cm-lintRange-error': squiggle('var(--err)'),
+  '.cm-lintRange-warning': squiggle('var(--warn)'),
+  '.cm-lintPoint:after': { borderBottomColor: 'var(--err)' },
+  '.cm-lintPoint-warning:after': { borderBottomColor: 'var(--warn)' },
+  '.cm-lint-marker-error': gutterMark('var(--err)', { borderRadius: '50%' }),
+  '.cm-lint-marker-warning': gutterMark('var(--warn)', { clipPath: 'polygon(50% 0, 100% 100%, 0 100%)' }),
   '.cm-tooltip': {
     backgroundColor: 'var(--panel)',
     border: '1px solid var(--control-line)',
-    color: 'var(--code-ink)',
+    color: 'var(--ink)',
   },
+  '.cm-tooltip-section:not(:first-child)': { borderTop: '1px solid var(--line)' },
   '.cm-tooltip.cm-tooltip-lint .cm-diagnostic': { fontSize: '0.82rem' },
+  '.cm-diagnostic-error': { borderLeftColor: 'var(--err)' },
+  '.cm-diagnostic-warning': { borderLeftColor: 'var(--warn)' },
   '.cm-mdk-hover': {
+    ...CODE_FONT,
     padding: '3px 8px',
-    fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', 'Menlo', monospace",
     fontSize: '0.82rem',
     color: 'var(--accent)',
     whiteSpace: 'pre-wrap',
     maxWidth: 'min(90vw, 50rem)',
   },
   '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-    backgroundColor: 'var(--selection)',
-    color: 'var(--code-ink)',
+    background: 'var(--selection)',
+    color: 'var(--ink)',
   },
   '.cm-completionDetail': { color: 'var(--muted)', fontStyle: 'normal' },
-}, { dark: true });
+  // The search panel, which Ctrl+F opens.
+  '.cm-panels': { backgroundColor: 'var(--panel)', color: 'var(--ink)' },
+  '.cm-panels-bottom': { borderTop: '1px solid var(--line)' },
+  '.cm-textfield': {
+    backgroundColor: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--control-line)',
+  },
+  '.cm-button, .cm-button:active': {
+    backgroundImage: 'none', backgroundColor: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--control-line)',
+  },
+  '.cm-panel.cm-search [name=close]': { color: 'var(--ink)' },
+  '.cm-searchMatch': { backgroundColor: 'var(--code-match)' },
+  '.cm-searchMatch-selected': { backgroundColor: 'var(--selection)', outline: '1px solid var(--accent)' },
+});
+const markSelecting = EditorView.editorAttributes.of((view) =>
+  (view.state.selection.ranges.every((r) => r.empty) ? null : { class: 'cm-selecting' }));
 
 // Escape, then Tab, leaves the editor. CodeMirror allows two seconds between the
 // two keys; this drops the limit, for anyone who needs longer. Any other key puts
@@ -256,6 +292,7 @@ export function createEditor(parent, doc, { onDocChange, langService, say, descr
       escapeThenTabLeaves(),
       medaka(),
       medakaTheme,
+      markSelecting,
       wrapping.of(wrapLines()),
       keymap.of([
         { key: 'F8', run: goTo(nextDiagnostic), shift: goTo(previousDiagnostic) },

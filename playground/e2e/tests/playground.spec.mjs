@@ -41,8 +41,7 @@ function check(name, cond, detail) {
 
 // Phone-width header: the page must not scroll sideways, the link row must be
 // replaced by a hamburger, and opening it must reveal the links. `menu` is the
-// <details> selector for that header (.b-menu on the apex, .site-nav-menu on a
-// rendered doc page); `row` is the wide-viewport link row it replaces.
+// <details> selector of the header; `row` is the wide-viewport link row it replaces.
 async function checkPhoneHeader(browser, url, label, { menu, row }) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const p = await ctx.newPage();
@@ -116,13 +115,13 @@ async function main() {
       check(`introduction and its Install link visible at ${width}px`,
         await page.isVisible('.intro p') && await page.isVisible('.intro a[href="/guide/install"]'));
       const editorTop = await page.$eval('#editor', (el) => el.getBoundingClientRect().top);
-      check(`the editor starts on the first screen at ${width}px (top ${Math.round(editorTop)})`, editorTop < 700);
+      check(`the editor is on the first screen at ${width}px (top ${Math.round(editorTop)})`, editorTop < (width > 1000 ? 400 : 700));
     }
     await page.setViewportSize({ width: 1280, height: 720 });
 
     // ── Test 1c: phone-width header (apex) ──────────────────────────────────
     console.log('Test: phone-width header on the apex');
-    await checkPhoneHeader(browser, BASE_URL, 'apex', { menu: '.b-menu', row: '.b-head .links' });
+    await checkPhoneHeader(browser, BASE_URL, 'apex', { menu: '.site-nav-menu', row: '.site-nav-links' });
 
     // ── Test 2: syntax highlighting active ─────────────────────────────────
     console.log('Test: syntax highlighting');
@@ -323,7 +322,7 @@ async function main() {
       // ── Test 9: the apex links into the guide, and the guide links back ────
       console.log('Test: guide route');
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const guideHref = await page.getAttribute('.links a[href*="guide/"]', 'href');
+      const guideHref = await page.getAttribute('.site-nav-links a[href*="guide/"]', 'href');
       check('apex header links into the guide', !!guideHref, String(guideHref));
 
       const entryStatus = (await page.goto(base + GUIDE_ENTRY, { waitUntil: 'domcontentloaded' })).status();
@@ -342,10 +341,9 @@ async function main() {
       // the same shape: an apex link, a landing page, a bare route, and a
       // cross-link INTO the guide that must resolve on this origin (the
       // renderer's --sibling rewrite) rather than leaving for GitHub.
-      // The `.links` header exists only on the apex page; the guide chapter the
-      // previous check left us on has the doc-set nav instead, so go back first.
+      // The previous check left us on a guide chapter, and this is about the apex.
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const advHref = await page.evaluate(() => document.querySelector('.links a[href*="advanced/"]')?.getAttribute('href') ?? null);
+      const advHref = await page.evaluate(() => document.querySelector('.site-nav-links a[href*="advanced/"]')?.getAttribute('href') ?? null);
       check('apex header links into the advanced topics', !!advHref, String(advHref));
       const advStatus = (await page.goto(base + '/advanced/00-about.html', { waitUntil: 'domcontentloaded' })).status();
       check('/advanced/00-about.html loads (200)', advStatus === 200, `status ${advStatus}`);
@@ -477,7 +475,7 @@ async function main() {
       // The apex nav must actually offer the reference — an unlinked page that
       // happens to be deployed is not a published reference.
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-      const stdlibHref = await page.getAttribute('.links a[href*="stdlib/"]', 'href');
+      const stdlibHref = await page.getAttribute('.site-nav-links a[href*="stdlib/"]', 'href');
       check('apex header links into the stdlib reference', !!stdlibHref, String(stdlibHref));
 
       // The bare /stdlib/ route — what a reader types rather than clicks. Same

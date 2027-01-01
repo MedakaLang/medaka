@@ -11,9 +11,9 @@ sandboxed Web Worker.
 
 One centered column (`min(1040px, 100%)`), top to bottom:
 
-- the header: wordmark and the site links, in the order every page of the site uses
-  (a menu below 820px);
-- the introduction (`.intro`): what Medaka is, what an effect type tells a reader,
+- the header every page of the site has (`site_shell.mjs`): the site links, as a menu
+  below 62em, and the System/Light/Dark control;
+- the introduction (`.intro`): the page's title, what Medaka is, what an effect type tells a reader,
   the status, and links to Install and the guide;
 - the toolbar: the **Example** picker, **Share** (encodes the program into a `#code=`
   URL hash and copies the link), the status line, **Stop** and **Run**
@@ -22,13 +22,20 @@ One centered column (`min(1040px, 100%)`), top to bottom:
 - the live problems, when there are any: each is a button that goes to its place, with
   the compiler's `help:` line under it;
 - the console (`#console`): stdout, stderr (each stretch starts with `stderr: `), the
-  problems a Run found, and the measured compile and run time.
+  problems a Run found, and the measured compile and run time;
+- the footer: the version and the commit the page was built from.
 
 The page fills the viewport when it fits and scrolls when it does not: the editor and
 the console have minimum heights and never grow with their content.
 
-Colours are the custom properties at the top of `index.html`, which `editor.js` uses
-too; the syntax colours are in `medaka_lang.js`.
+`index.html` is a template: its `<!-- site-… -->` comments stand for the shared
+stylesheets, header and footer. `build_site.sh` fills them in for the deploy and
+`server.js` for the dev tree, both through `render_docs.mjs`.
+
+Every colour, the editor's chrome and syntax included, is a custom property of
+`theme.css`, with a light and a dark value, so the editor follows the theme with the
+rest of the page. `guide_render_test.mjs` refuses a colour written anywhere else and
+computes the contrast of each pair.
 
 ### Keyboard and screen readers
 
@@ -44,6 +51,8 @@ too; the syntax colours are in `medaka_lang.js`.
 hidden one for what the page shows elsewhere: the live problems after a pause in the
 typing, and the answers to `F8` and `F2`. Run, Stop and Pause are marked
 `aria-disabled` while unavailable, because a `disabled` button drops the focus.
+Stop during a compile ends the compiler worker, since a compile cannot be interrupted
+from outside; the next Run has a new one (`compile_dispatcher.mjs`).
 `e2e/accessibility.spec.mjs` checks all of this.
 
 ## Architecture

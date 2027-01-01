@@ -7,12 +7,12 @@
 // It is doc-set-agnostic: the input directory is an argument, and the guide, the
 // advanced topics, the stdlib reference, the reference section and the blog are
 // five calls of it. What every page of the site shares (navigation, theme,
-// footer) is in site_shell.mjs; the stylesheet is docs.css, over theme.css.
+// footer) is in site_shell.mjs; the stylesheet is docs.css, over theme.css and site.css.
 //
 //   node render_docs.mjs --src <dir> --out <dir> [options]
 //   node render_docs.mjs --fill <template.html> <out.html>
-//                      fill a hand-written page's <!-- site-head --> and
-//                      <!-- site-header --> comments (404.html)
+//                      fill the <!-- site-… --> comments of a hand-written
+//                      page, index.html or 404.html
 //
 // Options
 //   --src <dir>        input directory to enumerate `*.md` from   (required)
@@ -891,13 +891,24 @@ function indexPage(set) {
   };
 }
 
-// 404.html is written by hand and served at any address, so its links start at
-// the root. Only the parts every page shares are filled in.
-export function fillTemplate(html, repoRoot) {
-  const parts = {
+// The pages written by hand, and what goes in place of their `<!-- site-… -->`
+// comments. 404.html is served at any address, so links start at the root. The
+// front page's footer does not repeat its introduction.
+export const TEMPLATES = {
+  'index.html': (repoRoot) => ({
+    '<!-- site-head -->': headLinks('/'),
+    '<!-- site-header -->': siteHeader({ root: '/', repoRoot, here: '' }),
+    '<!-- site-footer -->': siteFooter({ stamp: buildStamp(repoRoot), about: 'This page was built from' }),
+  }),
+  '404.html': (repoRoot) => ({
     '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
     '<!-- site-header -->': siteHeader({ root: '/', repoRoot }),
-  };
+  }),
+};
+
+export function fillTemplate(html, name, repoRoot) {
+  const parts = TEMPLATES[name]?.(repoRoot);
+  if (!parts) throw new Error(`no template is called ${name}`);
   for (const [mark, text] of Object.entries(parts)) {
     if (html.split(mark).length !== 2) throw new Error(`the template must contain ${mark} once`);
     html = html.replace(mark, () => text);
@@ -911,7 +922,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
     const argv = process.argv.slice(2);
     if (argv[0] === '--fill') {
       if (argv.length !== 3) throw new Error('usage: --fill <template.html> <out.html>');
-      writeFileSync(argv[2], fillTemplate(readFileSync(argv[1], 'utf8'), resolve(HERE, '..')));
+      writeFileSync(argv[2], fillTemplate(readFileSync(argv[1], 'utf8'), basename(argv[1]), resolve(HERE, '..')));
     } else {
       const opts = parseArgs(argv);
       const stamp = buildStamp(opts.repoRoot);

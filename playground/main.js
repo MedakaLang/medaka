@@ -525,15 +525,19 @@ const animationController = createAnimationController({
   status: displayState,
   output: ({ type, text }) => appendProgramOutput(type === 'stdout' ? 'con-stdout' : 'con-stderr', text),
 });
+// Returns whether a compile was under way; the controller says 'stopped' either way.
 function stopProgram() {
   runGeneration++;
-  if (activeCompile !== null) compileDispatcher.cancel(activeCompile);
+  const compiling = activeCompile !== null && compileDispatcher.cancel(activeCompile);
   activeCompile = null;
   animationController.stop();
   manualPaused = false;
   releasePointer();
+  return compiling;
 }
-onPress(stopBtn, stopProgram);
+onPress(stopBtn, () => {
+  if (stopProgram()) setStatus('stopped while compiling; the program did not run');
+});
 onPress(pauseBtn, () => {
   manualPaused = !manualPaused;
   if (manualPaused) animationController.pause();
