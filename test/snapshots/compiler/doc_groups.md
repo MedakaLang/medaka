@@ -1,5 +1,5 @@
 # META
-source_lines=264
+source_lines=263
 stages=DESUGAR,MARK
 # SOURCE
 -- The standard library's modules grouped by purpose, for the reference that
@@ -24,8 +24,7 @@ public export data ModuleGroup = ModuleGroup {
   modules : List (String, List String),
 }
 
-{- | The heading of the modules the library has for its own use. -}
-export
+-- The heading of the modules the library has for its own use.
 supportTitle : String
 supportTitle = "Support modules"
 
@@ -272,7 +271,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "padRight" false) (mem "stripSuffix" false))))
 (DData Public "ModuleGroup" () ((variant "ModuleGroup" (ConNamed (field "title" (TyCon "String")) (field "note" (TyCon "String")) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
-(DTypeSig true "supportTitle" (TyCon "String"))
+(DTypeSig false "supportTitle" (TyCon "String"))
 (DFunDef false "supportTitle" () (ELit (LString "Support modules")))
 (DTypeSig true "ungroupedTitle" (TyCon "String"))
 (DFunDef false "ungroupedTitle" () (ELit (LString "Other modules")))
@@ -296,7 +295,7 @@ withoutConstructors member = optionOr member (stripSuffix "(..)" member)
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "padRight" false) (mem "stripSuffix" false))))
 (DData Public "ModuleGroup" () ((variant "ModuleGroup" (ConNamed (field "title" (TyCon "String")) (field "note" (TyCon "String")) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
-(DTypeSig true "supportTitle" (TyCon "String"))
+(DTypeSig false "supportTitle" (TyCon "String"))
 (DFunDef false "supportTitle" () (ELit (LString "Support modules")))
 (DTypeSig true "ungroupedTitle" (TyCon "String"))
 (DFunDef false "ungroupedTitle" () (ELit (LString "Other modules")))

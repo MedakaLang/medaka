@@ -1,6 +1,6 @@
 # Library Index
 
-Each module has a page, which begins with the line that imports it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).
+Each module has a page, which shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).
 
 ## Modules by purpose
 

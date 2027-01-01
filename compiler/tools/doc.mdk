@@ -1678,7 +1678,6 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
     (flatMap declaredTypeName rawDecls)
 
 -- One module's page with no library around it.
-export
 renderModulePage : ModuleDoc -> String
 renderModulePage (md@(ModuleDoc _ name _ entries _)) =
   renderPageWith (ownLinks name entries) md
@@ -1722,7 +1721,6 @@ renderLibrary written =
 -- An impl with no owner stays where it is declared: one over a type variable, one
 -- with no type arguments, one over a builtin with no module named for it (`Bool`,
 -- `Ref`, `Unit`).
-export
 rebucketLibraryImpls : List ModuleDoc -> List ModuleDoc
 rebucketLibraryImpls mds =
   let owners = flatMap typeOwnersOf mds
@@ -1919,7 +1917,6 @@ stringTrimDashEnd s =
 -- name, an interface's methods included, so a search over it finds every
 -- callable.  Each entry is on a line of its own, so a change to one name is a
 -- change to one line of the committed file.
-export
 renderInventory : List ModuleDoc -> String
 renderInventory mds =
   "[\n\{joinWith ",\n" (map render (flatMap inventoryEntriesFor mds))}\n]\n"
@@ -2121,7 +2118,6 @@ foreignNames held row =
 -- followed by its type or its declaration.  An interface's methods follow it, one
 -- row each.
 -- Instances are not listed: a reader looks a type up, not `Eq Int`.
-export
 renderIndex : List ModuleDoc -> String
 renderIndex mds = match indexGroups mds
   [] => stringConcat ("# Library Index\n\n" :: map (renderIndexModule 2) mds)
@@ -2134,7 +2130,7 @@ renderIndex mds = match indexGroups mds
 
 indexLead : String
 indexLead =
-  "Each module has a page, which begins with the line that imports it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
+  "Each module has a page, which shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
 
 -- The groups of `moduleGroups` with the modules of [mds] that are in each.  A
 -- module of the standard library that is in none is in a group of its own.
