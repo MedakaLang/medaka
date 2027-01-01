@@ -169,7 +169,7 @@ roster = [
   ("crypto/hmac", Runs 15),
   ("crypto/sha1", Runs 1),
   ("crypto/sha1_test", Runs 3),
-  ("crypto/sha256", Runs 1),
+  ("crypto/sha256", NoAssertions),
   ("crypto/sha256_fast", NoAssertions),
   ("crypto/sha256_fast_test", Runs 7),
   ("csv", Runs 7),

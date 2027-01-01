@@ -1,5 +1,5 @@
 # META
-source_lines=1701
+source_lines=1702
 stages=DESUGAR,MARK
 # SOURCE
 {- | The functions built into the runtime: output, input, files, text and math.
@@ -476,9 +476,10 @@ extern runCommandBatch : (program : String) ->
    stands where a value of any type is due, as `panic` does.
 
    ```medaka
-   main = match fileExists "medaka.toml"
-     True => println "found a project"
-     False =>
+   main =
+     if fileExists "medaka.toml" then
+       println "found a project"
+     else
        ePutStrLn "no medaka.toml here"
        exit 1
    ``` -}

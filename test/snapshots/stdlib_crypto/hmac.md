@@ -1,5 +1,5 @@
 # META
-source_lines=173
+source_lines=151
 stages=DESUGAR,MARK
 # SOURCE
 {- | HMAC-SHA-256 (RFC 2104) over byte strings.
@@ -91,18 +91,7 @@ keyPad key pad =
 
 {- | The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
-   `key` may be any length, including empty.
-
-   The tag of a request lets its receiver check that it was sent by someone who
-   has the key. Compare tags with `ctEq`:
-
-   ```medaka
-   import bytes.{Bytes, encodeUtf8}
-   import crypto.hmac as Hmac
-
-   isGenuine : Bytes -> String -> Bytes -> Bool
-   isGenuine key body tag = Hmac.ctEq tag (Hmac.sha256 key (encodeUtf8 body))
-   ``` -}
+   `key` may be any length, including empty. -}
 export
 sha256 : Bytes -> Bytes -> Bytes
 sha256 key message =
@@ -151,18 +140,7 @@ sha256Key key =
 {- | The 32-byte HMAC-SHA-256 tag of `message` under `key`.
 
    Byte-for-byte the same tag `sha256` gives for the same key and
-   message.
-
-   ```medaka
-   import bytes.{Bytes}
-   import crypto.hmac as Hmac
-
-   -- The tags of many messages under one key.
-   tags : Bytes -> List Bytes -> List Bytes
-   tags key messages =
-     let ready = Hmac.sha256Key key
-     map (Hmac.sha256WithKey ready) messages
-   ``` -}
+   message. -}
 export
 sha256WithKey : HmacSha256Key -> Bytes -> Bytes
 sha256WithKey (HmacSha256Key innerStart outerStart) message =

@@ -38,11 +38,12 @@ import fs.{stat}
 import time as Time
 
 main = match stat "backup.tar"
-  Ok found => println "\{(Time.now () - found.mtime) / 3600.0} hours old"
+  Ok found =>
+    println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
   Err e => println "no backup: \{e}"
 ```
 
-[Source of `now`](../../stdlib/time.mdk#L33)
+[Source of `now`](../../stdlib/time.mdk#L34)
 
 ## `nowEpochSeconds`
 
@@ -53,7 +54,7 @@ nowEpochSeconds u
 
 The current wall-clock time in whole seconds since the Unix epoch.
 
-[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L38)
+[Source of `nowEpochSeconds`](../../stdlib/time.mdk#L39)
 
 ## `nowEpochMillis`
 
@@ -64,7 +65,7 @@ nowEpochMillis u
 
 The current wall-clock time in whole milliseconds since the Unix epoch.
 
-[Source of `nowEpochMillis`](../../stdlib/time.mdk#L43)
+[Source of `nowEpochMillis`](../../stdlib/time.mdk#L44)
 
 ## `sleep`
 
@@ -93,5 +94,5 @@ retry tries attempt = match attempt ()
   result => result
 ```
 
-[Source of `sleep`](../../stdlib/time.mdk#L64)
+[Source of `sleep`](../../stdlib/time.mdk#L65)
 

@@ -1,5 +1,5 @@
 # META
-source_lines=66
+source_lines=67
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host clock: the time now, intervals, and waiting.
@@ -31,7 +31,8 @@ import time.duration.{Duration, toMillis}
    import time as Time
 
    main = match stat "backup.tar"
-     Ok found => println "\{(Time.now () - found.mtime) / 3600.0} hours old"
+     Ok found =>
+       println "\{floatToInt (Time.now () - found.mtime) / 3600} hours old"
      Err e => println "no backup: \{e}"
    ``` -}
 export

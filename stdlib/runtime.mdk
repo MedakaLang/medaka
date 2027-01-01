@@ -472,9 +472,10 @@ extern runCommandBatch : (program : String) ->
    stands where a value of any type is due, as `panic` does.
 
    ```medaka
-   main = match fileExists "medaka.toml"
-     True => println "found a project"
-     False =>
+   main =
+     if fileExists "medaka.toml" then
+       println "found a project"
+     else
        ePutStrLn "no medaka.toml here"
        exit 1
    ``` -}

@@ -532,11 +532,12 @@ import process.{PipeChoice(..), pid, spawnOptions, start}
 main =
   let opts = { spawnOptions | arguments = ["-m", "http.server"], stdout = Null }
   match start "/usr/bin/python3" opts
-    Ok server => println "serving as process \{debug (pid server)}"
+    Ok server =>
+      println "serving as process \{resultOrPanic "pid" (pid server)}"
     Err e => println "no server: \{e}"
 ```
 
-[Source of `start`](../../stdlib/process.mdk#L603)
+[Source of `start`](../../stdlib/process.mdk#L604)
 
 ### `retryStart`
 
@@ -553,7 +554,7 @@ does.
 On a ticket whose launch was aborted the result is
 `StartRejected LaunchCancelled`.
 
-[Source of `retryStart`](../../stdlib/process.mdk#L640)
+[Source of `retryStart`](../../stdlib/process.mdk#L641)
 
 ### `checkStart`
 
@@ -569,7 +570,7 @@ Where the launch behind `ticket` stands, without waiting.
 `Err` reports a failure of the check itself. The launch is unchanged and
 the caller still holds the ticket.
 
-[Source of `checkStart`](../../stdlib/process.mdk#L649)
+[Source of `checkStart`](../../stdlib/process.mdk#L650)
 
 ### `abortStart`
 
@@ -587,7 +588,7 @@ The result is `LaunchPending` until the child has been collected, so ask
 again until it reports `LaunchAborted`. A launch that has already handed
 over its process cannot be aborted, and is an `Err`.
 
-[Source of `abortStart`](../../stdlib/process.mdk#L660)
+[Source of `abortStart`](../../stdlib/process.mdk#L661)
 
 ## A running process
 
@@ -621,7 +622,7 @@ waitFor child = match pollExit child
     waitFor child
 ```
 
-[Source of `pollExit`](../../stdlib/process.mdk#L692)
+[Source of `pollExit`](../../stdlib/process.mdk#L693)
 
 ### `closeStdin`
 
@@ -637,7 +638,7 @@ of input.
 
 Closing it again is not an error.
 
-[Source of `closeStdin`](../../stdlib/process.mdk#L702)
+[Source of `closeStdin`](../../stdlib/process.mdk#L703)
 
 ### `signal`
 
@@ -673,7 +674,7 @@ stop child = match signal child Terminate
       Err e => Err e
 ```
 
-[Source of `signal`](../../stdlib/process.mdk#L730)
+[Source of `signal`](../../stdlib/process.mdk#L731)
 
 ### `dispose`
 
@@ -690,7 +691,7 @@ Releases a process that has exited, closing its remaining pipes.
 is unchanged. Disposing twice is not an error. After it, every other
 operation on the handle answers `ProcessClosed`.
 
-[Source of `dispose`](../../stdlib/process.mdk#L739)
+[Source of `dispose`](../../stdlib/process.mdk#L740)
 
 ## Pipes
 
@@ -705,7 +706,7 @@ Types: [`OutputStream`](#outputstream)
 The stream number `streamFd` takes for an output stream: `1` for
 `ChildStdout` and `2` for `ChildStderr`.
 
-[Source of `outputStreamCode`](../../stdlib/process.mdk#L747)
+[Source of `outputStreamCode`](../../stdlib/process.mdk#L748)
 
 ### `tryRead`
 
@@ -745,7 +746,7 @@ readAll child pieces = match tryRead child ChildStdout 65536
       readAll child (piece :: pieces)
 ```
 
-[Source of `tryRead`](../../stdlib/process.mdk#L780)
+[Source of `tryRead`](../../stdlib/process.mdk#L781)
 
 ### `tryWrite`
 
@@ -785,7 +786,7 @@ sendInput child input offset
       sendInput child input offset
 ```
 
-[Source of `tryWrite`](../../stdlib/process.mdk#L818)
+[Source of `tryWrite`](../../stdlib/process.mdk#L819)
 
 ### `streamFd`
 
@@ -803,7 +804,7 @@ and `async.waitWrite`.
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
 
-[Source of `streamFd`](../../stdlib/process.mdk#L835)
+[Source of `streamFd`](../../stdlib/process.mdk#L836)
 
 ### `exitFd`
 
@@ -820,7 +821,7 @@ The descriptor that reads as ready once the child has exited, for
 The number is only for waiting: `pollExit` collects the exit, and after
 that there is no descriptor and the answer is an `Err`.
 
-[Source of `exitFd`](../../stdlib/process.mdk#L850)
+[Source of `exitFd`](../../stdlib/process.mdk#L851)
 
 ### `pid`
 
@@ -837,7 +838,7 @@ The answer is `Ok` while the child's exit has not been collected. Once
 `pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
 because the number may by then name another process.
 
-[Source of `pid`](../../stdlib/process.mdk#L859)
+[Source of `pid`](../../stdlib/process.mdk#L860)
 
 ## Running to the end
 
@@ -877,7 +878,7 @@ its first byte of output.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunOptions`](../../stdlib/process.mdk#L889)
+[Source of `RunOptions`](../../stdlib/process.mdk#L890)
 
 ### `runOptions`
 
@@ -903,7 +904,7 @@ None
 []
 ```
 
-[Source of `runOptions`](../../stdlib/process.mdk#L912)
+[Source of `runOptions`](../../stdlib/process.mdk#L913)
 
 ### `inheritOptions`
 
@@ -932,7 +933,7 @@ plainOutput () = { inheritOptions () |
 }
 ```
 
-[Source of `inheritOptions`](../../stdlib/process.mdk#L942)
+[Source of `inheritOptions`](../../stdlib/process.mdk#L943)
 
 ### `RunEnd`
 
@@ -954,7 +955,7 @@ exited as the request arrived.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunEnd`](../../stdlib/process.mdk#L955)
+[Source of `RunEnd`](../../stdlib/process.mdk#L956)
 
 ### `RunResult`
 
@@ -972,7 +973,7 @@ two hold what was written before the child's group was ended, and after an
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunResult`](../../stdlib/process.mdk#L965)
+[Source of `RunResult`](../../stdlib/process.mdk#L966)
 
 ### `runBytes`
 
@@ -997,11 +998,12 @@ main =
   let opts =
     { inheritOptions () | arguments = ["archive", "--format=zip", "HEAD"] }
   match runBytes "git" opts
-    Ok result => println (debug (writeFileBytes "source.zip" result.out))
+    Ok result =>
+      resultOrPanic "source.zip" (writeFileBytes "source.zip" result.out)
     Err e => println "git did not start: \{e}"
 ```
 
-[Source of `runBytes`](../../stdlib/process.mdk#L1415)
+[Source of `runBytes`](../../stdlib/process.mdk#L1417)
 
 ### `runStreaming`
 
@@ -1046,7 +1048,7 @@ main = match runStreaming "make" (inheritOptions ()) show
   Err e => println "make did not start: \{e}"
 ```
 
-[Source of `runStreaming`](../../stdlib/process.mdk#L1461)
+[Source of `runStreaming`](../../stdlib/process.mdk#L1463)
 
 ### `run`
 
@@ -1103,7 +1105,7 @@ main =
       _ => putStr result.err
 ```
 
-[Source of `run`](../../stdlib/process.mdk#L1514)
+[Source of `run`](../../stdlib/process.mdk#L1516)
 
 ### `runAttached`
 
@@ -1141,7 +1143,7 @@ main =
     Err e => println "no editor: \{e}"
 ```
 
-[Source of `runAttached`](../../stdlib/process.mdk#L1553)
+[Source of `runAttached`](../../stdlib/process.mdk#L1555)
 
 ## Instances
 

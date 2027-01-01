@@ -1,5 +1,5 @@
 # META
-source_lines=1584
+source_lines=1586
 stages=DESUGAR,MARK
 # SOURCE
 {- | Running other programs, to their end or alongside this one.
@@ -601,7 +601,8 @@ submit program opts =
    main =
      let opts = { spawnOptions | arguments = ["-m", "http.server"], stdout = Null }
      match start "/usr/bin/python3" opts
-       Ok server => println "serving as process \{debug (pid server)}"
+       Ok server =>
+         println "serving as process \{resultOrPanic "pid" (pid server)}"
        Err e => println "no server: \{e}"
    ``` -}
 export
@@ -1413,7 +1414,8 @@ pipedFd _ _ _ = Ok (0 - 1)
      let opts =
        { inheritOptions () | arguments = ["archive", "--format=zip", "HEAD"] }
      match runBytes "git" opts
-       Ok result => println (debug (writeFileBytes "source.zip" result.out))
+       Ok result =>
+         resultOrPanic "source.zip" (writeFileBytes "source.zip" result.out)
        Err e => println "git did not start: \{e}"
    ``` -}
 export
