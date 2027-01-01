@@ -118,13 +118,15 @@ export function buildStamp(repoRoot) {
   } catch { return null; }
 }
 
-export function siteFooter({ stamp, sourceUrl, markdownHref }) {
+// `dated` is for a page that was written once, such as a blog post: it describes the
+// version of its own day, which is not the version the site was built from.
+export function siteFooter({ stamp, sourceUrl, markdownHref, dated = false }) {
   const links = [
     sourceUrl && `<a href="${escapeHtml(sourceUrl)}">View source on GitHub</a>`,
     markdownHref && `<a href="${escapeHtml(markdownHref)}">Read as Markdown</a>`,
   ].filter(Boolean);
   const built = !stamp ? '' :
-    `<p>Medaka is experimental. This page describes version ${escapeHtml(stamp.version)} at commit `
+    `<p>Medaka is experimental. ${dated ? 'Site built from' : 'This page describes'} version ${escapeHtml(stamp.version)} at commit `
     + `<a href="${REPO}/commit/${stamp.commit}"><code>${stamp.commit.slice(0, 10)}</code></a>, `
     + `<time datetime="${stamp.date}">${longDate(stamp.date)}</time>.</p>\n`;
   return `<footer class="site-footer">\n<div>\n${built}`

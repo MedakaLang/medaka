@@ -22,7 +22,9 @@ export function countText(query, total) {
 // program writes it, and a section with its page.
 export function describe(entry) {
   const inLibrary = entry.href.startsWith('stdlib/') && entry.module !== null;
-  if (!inLibrary) return { name: entry.name, where: entry.context ? `${entry.kind}, in ${entry.context}` : entry.kind };
+  // The syntax page is a kind of its own, with the page's name.
+  const page = entry.context && entry.context.toLowerCase() !== entry.kind;
+  if (!inLibrary) return { name: entry.name, where: page ? `${entry.kind}, in ${entry.context}` : entry.kind };
   if (entry.kind === 'module') return { name: entry.name, where: 'module' };
   return entry.level === 0 ? { name: entry.name, where: `${entry.kind}, no import needed` }
     : { name: `${entry.module}.${entry.name}`, where: entry.kind };

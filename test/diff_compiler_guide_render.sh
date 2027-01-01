@@ -37,8 +37,9 @@
 # ungated. The three link to each other (`--sibling`), and each arm below passes
 # the pairs its builder passes, read out of the builder.
 #
-# Node only — it grades the RENDERER, not the compiler, so it needs no ./medaka
-# and no oracle binary.
+# It grades the RENDERER, not the compiler, so it needs no ./medaka and no oracle
+# binary. Node is enough for all of it but the last arm, which opens one page of each
+# template in Chrome (playground/e2e/docs_quick.mjs).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -260,4 +261,20 @@ node "$SITE_CHECK" "$OUT" || exit 1
 
 echo "-- search over the four rendered sets"
 node "$SEARCH_TEST" "$OUT" || exit 1
+
+# axe, sideways scrolling and tab stops need a browser. GitHub's runner has Chrome, so
+# the packages are installed there; elsewhere this arm runs when they already are. An
+# install that fails is the registry's fault and not the change's: it is a warning, and
+# the nightly playground-e2e job runs the whole spec.
+E2E="$ROOT/playground/e2e"
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ ! -d "$E2E/node_modules/playwright" ]; then
+  (cd "$E2E" && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund) ||
+    echo "::warning::playground/e2e packages did not install, so no documentation page was opened in Chrome"
+fi
+if [ -d "$E2E/node_modules/playwright" ] && [ -d "$E2E/node_modules/axe-core" ]; then
+  echo "-- one page of each template in Chrome (playground/e2e/docs_quick.mjs)"
+  node "$E2E/docs_quick.mjs" "$OUT" || exit 1
+else
+  echo "-- NOT RUN: the Chrome arm needs \`npm ci\` in playground/e2e"
+fi
 echo "PASS: diff_compiler_guide_render"

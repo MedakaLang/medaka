@@ -140,6 +140,9 @@ const page = fillTemplate(readFileSync(join(HERE, 'search.html'), 'utf8'), resol
 check((page.match(/role="search"/g) ?? []).length === 1 && /<label for="q">/.test(page) && /<input type="search" id="q" name="q"/.test(page)
   && /action="\/search" method="get"/.test(page), 'page: one labelled field, in a form that works without script');
 check(/<p id="search-count" role="status"><\/p>/.test(page), 'page: the count is a status message');
+const section = { name: 'Literals', href: 'reference/syntax#literals', module: null, kind: 'syntax' };
+check(describe({ ...section, context: 'Syntax' }).where === 'syntax' && describe({ ...section, context: 'Effects' }).where === 'syntax, in Effects',
+  'page: a section of the syntax page says "syntax" once');
 check(/<noscript>/.test(page) && /href="\/stdlib\/"/.test(page) && /href="\/guide\/"/.test(page), 'page: without script it points to the library index and the guide');
 check((page.match(/<h1>/g) ?? []).length === 1 && !/<!-- site-/.test(page), 'page: it has one title and was filled in');
 note('the search page is a labelled form with a status message and links that need no script');

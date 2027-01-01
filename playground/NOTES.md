@@ -172,11 +172,12 @@ A **rule gap** is a different animal: a block on which native and browser AGREE
 that the program cannot run, so the runnable partition should never offer a ▶
 button. The differential reports none now, because `classifyRunnable` in
 `render_docs.mjs` asks four questions — is the fence label exactly `medaka`, does
-the source call a stubbed capability, and the two below:
+the source call a stubbed capability, and the two below. A whole program that fails
+one has a note with the reason; a fragment (`medaka-nocheck`, or no `main`) has none.
 
 1. **does the block define a top-level `main`?** Five blocks do not
    (`02-expressions#7/#8/#14`, `04-data-modeling#1`, `09-modules-and-projects#12`).
-   They are fragments; native `build`/`run` refuse them with one located error
+   They are fragments, and get no note; native `build`/`run` refuse them with one located error
    (`W-MAIN-MISSING`) and the browser answers the same code.
 2. **does it import only modules the page SHIPS?** `10-tooling-and-workflow#5`
    does `import test`, which the page does not ship. The shipped set is derived

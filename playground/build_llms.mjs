@@ -14,7 +14,7 @@ const SITE_URL = 'https://medaka-lang.dev';
 export function llmsText(site) {
   const has = (page) => existsSync(join(site, `${page}.md`));
   const first = [
-    ['guide/one-page', 'Medaka in one page', 'the language on one sheet'],
+    ['guide/one-page', 'Medaka in one page', 'the syntax and library names for a first program'],
     ['reference/syntax', 'Syntax', 'every construct, with an example'],
     ['stdlib/index', 'Library index', 'every module, and the type of every name'],
   ].filter(([page]) => page !== 'guide/one-page' || has(page));

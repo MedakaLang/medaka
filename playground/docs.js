@@ -81,7 +81,7 @@ function copyButtons(doc) {
     let timer;
     button.addEventListener('click', async () => {
       const copied = await copyBlock(block, doc.defaultView.navigator.clipboard);
-      button.textContent = copied ? 'Copied' : 'Not copied';
+      button.textContent = copied ? 'Copied' : 'Select and copy';
       announce(doc, copied ? `Copied ${name}` : 'The browser refused to copy. Select the code and copy it from there.');
       clearTimeout(timer);
       timer = setTimeout(() => { button.textContent = 'Copy'; }, 2000);

@@ -131,16 +131,18 @@ function unshippedImports(source, shipped) {
   return out;
 }
 
+// `noted` says whether the page gives a reason for having no button: it does for a
+// whole program, and not for a fragment.
 function ruleSaysRunnable(label, source, shipped) {
-  if (label !== 'medaka') return { runnable: false, reason: `fence label \`${label}\`` };
+  if (label !== 'medaka') return { runnable: false, noted: label === 'medaka-project', reason: `fence label \`${label}\`` };
+  if (!definesMain(source)) return { runnable: false, noted: false, reason: 'defines no top-level `main`' };
   const m = source.match(STUBBED_CAPABILITY_RE);
-  if (m) return { runnable: false, reason: `uses \`${m[1]}\` (playground stubs it)` };
-  if (!definesMain(source)) return { runnable: false, reason: 'defines no top-level `main`' };
+  if (m) return { runnable: false, noted: true, reason: `uses \`${m[1]}\` (playground stubs it)` };
   const missing = unshippedImports(source, shipped);
   if (missing.length) {
-    return { runnable: false, reason: `imports \`${missing.join('`, `')}\` (playground/dist does not ship it)` };
+    return { runnable: false, noted: true, reason: `imports \`${missing.join('`, `')}\` (playground/dist does not ship it)` };
   }
-  return { runnable: true, reason: '' };
+  return { runnable: true, noted: false, reason: '' };
 }
 
 // ── read the corpus off the RENDERED html ────────────────────────────────────
@@ -184,6 +186,7 @@ function readBlocks(dir) {
         fence,
         source: unescapeHtml(rawSrc),
         renderedRunnable: /<a class="pg-run"/.test(seg),
+        renderedNote: /class="pg-not-runnable"/.test(seg),
       });
     }
   }
@@ -338,7 +341,7 @@ const kindMedaka = blocks.filter((b) => KIND_MEDAKA_LABELS.has(b.label));
 const misclassified = [];
 for (const b of kindMedaka) {
   const rule = ruleSaysRunnable(b.label, b.source, shippedModules);
-  if (rule.runnable !== b.renderedRunnable) {
+  if (rule.runnable !== b.renderedRunnable || rule.noted !== b.renderedNote) {
     misclassified.push({ b, rule });
   }
 }
@@ -360,7 +363,7 @@ if (opts.list) {
 if (misclassified.length) {
   console.log('MISCLASSIFIED — the rendered partition and the stated rule disagree:');
   for (const { b, rule } of misclassified) {
-    console.log(`  ${b.id}: render says ${b.renderedRunnable ? 'runnable' : 'not runnable'}, rule says ${rule.runnable ? 'runnable' : `not runnable (${rule.reason})`}`);
+    console.log(`  ${b.id}: render says ${b.renderedRunnable ? 'runnable' : 'not runnable'}${b.renderedNote ? ', with a note' : ''}, rule says ${rule.runnable ? 'runnable' : `not runnable${rule.noted ? ', with a note' : ''} (${rule.reason})`}`);
   }
   console.log('');
 }

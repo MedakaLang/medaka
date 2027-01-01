@@ -1,11 +1,12 @@
 // docs.spec.mjs — the rendered documentation pages and /search, in Chrome.
 //
-//   node playground/e2e/tests/docs.spec.mjs <base-url>
+//   node playground/e2e/tests/docs.spec.mjs <base-url> [quick]
 //
 // What needs layout, focus or script: axe over one page of each template, sideways
 // scrolling, tab stops, and search as a reader uses it. The checks that read HTML
 // alone are in playground/site_check.mjs, which pull requests run. lib/run-server-and-tests.mjs
-// runs this under SITE=1, since the dev tree has no documentation pages.
+// runs this under SITE=1, since the dev tree has no documentation pages. `quick` is the
+// part that docs_quick.mjs runs for a pull request.
 
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -15,8 +16,10 @@ const BASE = (process.argv[2] ?? '').replace(/\/$/, '');
 if (!BASE) { console.error('usage: docs.spec.mjs <base-url>'); process.exit(2); }
 const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
-const SIZES = [[1300, 850], [800, 900], [390, 844], [320, 256]];
-const PAGES = ['/guide/', '/guide/01-quick-start', '/stdlib/', '/stdlib/list', '/advanced/effects-7-reference', '/reference/',
+const QUICK = process.argv[3] === 'quick';
+const THEMES = QUICK ? ['light'] : ['light', 'dark'];
+const SIZES = QUICK ? [[1300, 850], [320, 256]] : [[1300, 850], [800, 900], [390, 844], [320, 256]];
+const PAGES = QUICK ? ['/guide/', '/guide/01-quick-start', '/stdlib/list', '/advanced/effects-7-reference', '/reference/', '/404.html', '/search?q=map'] : ['/guide/', '/guide/01-quick-start', '/stdlib/', '/stdlib/list', '/advanced/effects-7-reference', '/reference/',
   '/reference/syntax', '/reference/errors', '/reference/lint-rules', '/blog/', '/404.html', '/search', '/search?q=map', '/search?q=uuid'];
 // Pages another change adds; each is checked from the day it is there.
 const MAY_BE_ABSENT = new Set(['/reference/errors', '/reference/lint-rules']);
@@ -42,7 +45,7 @@ async function open(options, route = '/') {
 const searched = (page, text) => page.waitForFunction((t) => document.getElementById('search-count').textContent.includes(t), text, { timeout: 5000 });
 
 async function templates() {
-  for (const colorScheme of ['light', 'dark']) {
+  for (const colorScheme of THEMES) {
     for (const [width, height] of SIZES) {
       for (const route of PAGES) {
         const where = `${route} at ${width}x${height}, ${colorScheme}`;
@@ -169,7 +172,7 @@ async function search() {
 }
 
 try {
-  for (const [name, run] of [['documentation pages', templates], ['keyboard', keyboard], ['search', search]]) {
+  for (const [name, run] of [['documentation pages', templates], ['keyboard', keyboard], ...(QUICK ? [] : [['search', search]])]) {
     console.log(`Test: ${name}`);
     await run();
   }

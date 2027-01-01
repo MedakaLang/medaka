@@ -44,6 +44,10 @@ only then, and no request goes to another host. Then the tab order of a library 
 search: the header field, results and address while typing, Back, a symbol, a narrow
 window, no script, and an index that does not load.
 
+`docs_quick.mjs` runs part of it (seven pages, the light theme, 1300 and 320 px, and the
+tab order) over sets rendered without a wasm build. `test/diff_compiler_guide_render.sh`
+runs that on pull requests.
+
 ### Cross-engine smoke (`smoke.spec.mjs`)
 
 The checks above drive Chrome only. `smoke.spec.mjs` runs a short smoke under
