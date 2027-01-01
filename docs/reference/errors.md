@@ -511,8 +511,10 @@ main = println (sort [3, 1, 2])
 
 ### `R-FILE-NOT-FOUND`
 
-`medaka` cannot open the file it was given. The path is taken relative to the
-current directory, so the command may have been started somewhere else.
+`medaka` cannot read the file it was given. Usually there is no such file: the path is
+taken relative to the current directory, so the command may have been started somewhere
+else. A pipe is refused too, except by `medaka run -`. Save the program to a file
+first.
 
 ### `R-FILE-NOT-UTF8`
 

@@ -217,7 +217,9 @@ buildInputFault verb input =
   else if isDir input == Ok True then
     Some "medaka \{verb}: \{input}: Is a directory"
   else
-    map (why => "medaka \{verb}: \{input}: \{why}") (readOnceFault input)
+    map
+      (why => unreadableLine "medaka \{verb}: \{input}: \{why}")
+      (readOnceFault input)
 
 -- `build`'s report of the prelude's files: only a native build's emitter child
 -- takes the trees, and this process took the declarations.
