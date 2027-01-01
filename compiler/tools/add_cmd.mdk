@@ -22,7 +22,7 @@
    Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
    runs. -}
 
-import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_error.{LoadError(..), codedLoadErrorMessage}
 import driver.load_graph.{packageFaultsOf}
 import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
@@ -405,7 +405,7 @@ faulted _ _ file key (TailAfterValue n t) =
     "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
 faulted stdlibDir dir file _ ReaderFault =
   match faultsOf stdlibDir dir
-    Some e => ePutStrLn (loadErrorMessage e)
+    Some e => ePutStrLn (codedLoadErrorMessage e)
     None =>
       ePutStrLn
         "medaka add: \{file} has a dependency line the reader refuses; `medaka check` names it"
@@ -474,7 +474,7 @@ atLine manifest n err = any (== (manifest, n)) (faultSites err)
 -- what the graph found.
 takenBack : String -> String -> DepEdit -> LoadError -> <IO> Unit
 takenBack file before edit e =
-  ePutStrLn (loadErrorMessage (withoutNotFetched e))
+  ePutStrLn (codedLoadErrorMessage (withoutNotFetched e))
   restored file before edit
 
 -- Put [before] back over [edit]'s text, and say so.

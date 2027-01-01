@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/ffi_entry.mdk:4:7: the extern `ffiAddInts` is reached via `main → ffiAddInts`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds
+error: <fixtures>/ffi_entry.mdk:4:7: the extern `ffiAddInts` is reached via `main → ffiAddInts`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds [T-TARGET-NO-BINDING]
   |
 4 | extern ffiAddInts : Int -> Int -> <FFI "c"> Int
   |        ^

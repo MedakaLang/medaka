@@ -1,12 +1,12 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:6:6: unknown constructor `JInt`
+error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:6:6: unknown constructor `JInt` [R-UNKNOWN-CTOR]
   |
 6 |   Ok (JInt k) => "int"
   |       ^
   help: add `import json.{Json(..)}`
-error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:9:8: unknown constructor `Null`
+error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:9:8: unknown constructor `Null` [R-UNKNOWN-CTOR]
   |
 9 | quiet = Null
   |         ^

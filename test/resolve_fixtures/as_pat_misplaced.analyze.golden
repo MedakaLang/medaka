@@ -1,1 +1,1 @@
-error: an `@` as-pattern is only allowed in a binding position: a lambda parameter, a do-block bind or a match pattern
+error: an `@` as-pattern is only allowed in a binding position: a lambda parameter, a do-block bind or a match pattern [R-AS-PATTERN-MISPLACED]

@@ -122,7 +122,7 @@ main = println (runQuietly (() => 1))
 ```
 
 ```
-error: poly.mdk:3:11: `runQuietly` performs <Stdout> on a caller-chosen row <e>; declare it, `<Stdout | e>`, or perform it through an argument
+error: poly.mdk:3:11: `runQuietly` performs <Stdout> on a caller-chosen row <e>; declare it, `<Stdout | e>`, or perform it through an argument [T-EFFECT-LAUNDER]
   |
 3 |   putStrLn "running"
   |            ^
@@ -160,7 +160,7 @@ its own arrow. Declare `callIt : (Unit -> <e> Unit) -> Unit` instead and the
 compiler points at the application:
 
 ```
-error: poly.mdk:2:11: `callIt` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
+error: poly.mdk:2:11: `callIt` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...` [T-EFFECT-LAUNDER]
   |
 2 | callIt f = f ()
   |            ^
@@ -314,7 +314,7 @@ main =
 ```
 
 ```
-error: poly.mdk:3:25: performs <Stdout> where only <> is allowed
+error: poly.mdk:3:25: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   slot := () => putStrLn "smuggled"
   |                          ^

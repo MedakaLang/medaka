@@ -1,1 +1,1 @@
-error: unknown constructor `Zope`
+error: unknown constructor `Zope` [R-UNKNOWN-CTOR]

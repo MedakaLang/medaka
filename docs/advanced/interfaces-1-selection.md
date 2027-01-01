@@ -74,7 +74,7 @@ main = println (debug blank)
 ```
 
 ```
-error: select.mdk:10:22: ambiguous instance for `Blank`: the type here does not determine whether `impl Blank Int` or `impl Blank String` applies; add a type annotation
+error: select.mdk:10:22: ambiguous instance for `Blank`: the type here does not determine whether `impl Blank Int` or `impl Blank String` applies; add a type annotation [T-AMBIGUOUS-INSTANCE]
   |
 10 | main = println (debug blank)
   |                       ^
@@ -223,7 +223,7 @@ implementations with the same head and different `requires` clauses are therefor
 duplicates, and the second is refused:
 
 ```
-error: select.mdk:7:12: overlapping impls of Label: List a and List b can match the same type; make them disjoint or wrap one type in a newtype
+error: select.mdk:7:12: overlapping impls of Label: List a and List b can match the same type; make them disjoint or wrap one type in a newtype [T-CONFLICTING-IMPL]
   |
 7 | impl Label (List a) requires Debug a where
   |             ^
@@ -263,7 +263,7 @@ Without the last line, the program is accepted, with a warning that names the
 gap:
 
 ```
-warning: select.mdk:9:12: overlapping impls of Label: neither Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick
+warning: select.mdk:9:12: overlapping impls of Label: neither Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick [W-INCOMPARABLE-IMPLS]
   |
 9 | impl Label (Pair a Int) where
   |             ^
@@ -274,7 +274,7 @@ warning: select.mdk:9:12: overlapping impls of Label: neither Pair a Int nor Pai
 The error comes at the use that falls in the gap:
 
 ```
-error: select.mdk:14:11: ambiguous instance for `Label`: the goal `Label (Pair Int Int)` matches `impl Label (Pair Int b)` and `impl Label (Pair a Int)`, and neither is more specific than the other; make them disjoint, or annotate this expression with a type only one of them matches
+error: select.mdk:14:11: ambiguous instance for `Label`: the goal `Label (Pair Int Int)` matches `impl Label (Pair Int b)` and `impl Label (Pair a Int)`, and neither is more specific than the other; make them disjoint, or annotate this expression with a type only one of them matches [T-AMBIGUOUS-INSTANCE]
   |
 14 |   println (label (Pair 1 2))
   |            ^
@@ -338,7 +338,7 @@ impl Describe Shape where
 ```
 
 ```
-error: extras.mdk:4:5: impl of `Describe` for `Shape` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Describe` or of one of the head's types (`describe`, `shapes`), or wrap the type in a local `data`
+error: extras.mdk:4:5: impl of `Describe` for `Shape` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Describe` or of one of the head's types (`describe`, `shapes`), or wrap the type in a local `data` [T-ORPHAN-IMPL]
   |
 4 | impl Describe Shape where
   |      ^
@@ -383,7 +383,7 @@ The last case is the plain one. When no implementation matches, the error names
 the interface and the type, at the call that needed it:
 
 ```
-error: select.mdk:13:11: no impl of Label for Coin
+error: select.mdk:13:11: no impl of Label for Coin [T-NO-IMPL]
   |
 13 |   println (label Heads)
   |            ^

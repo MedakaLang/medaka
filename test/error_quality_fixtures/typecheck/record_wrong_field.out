@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/record_wrong_field.mdk:4:17: no field `aeg` in `Person`
+error: test/error_quality_fixtures/typecheck/record_wrong_field.mdk:4:17: no field `aeg` in `Person` [T-UNKNOWN-FIELD]
   |
 4 |   println (debug p.aeg)
   |                  ^

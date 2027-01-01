@@ -1,1 +1,1 @@
-error: `x` is bound more than once in this pattern; rename one occurrence
+error: `x` is bound more than once in this pattern; rename one occurrence [R-DUP-BINDER]

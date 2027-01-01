@@ -1,1 +1,1 @@
-error: unknown interface `Bogus`
+error: unknown interface `Bogus` [R-UNKNOWN-INTERFACE]

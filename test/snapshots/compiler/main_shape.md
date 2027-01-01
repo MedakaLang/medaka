@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 -- compiler/driver/main_shape.mdk — whether a program's `main` is one a verb can run.
 
 import driver.diag_text.{ppSeverity, ppDiagCliSrc, displayPath}
-import driver.diagnostic_value.{Severity(..), Diag(..), mkDiag, messageText}
+import driver.diagnostic_value.{Severity(..), Diag(..), headText, mkDiag}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   Decl(..), Expr(..), Loc(..), Pat, UsePath(..), UseMember(..), useMemberLocal
@@ -145,12 +145,12 @@ useMemberLoc (UseMember _ _ l _) = l
 export
 ppMainEntryError : String -> String -> Diag -> String
 ppMainEntryError _ file (d@(Diag sev _ _ None _ _ _)) =
-  "\{ppSeverity sev}: \{displayPath file}: \{messageText d}"
+  "\{ppSeverity sev}: \{displayPath file}: \{headText d}"
 ppMainEntryError src file d = ppDiagCliSrc src file d
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppSeverity" false) (mem "ppDiagCliSrc" false) (mem "displayPath" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "mkDiag" false) (mem "messageText" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "headText" false) (mem "mkDiag" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinDot" false))))
@@ -193,12 +193,12 @@ ppMainEntryError src file d = ppDiagCliSrc src file d
 (DTypeSig false "useMemberLoc" (TyFun (TyCon "UseMember") (TyCon "Loc")))
 (DFunDef false "useMemberLoc" ((PCon "UseMember" PWild PWild (PVar "l") PWild)) (EVar "l"))
 (DTypeSig true "ppMainEntryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
-(DFunDef false "ppMainEntryError" (PWild (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))))
+(DFunDef false "ppMainEntryError" (PWild (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))))
 (DFunDef false "ppMainEntryError" ((PVar "src") (PVar "file") (PVar "d")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file")) (EVar "d")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppSeverity" false) (mem "ppDiagCliSrc" false) (mem "displayPath" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "mkDiag" false) (mem "messageText" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Diag" true) (mem "headText" false) (mem "mkDiag" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" false) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinDot" false))))
@@ -241,5 +241,5 @@ ppMainEntryError src file d = ppDiagCliSrc src file d
 (DTypeSig false "useMemberLoc" (TyFun (TyCon "UseMember") (TyCon "Loc")))
 (DFunDef false "useMemberLoc" ((PCon "UseMember" PWild PWild (PVar "l") PWild)) (EVar "l"))
 (DTypeSig true "ppMainEntryError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
-(DFunDef false "ppMainEntryError" (PWild (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EVar "d")))) (ELit (LString ""))))
+(DFunDef false "ppMainEntryError" (PWild (PVar "file") (PAs "d" (PCon "Diag" (PVar "sev") PWild PWild (PCon "None") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayPath") (EVar "file")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "headText") (EVar "d")))) (ELit (LString ""))))
 (DFunDef false "ppMainEntryError" ((PVar "src") (PVar "file") (PVar "d")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file")) (EVar "d")))

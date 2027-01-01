@@ -1,5 +1,5 @@
 # META
-source_lines=220
+source_lines=221
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/stage_diags.mdk — each front-end stage's own finding as the `Diag` every
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- replaced package requirement.
 
 import driver.diagnostic_value.{
-  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag
+  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag, withCode
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Loc(..)}
@@ -53,11 +53,12 @@ resErrorHelpFix e = match resErrorDidYouMean e
     (resErrorHelp e, fix)
   None => (resErrorHelp e, None)
 
--- A resolve error as one text for a verb that prints no caret block: the
--- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+-- A resolve error as one text for a verb that prints no caret block: the message and
+-- its code, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
 export
 resDiagText : ResError -> String
-resDiagText e = resErrorText (spellImports moduleNameOf e)
+resDiagText e =
+  withCode (Coded (resErrorCode e)) (resErrorText (spellImports moduleNameOf e))
 
 -- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
 export
@@ -224,7 +225,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
     (placesOf diagOfCarried behind)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "withCode" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "resErrorLoc" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorIsPrivateName" false))))
@@ -241,7 +242,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DTypeSig false "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
-(DFunDef false "resDiagText" ((PVar "e")) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e"))))
+(DFunDef false "resDiagText" ((PVar "e")) (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e")))))
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "err")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "err"))) (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoLet false false (PTuple (PVar "reported") (PVar "places")) (EMatch (EVar "e") (arm (PCon "Repeated" (PVar "first") (PVar "others")) () (ETuple (EVar "first") (EApp (EApp (EVar "AlsoAt") (EApp (EVar "otherPlaces") (EVar "e"))) (EApp (EApp (EVar "map") (EVar "diagOfRepeat")) (EApp (EVar "repeatsOf") (EVar "e")))))) (arm PWild () (ETuple (EVar "e") (EVar "Alone"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "reported"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")) (EVar "places")))))
 (DTypeSig false "diagOfRepeat" (TyFun (TyTuple (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "Diag")))
@@ -282,7 +283,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DFunDef false "diagOfCarried" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EApp (EVar "severityOfCarried") (EVar "severity"))) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EVar "map") (EVar "fixOfLocRepl")) (EVar "fix"))) (EApp (EApp (EVar "placesOf") (EVar "diagOfCarried")) (EVar "behind"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "withCode" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "resErrorLoc" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorIsPrivateName" false))))
@@ -299,7 +300,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DTypeSig false "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
-(DFunDef false "resDiagText" ((PVar "e")) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e"))))
+(DFunDef false "resDiagText" ((PVar "e")) (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "resErrorText") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "e")))))
 (DTypeSig true "diagOfResError" (TyFun (TyCon "ResError") (TyCon "Diag")))
 (DFunDef false "diagOfResError" ((PVar "err")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EVar "spellImports") (EVar "moduleNameOf")) (EVar "err"))) (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EApp (EVar "resErrorHelpFix") (EVar "e"))) (DoLet false false (PTuple (PVar "reported") (PVar "places")) (EMatch (EVar "e") (arm (PCon "Repeated" (PVar "first") (PVar "others")) () (ETuple (EVar "first") (EApp (EApp (EVar "AlsoAt") (EApp (EVar "otherPlaces") (EVar "e"))) (EApp (EApp (EMethodRef "map") (EVar "diagOfRepeat")) (EApp (EVar "repeatsOf") (EVar "e")))))) (arm PWild () (ETuple (EVar "e") (EVar "Alone"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EApp (EVar "resErrorCode") (EVar "e")))) (EApp (EVar "ppResError") (EVar "reported"))) (EApp (EVar "resErrorLoc") (EVar "e"))) (EVar "help")) (EVar "fix")) (EVar "places")))))
 (DTypeSig false "diagOfRepeat" (TyFun (TyTuple (TyCon "ResError") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "Diag")))

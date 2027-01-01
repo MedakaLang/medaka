@@ -50,7 +50,7 @@ rule =
       summary =
         "lambda whose body is a single binary op on its parameter(s). Prefer an operator section (STYLE \"Dogfooding\")",
       doc =
-        "A lambda whose body is a single binary operator applied to its parameter is an operator section. The section is shorter and names no throwaway variable.\n\nBefore:\n  map (x => x + 1) xs\nAfter:\n  map (+ 1) xs",
+        "A lambda that applies one operator to its parameter. An operator section is shorter and needs no name for the parameter.\n\nBefore:\n  main = println (map (x => x + 1) [1, 2, 3])\nAfter:\n  main = println (map (+ 1) [1, 2, 3])",
       category = Style,
       scope = Universal,
       ratchet = Gated,

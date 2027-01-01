@@ -1,1 +1,1 @@
-error: unknown effect `Bogus`
+error: unknown effect `Bogus` [R-UNKNOWN-EFFECT]

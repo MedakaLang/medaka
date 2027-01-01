@@ -11,7 +11,7 @@ stages=DESUGAR,MARK
 -- SOUNDNESS.  `\{e}` auto-stringifies its hole; for a String-typed operand `\{s}`
 -- renders `s` VERBATIM (identity, no quotes).  In a `++` chain that contains a
 -- string LITERAL, `++` forces every operand to `String`, so mapping each
--- non-literal operand `e` → `\{e}` verbatim (preserving any `debug`/`show`
+-- non-literal operand `e` → `\{e}` verbatim (preserving any `debug`
 -- wrapper inside the hole) is exactly equivalent.  The printer escapes an
 -- `InterpStr` part with the SAME `escSOne` it uses for a plain string literal, so
 -- the literal text round-trips byte-for-byte.  Hence the self-compile fixpoint
@@ -84,12 +84,12 @@ rule =
       summary =
         "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')",
       doc =
-        "A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\"",
+        "A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\\{...}`, the text reads as it will print. A chain with a single value, such as `\"hello, \" ++ name`, is not reported.\n\nBefore:\n  greet : String -> String -> String\n  greet first last = \"hello, \" ++ first ++ \" \" ++ last ++ \"!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")\nAfter:\n  greet : String -> String -> String\n  greet first last = \"hello, \\{first} \\{last}!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")",
       category = Style,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
-      fixability = Fixable,
+      fixability = FixableSometimesUnsafe,
       needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     ruleConcatToInterp
@@ -344,7 +344,7 @@ concatToInterpFix trust pins ctx span rewritten =
 (DUse false (UseGroup ("tools" "lint_pins") ((mem "Pins" true) (mem "pinsOf" false) (mem "typeDecided" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "childExprs" false) (mem "declHeadHits" false) (mem "parenSpan" false) (mem "replaceSpan" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsStdlibIndex") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\\{...}`, the text reads as it will print. A chain with a single value, such as `\"hello, \" ++ name`, is not reported.\n\nBefore:\n  greet : String -> String -> String\n  greet first last = \"hello, \" ++ first ++ \" \" ++ last ++ \"!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")\nAfter:\n  greet : String -> String -> String\n  greet first last = \"hello, \\{first} \\{last}!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "FixableSometimesUnsafe")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsStdlibIndex") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
@@ -421,7 +421,7 @@ concatToInterpFix trust pins ctx span rewritten =
 (DUse false (UseGroup ("tools" "lint_pins") ((mem "Pins" true) (mem "pinsOf" false) (mem "typeDecided" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "bindingOf" false) (mem "rebinds" false) (mem "childExprs" false) (mem "declHeadHits" false) (mem "parenSpan" false) (mem "replaceSpan" false) (mem "replaceFix" false) (mem "ruleNameConcatToInterp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsStdlibIndex") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameConcatToInterp")) (fa "summary" (ELit (LString "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')"))) (fa "doc" (ELit (LString "A chain of `++` that joins string literals with two or more values. With the values written inside the string as `\\{...}`, the text reads as it will print. A chain with a single value, such as `\"hello, \" ++ name`, is not reported.\n\nBefore:\n  greet : String -> String -> String\n  greet first last = \"hello, \" ++ first ++ \" \" ++ last ++ \"!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")\nAfter:\n  greet : String -> String -> String\n  greet first last = \"hello, \\{first} \\{last}!\"\n\n  main = println (greet \"Ada\" \"Lovelace\")"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "FixableSometimesUnsafe")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsStdlibIndex") (EVar "NeedsWildIndex")))))) (EVar "ruleConcatToInterp")) (EVar "None")))
 (DTypeSig false "concatOperands" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "concatOperands" ((PVar "e")) (EApp (EApp (EVar "concatOperandsOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "concatOperandsOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))

@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/do_bind_after_nested_do.mdk:17:7: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Bool`
+error: test/error_quality_fixtures/typecheck/do_bind_after_nested_do.mdk:17:7: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Bool` [T-TYPE-MISMATCH]
   |
 17 |   x <- badBool
   |        ^

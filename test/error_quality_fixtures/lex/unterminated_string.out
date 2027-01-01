@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/lex/unterminated_string.mdk:1:15: unterminated string literal
+error: test/error_quality_fixtures/lex/unterminated_string.mdk:1:15: unterminated string literal [L-UNTERMINATED-STRING]
   |
 1 | main = println "hello world
   |                ^

@@ -2122,9 +2122,13 @@ builtSays env entry expected note = match scratchDir ()
             ],
     ]
 
--- `medaka check`, `run` and `build` of [entry] accept it and print [note] on
--- stderr, once and alone; `run` and the built binary print [expected];
--- `check --json` reports [note] as the warning `W-PACKAGE-OVERRIDE` of
+-- The note [note] of a replaced requirement as a terminal shows it.
+shownNote : String -> String
+shownNote note = "\{note} [W-PACKAGE-OVERRIDE]"
+
+-- `medaka check`, `run` and `build` of [entry] accept it and print [note] and
+-- its code on stderr, once and alone; `run` and the built binary print
+-- [expected]; `check --json` reports [note] as the warning `W-PACKAGE-OVERRIDE` of
 -- [manifest], the manifest that holds the replaced line.
 overrideSaid : List String ->
   String ->
@@ -2139,7 +2143,7 @@ overrideSaid env entry expected manifest note = expectAll [
       env
       "check \{entry}"
       ["check", entry]
-      (_ err => expectEqualText note (chompNewlines err))),
+      (_ err => expectEqualText (shownNote note) (chompNewlines err))),
   labelFail
     "run"
     (exitsZero
@@ -2148,9 +2152,9 @@ overrideSaid env entry expected manifest note = expectAll [
       ["run", entry]
       (out err => expectAll [
         expectEqualText expected (chompNewlines out),
-        expectEqualText note (chompNewlines err),
+        expectEqualText (shownNote note) (chompNewlines err),
       ])),
-  labelFail "build" (builtSays env entry expected note),
+  labelFail "build" (builtSays env entry expected (shownNote note)),
   labelFail
     "json"
     (exitsZero
@@ -4524,13 +4528,15 @@ svFaultsSaid app = [
 ]
 
 -- The lines of [text] that state a fault of [app]'s manifest, in order, each
--- cut before the list of known profiles an unknown target's fault ends with,
--- which grows with the profile table.
+-- without the code a terminal line ends with, and cut before the list of known
+-- profiles an unknown target's fault ends with, which grows with the profile
+-- table.
 svFaultLines : String -> String -> List String
 svFaultLines app text =
   lines text
     |> filter (startsWith "\{app}/medaka.toml")
     |> map (l => optionOr l (head (split " (known: " l)))
+    |> map (l => optionOr l (stripSuffix " [R-PACKAGE-MANIFEST]" l))
 
 -- `medaka [verb]` of [app]'s entry exits 1 stating the faults of
 -- `svFaultsManifest`, each once, in line order.
@@ -8103,18 +8109,19 @@ keyRename : String -> Int -> String -> String -> String -> String -> String
 keyRename mdir line key name at why =
   "\{mdir}/medaka.toml:\{intToString line}: dependency `\{key}` is the package `\{name}` (\{at}), and a dependency is declared under its package's own name, which `\{name}` cannot be: \{why}. Rename the package in \{at}/medaka.toml, then declare it under its new name."
 
--- Every verb that loads the graph of [app] refuses it saying [said]: `check`,
--- `run`, `build`, `lint`, `test`, and `check --json`, which files it under the
+-- Every verb that loads the graph of [app] refuses it saying each line of
+-- [said]: `check`, `run`, `build`, `lint`, `test`, and `check --json`, which files it under the
 -- manifest [file].
 keyRefused : String -> String -> String -> <Exec, IO> Expectation
 keyRefused app file said =
   let entry = "\{app}/main.mdk"
+  let printed = lines said
   expectAll [
-    rejectsOn [] [said] entry "check",
-    rejectsOn [] [said] entry "run",
-    rejectsOn [] [said] entry "build",
-    rejectsOn [] [said] entry "lint",
-    rejectsOn [] [said] "\{app}/t_test.mdk" "test",
+    rejectsOn [] printed entry "check",
+    rejectsOn [] printed entry "run",
+    rejectsOn [] printed entry "build",
+    rejectsOn [] printed entry "lint",
+    rejectsOn [] printed "\{app}/t_test.mdk" "test",
     labelFail "check --json" (svKeyJson app file said),
   ]
 
@@ -9032,7 +9039,7 @@ test "key rule: a name that shadows the stdlib, for a path that is a file, names
     (putFiles dir [("afile", "x\n")])
     (_ => needs (keyApp dir "list" "list = \"../afile\"\n") (app => expectAll [
       checkSaying [] app [
-        "\{app}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.\n",
+        "\{app}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. [R-PACKAGE-MANIFEST]\n",
         "\{app}/medaka.toml:5: dependency `list` names a file, not a directory: `../afile` (as written), `\{app}/../afile` (resolved).",
       ],
       checkLacks [] app ["afile/medaka.toml", "To declare it"],

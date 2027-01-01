@@ -45,12 +45,12 @@ rule =
       summary =
         "redundant boolean shape (`if c then True else False`, `x == True`, `not (not x)`, …). Simplify",
       doc =
-        "A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent. A fix that leaves an operand without the operation that made it a `Bool` is unsafe unless the enclosing declaration has a signature or the operand says its own type.\n\nBefore:\n  if ok then True else False\nAfter:\n  ok",
+        "A condition with a part that changes nothing, as in `if c then True else False`, `c == True` and `not (not c)`. Each means `c`.\n\nBefore:\n  isAdult : Int -> Bool\n  isAdult age = if age >= 18 then True else False\n\n  main = println (isAdult 20)\nAfter:\n  isAdult : Int -> Bool\n  isAdult age = age >= 18\n\n  main = println (isAdult 20)",
       category = Complexity,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
-      fixability = Fixable,
+      fixability = FixableSometimesUnsafe,
       needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     ruleBoolSimplify

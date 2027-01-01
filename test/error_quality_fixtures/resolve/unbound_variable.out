@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unbound_variable.mdk:1:23: unbound variable `total`
+error: test/error_quality_fixtures/resolve/unbound_variable.mdk:1:23: unbound variable `total` [R-UNBOUND]
   |
 1 | main = println (debug (total + 1))
   |                        ^

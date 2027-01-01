@@ -1,1 +1,1 @@
-warning: non-exhaustive match: missing `(False, _)`
+warning: non-exhaustive match: missing `(False, _)` [W-NONEXHAUSTIVE]

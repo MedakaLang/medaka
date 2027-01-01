@@ -218,10 +218,12 @@ public export data Scope = Universal | Internal deriving (Eq)
 public export data Ratchet = Gated | Baselined deriving (Eq)
 
 -- The most a rule's fixes may be trusted: `Fixable` is `Safe`, and a rule
--- whose fixes `--fix` leaves alone is `FixableUnsafe` or `SuggestOnly`.
+-- whose fixes `--fix` leaves alone is `FixableUnsafe` or `SuggestOnly`.  A
+-- `FixableSometimesUnsafe` rule marks each fix `Safe` or `Unsafe` itself.
 -- A whole-declaration fixer is trusted as far as its rule is.
 public export data Fixability =
   | Fixable
+  | FixableSometimesUnsafe
   | FixableUnsafe
   | SuggestOnly
   | NotFixable
@@ -230,6 +232,7 @@ public export data Fixability =
 export
 maxApplicability : Fixability -> Option Applicability
 maxApplicability Fixable = Some Safe
+maxApplicability FixableSometimesUnsafe = Some Safe
 maxApplicability FixableUnsafe = Some Unsafe
 maxApplicability SuggestOnly = Some Suggest
 maxApplicability NotFixable = None
@@ -455,6 +458,7 @@ ruleOf m check fix = Rule {
   check = check,
   fix = match m.fixability
     Fixable => fix
+    FixableSometimesUnsafe => fix
     FixableUnsafe => fix
     SuggestOnly => None
     NotFixable => None,

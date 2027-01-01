@@ -1033,10 +1033,13 @@ if grep -q -e '^compiler/eval/' -e '^stdlib/runtime\.mdk$' -e '^compiler/backend
   done
 fi
 
-# The lint rules page is generated from the registry; the test that compares the two
-# reads the page, and no gate does.
-if grep -qx 'docs/ops/LINT-RULES\.md' "$CHANGED_PATHS"; then
+# The lint rules pages are generated from the registry, and the error page is held to
+# the diagnostic codes; the tests that compare them read the pages, and no gate does.
+if grep -qxE 'docs/ops/LINT-RULES\.md|docs/reference/lint-rules\.md' "$CHANGED_PATHS"; then
   case " $inlang_run " in *" compiler/tools/lint_test.mdk "*) ;; *) inlang_run="$inlang_run compiler/tools/lint_test.mdk" ;; esac
+fi
+if grep -qxE 'docs/reference/errors\.md|compiler/DIAGNOSTIC-CODES-DESIGN\.md' "$CHANGED_PATHS"; then
+  case " $inlang_run " in *" test/error_page_test.mdk "*) ;; *) inlang_run="$inlang_run test/error_page_test.mdk" ;; esac
 fi
 
 # ── PREFLIGHT_INLANG_ONLY: the in-language tests the diff reaches, and no gate ────

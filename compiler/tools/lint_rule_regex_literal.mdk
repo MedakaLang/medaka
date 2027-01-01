@@ -40,7 +40,7 @@ rule =
       summary =
         "a string literal passed directly to `compile`/`compileOrPanic` fails to compile as a regex pattern",
       doc =
-        "A string literal passed directly to `compile` or `compileOrPanic` that is not a valid regex fails at run time on every call. The rule compiles it at lint time.\n\nBefore:\n  compileOrPanic \"(unclosed\"\nAfter:\n  compileOrPanic \"(closed)\"",
+        "A string literal given to `compile` or `compileOrPanic` that is not a valid regular expression. The call would fail each time the program reaches it. The message says what is wrong with the expression.\n\nBefore:\n  import regex.{compileOrPanic, isMatch}\n\n  main = println (isMatch (compileOrPanic r\"(\\d+\") \"42\")\nAfter:\n  import regex.{compileOrPanic, isMatch}\n\n  main = println (isMatch (compileOrPanic r\"(\\d+)\") \"42\")",
       category = Correctness,
       scope = Universal,
       ratchet = Gated,

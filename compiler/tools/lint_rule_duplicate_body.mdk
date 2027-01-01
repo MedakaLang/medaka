@@ -29,7 +29,7 @@ rule =
       summary =
         "top-level function body is structurally identical to one in another file (copy-paste; consolidate)",
       doc =
-        "A top-level function whose body is structurally identical to one in another file (location-stripped, above a complexity floor) is copy-paste across modules. Consolidate into one module and import it. The same-file arm of the rule covers duplicates inside one file.\n\nBefore:\n  a.mdk: f x = big x\n  b.mdk: g y = big y   -- same body shape\nAfter:\n  one definition, imported where needed",
+        "A top-level function with the same body as one in another file of the project. A correction to one of them is easily forgotten in the other. Keep one, export it, and import it where the other was. Two such functions in one file are reported as well, and very short bodies are not compared.\n\nBefore:\n  a.mdk: f x = big x\n  b.mdk: g y = big y   -- same body shape\nAfter:\n  one definition, imported where needed",
       category = Complexity,
       scope = Universal,
       ratchet = Gated,

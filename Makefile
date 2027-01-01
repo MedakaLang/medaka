@@ -357,6 +357,11 @@ inlang-tools-target-native-tests:
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
 
+## docs/reference/errors.md: every code has an entry and every example gives the
+## diagnostic it is shown for; no entry imports the test. Native: it spawns `medaka`.
+inlang-error-page-test:
+	./medaka test --native test/error_page_test.mdk
+
 ## What a run may start under an `Exec` bound, built and under a policy, and
 ## what it may connect to under a `Net` bound.
 ## Native: they spawn `medaka` and what it builds.

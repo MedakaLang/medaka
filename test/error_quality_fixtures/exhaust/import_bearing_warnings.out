@@ -1,11 +1,11 @@
 cmd: medaka check
 exit: 0
 ---
-warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:6:11: non-exhaustive clauses of `name`: missing `Green`; add a `name Green = ...` clause
+warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:6:11: non-exhaustive clauses of `name`: missing `Green`; add a `name Green = ...` clause [W-NONEXHAUSTIVE-CLAUSES]
   |
 6 | name Red = "red"
   |            ^
-warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:11:12: guards may not be exhaustive
+warning: test/error_quality_fixtures/exhaust/import_bearing_warnings.mdk:11:12: guards may not be exhaustive [W-GUARD-INEXHAUSTIVE]
   |
 11 |   | n > 0 = 1
   |             ^

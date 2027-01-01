@@ -1,11 +1,11 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:5:7: `defer` needs a value whose type implements `DeferredThenable`, such as `Async`; for `Option`, `Result` or `List` use `do` instead
+error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:5:7: `defer` needs a value whose type implements `DeferredThenable`, such as `Async`; for `Option`, `Result` or `List` use `do` instead [T-DO-NOT-MONAD]
   |
 5 |   x <- Some 1
   |        ^
-error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:4:4: type mismatch: Option vs a e
+error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:4:4: type mismatch: Option vs a e [T-TYPE-MISMATCH]
   |
 4 | f = defer
   |     ^

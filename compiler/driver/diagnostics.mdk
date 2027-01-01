@@ -96,7 +96,8 @@ import backend.llvm_symbols as LlvmSymbols
 export import driver.diagnostic_value.{
   Severity(..), Fix(..), FileDiags(..), hasDiags, Diag(..), Places(..),
   DiagId(..), mkDiag, diagIdText, anyErrorIn, diagIdKind, diagIdIsSyntax,
-  diagIsError, diagIsWarn, diagKind, eachPlace, messageText, repeatOf, shownDiag
+  diagIsError, diagIsWarn, diagKind, eachPlace, messageText, repeatOf,
+  shownDiag, withCode
 }
 
 -- compiler/driver/diagnostics.mdk — runs the front end over a file or a loaded
@@ -1473,7 +1474,8 @@ withOverrideNotes notes buckets =
 
 export
 emitOverrideNotes : List OverrideNote -> <IO> Unit
-emitOverrideNotes notes = each (n => ePutStrLn n.onText) notes
+emitOverrideNotes notes =
+  each (n => ePutStrLn (withCode (Coded WPackageOverride) n.onText)) notes
 
 -- Whether resolve rejected any module of a bucketed graph.
 bucketsResolveRejected : List (String, List Diag) -> Bool

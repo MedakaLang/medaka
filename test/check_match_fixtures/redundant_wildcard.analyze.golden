@@ -1,1 +1,1 @@
-warning: unreachable match arm; an earlier arm already covers this pattern
+warning: unreachable match arm; an earlier arm already covers this pattern [W-UNREACHABLE-ARM]

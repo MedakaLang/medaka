@@ -235,7 +235,7 @@ main = println (area (Triangle 3.0 4.0))
 Checking that program reports:
 
 ```
-warning: shape.mdk:4:9: non-exhaustive match on `Shape`: missing `Triangle _ _`
+warning: shape.mdk:4:9: non-exhaustive match on `Shape`: missing `Triangle _ _` [W-NONEXHAUSTIVE]
   help: add a `Triangle _ _ => ...` arm or a `_` wildcard
 ```
 

@@ -21,6 +21,15 @@ decisions" §1 (code scheme) and §5 (warning-range regression).
   proposed in §2.
 - **Staging** — Stage 1 = codes + `kind` + the warning `{0,0}`-range fix; Stage 2
   = `help`/`fix` JSON fields. Both designed here; Stage 1 detailed.
+- **Plain output ends the message with the code in brackets**:
+  `error: f.mdk:1:7: unbound variable `x` [R-UNBOUND]`. The code comes last, so the
+  `error: path:line:col:` prefix that editors and scripts parse is the same for every
+  diagnostic. Errors and warnings of every stage carry it; a message of several lines
+  carries it at the end of the first, and a `medaka.toml` message, whose lines are a fault
+  each, at the end of every one. A lint finding keeps its leading `[rule-…]` and gets
+  nothing more, and a runtime error keeps its `[E-…]` banner. Writers: `headText` and
+  `withCode` (`compiler/driver/diagnostic_value.mdk`). The JSON `message` has no code in it.
+  §5's census and its "JSON-only" recommendation predate this.
 - **`range` for an UNLOCATED diagnostic is `null`, never `{0,0}`** (#789). A `Diag`
   with `loc = None` (a genuinely span-less diagnostic — `R-MODULE-LOAD` and every
   other resolve/build-phase error with no node span) renders its `range` as JSON
@@ -85,6 +94,11 @@ texts are never reused and have no constructor; `runtime` codes are minted only 
 text of a compiler module or a `playground/*.{js,mjs}` script, outside its line comments, against
 the `live`, `runtime` and `host` rows. A code named only in a line comment is not checked.
 The tables below stay as narrative.
+
+[`docs/reference/errors.md`](../docs/reference/errors.md) explains the codes to people who
+write Medaka programs. A new `live` or `runtime` row needs an entry there, or a place in the
+`unexplained` list of `test/error_page_test.mdk` if it reports a defect of the compiler
+itself; that test fails until it has one.
 
 <!-- registry:begin -->
 | Code | Status | Meaning |

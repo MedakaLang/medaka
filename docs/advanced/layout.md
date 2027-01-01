@@ -28,7 +28,7 @@ of a block that is still open. A line that stops between two of them belongs
 nowhere:
 
 ```
-error: layout.mdk:2:2: unexpected `where`; this line is indented to column 2, which matches no enclosing block
+error: layout.mdk:2:2: unexpected `where`; this line is indented to column 2, which matches no enclosing block [P-PARSE]
   |
 2 |   where
   |   ^
@@ -156,7 +156,7 @@ main =
 ```
 
 ```
-error: layout.mdk:2:2: `println` takes 1 argument but is applied to 2
+error: layout.mdk:2:2: `println` takes 1 argument but is applied to 2 [T-NOT-A-FUNCTION]
   |
 2 |   println "one"
   |   ^
@@ -171,7 +171,7 @@ The same thing happens after a `let`. Here the stray line is added to the value
 being bound:
 
 ```
-error: layout.mdk:3:17: this expression has type String and is not a function; it cannot be applied to an argument
+error: layout.mdk:3:17: this expression has type String and is not a function; it cannot be applied to an argument [T-NOT-A-FUNCTION]
   |
 3 |   let greeting = "hello"
   |                  ^
@@ -195,7 +195,7 @@ main =
 ```
 
 ```
-error: layout.mdk:6:10: unbound variable `m`
+error: layout.mdk:6:10: unbound variable `m` [R-UNBOUND]
   |
 6 |   println m
   |           ^
@@ -220,7 +220,7 @@ main =
 ```
 
 ```
-error: layout.mdk:3:4: unexpected indentation; expected the end of the block
+error: layout.mdk:3:4: unexpected indentation; expected the end of the block [P-PARSE]
   |
 3 |     -3
   |     ^
@@ -262,7 +262,7 @@ The closing bracket ends such a block, and it has to come at the end of the
 block's last line. On a line of its own it is an error:
 
 ```
-error: layout.mdk:4:13: unexpected line break; expected `)`
+error: layout.mdk:4:13: unexpected line break; expected `)` [P-PARSE]
   |
 4 |     None => 0
   |              ^
@@ -275,7 +275,7 @@ same line as the binding. An `in` that starts a line of its own in the block's
 column is refused:
 
 ```
-error: layout.mdk:3:2: unexpected `in`; expected the end of the block
+error: layout.mdk:3:2: unexpected `in`; expected the end of the block [P-PARSE]
   |
 3 |   in a
   |   ^

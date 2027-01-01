@@ -67,7 +67,7 @@ import driver.module_trust.{
   scratchOwnership
 }
 import driver.module_mint.{noteStandIn}
-import driver.source_read.{readTargetE, stdinPath}
+import driver.source_read.{readTargetE, stdinPath, unreadableLine}
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{
@@ -574,7 +574,7 @@ prepareInvocation invocation sourcesMatch argv =
           diags = [sourceReadDiag target why],
         },
       ]
-      _ => rejected ("error: no such file: " ++ target)
+      _ => rejected (unreadableLine "error: no such file: \{target}")
     target :: _ if target == stdinEntry =>
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"

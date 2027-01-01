@@ -66,7 +66,7 @@ What keeps a `Handle "cfg/*"` honest is that applying `Handle` checks its
 argument against the field's qualifier. There is no other way to make one:
 
 ```
-error: data.mdk:9:19: `forged` reaches "secrets/key" where its declared bound admits only "cfg/*"; stay within the bound, or widen it
+error: data.mdk:9:19: `forged` reaches "secrets/key" where its declared bound admits only "cfg/*"; stay within the bound, or widen it [T-AUTHORITY]
   |
 9 | forged () = Handle "secrets/key"
   |                    ^
@@ -111,7 +111,7 @@ A `Handle "cfg/app.toml"` is not a `Handle "cfg/*"`, even though the first
 authority lies within the second. Index arguments have to be equal:
 
 ```
-error: data.mdk:6:10: authority index mismatch: "cfg/*" vs "cfg/app.toml"; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both
+error: data.mdk:6:10: authority index mismatch: "cfg/*" vs "cfg/app.toml"; an authority in a type argument is invariant, so write the same index on both sides, or one variable in place of both [T-AUTHORITY-INDEX-MISMATCH]
   |
 6 | widen h = h
   |           ^
@@ -248,7 +248,7 @@ clause or arm. Inside, `h` is a `Handle p` for that `p`, and `read h` is charged
 it is the bare label, and `readAny` says `<Store>`. Anything narrower is refused:
 
 ```
-error: data.mdk:14:29: `readAny` reaches p where its declared bound admits only "cfg/*"; stay within the bound, or widen it
+error: data.mdk:14:29: `readAny` reaches p where its declared bound admits only "cfg/*"; stay within the bound, or widen it [T-AUTHORITY]
   |
 14 | readAny (AnyHandle h) = read h
   |                              ^
@@ -258,7 +258,7 @@ Only a clause or an arm can open an existential, because those have an end, and
 the opened authority may not be used past it. A `let` pattern has no such end:
 
 ```
-error: data.mdk:15:22: this pattern opens the existential authority `p`, which only a `match` arm or a function clause can scope; match on the value, or take it as a clause parameter
+error: data.mdk:15:22: this pattern opens the existential authority `p`, which only a `match` arm or a function clause can scope; match on the value, or take it as a clause parameter [T-AUTHORITY-EXISTENTIAL-SCOPE]
   |
 15 |   let (AnyHandle h) = any
   |                       ^
@@ -272,7 +272,7 @@ and the compiler requires that every such constructor carry its authority
 parameter in some field:
 
 ```
-error: data.mdk:3:49: constructor `Token` of public type `Token` carries its authority parameter `p` in no field, so another module could invent an authority; export `Token` abstractly with `export data`, or give `Token` a field that carries `p`
+error: data.mdk:3:49: constructor `Token` of public type `Token` carries its authority parameter `p` in no field, so another module could invent an authority; export `Token` abstractly with `export data`, or give `Token` a field that carries `p` [T-AUTHORITY-PHANTOM-EXPORT]
   |
 3 | public export data Token (p : Authority Store) = Token Int
   |                                                  ^

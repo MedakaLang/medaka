@@ -57,7 +57,7 @@ A literal with a sized type is checked when the program is compiled, and one
 that does not fit is refused:
 
 ```
-error: sized.mdk:4:17: integer literal 256 does not fit U8 (0..255)
+error: sized.mdk:4:17: integer literal 256 does not fit U8 (0..255) [L-INT-OVERFLOW]
   |
 4 |   let top : U8 = 256
   |                  ^

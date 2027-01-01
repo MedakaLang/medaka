@@ -1,17 +1,17 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:2:11: unbound variable `len`
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:2:11: unbound variable `len` [R-UNBOUND]
   |
 2 | total xs = len xs
   |            ^
   help: did you mean `length`?
-error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:5:10: unbound variable `str`
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:5:10: unbound variable `str` [R-UNBOUND]
   |
 5 | shown n = str n
   |           ^
   help: did you mean `display`?
-error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:8:11: unbound variable `ord`
+error: test/error_quality_fixtures/resolve/foreign_prelude_names.mdk:8:11: unbound variable `ord` [R-UNBOUND]
   |
 8 | codeOf c = ord c
   |            ^

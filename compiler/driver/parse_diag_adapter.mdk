@@ -1,11 +1,12 @@
 import list.{findMap}
 import frontend.ast.{Loc(..)}
+import frontend.parse_result.{ParseError, parseErrorDiagnostic}
 import frontend.parse_diagnostic.{
   ParseDiagnostic, ParseEdit(..), EditApplicability(..), diagnosticCode,
   diagnosticLoc, diagnosticHelp, diagnosticEdits, renderParseDiagnostic
 }
 import driver.diagnostic_value.{
-  Diag(..), Places(..), DiagId(..), Fix(..), Severity(..)
+  Diag(..), Places(..), DiagId(..), Fix(..), Severity(..), withCode
 }
 
 withPath : String -> Loc -> Loc
@@ -31,3 +32,9 @@ parseDiagnosticToDiag path diagnostic =
     (diagnosticHelp diagnostic)
     (machineFix path (diagnosticEdits diagnostic))
     Alone
+
+-- [text], the wording of [e] for a surface that prints no caret block, with the code of [e].
+export
+codedParseError : ParseError -> String -> String
+codedParseError e text =
+  withCode (Coded (diagnosticCode (parseErrorDiagnostic e))) text

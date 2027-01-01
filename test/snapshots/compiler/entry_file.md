@@ -14,7 +14,7 @@ import support.util.{
   startsWith,
 }
 
-import driver.source_read.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Line}
 
 -- The name `medaka run -` gives a program read from standard input: the entry
 -- path every diagnostic shows, and the one entry `entryUnderRoots` accepts
@@ -60,7 +60,7 @@ readStdinProgram _ =
     Err
       "\{stdinEntry}: standard input is empty, so there is no program text to run"
   else if Str.contains "\u{fffd}" text then
-    Err (sourceNotUtf8Message stdinEntry)
+    Err (sourceNotUtf8Line stdinEntry)
   else
     Ok text
 
@@ -136,7 +136,7 @@ entryFileFrom home roots entry =
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
-(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false))))
 (DTypeSig true "stdinEntry" (TyCon "String"))
 (DFunDef false "stdinEntry" () (ELit (LString "<stdin>")))
 (DTypeSig true "textEntry" (TyCon "String"))
@@ -146,7 +146,7 @@ entryFileFrom home roots entry =
 (DTypeSig true "entryDirectory" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "entryDirectory" ((PVar "entry")) (EIf (EBinOp "==" (EVar "entry") (EVar "textEntry")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "dirOf") (EVar "entry")))))
 (DTypeSig true "readStdinProgram" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
+(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Line") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
 (DTypeSig true "stdinReadOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdinReadOverride" ((PVar "text") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))
 (DTypeSig true "heldSourceOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -169,7 +169,7 @@ entryFileFrom home roots entry =
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
-(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false))))
 (DTypeSig true "stdinEntry" (TyCon "String"))
 (DFunDef false "stdinEntry" () (ELit (LString "<stdin>")))
 (DTypeSig true "textEntry" (TyCon "String"))
@@ -179,7 +179,7 @@ entryFileFrom home roots entry =
 (DTypeSig true "entryDirectory" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "entryDirectory" ((PVar "entry")) (EIf (EBinOp "==" (EVar "entry") (EVar "textEntry")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "dirOf") (EVar "entry")))))
 (DTypeSig true "readStdinProgram" (TyFun (TyCon "Unit") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Message") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
+(DFunDef false "readStdinProgram" (PWild) (EBlock (DoLet false false (PVar "text") (EApp (EVar "readAll") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdinEntry"))) (ELit (LString ": standard input is empty, so there is no program text to run")))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "�"))) (EVar "text")) (EApp (EVar "Err") (EApp (EVar "sourceNotUtf8Line") (EVar "stdinEntry"))) (EApp (EVar "Ok") (EVar "text")))))))
 (DTypeSig true "stdinReadOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdinReadOverride" ((PVar "text") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))
 (DTypeSig true "heldSourceOverride" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))

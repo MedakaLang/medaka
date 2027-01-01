@@ -1,4 +1,4 @@
-error: <stdin>:4:16: type mismatch: Int vs String
+error: <stdin>:4:16: type mismatch: Int vs String [T-TYPE-MISMATCH]
   |
 4 | main = println (x + "a")
   |                 ^

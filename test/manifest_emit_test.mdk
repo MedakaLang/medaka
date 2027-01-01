@@ -1353,7 +1353,9 @@ test "manifest --tests: a type error in the file is reported once, on the file's
         Ok (1, "", err) =>
           let heads = filter (S.startsWith "error: ") (lines err)
           expectEqual
-            ["error: bad.mdk:6:30: type mismatch: Int vs String"]
+            [
+              "error: bad.mdk:6:30: type mismatch: Int vs String [T-TYPE-MISMATCH]",
+            ]
             (map (S.replaceAll (S.replaceAll "bad.mdk" "" entry) "") heads)
         Ok (code, out, _) => fail "exit \{code}: \{out}")
 

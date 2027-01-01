@@ -16,7 +16,7 @@ import driver.diag_report.{
   readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
-import driver.source_read.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Line, unreadableLine}
 
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->
@@ -182,8 +182,8 @@ cjSourceReadJson target why = cjAllToJson [
 -- encoding refusal carries its own path, any other failure is prefixed with it.
 export
 sourceReadLine : String -> Option String -> String
-sourceReadLine file None = "error: \{sourceNotUtf8Message file}"
-sourceReadLine file (Some msg) = "\{file}: \{msg}"
+sourceReadLine file None = "error: \{sourceNotUtf8Line file}"
+sourceReadLine file (Some msg) = unreadableLine "\{file}: \{msg}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
@@ -195,7 +195,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false) (mem "unreadableLine" false))))
 (DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -236,8 +236,8 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "cjSourceReadJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))))
 (DTypeSig true "sourceReadLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
-(DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
+(DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Line") (EVar "file")))) (ELit (LString ""))))
+(DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EApp (EVar "unreadableLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
@@ -249,7 +249,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false) (mem "unreadableLine" false))))
 (DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -290,5 +290,5 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "cjSourceReadJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))))
 (DTypeSig true "sourceReadLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
-(DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
+(DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Line") (EVar "file")))) (ELit (LString ""))))
+(DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EApp (EVar "unreadableLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "")))))

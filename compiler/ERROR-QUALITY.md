@@ -191,15 +191,15 @@ A complete Medaka diagnostic has five parts. Current support is marked
    nearest-name/edit-distance suggestions, no "add missing case" hints.
 
 5. **A stable error code/category** — e.g. `E-UNBOUND`, `E-TYPE-MISMATCH`,
-   `W-NONEXHAUSTIVE`. **[missing]** — there is **no** code or machine category
-   on any diagnostic. `Severity` (`SevError`/`SevWarning`) is the only
-   structured discriminant; the category is implicit in the message prefix
-   string only.
+   `W-NONEXHAUSTIVE`. **[have]** — every diagnostic carries one, in the JSON
+   `code` field and at the end of the message in plain output
+   (`… unbound variable `x` [R-UNBOUND]`). `docs/reference/errors.md` explains
+   each code to users.
 
 **Summary of the current gap:** location + caret are solid; message *content* is
-a bare fact with no expectation framing, patchy program-vocabulary, **no fix
-line**, and **no error code**. Parts 4 and 5 are the highest-value missing
-pieces and the ones the LLM audience needs most.
+a bare fact with no expectation framing, patchy program-vocabulary and **no fix
+line**. Part 4 is the highest-value missing piece and the one the LLM audience
+needs most.
 
 ---
 

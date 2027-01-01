@@ -1,1 +1,1 @@
-error: `Some` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor
+error: `Some` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor [R-DUPLICATE-DEF]

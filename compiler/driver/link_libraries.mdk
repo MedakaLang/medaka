@@ -24,7 +24,9 @@
 import driver.package_graph.{
   PackageGraph, graphPackages, joinPathL, packageCacheRoot
 }
+import driver.diagnostic_value.{DiagId(..), withCode}
 import driver.manifest_keys.{Declared(..), foreignLibrariesOf, keyFaultText}
+import support.diag_codes.{DiagCode(..)}
 import support.manifest.{controlIn, keyValueLine, readManifestAt}
 import support.path.{canonicalOrSelf, relativeBetween}
 import support.util.{startsWith}
@@ -79,6 +81,11 @@ public export data LinkPlan = LinkPlan {
 export
 emptyLinkPlan : LinkPlan
 emptyLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
+
+-- A note of a plan as a terminal shows it: its text, then its code.
+export
+shownNote : String -> String
+shownNote note = withCode (Coded WFfiLibDirUnused) note
 
 -- The libraries a native link of the build whose packages are [g] carries,
 -- or the fault of the first line that cannot be read, at its line in the

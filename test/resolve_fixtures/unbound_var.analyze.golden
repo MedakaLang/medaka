@@ -1,1 +1,1 @@
-error: unbound variable `missingName`
+error: unbound variable `missingName` [R-UNBOUND]

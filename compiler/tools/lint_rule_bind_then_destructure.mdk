@@ -65,7 +65,7 @@ rule =
       summary =
         "do-bind then immediately destructures the bound var with an irrefutable single-arm `match`. Inline the pattern into the bind",
       doc =
-        "A `do` bind that immediately destructures the bound variable with an irrefutable single-arm `match` can put the pattern in the bind itself.\n\nBefore:\n  p <- getPair\n  match p\n    (a, b) => use a b\nAfter:\n  (a, b) <- getPair\n  use a b",
+        "In a `do` block, a value is bound with `<-` and the next line takes it apart with a `match` that has a single arm and cannot fail. The pattern can stand to the left of the `<-`.\n\nBefore:\n  size : Option (Int, Int) -> Option Int\n  size found = do\n    pair <- found\n    match pair\n      (width, height) => pure (width * height)\n\n  main = println (debug (size (Some (3, 4))))\nAfter:\n  size : Option (Int, Int) -> Option Int\n  size found = do\n    (width, height) <- found\n    pure (width * height)\n\n  main = println (debug (size (Some (3, 4))))",
       category = Style,
       scope = Universal,
       ratchet = Gated,

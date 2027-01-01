@@ -67,8 +67,9 @@ import tools.lint_cmd.{
   allRuleRows, dropQuadParse, lintCacheCtx, explainRule,
   dropInactiveInternalProject, inactiveInternalRuleUse, internalActiveFor,
   internalDisabledFor, internalRuleNames, lintFilesToDiagTriples, RuleRow,
-  renderRuleRowsNames, rulesPageMarkdown, selectRuleRows, LintRun(..),
-  lintFilesToDiagQuads, lintRunOf, projectJsonFindings
+  renderRuleRowsNames, rulesPageMarkdown, rulesReferenceMarkdown,
+  selectRuleRows, LintRun(..), lintFilesToDiagQuads, lintRunOf,
+  projectJsonFindings
 }
 import tools.mcp_lint.{lintPathsToDiagQuads, projectMcpFindings}
 
@@ -428,6 +429,13 @@ test "docs/ops/LINT-RULES.md matches the registry" =
   match readFile "docs/ops/LINT-RULES.md"
     Err e => fail "cannot read docs/ops/LINT-RULES.md: \{e}"
     Ok page => expectEqual rulesPageMarkdown page
+
+-- `docs/reference/lint-rules.md` is the page for users, written by
+-- `medaka lint --list-rules --scope=universal --markdown`.
+test "docs/reference/lint-rules.md matches the registry" =
+  match readFile "docs/reference/lint-rules.md"
+    Err e => fail "cannot read docs/reference/lint-rules.md: \{e}"
+    Ok page => expectEqual rulesReferenceMarkdown page
 
 -- One rule name per row, in registry order.
 rowNames : List RuleRow -> List String

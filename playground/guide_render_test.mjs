@@ -264,13 +264,14 @@ function pageStructure(dir) {
   note('page structure: a rendered page is clean, and each planted fault is reported');
 
   // A catalog page, such as the diagnostic codes, has too many headings to list flat.
-  const heading = (text) => ({ id: text.toLowerCase(), depth: 2, text });
-  const codes = ['How to read a code', ...['R', 'T'].flatMap((f) => Array.from({ length: 100 }, (_, i) => `${f}-CODE-${i}`))].map(heading);
+  const heading = (text, depth = 2) => ({ id: text.toLowerCase(), depth, text });
+  const codes = [heading('How to read a code'), ...['Names', 'Types'].flatMap((g) => [heading(g),
+    ...Array.from({ length: 100 }, (_, i) => heading(`${g[0]}-CODE-${i}`, 3))])];
   const list = contentsList(codes);
   const flat = list.replace(/<details[\s\S]*?<\/details>/g, '<details>');
-  check((list.match(/<a /g) ?? []).length === 201 && (flat.match(/<a /g) ?? []).length === 1 && (flat.match(/<details>/g) ?? []).length === 2,
-    'contents: 200 codes are in two closed groups, and a heading that is no code stays outside them');
-  check(list.includes('<summary>Name and module errors (R-): 100</summary>'), 'contents: a group says which codes it has and how many');
+  check((list.match(/<a /g) ?? []).length === 203 && (flat.match(/<a /g) ?? []).length === 1 && (flat.match(/<details>/g) ?? []).length === 2,
+    'contents: 200 codes are in closed groups by their heading, and a heading without codes stays outside them');
+  check(/<summary>Names: 100<\/summary>\n<ul>\n<li class="toc-h2"><a href="#names">/.test(list), 'contents: a group has the name of its heading, how many codes it has, and a link to it');
   const rules = contentsList(Array.from({ length: 60 }, (_, i) => heading(`rule-${'abc'[i % 3]}x-${i}`)));
   check((rules.match(/<details/g) ?? []).length === 3 && rules.includes('<summary>rule-a…: 20</summary>'), 'contents: other names are grouped by the first letter that differs');
   check(!contentsList(codes.slice(0, 30)).includes('<details'), 'contents: a page of ordinary length is listed flat');

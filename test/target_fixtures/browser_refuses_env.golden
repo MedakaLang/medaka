@@ -1,7 +1,7 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/env_stdout.mdk:2:0: `main` performs <Env>, and the target `wasmgc/browser-worker` does not grant Env
+error: <fixtures>/env_stdout.mdk:2:0: `main` performs <Env>, and the target `wasmgc/browser-worker` does not grant Env [T-TARGET-CAPABILITY]
   |
 2 | main : <Env, Stdout> Unit
   | ^

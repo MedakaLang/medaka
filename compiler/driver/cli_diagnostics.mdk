@@ -12,7 +12,7 @@ import driver.diag_report.{
   readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
-import driver.source_read.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Line, unreadableLine}
 
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->
@@ -178,5 +178,5 @@ cjSourceReadJson target why = cjAllToJson [
 -- encoding refusal carries its own path, any other failure is prefixed with it.
 export
 sourceReadLine : String -> Option String -> String
-sourceReadLine file None = "error: \{sourceNotUtf8Message file}"
-sourceReadLine file (Some msg) = "\{file}: \{msg}"
+sourceReadLine file None = "error: \{sourceNotUtf8Line file}"
+sourceReadLine file (Some msg) = unreadableLine "\{file}: \{msg}"

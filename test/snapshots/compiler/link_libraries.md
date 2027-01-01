@@ -1,5 +1,5 @@
 # META
-source_lines=250
+source_lines=257
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/link_libraries.mdk — the foreign (C) libraries one native
@@ -28,7 +28,9 @@ stages=DESUGAR,MARK
 import driver.package_graph.{
   PackageGraph, graphPackages, joinPathL, packageCacheRoot
 }
+import driver.diagnostic_value.{DiagId(..), withCode}
 import driver.manifest_keys.{Declared(..), foreignLibrariesOf, keyFaultText}
+import support.diag_codes.{DiagCode(..)}
 import support.manifest.{controlIn, keyValueLine, readManifestAt}
 import support.path.{canonicalOrSelf, relativeBetween}
 import support.util.{startsWith}
@@ -83,6 +85,11 @@ public export data LinkPlan = LinkPlan {
 export
 emptyLinkPlan : LinkPlan
 emptyLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
+
+-- A note of a plan as a terminal shows it: its text, then its code.
+export
+shownNote : String -> String
+shownNote note = withCode (Coded WFfiLibDirUnused) note
 
 -- The libraries a native link of the build whose packages are [g] carries,
 -- or the fault of the first line that cannot be read, at its line in the
@@ -255,7 +262,9 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false) (mem "joinPathL" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "DiagId" true) (mem "withCode" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "Declared" true) (mem "foreignLibrariesOf" false) (mem "keyFaultText" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "keyValueLine" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "relativeBetween" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
@@ -275,6 +284,8 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DImpl true "Debug" ((TyCon "LinkPlan")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkPlan" ((rf "lpLibs" (PVar "$der$a0")) (rf "lpNotes" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkPlan {")) (ELit (LString " lpLibs = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lpNotes = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "emptyLinkPlan" (TyCon "LinkPlan"))
 (DFunDef false "emptyLinkPlan" () (ERecordCreate "LinkPlan" ((fa "lpLibs" (EListLit)) (fa "lpNotes" (EListLit)))))
+(DTypeSig true "shownNote" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shownNote" ((PVar "note")) (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "WFfiLibDirUnused"))) (EVar "note")))
 (DTypeSig true "linkPlanOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkPlan")))))
 (DFunDef false "linkPlanOf" ((PVar "g")) (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PList) () (EApp (EVar "Ok") (EVar "emptyLinkPlan"))) (arm (PCons (PVar "root") (PVar "deps")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForeignLibs") (EVar "root"))) (ELam ((PVar "own")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "declaredIn") (EVar "deps"))) (ELam ((PVar "theirs")) (ELet false (PVar "rootNames") (EApp (EVar "Set.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "dcName"))) (EVar "own"))) (ELet false (PVar "kept") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (ETuple (EVar "dir") (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "d") "dcName")) (EVar "rootNames"))))) (EVar "ds"))))) (EVar "theirs")) (ELet false (PVar "remedyAt") (EApp (EVar "remedyFrom") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELet false (PVar "hidden") (EApp (EVar "linesByName") (EVar "theirs")) (EApp (EVar "Ok") (ERecordCreate "LinkPlan" ((fa "lpLibs" (EApp (EApp (EVar "map") (EApp (EVar "alsoDeclared") (EVar "hidden"))) (EApp (EVar "firstOfEach") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "rootLib") (EVar "root"))) (EVar "own")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "dependencyLib") (EVar "remedyAt")) (EVar "dir"))) (EVar "ds")))) (EVar "kept")))))) (fa "lpNotes" (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "unusedDirNote") (EVar "root")) (EVar "remedyAt")) (EVar "dir"))) (EVar "ds")))) (EVar "kept")))))))))))))))))
 (DTypeSig false "linesByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared")))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine")))))
@@ -307,7 +318,9 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "graphPackages" false) (mem "joinPathL" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "DiagId" true) (mem "withCode" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "Declared" true) (mem "foreignLibrariesOf" false) (mem "keyFaultText" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "keyValueLine" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "relativeBetween" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
@@ -327,6 +340,8 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DImpl true "Debug" ((TyCon "LinkPlan")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkPlan" ((rf "lpLibs" (PVar "$der$a0")) (rf "lpNotes" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkPlan {")) (ELit (LString " lpLibs = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lpNotes = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "emptyLinkPlan" (TyCon "LinkPlan"))
 (DFunDef false "emptyLinkPlan" () (ERecordCreate "LinkPlan" ((fa "lpLibs" (EListLit)) (fa "lpNotes" (EListLit)))))
+(DTypeSig true "shownNote" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shownNote" ((PVar "note")) (EApp (EApp (EVar "withCode") (EApp (EVar "Coded") (EVar "WFfiLibDirUnused"))) (EVar "note")))
 (DTypeSig true "linkPlanOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkPlan")))))
 (DFunDef false "linkPlanOf" ((PVar "g")) (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PList) () (EApp (EVar "Ok") (EVar "emptyLinkPlan"))) (arm (PCons (PVar "root") (PVar "deps")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForeignLibs") (EVar "root"))) (ELam ((PVar "own")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "declaredIn") (EVar "deps"))) (ELam ((PVar "theirs")) (ELet false (PVar "rootNames") (EApp (EVar "Set.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "dcName"))) (EVar "own"))) (ELet false (PVar "kept") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (ETuple (EVar "dir") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "d") "dcName")) (EVar "rootNames"))))) (EVar "ds"))))) (EVar "theirs")) (ELet false (PVar "remedyAt") (EApp (EVar "remedyFrom") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (ELet false (PVar "hidden") (EApp (EVar "linesByName") (EVar "theirs")) (EApp (EVar "Ok") (ERecordCreate "LinkPlan" ((fa "lpLibs" (EApp (EApp (EMethodRef "map") (EApp (EVar "alsoDeclared") (EVar "hidden"))) (EApp (EVar "firstOfEach") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "rootLib") (EVar "root"))) (EVar "own")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "dependencyLib") (EVar "remedyAt")) (EVar "dir"))) (EVar "ds")))) (EVar "kept")))))) (fa "lpNotes" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "unusedDirNote") (EVar "root")) (EVar "remedyAt")) (EVar "dir"))) (EVar "ds")))) (EVar "kept")))))))))))))))))
 (DTypeSig false "linesByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared")))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine")))))
