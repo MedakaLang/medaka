@@ -1,5 +1,7 @@
 -- Gate-test for docs/guide/11-writing-scripts.md, the idiom table of
--- docs/guide/from-python.md and the whole program of docs/guide/one-page.md.
+-- docs/guide/from-python.md, from-rust.md and from-typescript.md, the whole
+-- program of docs/guide/one-page.md, and the programs of docs/guide/recipes.md
+-- that the page shows a shell command for.
 --
 -- Every program the scripts chapter shows lives under test/guide_scripts/ and runs here
 -- through the compiled binary, in an empty scratch directory, against its
@@ -21,6 +23,7 @@ import string.{
   replaceAll,
   split,
   startsWith,
+  stripPrefix,
   stripSuffix,
   trim,
 }
@@ -220,6 +223,9 @@ interpreted = [
   "inline_stdin",
   "tie",
   "float_exponent",
+  "rust_idioms",
+  "ts_idioms",
+  "rle",
 ]
 
 -- Programs that reach `runCommand`: `medaka run` starts them only under the
@@ -319,7 +325,9 @@ everyFile =
     ++ built
     ++ supervising
     ++ map fst rejections
-    ++ ["stdin_empty", "stdin_bytes", "limit_json", "active"]
+    ++ [
+      "stdin_empty", "stdin_bytes", "limit_json", "active", "shout", "settings"
+    ]
 
 -- A shell body run from the checkout's root under the policy agents' scripts
 -- run under. In it, $0 is the medaka binary.
@@ -902,6 +910,103 @@ test "the one-page sheet's whole program does what the sheet shows" = withBinAnd
         (Ok (2, "", "usage: active <users.json>\n"))
         (spawnBody bin file (activeOn "")),
     ])
+
+recipesRel : String
+recipesRel = "docs/guide/recipes.md"
+
+-- A recipe's program, run by `body`, prints `out`; the page shows the program
+-- and then `shown`, which holds the command and `out`.
+recipe : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Expectation
+recipe name body out shown = withBinAndFile name (bin file => match (
+  pageTextOf recipesRel,
+  readFile file,
+)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok source) => expectAll [
+    expectTextContainsAll [source, shown] page,
+    expectEqual (Ok out) (clean (spawnBody bin file body)),
+  ])
+
+test "the recipes that need a shell command do what the page shows" = expectEach
+  [
+    (
+      "settings",
+      recipe
+        "settings"
+        "printf '\{settingsFile}' > settings.toml; \{runIn ""}; \{runIn "SERVER_PORT=80 "}; \{settingsEdit}; \{runIn ""}"
+        "listening on localhost:9000\nlistening on localhost:80\ncannot start: server.port: \"9000\" has the wrong type\n"
+        settingsShown,
+    ),
+    ("shout", recipe "shout" (buildIn "") "HELLO\n" "$ ./shout\nHELLO\n"),
+    (
+      "rle",
+      recipe
+        "rle"
+        "cp \"$1\" rle.mdk && \"$0\" test rle.mdk"
+        rleTested
+        "$ medaka test rle.mdk\n\{rleTested}",
+    ),
+  ]
+
+settingsFile : String
+settingsFile = "[server]\nport = 9000\n"
+
+-- The command of the page that gives the port the wrong type.
+settingsEdit : String
+settingsEdit = r#"printf '[server]\nport = "9000"\n' > settings.toml"#
+
+settingsShown : String
+settingsShown =
+  "$ cat settings.toml\n\{settingsFile}$ medaka run settings.mdk\nlistening on localhost:9000\n$ SERVER_PORT=80 medaka run settings.mdk\nlistening on localhost:80\n$ \{settingsEdit}\n$ medaka run settings.mdk\ncannot start: server.port: \"9000\" has the wrong type\n"
+
+rleTested : String
+rleTested =
+  "running doctests in rle.mdk\n  (no doctests found)\nTesting \"decode undoes encode\" [native] ... OK (100 tests passed)\nTesting \"encode is never longer\" [native] ... OK (100 tests passed)\n\nrle.mdk: properties 2/2 passed\n"
+
+-- The cells of an idiom program: the lines of `main` after the marker, each
+-- without the `see` that prints it.
+idiomCells : List String -> List String
+idiomCells cells = map (bare << trim) (filter (startsWith "  ") cells)
+
+bare : String -> String
+bare cell = match stripPrefix "see " cell
+  None => cell
+  Some shown =>
+    optionOr shown (andThen (stripPrefix "(" shown) (stripSuffix ")"))
+
+-- A table of idioms that ends each row in one cell of its program.
+idiomTable : String -> String -> <FileRead, IO> Expectation
+idiomTable rel name = match (pageTextOf rel, cheatParts name)
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+  (Ok page, Ok (setup, rest)) =>
+    let cells = idiomCells rest
+    let want = map (c => " | `\{c}` |") cells
+    let rows = filter (l => startsWith "| " l && endsWith "` |" l) (lines page)
+    expectAll [
+      expectTextContainsAll [setup] page,
+      expectEach
+        (map
+          (w => (
+            w,
+            labelFail
+              "rows with the cell"
+              (expectEqual 1 (count (endsWith w) rows)),
+          ))
+          want),
+      labelFail "one row a cell" (expectEqual (length cells) (length rows)),
+    ]
+
+test "each row of the Rust and TypeScript tables ends in a line of its program" = expectAll
+  [
+    idiomTable "docs/guide/from-rust.md" "rust_idioms",
+    idiomTable "docs/guide/from-typescript.md" "ts_idioms",
+  ]
 
 test "test/guide_scripts holds exactly the programs this test names" =
   match mapErr display (walkFiles "\{medakaRoot ()}/\{dirRel}")

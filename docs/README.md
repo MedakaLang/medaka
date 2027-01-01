@@ -62,9 +62,12 @@ Tutorial-style onboarding, not a spec. Not yet cross-linked into this index's st
 | [`11-writing-scripts.md`](guide/11-writing-scripts.md) | Writing a script in Medaka | — |
 | [`OUTLINE.md`](guide/OUTLINE.md) | Medaka Guide — Outline | — |
 | [`from-python.md`](guide/from-python.md) | Coming from Python | — |
+| [`from-rust.md`](guide/from-rust.md) | Coming from Rust | — |
+| [`from-typescript.md`](guide/from-typescript.md) | Coming from TypeScript | — |
 | [`haskell-ocaml-delta.md`](guide/haskell-ocaml-delta.md) | For Haskell and OCaml Readers | — |
 | [`install.md`](guide/install.md) | Installing Medaka | — |
 | [`one-page.md`](guide/one-page.md) | Medaka in one page | — |
+| [`recipes.md`](guide/recipes.md) | Recipes | — |
 
 ### advanced — one topic at a time, in depth
 
