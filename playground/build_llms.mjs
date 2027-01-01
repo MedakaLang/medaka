@@ -23,7 +23,7 @@ export function llmsText(site) {
     .filter(([, , url]) => !url.endsWith('/guide/one-page.md')).map(([, link]) => `- ${link}`);
   if (chapters.length === 0) throw new Error('guide/index.md lists no chapters');
   return '# Medaka\n\n'
-    + '> Medaka is a statically typed functional language in which a function\'s type lists the I/O it may do. It is experimental (0.1.0 preview).\n\n'
+    + '> Medaka is a strict functional language with type inference, higher-kinded type classes (called interfaces) and row-polymorphic effects, which track I/O and have no handlers. It is experimental (0.1.0 preview).\n\n'
     + `## Reference\n\n${first.map(([page, title, what]) => `- [${title}](${SITE_URL}/${page}.md): ${what}`).join('\n')}\n\n`
     + `## Guide\n\n${chapters.join('\n')}\n`;
 }

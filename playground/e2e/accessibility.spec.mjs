@@ -128,7 +128,7 @@ async function running(page) {
   await page.waitForFunction(() => document.getElementById('console').textContent.includes('Compiled and ran'),
     null, { timeout: 60000 });
   check('Ctrl+Enter runs the program once',
-    (await page.textContent('#console')).split('total: 47').length === 2, await page.textContent('#console'));
+    (await page.textContent('#console')).split('calling total').length === 2, await page.textContent('#console'));
   check('Ctrl+Enter leaves the program unchanged', await source(page) === TEXT_EXAMPLES.effects);
   check('the outcome is in a status region', await page.textContent('#status[role="status"]') === 'finished');
   await page.focus('#run-btn');
@@ -173,10 +173,10 @@ async function problems(page) {
 
 async function types(page) {
   console.log('Test: the type at the cursor');
-  const line = TEXT_EXAMPLES.effects.split('\n').findIndex((l) => l.startsWith('report expenses')) + 1;
+  const line = TEXT_EXAMPLES.effects.split('\n').findIndex((l) => l.startsWith('loadConfig name')) + 1;
   await focusEditor(page, line, 2);
   await page.keyboard.press('F2');
-  check('F2 says the type', await announced(page, 'report : List Expense -> <Stdout> Unit'),
+  check('F2 says the type', await announced(page, 'loadConfig : String -> <FileRead "config/*"> Result String String'),
     await page.textContent('#announcer'));
   check('F2 shows the type', await page.waitForSelector('.cm-mdk-hover', { timeout: 5000 }).then(() => true, () => false));
   await page.keyboard.press('Escape');
