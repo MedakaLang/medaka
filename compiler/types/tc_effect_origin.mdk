@@ -24,35 +24,69 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import frontend.desugar.{exprSpanLoc}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import map as M
+import map.{Map}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
 import support.util.{contains, isNonEmptyL, joinWith, setRefName}
-import list.{drop, findMap, get, head, partition, tail, unique}
+import list.{drop, findMap, get, head, partition, reverse, tail, unique}
 import string.{startsWith}
 import string as S
 
 -- The errors [diags] of the module [decls], each effect report saying where its label comes
--- from.  [typeOf] is the type a name of the module's scope has.
+-- from.  [typesOf] gives the type a name of the module's scope has, and is asked for once,
+-- where there is such an error.
 export
-effectOriginHelps : (String -> Option Scheme) ->
+effectOriginHelps : (Unit -> String -> Option Scheme) ->
   List Decl ->
   List TcDiag ->
   List TcDiag
-effectOriginHelps typeOf decls diags =
+effectOriginHelps typesOf decls diags =
   if any (d => isNonEmptyL (labelsReported d) || losesBound d) diags then
+    let bodies = flatMap declBodies decls
     let scope = Scope {
-      scBodies = flatMap declBodies decls,
+      scByLine = bodiesByLine bodies,
+      scByName = bodiesByName bodies,
       scSigned = omFromNames (flatMap signedNames decls) omEmpty,
-      scTypeOf = typeOf,
+      scTypeOf = typesOf (),
     }
     map (originHelp scope >> literalHelp scope) diags
   else
     diags
 
 data Scope = Scope {
-  scBodies : List DeclBody,
+  scByLine : Map Int (List DeclBody),
+  scByName : OrdMap Expr,
   scSigned : OrdMap Unit,
   scTypeOf : String -> Option Scheme,
 }
+
+-- The bodies under each line they are on, in the order of [bodies]: a module has as many
+-- reports as bodies at worst, and each report asks for the body it stands in.
+bodiesByLine : List DeclBody -> Map Int (List DeclBody)
+bodiesByLine bodies = fold held M.empty (reverse bodies)
+  where
+    held byLine (here@(DeclBody _ body)) = match exprSpanLoc body
+      None => byLine
+      Some (Loc _ first _ last _) =>
+        fold
+          (found line => M.insertWith (++) line [here] found)
+          byLine
+          [first..=last]
+
+-- The bodies [loc] can be in: those on the line it starts on.
+bodiesAt : Loc -> Map Int (List DeclBody) -> List DeclBody
+bodiesAt (Loc _ line _ _ _) byLine = M.getOr [] line byLine
+
+-- The first body of each name a clause or a `let` group of the module binds.
+bodiesByName : List DeclBody -> OrdMap Expr
+bodiesByName bodies = fold named omEmpty (reverse bodies)
+  where
+    named byName (DeclBody owner body) = match owner
+      OwnerClause n _ => omInsert n body byName
+      OwnerLetGroup n _ => omInsert n body byName
+      _ => byName
 
 -- Only a signature declares a name's type, so the wildcard is right for every other Decl.
 signedNames : Decl -> List String
@@ -130,7 +164,7 @@ literalHelp scope (d@(TcDiag code sev (Some loc) msg (Some help) fix behind))
         ((DeclBody _ body) => match pathTo loc body
           at :: call :: _ if isText (stripLocE at) => localName call
           _ => None)
-        scope.scBodies
+        (bodiesAt loc scope.scByLine)
     match called
       Some f =>
         let note =
@@ -177,12 +211,12 @@ sourceOf scope loc alone label =
             soPart = partNaming origin at,
             soRefusedBy = refusedBy scope alone owner body at calls origin,
           })
-    scope.scBodies
+    (bodiesAt loc scope.scByLine)
 
 -- What to write where the function stored in a cell performs [labels] and the type of the
 -- cell's functions does not have them.
 cellNote : Scope -> Loc -> List String -> Option String
-cellNote scope loc labels = findMap ((DeclBody _ body) => findMap storedIn (drop 1 (pathTo loc body))) scope.scBodies
+cellNote scope loc labels = findMap ((DeclBody _ body) => findMap storedIn (drop 1 (pathTo loc body))) (bodiesAt loc scope.scByLine)
   where
     storedIn call = match spine call []
       (hd, [cell, value]) if occurrenceName (stripLocE hd) == Some setRefName
@@ -254,15 +288,7 @@ namesItself scope (Loc _ line col _ _) origin = match origin.orAt
 -- The body of the function [name] of this module, which has no signature.
 bodyOf : Scope -> String -> Option Expr
 bodyOf scope name =
-  if omHasKey name scope.scSigned then
-    None
-  else
-    findMap
-      ((DeclBody owner body) => match owner
-        OwnerClause n _ if n == name => Some body
-        OwnerLetGroup n _ if n == name => Some body
-        _ => None)
-      scope.scBodies
+  if omHasKey name scope.scSigned then None else omLookup name scope.scByName
 
 originName : Scope -> String -> Origin -> String
 originName scope label origin =
@@ -385,7 +411,7 @@ export
 localFunctionHelps : List Decl -> List TcDiag -> List TcDiag
 localFunctionHelps decls diags =
   if any (d => isNonEmptyL (rootsPassed d)) diags then
-    let bodies = flatMap declBodies decls
+    let bodies = bodiesByLine (flatMap declBodies decls)
     let explained = map (localFunctionHelp bodies) diags
     let refused = filterMap refusedAtItself explained
     map fst (filter (not << followsFrom refused) explained)
@@ -410,7 +436,7 @@ rootsPassed : TcDiag -> List String
 rootsPassed (TcDiag _ _ _ _ _ _ (TcPastRoots roots)) = roots
 rootsPassed _ = []
 
-localFunctionHelp : List DeclBody -> TcDiag -> (TcDiag, Option Loss)
+localFunctionHelp : Map Int (List DeclBody) -> TcDiag -> (TcDiag, Option Loss)
 localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
   let roots = rootsPassed d
   let explained =
@@ -418,7 +444,7 @@ localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
       ((DeclBody _ body) => match pathTo loc body
         [] => None
         at :: _ => lossIn roots body at)
-      (if isNonEmptyL roots then bodies else [])
+      (if isNonEmptyL roots then bodiesAt loc bodies else [])
   match explained
     None => (d, None)
     Some (loss, onlyLocal) =>

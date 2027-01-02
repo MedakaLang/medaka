@@ -3251,7 +3251,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
     schemes,
     marked,
     effectOriginHelps
-      (moduleNameType seedVars schemes.mbSchemes)
+      (moduleNameTypes seedVars schemes.mbSchemes)
       marked
       (lambdaParamHelps
         marked
@@ -3267,13 +3267,19 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   )
 
 -- The type of a name of the module's scope: one of its own [schemes], or what it imports.
-moduleNameType : ModuleSeed -> List (String, Scheme) -> String -> Option Scheme
-moduleNameType seed schemes name =
-  orElse
-    (lookupAssoc name schemes)
-    (orElse
-      (omLookup name seed.msImportedValues)
-      (lookupAssoc name seed.msSchemes))
+-- The first scheme of a name is its type, and a later pair replaces an earlier one.
+moduleNameTypes : ModuleSeed ->
+  List (String, Scheme) ->
+  Unit ->
+  String ->
+  Option Scheme
+moduleNameTypes seed schemes _ =
+  let own = omFromPairs (reverseL schemes) omEmpty
+  let seeded = omFromPairs (reverseL seed.msSchemes) omEmpty
+  name =>
+    orElse
+      (omLookup name own)
+      (orElse (omLookup name seed.msImportedValues) (omLookup name seeded))
 
 -- The spellings under which [marked] can name a top-level `main` (I4): the module's own,
 -- each name an import binds whose origin is a `main`, and `A.n` for each `import m as A`
