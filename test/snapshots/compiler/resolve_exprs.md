@@ -1,5 +1,5 @@
 # META
-source_lines=660
+source_lines=657
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_exprs.mdk - the scope walk over patterns and
@@ -620,8 +620,9 @@ recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
 assignedField : FieldAssign -> String
 assignedField (FieldAssign fname _) = fname
 
--- record update `{ e | f = v, … }`: the receiver's type isn't pinned, so only
--- flag a field unknown to *every* record (no FieldNotInRecord here)
+-- record update `{ e | f = v, … }`: which record it is of is the type of `e`, so a
+-- field that record lacks is the typechecker's to refuse, as it is for a read `e.f`.
+-- Only a field hidden by an abstract export is refused here.
 checkRecordUpdate : Option Loc ->
   Env ->
   Scope ->
@@ -633,17 +634,13 @@ checkRecordUpdate cur env scope e0 fs =
 
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 recUpdateField cur env scope (FieldAssign fname v) =
-  checkExpr cur env scope v ++ fieldKnownErr cur env fname
+  checkExpr cur env scope v ++ withheldFieldErr cur env fname
 
-fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
+withheldFieldErr : Option Loc -> Env -> String -> List ResError
+withheldFieldErr cur env fname = match ownersOf fname env.fieldOwnersIdx
   [] => match withheldFieldOf env fname
     Some (t, m) => [AbstractFieldUse fname t m cur]
-    None =>
-      let known = sort (HM.keys env.fieldOwnersIdx)
-      let help =
-        map (sug => "did you mean `\{sug}`?") (nearestAmong known fname)
-      [UnknownField fname help cur]
+    None => []
   _ => []
 
 -- The type and the module of a field [n] that a module the file imports
@@ -830,9 +827,9 @@ checkSection cur env scope (SecLeft e _ _) = checkExpr cur env scope e
 (DTypeSig false "checkRecordUpdate" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkRecordUpdate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "e0") (PVar "fs")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "recUpdateField") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))
 (DTypeSig false "recUpdateField" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "recUpdateField" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "FieldAssign" (PVar "fname") (PVar "v"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "v")) (EApp (EApp (EApp (EVar "fieldKnownErr") (EVar "cur")) (EVar "env")) (EVar "fname"))))
-(DTypeSig false "fieldKnownErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "fieldKnownErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EMatch (EApp (EApp (EVar "withheldFieldOf") (EVar "env")) (EVar "fname")) (arm (PCon "Some" (PTuple (PVar "t") (PVar "m"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractFieldUse") (EVar "fname")) (EVar "t")) (EVar "m")) (EVar "cur")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "known") (EApp (EVar "sort") (EApp (EVar "HM.keys") (EFieldAccess (EVar "env") "fieldOwnersIdx")))) (DoLet false false (PVar "help") (EApp (EApp (EVar "map") (ELam ((PVar "sug")) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))) (EApp (EApp (EVar "nearestAmong") (EVar "known")) (EVar "fname")))) (DoExpr (EListLit (EApp (EApp (EApp (EVar "UnknownField") (EVar "fname")) (EVar "help")) (EVar "cur")))))))) (arm PWild () (EListLit))))
+(DFunDef false "recUpdateField" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "FieldAssign" (PVar "fname") (PVar "v"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "v")) (EApp (EApp (EApp (EVar "withheldFieldErr") (EVar "cur")) (EVar "env")) (EVar "fname"))))
+(DTypeSig false "withheldFieldErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "withheldFieldErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EMatch (EApp (EApp (EVar "withheldFieldOf") (EVar "env")) (EVar "fname")) (arm (PCon "Some" (PTuple (PVar "t") (PVar "m"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractFieldUse") (EVar "fname")) (EVar "t")) (EVar "m")) (EVar "cur")))) (arm (PCon "None") () (EListLit)))) (arm PWild () (EListLit))))
 (DTypeSig false "withheldFieldOf" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "withheldFieldOf" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "findMap") (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EApp (EFieldAccess (EVar "env") "exportsOf") (EApp (EVar "fst") (EVar "row")))) (ELam ((PVar "exp")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "abstractFields") (ELit LUnit)))) (ELam ((PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "c")) (EFieldAccess (EVar "exp") "expAbstractCtors"))) (ELam ((PVar "t")) (EApp (EVar "pure") (ETuple (EVar "t") (EApp (EVar "fst") (EVar "row")))))))))))) (EFieldAccess (EVar "env") "importedModuleValues")))
 (DTypeSig false "checkSection" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "ResError")))))))
@@ -1007,9 +1004,9 @@ checkSection cur env scope (SecLeft e _ _) = checkExpr cur env scope e
 (DTypeSig false "checkRecordUpdate" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkRecordUpdate" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "e0") (PVar "fs")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "recUpdateField") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "fs"))))
 (DTypeSig false "recUpdateField" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "recUpdateField" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "FieldAssign" (PVar "fname") (PVar "v"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "v")) (EApp (EApp (EApp (EVar "fieldKnownErr") (EVar "cur")) (EVar "env")) (EVar "fname"))))
-(DTypeSig false "fieldKnownErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "fieldKnownErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EMatch (EApp (EApp (EVar "withheldFieldOf") (EVar "env")) (EVar "fname")) (arm (PCon "Some" (PTuple (PVar "t") (PVar "m"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractFieldUse") (EVar "fname")) (EVar "t")) (EVar "m")) (EVar "cur")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "known") (EApp (EVar "sort") (EApp (EVar "HM.keys") (EFieldAccess (EVar "env") "fieldOwnersIdx")))) (DoLet false false (PVar "help") (EApp (EApp (EMethodRef "map") (ELam ((PVar "sug")) (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))))) (EApp (EApp (EVar "nearestAmong") (EVar "known")) (EVar "fname")))) (DoExpr (EListLit (EApp (EApp (EApp (EVar "UnknownField") (EVar "fname")) (EVar "help")) (EVar "cur")))))))) (arm PWild () (EListLit))))
+(DFunDef false "recUpdateField" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "FieldAssign" (PVar "fname") (PVar "v"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "v")) (EApp (EApp (EApp (EVar "withheldFieldErr") (EVar "cur")) (EVar "env")) (EVar "fname"))))
+(DTypeSig false "withheldFieldErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "withheldFieldErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EMatch (EApp (EApp (EVar "withheldFieldOf") (EVar "env")) (EVar "fname")) (arm (PCon "Some" (PTuple (PVar "t") (PVar "m"))) () (EListLit (EApp (EApp (EApp (EApp (EVar "AbstractFieldUse") (EVar "fname")) (EVar "t")) (EVar "m")) (EVar "cur")))) (arm (PCon "None") () (EListLit)))) (arm PWild () (EListLit))))
 (DTypeSig false "withheldFieldOf" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "withheldFieldOf" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "findMap") (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EApp (EFieldAccess (EVar "env") "exportsOf") (EApp (EVar "fst") (EVar "row")))) (ELam ((PVar "exp")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "abstractFields") (ELit LUnit)))) (ELam ((PVar "c")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "c")) (EFieldAccess (EVar "exp") "expAbstractCtors"))) (ELam ((PVar "t")) (EApp (EMethodRef "pure") (ETuple (EVar "t") (EApp (EVar "fst") (EVar "row")))))))))))) (EFieldAccess (EVar "env") "importedModuleValues")))
 (DTypeSig false "checkSection" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "ResError")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=329
+source_lines=392
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/codemod.mdk — `medaka codemod`: named rewrites of a file's
@@ -7,10 +7,11 @@ stages=DESUGAR,MARK
 -- (`tools.fmt.formatRewritten`).  A new codemod is a constructor function and an
 -- entry in `allCodemods`.
 --
--- `codemodSource` prints the rewritten declarations over the positions the source
--- was parsed with.  So a codemod may only change types in place; one that adds,
--- removes or reorders a declaration, a variant or an operand of a chain must not
--- use it.
+-- A codemod is one of two kinds.  `codemodSource` prints the rewritten declarations of a
+-- `PerDecl` one over the positions the source was parsed with, so such a codemod may only
+-- change types in place; one that adds, removes or reorders a declaration, a variant or
+-- an operand of a chain is a `WholeText` one, which answers the file's new text itself
+-- (`tools/codemod_decl.mdk`).
 --
 -- A declaration with a comment the printer cannot place is kept as its source
 -- text, which would drop the rewrite.  `codemodSource` answers `KeptAsWritten`
@@ -29,6 +30,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parse_result.{parsedDecls}
+import tools.codemod_decl.{DeclFault(..), deleteDecls, replaceDecl}
 import tools.fmt.{formatRewritten}
 import support.util.{
   escStr,
@@ -50,9 +52,15 @@ import support.util.{
 -- are parsed by the verb in `compiler/tools/codemod_verb.mdk`.
 public export data CodeMode = CmDry | CmWrite | CmStdout
 
+-- What a codemod does to a file: a transform of each declaration, whose Bool says
+-- whether it changed, or one of the text, whose first error is the file's.
+-- lint-disable-next-line rule-clone-type
+public export data Rewrite =
+  | PerDecl (Decl -> (Decl, Bool))
+  | WholeText (String -> Result DeclFault String)
+
 -- A registered codemod.  `mk` parses the codemod-specific CLI arguments and
--- returns EITHER an error message OR the per-decl transform `Decl -> (Decl,
--- Bool)` (the Bool = "this decl changed").  `warn`, given the same args plus a
+-- returns EITHER an error message OR the rewrite.  `warn`, given the same args plus a
 -- file's decls, returns advisory stderr lines the transform can't express (the
 -- pure transform can't do IO) — e.g. "you asked to strip a label a `DEffect`
 -- here declares".  Most codemods leave `warn` returning `[]`.
@@ -60,19 +68,67 @@ public export data Codemod = Codemod {
   name : String,
   descr : String,
   argHelp : String,
-  mk : List String -> Result String (Decl -> (Decl, Bool)),
+  mk : List String -> Result String Rewrite,
   warn : List String -> List Decl -> List String,
 }
 
--- Why a file could not be rewritten: it does not parse, or the declaration at a line
--- has a comment that its rewritten text cannot keep in place.  Both cases are failures.
--- lint-disable-next-line rule-clone-type
-public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
+-- Why a file could not be rewritten: it does not parse, the declaration at a line has a
+-- comment that its rewritten text cannot keep in place, or a declaration named is not one
+-- to take out.  Each is a failure, and leaves the file as it is.
+public export data CodemodFault =
+  | Unparsed ParseError
+  | KeptAsWritten Int
+  | Undeclared DeclFault
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
 allCodemods : List Codemod
-allCodemods = [effectLabelsCodemod]
+allCodemods = [effectLabelsCodemod, deleteDeclCodemod, replaceDeclCodemod]
+
+deleteDeclCodemod : Codemod
+deleteDeclCodemod = Codemod {
+  name = "delete-decl",
+  descr =
+    "delete a top-level declaration: its signature, clauses, attributes and the comment above it",
+  argHelp = "--name f,g   (each file named must declare every one)",
+  mk = mkDeleteDecl,
+  warn = _ _ => [],
+}
+
+replaceDeclCodemod : Codemod
+replaceDeclCodemod = Codemod {
+  name = "replace-decl",
+  descr =
+    "put a text in the place of a top-level declaration, its comment and signature included",
+  argHelp = "--name f   --text <source>   (the file must declare it)",
+  mk = mkReplaceDecl,
+  warn = _ _ => [],
+}
+
+mkDeleteDecl : List String -> Result String Rewrite
+mkDeleteDecl ["--name", names] = match filter (/= "") (splitOnChar ',' names)
+  [] => Err "--name needs the name of a declaration"
+  wanted => Ok (WholeText (deleteDecls wanted))
+mkDeleteDecl args = Err (declArgsFault "--name f,g" ["--name"] args)
+
+mkReplaceDecl : List String -> Result String Rewrite
+mkReplaceDecl ["--name", name, "--text", text] = replacing name text
+mkReplaceDecl ["--text", text, "--name", name] = replacing name text
+mkReplaceDecl args =
+  Err (declArgsFault "--name f --text <source>" ["--name", "--text"] args)
+
+replacing : String -> String -> Result String Rewrite
+replacing _ "" =
+  Err "--text is empty; `medaka codemod delete-decl` deletes a declaration"
+replacing name text = Ok (WholeText (replaceDecl name text))
+
+-- [args] are a flag and its value by turns.
+declArgsFault : String -> List String -> List String -> String
+declArgsFault wanted known args = go args
+  where
+    go (flag :: _ :: rest) =
+      if elem flag known then go rest else "unknown argument '\{flag}'"
+    go _ = "needs \{wanted}, each once"
 
 effectLabelsCodemod : Codemod
 effectLabelsCodemod = Codemod {
@@ -94,7 +150,7 @@ codemodArgHelp : Codemod -> String
 codemodArgHelp (Codemod { argHelp, ... }) = argHelp
 
 export
-codemodMk : Codemod -> List String -> Result String (Decl -> (Decl, Bool))
+codemodMk : Codemod -> List String -> Result String Rewrite
 codemodMk (Codemod { mk, ... }) args = mk args
 
 export
@@ -115,6 +171,15 @@ codemodListingLine c =
   "  \{codemodName c} — \{codemodDescr c}\n    \{codemodArgHelp c}"
 
 -- ── pure core ────────────────────────────────────────────────────────────────
+-- The new text of a file, or `None` when the codemod leaves it as it is.
+export
+rewriteText : Rewrite -> String -> Result CodemodFault (Option String)
+rewriteText (PerDecl xf) src = codemodSource xf src
+rewriteText (WholeText edit) src = match edit src
+  Err (SourceUnparsed e) => Err (Unparsed e)
+  Err why => Err (Undeclared why)
+  Ok out => Ok (if out == src then None else Some out)
+
 -- Parse `src`, run the transform over every decl (OR-folding the change flags),
 -- and — ONLY when something changed — re-render through the comment-preserving
 -- formatter.  `None` = nothing changed (the caller MUST NOT write: this keeps a
@@ -143,11 +208,11 @@ codemodSource xf src = do
 -- lint-disable-next-line rule-clone-type
 data EffAction = ADrop | ARename String
 
-mkEffectLabels : List String -> Result String (Decl -> (Decl, Bool))
+mkEffectLabels : List String -> Result String Rewrite
 mkEffectLabels args = match parseEffectArgs args []
   Err msg => Err msg
   Ok [] => Err "need at least one --strip <labels> or --rename Old=New"
-  Ok acts => Ok (mapTyInDecl (effTyNode acts))
+  Ok acts => Ok (PerDecl (mapTyInDecl (effTyNode acts)))
 
 -- Parse the codemod-specific args into a (label -> action) table.  `--strip`
 -- and `--rename` each consume a following value (the CLI's generic flag/value
@@ -282,10 +347,8 @@ codemodHelpText = stringConcat [
   "Any other --flag consumes the next token as its value, passed to the\n",
   "named codemod. Run `medaka codemod` with no arguments to list the\n",
   "available codemods.\n", "\n",
-  "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n",
-  "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n",
-  "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n",
-  "help does not exist yet.\n"
+  "`medaka codemod <name> --help` prints this text and the codemods with\n",
+  "their flags.\n"
 ]
 
 -- The arguments after the codemod's name, as (mode, codemod flags, paths).
@@ -337,13 +400,31 @@ codemodFlagEq tok = do
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
+(DUse false (UseGroup ("tools" "codemod_decl") ((mem "DeclFault" true) (mem "deleteDecls" false) (mem "replaceDecl" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false) (mem "startsWith" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
-(DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
-(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
+(DData Public "Rewrite" () ((variant "PerDecl" (ConPos (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))) (variant "WholeText" (ConPos (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "DeclFault")) (TyCon "String")))))) ())
+(DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int"))) (variant "Undeclared" (ConPos (TyCon "DeclFault")))) ())
 (DTypeSig false "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
-(DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
+(DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod") (EVar "deleteDeclCodemod") (EVar "replaceDeclCodemod")))
+(DTypeSig false "deleteDeclCodemod" (TyCon "Codemod"))
+(DFunDef false "deleteDeclCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "delete-decl"))) (fa "descr" (ELit (LString "delete a top-level declaration: its signature, clauses, attributes and the comment above it"))) (fa "argHelp" (ELit (LString "--name f,g   (each file named must declare every one)"))) (fa "mk" (EVar "mkDeleteDecl")) (fa "warn" (ELam (PWild PWild) (EListLit))))))
+(DTypeSig false "replaceDeclCodemod" (TyCon "Codemod"))
+(DFunDef false "replaceDeclCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "replace-decl"))) (fa "descr" (ELit (LString "put a text in the place of a top-level declaration, its comment and signature included"))) (fa "argHelp" (ELit (LString "--name f   --text <source>   (the file must declare it)"))) (fa "mk" (EVar "mkReplaceDecl")) (fa "warn" (ELam (PWild PWild) (EListLit))))))
+(DTypeSig false "mkDeleteDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkDeleteDecl" ((PList (PLit (LString "--name")) (PVar "names"))) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar ","))) (EVar "names"))) (arm (PList) () (EApp (EVar "Err") (ELit (LString "--name needs the name of a declaration")))) (arm (PVar "wanted") () (EApp (EVar "Ok") (EApp (EVar "WholeText") (EApp (EVar "deleteDecls") (EVar "wanted")))))))
+(DFunDef false "mkDeleteDecl" ((PVar "args")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "declArgsFault") (ELit (LString "--name f,g"))) (EListLit (ELit (LString "--name")))) (EVar "args"))))
+(DTypeSig false "mkReplaceDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkReplaceDecl" ((PList (PLit (LString "--name")) (PVar "name") (PLit (LString "--text")) (PVar "text"))) (EApp (EApp (EVar "replacing") (EVar "name")) (EVar "text")))
+(DFunDef false "mkReplaceDecl" ((PList (PLit (LString "--text")) (PVar "text") (PLit (LString "--name")) (PVar "name"))) (EApp (EApp (EVar "replacing") (EVar "name")) (EVar "text")))
+(DFunDef false "mkReplaceDecl" ((PVar "args")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "declArgsFault") (ELit (LString "--name f --text <source>"))) (EListLit (ELit (LString "--name")) (ELit (LString "--text")))) (EVar "args"))))
+(DTypeSig false "replacing" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))))
+(DFunDef false "replacing" (PWild (PLit (LString ""))) (EApp (EVar "Err") (ELit (LString "--text is empty; `medaka codemod delete-decl` deletes a declaration"))))
+(DFunDef false "replacing" ((PVar "name") (PVar "text")) (EApp (EVar "Ok") (EApp (EVar "WholeText") (EApp (EApp (EVar "replaceDecl") (EVar "name")) (EVar "text")))))
+(DTypeSig false "declArgsFault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "declArgsFault" ((PVar "wanted") (PVar "known") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "flag") (PCons PWild (PVar "rest")))) (EIf (EApp (EApp (EVar "elem") (EVar "flag")) (EVar "known")) (EApp (EVar "go") (EVar "rest")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown argument '")) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString "'"))))) (clause (PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "needs ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", each once")))))) (EApp (EVar "go") (EVar "args"))))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
 (DFunDef false "effectLabelsCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "effect-labels"))) (fa "descr" (ELit (LString "strip and/or rename effect-row labels (e.g. <Rand>, <Net>, …)"))) (fa "argHelp" (ELit (LString "--strip L1,L2   --rename Old=New   (repeatable)"))) (fa "mk" (EVar "mkEffectLabels")) (fa "warn" (EVar "warnEffectLabels")))))
 (DTypeSig false "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
@@ -352,7 +433,7 @@ codemodFlagEq tok = do
 (DFunDef false "codemodDescr" ((PRec "Codemod" ((rf "descr" None)) true)) (EVar "descr"))
 (DTypeSig false "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodArgHelp" ((PRec "Codemod" ((rf "argHelp" None)) true)) (EVar "argHelp"))
-(DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))))
+(DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))))
 (DFunDef false "codemodMk" ((PRec "Codemod" ((rf "mk" None)) true) (PVar "args")) (EApp (EVar "mk") (EVar "args")))
 (DTypeSig true "codemodWarnDecls" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "codemodWarnDecls" ((PRec "Codemod" ((rf "warn" None)) true) (PVar "args") (PVar "decls")) (EApp (EApp (EVar "warn") (EVar "args")) (EVar "decls")))
@@ -362,11 +443,14 @@ codemodFlagEq tok = do
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodListingLine" ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "codemodName") (EVar "c")))) (ELit (LString " — "))) (EApp (EVar "$core.display") (EApp (EVar "codemodDescr") (EVar "c")))) (ELit (LString "\n    "))) (EApp (EVar "$core.display") (EApp (EVar "codemodArgHelp") (EVar "c")))) (ELit (LString ""))))
+(DTypeSig true "rewriteText" (TyFun (TyCon "Rewrite") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "rewriteText" ((PCon "PerDecl" (PVar "xf")) (PVar "src")) (EApp (EApp (EVar "codemodSource") (EVar "xf")) (EVar "src")))
+(DFunDef false "rewriteText" ((PCon "WholeText" (PVar "edit")) (PVar "src")) (EMatch (EApp (EVar "edit") (EVar "src")) (arm (PCon "Err" (PCon "SourceUnparsed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unparsed") (EVar "e")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "Undeclared") (EVar "why")))) (arm (PCon "Ok" (PVar "out")) () (EApp (EVar "Ok") (EIf (EBinOp "==" (EVar "out") (EVar "src")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))))
 (DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Unparsed")) (EApp (EVar "parseResult") (EVar "src")))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "rewritten") (EApp (EApp (EVar "map") (EVar "xf")) (EApp (EVar "parsedDecls") (EVar "parsed"))) (EIf (EApp (EApp (EVar "any") (EVar "snd")) (EVar "rewritten")) (EApp (EApp (EVar "mapErr") (EVar "KeptAsWritten")) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EVar "formatRewritten") (EVar "src")) (EVar "parsed")) (EVar "rewritten")))) (EApp (EVar "Ok") (EVar "None")))))))))
 (DData Private "EffAction" () ((variant "ADrop" (ConPos)) (variant "ARename" (ConPos (TyCon "String")))) ())
-(DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))))
-(DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts")))))))
+(DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "PerDecl") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts"))))))))
 (DTypeSig false "parseEffectArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction")))))))
 (DFunDef false "parseEffectArgs" ((PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverseL") (EVar "acc"))))
 (DFunDef false "parseEffectArgs" ((PCons (PLit (LString "--strip")) (PCons (PVar "v") (PVar "rest"))) (PVar "acc")) (EApp (EApp (EVar "parseEffectArgs") (EVar "rest")) (EApp (EApp (EVar "prependDrops") (EApp (EApp (EVar "splitOnChar") (ELit (LChar ","))) (EVar "v"))) (EVar "acc"))))
@@ -406,7 +490,7 @@ codemodFlagEq tok = do
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))
 (DFunDef false "declEffectWarn" (PWild PWild) (EListLit))
 (DTypeSig true "codemodHelpText" (TyCon "String"))
-(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
+(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "`medaka codemod <name> --help` prints this text and the codemods with\n")) (ELit (LString "their flags.\n")))))
 (DTypeSig true "splitCodemodArgv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CodeMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "CodeMode") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "splitCodemodArgv" ((PList) (PVar "mode") (PVar "cargs") (PVar "paths")) (EApp (EVar "Ok") (ETuple (EVar "mode") (EApp (EVar "reverseL") (EVar "cargs")) (EApp (EVar "reverseL") (EVar "paths")))))
 (DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) PWild) (PCon "CmStdout") PWild PWild) (EVar "codemodModesClash"))
@@ -424,13 +508,31 @@ codemodFlagEq tok = do
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
+(DUse false (UseGroup ("tools" "codemod_decl") ((mem "DeclFault" true) (mem "deleteDecls" false) (mem "replaceDecl" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false) (mem "startsWith" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
-(DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
-(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
+(DData Public "Rewrite" () ((variant "PerDecl" (ConPos (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))) (variant "WholeText" (ConPos (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "DeclFault")) (TyCon "String")))))) ())
+(DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int"))) (variant "Undeclared" (ConPos (TyCon "DeclFault")))) ())
 (DTypeSig false "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
-(DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
+(DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod") (EVar "deleteDeclCodemod") (EVar "replaceDeclCodemod")))
+(DTypeSig false "deleteDeclCodemod" (TyCon "Codemod"))
+(DFunDef false "deleteDeclCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "delete-decl"))) (fa "descr" (ELit (LString "delete a top-level declaration: its signature, clauses, attributes and the comment above it"))) (fa "argHelp" (ELit (LString "--name f,g   (each file named must declare every one)"))) (fa "mk" (EVar "mkDeleteDecl")) (fa "warn" (ELam (PWild PWild) (EListLit))))))
+(DTypeSig false "replaceDeclCodemod" (TyCon "Codemod"))
+(DFunDef false "replaceDeclCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "replace-decl"))) (fa "descr" (ELit (LString "put a text in the place of a top-level declaration, its comment and signature included"))) (fa "argHelp" (ELit (LString "--name f   --text <source>   (the file must declare it)"))) (fa "mk" (EVar "mkReplaceDecl")) (fa "warn" (ELam (PWild PWild) (EListLit))))))
+(DTypeSig false "mkDeleteDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkDeleteDecl" ((PList (PLit (LString "--name")) (PVar "names"))) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar ","))) (EVar "names"))) (arm (PList) () (EApp (EVar "Err") (ELit (LString "--name needs the name of a declaration")))) (arm (PVar "wanted") () (EApp (EVar "Ok") (EApp (EVar "WholeText") (EApp (EVar "deleteDecls") (EVar "wanted")))))))
+(DFunDef false "mkDeleteDecl" ((PVar "args")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "declArgsFault") (ELit (LString "--name f,g"))) (EListLit (ELit (LString "--name")))) (EVar "args"))))
+(DTypeSig false "mkReplaceDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkReplaceDecl" ((PList (PLit (LString "--name")) (PVar "name") (PLit (LString "--text")) (PVar "text"))) (EApp (EApp (EVar "replacing") (EVar "name")) (EVar "text")))
+(DFunDef false "mkReplaceDecl" ((PList (PLit (LString "--text")) (PVar "text") (PLit (LString "--name")) (PVar "name"))) (EApp (EApp (EVar "replacing") (EVar "name")) (EVar "text")))
+(DFunDef false "mkReplaceDecl" ((PVar "args")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "declArgsFault") (ELit (LString "--name f --text <source>"))) (EListLit (ELit (LString "--name")) (ELit (LString "--text")))) (EVar "args"))))
+(DTypeSig false "replacing" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))))
+(DFunDef false "replacing" (PWild (PLit (LString ""))) (EApp (EVar "Err") (ELit (LString "--text is empty; `medaka codemod delete-decl` deletes a declaration"))))
+(DFunDef false "replacing" ((PVar "name") (PVar "text")) (EApp (EVar "Ok") (EApp (EVar "WholeText") (EApp (EApp (EVar "replaceDecl") (EVar "name")) (EVar "text")))))
+(DTypeSig false "declArgsFault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "declArgsFault" ((PVar "wanted") (PVar "known") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "flag") (PCons PWild (PVar "rest")))) (EIf (EApp (EApp (EDictApp "elem") (EVar "flag")) (EVar "known")) (EApp (EVar "go") (EVar "rest")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown argument '")) (EApp (EVar "$core.display") (EVar "flag"))) (ELit (LString "'"))))) (clause (PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "needs ")) (EApp (EVar "$core.display") (EVar "wanted"))) (ELit (LString ", each once")))))) (EApp (EVar "go") (EVar "args"))))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
 (DFunDef false "effectLabelsCodemod" () (ERecordCreate "Codemod" ((fa "name" (ELit (LString "effect-labels"))) (fa "descr" (ELit (LString "strip and/or rename effect-row labels (e.g. <Rand>, <Net>, …)"))) (fa "argHelp" (ELit (LString "--strip L1,L2   --rename Old=New   (repeatable)"))) (fa "mk" (EVar "mkEffectLabels")) (fa "warn" (EVar "warnEffectLabels")))))
 (DTypeSig false "codemodName" (TyFun (TyCon "Codemod") (TyCon "String")))
@@ -439,7 +541,7 @@ codemodFlagEq tok = do
 (DFunDef false "codemodDescr" ((PRec "Codemod" ((rf "descr" None)) true)) (EVar "descr"))
 (DTypeSig false "codemodArgHelp" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodArgHelp" ((PRec "Codemod" ((rf "argHelp" None)) true)) (EVar "argHelp"))
-(DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))))
+(DTypeSig true "codemodMk" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite")))))
 (DFunDef false "codemodMk" ((PRec "Codemod" ((rf "mk" None)) true) (PVar "args")) (EApp (EVar "mk") (EVar "args")))
 (DTypeSig true "codemodWarnDecls" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "codemodWarnDecls" ((PRec "Codemod" ((rf "warn" None)) true) (PVar "args") (PVar "decls")) (EApp (EApp (EVar "warn") (EVar "args")) (EVar "decls")))
@@ -449,11 +551,14 @@ codemodFlagEq tok = do
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodListingLine" ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "codemodName") (EVar "c")))) (ELit (LString " — "))) (EApp (EVar "$core.display") (EApp (EVar "codemodDescr") (EVar "c")))) (ELit (LString "\n    "))) (EApp (EVar "$core.display") (EApp (EVar "codemodArgHelp") (EVar "c")))) (ELit (LString ""))))
+(DTypeSig true "rewriteText" (TyFun (TyCon "Rewrite") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "rewriteText" ((PCon "PerDecl" (PVar "xf")) (PVar "src")) (EApp (EApp (EVar "codemodSource") (EVar "xf")) (EVar "src")))
+(DFunDef false "rewriteText" ((PCon "WholeText" (PVar "edit")) (PVar "src")) (EMatch (EApp (EVar "edit") (EVar "src")) (arm (PCon "Err" (PCon "SourceUnparsed" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "Unparsed") (EVar "e")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "Undeclared") (EVar "why")))) (arm (PCon "Ok" (PVar "out")) () (EApp (EVar "Ok") (EIf (EBinOp "==" (EVar "out") (EVar "src")) (EVar "None") (EApp (EVar "Some") (EVar "out")))))))
 (DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Unparsed")) (EApp (EVar "parseResult") (EVar "src")))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "rewritten") (EApp (EApp (EMethodRef "map") (EVar "xf")) (EApp (EVar "parsedDecls") (EVar "parsed"))) (EIf (EApp (EApp (EDictApp "any") (EVar "snd")) (EVar "rewritten")) (EApp (EApp (EVar "mapErr") (EVar "KeptAsWritten")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EVar "formatRewritten") (EVar "src")) (EVar "parsed")) (EVar "rewritten")))) (EApp (EVar "Ok") (EVar "None")))))))))
 (DData Private "EffAction" () ((variant "ADrop" (ConPos)) (variant "ARename" (ConPos (TyCon "String")))) ())
-(DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))))
-(DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts")))))))
+(DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Rewrite"))))
+(DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "PerDecl") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts"))))))))
 (DTypeSig false "parseEffectArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction")))))))
 (DFunDef false "parseEffectArgs" ((PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverseL") (EVar "acc"))))
 (DFunDef false "parseEffectArgs" ((PCons (PLit (LString "--strip")) (PCons (PVar "v") (PVar "rest"))) (PVar "acc")) (EApp (EApp (EVar "parseEffectArgs") (EVar "rest")) (EApp (EApp (EVar "prependDrops") (EApp (EApp (EVar "splitOnChar") (ELit (LChar ","))) (EVar "v"))) (EVar "acc"))))
@@ -493,7 +598,7 @@ codemodFlagEq tok = do
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))
 (DFunDef false "declEffectWarn" (PWild PWild) (EListLit))
 (DTypeSig true "codemodHelpText" (TyCon "String"))
-(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
+(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "`medaka codemod <name> --help` prints this text and the codemods with\n")) (ELit (LString "their flags.\n")))))
 (DTypeSig true "splitCodemodArgv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CodeMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "CodeMode") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "splitCodemodArgv" ((PList) (PVar "mode") (PVar "cargs") (PVar "paths")) (EApp (EVar "Ok") (ETuple (EVar "mode") (EApp (EVar "reverseL") (EVar "cargs")) (EApp (EVar "reverseL") (EVar "paths")))))
 (DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) PWild) (PCon "CmStdout") PWild PWild) (EVar "codemodModesClash"))

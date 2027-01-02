@@ -1,5 +1,5 @@
 # META
-source_lines=268
+source_lines=269
 stages=DESUGAR,MARK
 # SOURCE
 -- `TcEnv`, the term environment: lookup of a variable, a constructor or a record by name or
@@ -201,6 +201,7 @@ withCtors mctx cs = TcEnv {
   teCtors = cs,
   teAlphaLets = [],
   teIsLocal = omEmpty,
+  teCopiedBase = None,
   teDyn = dynFor mctx,
 }
 
@@ -331,7 +332,7 @@ methodEnvBinding row = EnvBinding {
 (DTypeSig true "addCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))))
 (DFunDef false "addCtor" ((PVar "env") (PVar "origin") (PVar "owner") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teCtors" (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")) (EVar "owner")) (EVar "s")) (EFieldAccess (EVar "env") "teCtors"))))))
 (DTypeSig true "withCtors" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "TcEnv"))))
-(DFunDef false "withCtors" ((PVar "mctx") (PVar "cs")) (ERecordCreate "TcEnv" ((fa "teVars" (EVar "omEmpty")) (fa "teCtors" (EVar "cs")) (fa "teAlphaLets" (EListLit)) (fa "teIsLocal" (EVar "omEmpty")) (fa "teDyn" (EApp (EVar "dynFor") (EVar "mctx"))))))
+(DFunDef false "withCtors" ((PVar "mctx") (PVar "cs")) (ERecordCreate "TcEnv" ((fa "teVars" (EVar "omEmpty")) (fa "teCtors" (EVar "cs")) (fa "teAlphaLets" (EListLit)) (fa "teIsLocal" (EVar "omEmpty")) (fa "teCopiedBase" (EVar "None")) (fa "teDyn" (EApp (EVar "dynFor") (EVar "mctx"))))))
 (DTypeSig true "seedAlphaLets" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
 (DFunDef false "seedAlphaLets" ((PVar "env") (PVar "n") (PVar "rhs")) (ERecordUpdate (EVar "env") ((fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EApp (EVar "ALet") (EVar "rhs"))) (EFieldAccess (EVar "env") "teAlphaLets"))))))
 (DTypeSig true "envAlphaLets" (TyFun (TyCon "TcEnv") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))))
@@ -411,7 +412,7 @@ methodEnvBinding row = EnvBinding {
 (DTypeSig true "addCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))))
 (DFunDef false "addCtor" ((PVar "env") (PVar "origin") (PVar "owner") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teCtors" (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")) (EVar "owner")) (EVar "s")) (EFieldAccess (EVar "env") "teCtors"))))))
 (DTypeSig true "withCtors" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "TcEnv"))))
-(DFunDef false "withCtors" ((PVar "mctx") (PVar "cs")) (ERecordCreate "TcEnv" ((fa "teVars" (EVar "omEmpty")) (fa "teCtors" (EVar "cs")) (fa "teAlphaLets" (EListLit)) (fa "teIsLocal" (EVar "omEmpty")) (fa "teDyn" (EApp (EVar "dynFor") (EVar "mctx"))))))
+(DFunDef false "withCtors" ((PVar "mctx") (PVar "cs")) (ERecordCreate "TcEnv" ((fa "teVars" (EVar "omEmpty")) (fa "teCtors" (EVar "cs")) (fa "teAlphaLets" (EListLit)) (fa "teIsLocal" (EVar "omEmpty")) (fa "teCopiedBase" (EVar "None")) (fa "teDyn" (EApp (EVar "dynFor") (EVar "mctx"))))))
 (DTypeSig true "seedAlphaLets" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
 (DFunDef false "seedAlphaLets" ((PVar "env") (PVar "n") (PVar "rhs")) (ERecordUpdate (EVar "env") ((fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EApp (EVar "ALet") (EVar "rhs"))) (EFieldAccess (EVar "env") "teAlphaLets"))))))
 (DTypeSig true "envAlphaLets" (TyFun (TyCon "TcEnv") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))))

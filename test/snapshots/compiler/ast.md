@@ -1,5 +1,5 @@
 # META
-source_lines=2788
+source_lines=2790
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -691,6 +691,8 @@ isPathThrough base (FieldAssign _ (ERecordUpdate (EFieldAccess copy _ _) _ _)) =
   sameSource base copy
 isPathThrough _ _ = False
 
+-- Whether [b] is a copy the parser made of [a], by where the source writes it.
+export
 sameSource : Expr -> Expr -> Bool
 sameSource (ELoc (a@(Loc _ line col endLine endCol)) _) (ELoc b _) =
   a == b && (line, col) /= (endLine, endCol)
@@ -3041,7 +3043,7 @@ unopMethod _ = None
 (DTypeSig true "isPathThrough" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "Bool"))))
 (DFunDef false "isPathThrough" ((PVar "base") (PCon "FieldAssign" PWild (PCon "ERecordUpdate" (PCon "EFieldAccess" (PVar "copy") PWild PWild) PWild PWild))) (EApp (EApp (EVar "sameSource") (EVar "base")) (EVar "copy")))
 (DFunDef false "isPathThrough" (PWild PWild) (EVar "False"))
-(DTypeSig false "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DTypeSig true "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "sameSource" ((PCon "ELoc" (PAs "a" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) PWild) (PCon "ELoc" (PVar "b") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "/=" (ETuple (EVar "line") (EVar "col")) (ETuple (EVar "endLine") (EVar "endCol")))))
 (DFunDef false "sameSource" ((PCon "EFieldAccess" (PVar "a") (PVar "f") PWild) (PCon "EFieldAccess" (PVar "b") (PVar "g") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "g")) (EApp (EApp (EVar "sameSource") (EVar "a")) (EVar "b"))))
 (DFunDef false "sameSource" (PWild PWild) (EVar "False"))
@@ -3813,7 +3815,7 @@ unopMethod _ = None
 (DTypeSig true "isPathThrough" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "Bool"))))
 (DFunDef false "isPathThrough" ((PVar "base") (PCon "FieldAssign" PWild (PCon "ERecordUpdate" (PCon "EFieldAccess" (PVar "copy") PWild PWild) PWild PWild))) (EApp (EApp (EVar "sameSource") (EVar "base")) (EVar "copy")))
 (DFunDef false "isPathThrough" (PWild PWild) (EVar "False"))
-(DTypeSig false "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DTypeSig true "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "sameSource" ((PCon "ELoc" (PAs "a" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) PWild) (PCon "ELoc" (PVar "b") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "/=" (ETuple (EVar "line") (EVar "col")) (ETuple (EVar "endLine") (EVar "endCol")))))
 (DFunDef false "sameSource" ((PCon "EFieldAccess" (PVar "a") (PVar "f") PWild) (PCon "EFieldAccess" (PVar "b") (PVar "g") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "g")) (EApp (EApp (EVar "sameSource") (EVar "a")) (EVar "b"))))
 (DFunDef false "sameSource" (PWild PWild) (EVar "False"))

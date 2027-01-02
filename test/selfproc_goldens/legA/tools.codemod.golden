@@ -7,23 +7,30 @@ codemodFlagEq : String -> Option (String, String)
 codemodHelpText : String
 codemodListing : String
 codemodListingLine : Codemod -> String
-codemodMk : Codemod -> List String -> Result String (Decl -> (Decl, Bool))
+codemodMk : Codemod -> List String -> Result String Rewrite
 codemodModesClash : Result String a
 codemodName : Codemod -> String
 codemodSource : (Decl -> (Decl, Bool)) -> String -> Result CodemodFault (Option String)
 codemodWarnDecls : Codemod -> List String -> List Decl -> List String
 collectKept : List (Option EffAtomTy, Bool) -> List EffAtomTy
+declArgsFault : String -> List String -> List String -> String
 declEffectWarn : List (String, EffAction) -> Decl -> List String
 dedupeAtoms : List EffAtomTy -> List EffAtomTy
+deleteDeclCodemod : Codemod
 effTyNode : List (String, EffAction) -> Ty -> (Ty, Bool)
 effectLabelsCodemod : Codemod
 findCodemod : String -> Option Codemod
-mkEffectLabels : List String -> Result String (Decl -> (Decl, Bool))
+mkDeleteDecl : List String -> Result String Rewrite
+mkEffectLabels : List String -> Result String Rewrite
+mkReplaceDecl : List String -> Result String Rewrite
 parseEffectArgs : List String -> List (String, EffAction) -> Result String (List (String, EffAction))
 prependDrops : List String -> List (String, EffAction) -> List (String, EffAction)
+replaceDeclCodemod : Codemod
+replacing : String -> String -> Result String Rewrite
 rewriteAtoms : List (String, EffAction) -> List EffAtomTy -> (List EffAtomTy, Bool)
 rewriteBareRow : List (String, EffAction) -> List EffAtomTy -> List String -> Option Loc -> (Ty, Bool)
 rewriteRow : List (String, EffAction) -> List EffAtomTy -> List String -> Ty -> (Ty, Bool)
+rewriteText : Rewrite -> String -> Result CodemodFault (Option String)
 sndB : (a, Bool) -> Bool
 splitCodemodArgv : List String -> CodeMode -> List String -> List String -> Result String (CodeMode, List String, List String)
 warnEffectLabels : List String -> List Decl -> List String

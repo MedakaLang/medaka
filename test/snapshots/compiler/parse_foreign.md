@@ -1,5 +1,5 @@
 # META
-source_lines=826
+source_lines=833
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), peekTok as tokenAt, isLayoutTok}
@@ -195,13 +195,20 @@ headWordKind toks head pos = match peekTok toks head
   TType => typeKind toks head pos
   TFunction if isNameTok (peekTok toks (head + 1)) =>
     Some (functionWord "function")
-  TDefault if pos > head && not (isUpperName (peekTok toks (head + 1))) =>
+  TDefault if pos > head && not (followsDefault (peekTok toks (head + 1))) =>
     Some
       (said
         "Medaka has no default export; write `export` on the line above the definition")
   TIdent word if pos > head && not (between toks head pos TEqual) =>
     foreignWordKind word (peekTok toks (head + 1)) (peekTok toks (head + 2))
   _ => None
+
+-- A token after `default` that the grammar has its own answer for: an interface, or
+-- the removed `default impl`.  A capitalised name is a mistyped interface.
+followsDefault : Token -> Bool
+followsDefault TInterface = True
+followsDefault TImpl = True
+followsDefault t = isUpperName t
 
 functionWord : String -> ParseDiagnosticKind
 functionWord word = said "Medaka has no `\{word}`; write `f x = ...`"
@@ -885,7 +892,11 @@ isPatternAtom _ = False
 (DTypeSig false "skipExport" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "skipExport" ((PVar "toks") (PVar "i")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (arm (PCon "TExport") () (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (arm PWild () (EVar "i"))))
 (DTypeSig false "headWordKind" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))
-(DFunDef false "headWordKind" ((PVar "toks") (PVar "head") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "head")) (arm (PCon "TLet") ((GBool (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1)))) (EVar "TRec")))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "a top-level definition takes no `let`; write `x = ...`, or `f x = ...` for a function"))))) (arm (PCon "TImport") () (EApp (EApp (EApp (EVar "importKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TType") () (EApp (EApp (EApp (EVar "typeKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TFunction") ((GBool (EApp (EVar "isNameTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))) (EApp (EVar "Some") (EApp (EVar "functionWord") (ELit (LString "function"))))) (arm (PCon "TDefault") ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EVar "isUpperName") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "Medaka has no default export; write `export` on the line above the definition"))))) (arm (PCon "TIdent" (PVar "word")) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EVar "head")) (EVar "pos")) (EVar "TEqual")))))) (EApp (EApp (EApp (EVar "foreignWordKind") (EVar "word")) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 2)))))) (arm PWild () (EVar "None"))))
+(DFunDef false "headWordKind" ((PVar "toks") (PVar "head") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "head")) (arm (PCon "TLet") ((GBool (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1)))) (EVar "TRec")))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "a top-level definition takes no `let`; write `x = ...`, or `f x = ...` for a function"))))) (arm (PCon "TImport") () (EApp (EApp (EApp (EVar "importKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TType") () (EApp (EApp (EApp (EVar "typeKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TFunction") ((GBool (EApp (EVar "isNameTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))) (EApp (EVar "Some") (EApp (EVar "functionWord") (ELit (LString "function"))))) (arm (PCon "TDefault") ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EVar "followsDefault") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "Medaka has no default export; write `export` on the line above the definition"))))) (arm (PCon "TIdent" (PVar "word")) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EVar "head")) (EVar "pos")) (EVar "TEqual")))))) (EApp (EApp (EApp (EVar "foreignWordKind") (EVar "word")) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 2)))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "followsDefault" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "followsDefault" ((PCon "TInterface")) (EVar "True"))
+(DFunDef false "followsDefault" ((PCon "TImpl")) (EVar "True"))
+(DFunDef false "followsDefault" ((PVar "t")) (EApp (EVar "isUpperName") (EVar "t")))
 (DTypeSig false "functionWord" (TyFun (TyCon "String") (TyCon "ParseDiagnosticKind")))
 (DFunDef false "functionWord" ((PVar "word")) (EApp (EVar "said") (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka has no `")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString "`; write `f x = ...`")))))
 (DTypeSig false "foreignWordKind" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))
@@ -1052,7 +1063,11 @@ isPatternAtom _ = False
 (DTypeSig false "skipExport" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "skipExport" ((PVar "toks") (PVar "i")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (arm (PCon "TExport") () (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (arm PWild () (EVar "i"))))
 (DTypeSig false "headWordKind" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))
-(DFunDef false "headWordKind" ((PVar "toks") (PVar "head") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "head")) (arm (PCon "TLet") ((GBool (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1)))) (EVar "TRec")))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "a top-level definition takes no `let`; write `x = ...`, or `f x = ...` for a function"))))) (arm (PCon "TImport") () (EApp (EApp (EApp (EVar "importKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TType") () (EApp (EApp (EApp (EVar "typeKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TFunction") ((GBool (EApp (EVar "isNameTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))) (EApp (EVar "Some") (EApp (EVar "functionWord") (ELit (LString "function"))))) (arm (PCon "TDefault") ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EVar "isUpperName") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "Medaka has no default export; write `export` on the line above the definition"))))) (arm (PCon "TIdent" (PVar "word")) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EVar "head")) (EVar "pos")) (EVar "TEqual")))))) (EApp (EApp (EApp (EVar "foreignWordKind") (EVar "word")) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 2)))))) (arm PWild () (EVar "None"))))
+(DFunDef false "headWordKind" ((PVar "toks") (PVar "head") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "head")) (arm (PCon "TLet") ((GBool (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1)))) (EVar "TRec")))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "a top-level definition takes no `let`; write `x = ...`, or `f x = ...` for a function"))))) (arm (PCon "TImport") () (EApp (EApp (EApp (EVar "importKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TType") () (EApp (EApp (EApp (EVar "typeKind") (EVar "toks")) (EVar "head")) (EVar "pos"))) (arm (PCon "TFunction") ((GBool (EApp (EVar "isNameTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))) (EApp (EVar "Some") (EApp (EVar "functionWord") (ELit (LString "function"))))) (arm (PCon "TDefault") ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EVar "followsDefault") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))))))) (EApp (EVar "Some") (EApp (EVar "said") (ELit (LString "Medaka has no default export; write `export` on the line above the definition"))))) (arm (PCon "TIdent" (PVar "word")) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "pos") (EVar "head")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EVar "head")) (EVar "pos")) (EVar "TEqual")))))) (EApp (EApp (EApp (EVar "foreignWordKind") (EVar "word")) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 1))))) (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "head") (ELit (LInt 2)))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "followsDefault" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "followsDefault" ((PCon "TInterface")) (EVar "True"))
+(DFunDef false "followsDefault" ((PCon "TImpl")) (EVar "True"))
+(DFunDef false "followsDefault" ((PVar "t")) (EApp (EVar "isUpperName") (EVar "t")))
 (DTypeSig false "functionWord" (TyFun (TyCon "String") (TyCon "ParseDiagnosticKind")))
 (DFunDef false "functionWord" ((PVar "word")) (EApp (EVar "said") (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka has no `")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString "`; write `f x = ...`")))))
 (DTypeSig false "foreignWordKind" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))

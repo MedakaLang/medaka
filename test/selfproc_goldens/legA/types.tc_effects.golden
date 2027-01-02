@@ -88,9 +88,9 @@ recordLocalQuantified : GraphCtx -> Scheme -> Unit
 registerLocalAbsIf : ModuleCtx -> String -> Option ScopeId -> Scheme -> (List Int -> List PredicateSlot) -> Unit
 registerLocalGroupAbs : TcEnv -> Int -> Int -> List (LetBind, Option ScopeId) -> Unit
 releaseDeclared : ModuleCtx -> DeclaredIndices -> Unit
+reportBodyLeak : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Unit
 reportEffectSummaryFailures : ModuleCtx -> Option GroupCtx -> List (SummaryFailure ObligationSite) -> Unit
 reportRowFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite -> Unit
-reportRowLeak : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Unit
 reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite -> Unit
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles

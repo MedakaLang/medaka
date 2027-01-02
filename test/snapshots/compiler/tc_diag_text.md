@@ -1,5 +1,5 @@
 # META
-source_lines=2786
+source_lines=2810
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -77,7 +77,7 @@ import char.{isLowerAscii}
 import string as S
 import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
-import types.publish.{TcDiag(..), Behind(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), RowLeak, tcCode}
 import support.util.{
   anyList,
   contains,
@@ -98,7 +98,8 @@ import support.util.{
 }
 import types.effect_rows.{
   atomsAsWritten, originPhrase, originPhraseIn, Atom(..), atomAuth, atomKey,
-  atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
+  atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), entriesText,
+  renderAtoms
 }
 import types.effect_authority.{
   authConsts, authIsTop, authNorm, authvarName, Authority(..)
@@ -185,7 +186,29 @@ closedJoinMismatchMsg : String -> String -> String
 closedJoinMismatchMsg open closed =
   "effect rows \{open} and \{closed} cannot be made equal: \{closed} is closed, so it has no room for the effect variable of \{open}; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F \{open} B)`"
 
--- ERROR-QUALITY.md: deliberately NOT `effectLeakMsg`'s wording.  "Effectful value used
+-- What a refusal of a value as built outside a root says to do, after what it finds.
+export
+pastRootHelp : String -> String
+pastRootHelp advice = "\{advice}; or widen the declared row to the label bare"
+
+-- Of a local function whose result is built from a root the caller chooses.
+export
+unreadResultNote : String -> String -> String
+unreadResultNote f root =
+  "what the local function `\{f}` returns is not read, so it keeps no bound; write it as a lambda where it is used, or as a top-level function that takes `\{root}` and returns a `String @\{root}`"
+
+-- Of a local function with a root of its own, [r], that calls itself at another.
+export
+selfCallNote : String -> String -> String
+selfCallNote f r =
+  "`\{f}` is a local function that calls itself with another `\{r}`, and the calls a local function makes to itself share one; write `\{f}` as a top-level function with the same signature"
+
+export
+rowLeakMsg : RowLeak -> String
+rowLeakMsg leak =
+  "performs <\{entriesText leak.rlPerformed}> where only <\{entriesText leak.rlAllowed}> is allowed\{leak.rlWhy}"
+
+-- ERROR-QUALITY.md: deliberately NOT `rowLeakMsg`'s wording.  "Effectful value used
 -- where <> is allowed, but it performs <Stdout>" is the ARROW message and reads as a lie
 -- here — nothing is being performed at the point of mismatch; two types simply differ.
 -- Symmetric phrasing because `unify` has no expected/actual role.
@@ -621,7 +644,7 @@ starSpelling n (Some l) =
   "`\{n}` pattern-ranging, `(\{n} : String @\{l}*)` or `(\{n} : Authority \{l}*)`"
 starSpelling n None = "`\{n}` pattern-ranging, `@L*` or `Authority L*`"
 
--- ERROR-QUALITY.md: a distinct surface from BOTH `effectLeakMsg` (nothing is
+-- ERROR-QUALITY.md: a distinct surface from BOTH `rowLeakMsg` (nothing is
 -- being performed here) and `indexRowMismatchMsg` (that one is about a row
 -- WRITTEN as a type argument; this one is about an ordinary function type that
 -- happens to SIT in one, and its remedy is different — write the same row, or
@@ -2655,6 +2678,7 @@ msgAtKey : String -> Option Loc -> String
 msgAtKey msg at = "\{msg}\t@@\t\{locKey at}"
 
 -- Diagnostic text with every renamed local binder (`f$m$d$3$lb`) shown as written.
+export
 writtenNames : String -> String
 writtenNames text = match splitOnChar '$' text
   [only] => only
@@ -2804,9 +2828,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcCode" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "RowLeak" false) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "entriesText" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "authvarName" false) (mem "Authority" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2834,6 +2858,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "joinMismatchMsg" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect rows ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " cannot be made equal: each carries an effect variable the other has no room for; keep the method's effect variables distinct, or join them in the result index, `f (e | e2) b`"))))
 (DTypeSig true "closedJoinMismatchMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "closedJoinMismatchMsg" ((PVar "open") (PVar "closed")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect rows ")) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "closed"))) (ELit (LString " cannot be made equal: "))) (EApp (EVar "$core.display") (EVar "closed"))) (ELit (LString " is closed, so it has no room for the effect variable of "))) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString "; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F "))) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString " B)`"))))
+(DTypeSig true "pastRootHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "pastRootHelp" ((PVar "advice")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString "; or widen the declared row to the label bare"))))
+(DTypeSig true "unreadResultNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unreadResultNote" ((PVar "f") (PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "what the local function `")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` returns is not read, so it keeps no bound; write it as a lambda where it is used, or as a top-level function that takes `"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "` and returns a `String @"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "`"))))
+(DTypeSig true "selfCallNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "selfCallNote" ((PVar "f") (PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a local function that calls itself with another `"))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "`, and the calls a local function makes to itself share one; write `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` as a top-level function with the same signature"))))
+(DTypeSig true "rowLeakMsg" (TyFun (TyCon "RowLeak") (TyCon "String")))
+(DFunDef false "rowLeakMsg" ((PVar "leak")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "performs <")) (EApp (EVar "$core.display") (EApp (EVar "entriesText") (EFieldAccess (EVar "leak") "rlPerformed")))) (ELit (LString "> where only <"))) (EApp (EVar "$core.display") (EApp (EVar "entriesText") (EFieldAccess (EVar "leak") "rlAllowed")))) (ELit (LString "> is allowed"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "leak") "rlWhy"))) (ELit (LString ""))))
 (DTypeSig true "indexRowMismatchMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "indexRowMismatchMsg" ((PVar "here") (PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, "))) (EApp (EVar "$core.display") (EApp (EVar "openRowHint") (EVar "l1")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "one"))) (EVar "l1")) (ELit (LString "other"))) (EVar "l2")))) (ELit (LString ""))))
 (DTypeSig false "openRowHint" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
@@ -3532,7 +3564,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "startKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 65536))) (EVar "col")))
 (DTypeSig true "msgAtKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "msgAtKey" ((PVar "msg") (PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t@@\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString ""))))
-(DTypeSig false "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "writtenNames" ((PVar "text")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "text")) (arm (PList (PVar "only")) () (EVar "only")) (arm (PVar "parts") () (EApp (EVar "dropRenameSuffixes") (EVar "parts")))))
 (DTypeSig false "dropRenameSuffixes" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "dropRenameSuffixes" ((PList)) (ELit (LString "")))
@@ -3592,9 +3624,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcCode" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "RowLeak" false) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "entriesText" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "authvarName" false) (mem "Authority" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -3622,6 +3654,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "joinMismatchMsg" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect rows ")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString " cannot be made equal: each carries an effect variable the other has no room for; keep the method's effect variables distinct, or join them in the result index, `f (e | e2) b`"))))
 (DTypeSig true "closedJoinMismatchMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "closedJoinMismatchMsg" ((PVar "open") (PVar "closed")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect rows ")) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "closed"))) (ELit (LString " cannot be made equal: "))) (EApp (EVar "$core.display") (EVar "closed"))) (ELit (LString " is closed, so it has no room for the effect variable of "))) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString "; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F "))) (EApp (EVar "$core.display") (EVar "open"))) (ELit (LString " B)`"))))
+(DTypeSig true "pastRootHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "pastRootHelp" ((PVar "advice")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString "; or widen the declared row to the label bare"))))
+(DTypeSig true "unreadResultNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unreadResultNote" ((PVar "f") (PVar "root")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "what the local function `")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` returns is not read, so it keeps no bound; write it as a lambda where it is used, or as a top-level function that takes `"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "` and returns a `String @"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "`"))))
+(DTypeSig true "selfCallNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "selfCallNote" ((PVar "f") (PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` is a local function that calls itself with another `"))) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "`, and the calls a local function makes to itself share one; write `"))) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` as a top-level function with the same signature"))))
+(DTypeSig true "rowLeakMsg" (TyFun (TyCon "RowLeak") (TyCon "String")))
+(DFunDef false "rowLeakMsg" ((PVar "leak")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "performs <")) (EApp (EVar "$core.display") (EApp (EVar "entriesText") (EFieldAccess (EVar "leak") "rlPerformed")))) (ELit (LString "> where only <"))) (EApp (EVar "$core.display") (EApp (EVar "entriesText") (EFieldAccess (EVar "leak") "rlAllowed")))) (ELit (LString "> is allowed"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "leak") "rlWhy"))) (ELit (LString ""))))
 (DTypeSig true "indexRowMismatchMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "indexRowMismatchMsg" ((PVar "here") (PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, "))) (EApp (EVar "$core.display") (EApp (EVar "openRowHint") (EVar "l1")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "one"))) (EVar "l1")) (ELit (LString "other"))) (EVar "l2")))) (ELit (LString ""))))
 (DTypeSig false "openRowHint" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
@@ -4320,7 +4360,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "startKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 65536))) (EVar "col")))
 (DTypeSig true "msgAtKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "msgAtKey" ((PVar "msg") (PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t@@\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString ""))))
-(DTypeSig false "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "writtenNames" ((PVar "text")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "text")) (arm (PList (PVar "only")) () (EVar "only")) (arm (PVar "parts") () (EApp (EVar "dropRenameSuffixes") (EVar "parts")))))
 (DTypeSig false "dropRenameSuffixes" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "dropRenameSuffixes" ((PList)) (ELit (LString "")))

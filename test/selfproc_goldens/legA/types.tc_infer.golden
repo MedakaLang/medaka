@@ -83,6 +83,7 @@ pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
 prependRows : List EffRow -> List EffRow -> List EffRow
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 publishProducedResults : DynCtx -> BindingSummary -> List (Option Loc, Mono) -> Unit
+readCopiedField : TcEnv -> CopiedBase -> Mono -> String -> EvId -> Mono
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 reportedRead : ModuleCtx -> Mono

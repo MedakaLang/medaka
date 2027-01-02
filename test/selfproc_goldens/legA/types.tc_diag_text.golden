@@ -220,6 +220,7 @@ paramVarianceMismatchMsg : String -> List Atom -> List Atom -> String
 parameterCount : Int -> String
 parserHead : HeadKey
 partialExistentialUpdateMsg : String -> List String -> String
+pastRootHelp : String -> String
 pathRefusalClause : List Atom -> List Atom -> String
 pathRefusalText : PathRefusal -> String
 patternArityMsg : String -> Int -> Int -> String
@@ -253,11 +254,13 @@ repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
+rowLeakMsg : RowLeak -> String
 rowText : String -> String
 rowUnderRowMsg : ShownRow -> ShownRow -> String
 sameBinderName : Authority -> Authority -> Bool
 sameSpelledTypes : Mono -> Mono -> Option HeadClash
 sameSpellingHint : String -> Mono -> Mono -> Option String
+selfCallNote : String -> String -> String
 sequencingIfaceOf : String -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
@@ -317,6 +320,7 @@ unplacedParamProblem : String -> Option String
 unqualified : Mono -> Mono
 unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
+unreadResultNote : String -> String -> String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
 variantUpdateBaseHelp : Option String -> String -> Option String -> String
 variantUpdateBaseMsg : Option String -> String -> String -> List String -> String

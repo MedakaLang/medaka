@@ -114,7 +114,7 @@ diagOfTypeError (TcDiag code _ loc msg help fix behind) =
 
 placesOf : (TcDiag -> Diag) -> Behind -> Places
 placesOf toDiag (TcAlsoAt clause others) = AlsoAt clause (map toDiag others)
-placesOf _ (TcClash _) = Alone
+placesOf _ (TcClash _ | TcRowLeak _ | TcRowsDiffer _ _ | TcPastRoots _) = Alone
 placesOf _ TcAlone = Alone
 
 fixOfLocRepl : (Loc, String) -> Fix
@@ -251,7 +251,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EVar "map") (EVar "fixOfLocRepl")) (EVar "fix"))) (EApp (EApp (EVar "placesOf") (EVar "diagOfTypeError")) (EVar "behind"))))
 (DTypeSig false "placesOf" (TyFun (TyFun (TyCon "TcDiag") (TyCon "Diag")) (TyFun (TyCon "Behind") (TyCon "Places"))))
 (DFunDef false "placesOf" ((PVar "toDiag") (PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EApp (EApp (EVar "AlsoAt") (EVar "clause")) (EApp (EApp (EVar "map") (EVar "toDiag")) (EVar "others"))))
-(DFunDef false "placesOf" (PWild (PCon "TcClash" PWild)) (EVar "Alone"))
+(DFunDef false "placesOf" (PWild (POr (PCon "TcClash" PWild) (PCon "TcRowLeak" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild))) (EVar "Alone"))
 (DFunDef false "placesOf" (PWild (PCon "TcAlone")) (EVar "Alone"))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))
 (DFunDef false "fixOfLocRepl" ((PTuple (PVar "l") (PVar "r"))) (EApp (EApp (EVar "Fix") (EVar "l")) (EVar "r")))
@@ -309,7 +309,7 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EMethodRef "map") (EVar "fixOfLocRepl")) (EVar "fix"))) (EApp (EApp (EVar "placesOf") (EVar "diagOfTypeError")) (EVar "behind"))))
 (DTypeSig false "placesOf" (TyFun (TyFun (TyCon "TcDiag") (TyCon "Diag")) (TyFun (TyCon "Behind") (TyCon "Places"))))
 (DFunDef false "placesOf" ((PVar "toDiag") (PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EApp (EApp (EVar "AlsoAt") (EVar "clause")) (EApp (EApp (EMethodRef "map") (EVar "toDiag")) (EVar "others"))))
-(DFunDef false "placesOf" (PWild (PCon "TcClash" PWild)) (EVar "Alone"))
+(DFunDef false "placesOf" (PWild (POr (PCon "TcClash" PWild) (PCon "TcRowLeak" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild))) (EVar "Alone"))
 (DFunDef false "placesOf" (PWild (PCon "TcAlone")) (EVar "Alone"))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))
 (DFunDef false "fixOfLocRepl" ((PTuple (PVar "l") (PVar "r"))) (EApp (EApp (EVar "Fix") (EVar "l")) (EVar "r")))

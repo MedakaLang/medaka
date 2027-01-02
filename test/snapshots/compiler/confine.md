@@ -1,5 +1,5 @@
 # META
-source_lines=354
+source_lines=359
 stages=DESUGAR,MARK
 # SOURCE
 -- A file extern runs only inside its call's grant and the bounds in force: the
@@ -8,12 +8,13 @@ stages=DESUGAR,MARK
 
 import eval.abort.{runtimePanic}
 import eval.canonical_path.{
-  confinePath, confineForms, ElementForm(..), resolveElement, canonPath
+  confinePath, confineForms, ElementForm(..), resolveElement, patternForm,
+  canonPath
 }
 import eval.expr.{apply}
 import eval.file_place.{
-  Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
-  heldElement, pointedOf, judge, spelt
+  Leaf(..), Held(..), Said(..), Authority(..), Judged(..), Spelt(..),
+  endsInName, heldElement, pointedOf, judge, spelt
 }
 import eval.marshal.{tokenErr, unString}
 import eval.performed_log.{asEvaluator}
@@ -122,12 +123,18 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
     result))
 
 -- `mdk_file_bound_admits`: a read under a bound is admitted at the place an
--- element that was a link with no target pointed at when it was fixed.
+-- element that led to nothing through a link pointed at when it was fixed.
 readForms : List ElementForm -> List Held -> List ElementForm
-readForms ((ExactForm followed named _) :: forms) (element :: held) =
-  ExactForm followed named (pointedOf element) :: readForms forms held
-readForms (form :: forms) (_ :: held) = form :: readForms forms held
+readForms (form :: forms) (element :: held) =
+  readForm form element :: readForms forms held
 readForms forms _ = forms
+
+readForm : ElementForm -> Held -> ElementForm
+readForm (ExactForm followed named _) element =
+  ExactForm followed named (pointedOf element)
+readForm (PatternForm None None) (HeldPattern _ _ stem (Some dir)) =
+  patternForm dir stem
+readForm form _ = form
 
 confined : Bool ->
   Confine ->
@@ -299,6 +306,8 @@ refusalText path elems why =
 -- `mdk_confine_canonical`: a path under /proc, or one of the names /dev has
 -- for the process's own descriptors, is judged by its canonical form.  A
 -- refusal names [shown]: the call's own path, of which [path] can be a part.
+-- It is the refusal of the outermost authority that refuses, for the reason the
+-- runtime states.
 export
 confineCanonical : String ->
   Bool ->
@@ -312,28 +321,24 @@ confineCanonical shown write leaf grant path =
       None
     else
       confinePath shown (leaf == AsEntry) grant path
-  match own
-    Some msg => Some msg
-    None => confineEnclosing shown write leaf path fileBounds.value
+  confineEnclosing shown write leaf path own fileBounds.value
 
 confineEnclosing : String ->
   Bool ->
   Leaf ->
   String ->
+  Option String ->
   List (Bool, List String, List ElementForm, List Held) ->
   <FileRead | e> Option String
-confineEnclosing shown write leaf path modes0 = go modes0
+confineEnclosing shown write leaf path own modes = go own modes
   where
-    go [] = None
-    go ((mode, grant, forms, _) :: rest) =
-      let refused =
-        if mode == write && isNonEmptyL grant then
-          confineForms shown (leaf == AsEntry) grant forms path
-        else
-          None
-      match refused
-        Some msg => Some msg
-        None => go rest
+    go refused [] = refused
+    go refused ((mode, grant, forms, _) :: rest) =
+      if mode /= write || isEmptyL grant then
+        go refused rest
+      else match confineForms shown (leaf == AsEntry) grant forms path
+        None => go refused rest
+        said => go said rest
 
 export
 refusal : Option String -> Confined
@@ -359,9 +364,9 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("eval" "abort") ((mem "runtimePanic" false))))
-(DUse false (UseGroup ("eval" "canonical_path") ((mem "confinePath" false) (mem "confineForms" false) (mem "ElementForm" true) (mem "resolveElement" false) (mem "canonPath" false))))
+(DUse false (UseGroup ("eval" "canonical_path") ((mem "confinePath" false) (mem "confineForms" false) (mem "ElementForm" true) (mem "resolveElement" false) (mem "patternForm" false) (mem "canonPath" false))))
 (DUse false (UseGroup ("eval" "expr") ((mem "apply" false))))
-(DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true) (mem "Held" false) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false))))
+(DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true) (mem "Held" true) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false))))
 (DUse false (UseGroup ("eval" "marshal") ((mem "tokenErr" false) (mem "unString" false))))
 (DUse false (UseGroup ("eval" "performed_log") ((mem "asEvaluator" false))))
 (DUse false (UseGroup ("eval" "value") ((mem "Value" true))))
@@ -388,9 +393,12 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 (DTypeSig true "scopedFileBound" (TyFun (TyCon "Bool") (TyApp (TyCon "Value") (TyRow ("IO") None))))
 (DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoLet false false (PVar "held") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "map") (EApp (EApp (EVar "heldElement") (EVar "canonPath")) (EApp (EVar "workingDir") (ELit LUnit)))) (EVar "grant"))))) (DoLet false false (PVar "taken") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))))) (DoLet false false (PVar "forms") (EIf (EVar "write") (EVar "taken") (EApp (EApp (EVar "readForms") (EVar "taken")) (EVar "held")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EVar "forms") (EVar "held")) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
 (DTypeSig false "readForms" (TyFun (TyApp (TyCon "List") (TyCon "ElementForm")) (TyFun (TyApp (TyCon "List") (TyCon "Held")) (TyApp (TyCon "List") (TyCon "ElementForm")))))
-(DFunDef false "readForms" ((PCons (PCon "ExactForm" (PVar "followed") (PVar "named") PWild) (PVar "forms")) (PCons (PVar "element") (PVar "held"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ExactForm") (EVar "followed")) (EVar "named")) (EApp (EVar "pointedOf") (EVar "element"))) (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
-(DFunDef false "readForms" ((PCons (PVar "form") (PVar "forms")) (PCons PWild (PVar "held"))) (EBinOp "::" (EVar "form") (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
+(DFunDef false "readForms" ((PCons (PVar "form") (PVar "forms")) (PCons (PVar "element") (PVar "held"))) (EBinOp "::" (EApp (EApp (EVar "readForm") (EVar "form")) (EVar "element")) (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
 (DFunDef false "readForms" ((PVar "forms") PWild) (EVar "forms"))
+(DTypeSig false "readForm" (TyFun (TyCon "ElementForm") (TyFun (TyCon "Held") (TyCon "ElementForm"))))
+(DFunDef false "readForm" ((PCon "ExactForm" (PVar "followed") (PVar "named") PWild) (PVar "element")) (EApp (EApp (EApp (EVar "ExactForm") (EVar "followed")) (EVar "named")) (EApp (EVar "pointedOf") (EVar "element"))))
+(DFunDef false "readForm" ((PCon "PatternForm" (PCon "None") (PCon "None")) (PCon "HeldPattern" PWild PWild (PVar "stem") (PCon "Some" (PVar "dir")))) (EApp (EApp (EVar "patternForm") (EVar "dir")) (EVar "stem")))
+(DFunDef false "readForm" ((PVar "form") PWild) (EVar "form"))
 (DTypeSig false "confined" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confined" ((PVar "write") (PVar "mode") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EApp (EVar "nulRefused") (EVar "mode")) (EApp (EApp (EApp (EApp (EApp (EVar "confinedBy") (EVar "write")) (EVar "mode")) (EVar "elems")) (EVar "path")) (EVar "k"))))
 (DFunDef false "confined" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file extern: the granted authority is not a List"))))
@@ -425,9 +433,9 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 (DTypeSig false "refusalText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Said") (TyCon "String")))))
 (DFunDef false "refusalText" ((PVar "path") (PVar "elems") (PVar "why")) (EBlock (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems")))) (DoLet false false (PVar "unresolved") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))) (DoExpr (EMatch (EVar "why") (arm (PCon "Dangling") () (EVar "unresolved")) (arm (PCon "Unresolved") () (EVar "unresolved")) (arm (PCon "Inexact") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]"))))))))
 (DTypeSig true "confineCanonical" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineCanonical" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "confinePath") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "path")))) (DoExpr (EMatch (EVar "own") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "shown")) (EVar "write")) (EVar "leaf")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value")))))))
-(DTypeSig false "confineEnclosing" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")) (TyApp (TyCon "List") (TyCon "Held")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineEnclosing" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "path") (PVar "modes0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "refused") (EIf (EBinOp "&&" (EBinOp "==" (EVar "mode") (EVar "write")) (EApp (EVar "isNonEmptyL") (EVar "grant"))) (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "forms")) (EVar "path")) (EVar "None"))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "modes0"))))
+(DFunDef false "confineCanonical" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "confinePath") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "path")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "shown")) (EVar "write")) (EVar "leaf")) (EVar "path")) (EVar "own")) (EFieldAccess (EVar "fileBounds") "value")))))
+(DTypeSig false "confineEnclosing" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")) (TyApp (TyCon "List") (TyCon "Held")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))))
+(DFunDef false "confineEnclosing" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "path") (PVar "own") (PVar "modes")) (ELetGroup ((lgb "go" (clause ((PVar "refused") (PList)) (EVar "refused")) (clause ((PVar "refused") (PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms") PWild) (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "mode") (EVar "write")) (EApp (EVar "isEmptyL") (EVar "grant"))) (EApp (EApp (EVar "go") (EVar "refused")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "forms")) (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "refused")) (EVar "rest"))) (arm (PVar "said") () (EApp (EApp (EVar "go") (EVar "said")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "own")) (EVar "modes"))))
 (DTypeSig true "refusal" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Confined")))
 (DFunDef false "refusal" ((PCon "Some" (PVar "message"))) (EApp (EVar "RefusedWith") (EVar "message")))
 (DFunDef false "refusal" ((PCon "None")) (EVar "Goes"))
@@ -438,9 +446,9 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("eval" "abort") ((mem "runtimePanic" false))))
-(DUse false (UseGroup ("eval" "canonical_path") ((mem "confinePath" false) (mem "confineForms" false) (mem "ElementForm" true) (mem "resolveElement" false) (mem "canonPath" false))))
+(DUse false (UseGroup ("eval" "canonical_path") ((mem "confinePath" false) (mem "confineForms" false) (mem "ElementForm" true) (mem "resolveElement" false) (mem "patternForm" false) (mem "canonPath" false))))
 (DUse false (UseGroup ("eval" "expr") ((mem "apply" false))))
-(DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true) (mem "Held" false) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false))))
+(DUse false (UseGroup ("eval" "file_place") ((mem "Leaf" true) (mem "Held" true) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false))))
 (DUse false (UseGroup ("eval" "marshal") ((mem "tokenErr" false) (mem "unString" false))))
 (DUse false (UseGroup ("eval" "performed_log") ((mem "asEvaluator" false))))
 (DUse false (UseGroup ("eval" "value") ((mem "Value" true))))
@@ -467,9 +475,12 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 (DTypeSig true "scopedFileBound" (TyFun (TyCon "Bool") (TyApp (TyCon "Value") (TyRow ("IO") None))))
 (DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoLet false false (PVar "held") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "heldElement") (EVar "canonPath")) (EApp (EVar "workingDir") (ELit LUnit)))) (EVar "grant"))))) (DoLet false false (PVar "taken") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))))) (DoLet false false (PVar "forms") (EIf (EVar "write") (EVar "taken") (EApp (EApp (EVar "readForms") (EVar "taken")) (EVar "held")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EVar "forms") (EVar "held")) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
 (DTypeSig false "readForms" (TyFun (TyApp (TyCon "List") (TyCon "ElementForm")) (TyFun (TyApp (TyCon "List") (TyCon "Held")) (TyApp (TyCon "List") (TyCon "ElementForm")))))
-(DFunDef false "readForms" ((PCons (PCon "ExactForm" (PVar "followed") (PVar "named") PWild) (PVar "forms")) (PCons (PVar "element") (PVar "held"))) (EBinOp "::" (EApp (EApp (EApp (EVar "ExactForm") (EVar "followed")) (EVar "named")) (EApp (EVar "pointedOf") (EVar "element"))) (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
-(DFunDef false "readForms" ((PCons (PVar "form") (PVar "forms")) (PCons PWild (PVar "held"))) (EBinOp "::" (EVar "form") (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
+(DFunDef false "readForms" ((PCons (PVar "form") (PVar "forms")) (PCons (PVar "element") (PVar "held"))) (EBinOp "::" (EApp (EApp (EVar "readForm") (EVar "form")) (EVar "element")) (EApp (EApp (EVar "readForms") (EVar "forms")) (EVar "held"))))
 (DFunDef false "readForms" ((PVar "forms") PWild) (EVar "forms"))
+(DTypeSig false "readForm" (TyFun (TyCon "ElementForm") (TyFun (TyCon "Held") (TyCon "ElementForm"))))
+(DFunDef false "readForm" ((PCon "ExactForm" (PVar "followed") (PVar "named") PWild) (PVar "element")) (EApp (EApp (EApp (EVar "ExactForm") (EVar "followed")) (EVar "named")) (EApp (EVar "pointedOf") (EVar "element"))))
+(DFunDef false "readForm" ((PCon "PatternForm" (PCon "None") (PCon "None")) (PCon "HeldPattern" PWild PWild (PVar "stem") (PCon "Some" (PVar "dir")))) (EApp (EApp (EVar "patternForm") (EVar "dir")) (EVar "stem")))
+(DFunDef false "readForm" ((PVar "form") PWild) (EVar "form"))
 (DTypeSig false "confined" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confined" ((PVar "write") (PVar "mode") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EApp (EVar "nulRefused") (EVar "mode")) (EApp (EApp (EApp (EApp (EApp (EVar "confinedBy") (EVar "write")) (EVar "mode")) (EVar "elems")) (EVar "path")) (EVar "k"))))
 (DFunDef false "confined" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file extern: the granted authority is not a List"))))
@@ -504,9 +515,9 @@ grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
 (DTypeSig false "refusalText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Said") (TyCon "String")))))
 (DFunDef false "refusalText" ((PVar "path") (PVar "elems") (PVar "why")) (EBlock (DoLet false false (PVar "grant") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\""))))) (EVar "elems")))) (DoLet false false (PVar "unresolved") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " cannot be resolved to a real path, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))) (DoExpr (EMatch (EVar "why") (arm (PCon "Dangling") () (EVar "unresolved")) (arm (PCon "Unresolved") () (EVar "unresolved")) (arm (PCon "Inexact") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "] cannot admit it")))) (arm PWild () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority ["))) (EApp (EVar "$core.display") (EVar "grant"))) (ELit (LString "]"))))))))
 (DTypeSig true "confineCanonical" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineCanonical" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "confinePath") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "path")))) (DoExpr (EMatch (EVar "own") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "shown")) (EVar "write")) (EVar "leaf")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value")))))))
-(DTypeSig false "confineEnclosing" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")) (TyApp (TyCon "List") (TyCon "Held")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))))
-(DFunDef false "confineEnclosing" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "path") (PVar "modes0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "refused") (EIf (EBinOp "&&" (EBinOp "==" (EVar "mode") (EVar "write")) (EApp (EVar "isNonEmptyL") (EVar "grant"))) (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "forms")) (EVar "path")) (EVar "None"))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "modes0"))))
+(DFunDef false "confineCanonical" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "confinePath") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "path")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "shown")) (EVar "write")) (EVar "leaf")) (EVar "path")) (EVar "own")) (EFieldAccess (EVar "fileBounds") "value")))))
+(DTypeSig false "confineEnclosing" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Leaf") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")) (TyApp (TyCon "List") (TyCon "Held")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))))
+(DFunDef false "confineEnclosing" ((PVar "shown") (PVar "write") (PVar "leaf") (PVar "path") (PVar "own") (PVar "modes")) (ELetGroup ((lgb "go" (clause ((PVar "refused") (PList)) (EVar "refused")) (clause ((PVar "refused") (PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms") PWild) (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "mode") (EVar "write")) (EApp (EVar "isEmptyL") (EVar "grant"))) (EApp (EApp (EVar "go") (EVar "refused")) (EVar "rest")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "shown")) (EBinOp "==" (EVar "leaf") (EVar "AsEntry"))) (EVar "grant")) (EVar "forms")) (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "refused")) (EVar "rest"))) (arm (PVar "said") () (EApp (EApp (EVar "go") (EVar "said")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "own")) (EVar "modes"))))
 (DTypeSig true "refusal" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Confined")))
 (DFunDef false "refusal" ((PCon "Some" (PVar "message"))) (EApp (EVar "RefusedWith") (EVar "message")))
 (DFunDef false "refusal" ((PCon "None")) (EVar "Goes"))

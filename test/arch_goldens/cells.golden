@@ -2,7 +2,7 @@ backend.core_validate	1
 driver.cc_version	1
 driver.diagnostics	1
 driver.emitter_stamp	1
-driver.interface_files	5
+driver.interface_files	6
 driver.load_records	1
 driver.pass_cache	1
 driver.run_envelope	3

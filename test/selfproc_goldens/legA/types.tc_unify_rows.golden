@@ -6,7 +6,6 @@ closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
 contraRowCheck : ModuleCtx -> List Atom -> List Atom -> List Atom -> Unit
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
-effectLeakMsg : ModuleCtx -> List Atom -> List Atom -> String
 equateHead : DynCtx -> List Mono -> List Mono -> Unit
 equateIndices : DynCtx -> Mono -> Mono -> Unit
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
@@ -24,8 +23,10 @@ joinSideCheck : ModuleCtx -> Bool -> List Atom -> List Atom -> List Atom -> Unit
 labelsMissing : List Atom -> List Atom -> List Atom
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
 reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
+reportRowLeak : ModuleCtx -> List Atom -> List Atom -> String -> Unit
 rowHasRigid : ModuleCtx -> EffRow -> Bool
 rowInto : DynCtx -> Bool -> EffRow -> EffRow -> Unit
+rowLeak : ModuleCtx -> List Atom -> List Atom -> RowLeak
 rowRest : ModuleCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> RowRest
 rowTailIsJoin : EffRow -> Bool
 sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)

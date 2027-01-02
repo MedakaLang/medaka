@@ -1,5 +1,5 @@
 # META
-source_lines=1370
+source_lines=1392
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cmd.mdk — the `medaka lint` engine.
@@ -30,7 +30,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import list.{findMap, indexed}
+import list.{findMap, indexed, take}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
@@ -48,6 +48,7 @@ import tools.lint.{
   Applicability(..),
   Category(..),
   ProjectRule(..),
+  StdlibIndexError(..),
   Directive,
   Finding,
   Fixability(..),
@@ -559,13 +560,34 @@ lintCacheCtx True False =
 -- Exit 1 iff any diagnostic is a
 -- hard error (severity 1) — matches `runCheckJsonCmd`'s convention.
 export
-runLintJsonCmd : LintRun -> List String -> <IO> Unit
-runLintJsonCmd run files =
+runLintJsonCmd : LintRun -> List FileDiags -> List String -> <IO> Unit
+runLintJsonCmd run refused files =
   let quads = lintFilesToDiagQuads run files
   let cross = projectJsonFindings run quads
-  let merged = mergeProjectIntoTriples cross (map dropQuadParse quads)
+  let merged =
+    refused ++ mergeProjectIntoTriples cross (map dropQuadParse quads)
   putStr (cjAllToJson merged)
   if anyList cjLintTripleHasErr merged then stageExit 1
+
+-- A package fault as the entry of its manifest in the `--json` document.
+export
+faultEntry : StdlibIndexError -> FileDiags
+faultEntry fault = FileDiags {
+  path = fault.path,
+  source = fault.source,
+  diags = [fault.diagnostic],
+}
+
+-- The first few of [paths], and how many more there are.
+export
+namedPaths : List String -> String
+namedPaths paths =
+  let more = listLen paths - mostNamed
+  let rest = if more > 0 then " and \{intToString more} more" else ""
+  "\{joinWith ", " (take mostNamed paths)}\{rest}"
+
+mostNamed : Int
+mostNamed = 5
 
 -- The project rules' findings over the parses the per-file pass left in `quads`, so
 -- that no file is read twice.  `medaka lint --json` and the MCP server fold them
@@ -1379,7 +1401,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "take" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -1393,7 +1415,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false) (mem "expandLintTarget" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "Directive" false) (mem "Finding" false) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "Summary" false) (mem "applicabilityText" false) (mem "maxApplicability" false) (mem "ruleMetaName" false) (mem "allProjectRules" false) (mem "StdlibIndex" false) (mem "allRules" false) (mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixLeftovers" false) (mem "fixPassLimit" false) (mem "fixSource" false) (mem "FixRun" true) (mem "runParts" false) (mem "isFindingError" false) (mem "LintedSource" true) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "LintedFile" true) (mem "lintProgramRanked" false) (mem "indexKeyFor" false) (mem "rankedIndexRules" false) (mem "splitByIndex" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "withCanonPath" false) (mem "mkFileFactsIn" false) (mem "fixPlaceOf" false) (mem "localModStates" false) (mem "testSiblingSource" false) (mem "projectRuleSelected" false) (mem "selectRules" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "StdlibIndexError" true) (mem "Directive" false) (mem "Finding" false) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "Summary" false) (mem "applicabilityText" false) (mem "maxApplicability" false) (mem "ruleMetaName" false) (mem "allProjectRules" false) (mem "StdlibIndex" false) (mem "allRules" false) (mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixLeftovers" false) (mem "fixPassLimit" false) (mem "fixSource" false) (mem "FixRun" true) (mem "runParts" false) (mem "isFindingError" false) (mem "LintedSource" true) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "LintedFile" true) (mem "lintProgramRanked" false) (mem "indexKeyFor" false) (mem "rankedIndexRules" false) (mem "splitByIndex" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "withCanonPath" false) (mem "mkFileFactsIn" false) (mem "fixPlaceOf" false) (mem "localModStates" false) (mem "testSiblingSource" false) (mem "projectRuleSelected" false) (mem "selectRules" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintStdlibDir" false) (mem "underStdlibDir" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "recordingStdlibIndex" false) (mem "withStdlibLocalMods" false) (mem "localModOfQuestion" false) (mem "stdlibRecorded" false) (mem "stdlibAnswersHold" false))))
@@ -1503,8 +1525,14 @@ writeFixedSource target src newSrc n =
 (DFunDef false "lintCacheCtx" ((PCon "False") PWild) (EVar "None"))
 (DFunDef false "lintCacheCtx" ((PCon "True") (PCon "True")) (EVar "None"))
 (DFunDef false "lintCacheCtx" ((PCon "True") (PCon "False")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (ELit (LString "."))))) (DoLet false false (PVar "binStamp") (EApp (EVar "ruleSetStamp") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "binStamp") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "cacheDirOf") (EApp (EVar "lintCacheOverride") (ELit LUnit))) (EVar "root")) (EVar "binStamp")))))))
-(DTypeSig true "runLintJsonCmd" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runLintJsonCmd" ((PVar "run") (PVar "files")) (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EVar "lintFilesToDiagQuads") (EVar "run")) (EVar "files"))) (DoLet false false (PVar "cross") (EApp (EApp (EVar "projectJsonFindings") (EVar "run")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EApp (EApp (EVar "map") (EVar "dropQuadParse")) (EVar "quads")))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "cjAllToJson") (EVar "merged")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "cjLintTripleHasErr")) (EVar "merged")) (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))
+(DTypeSig true "runLintJsonCmd" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "runLintJsonCmd" ((PVar "run") (PVar "refused") (PVar "files")) (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EVar "lintFilesToDiagQuads") (EVar "run")) (EVar "files"))) (DoLet false false (PVar "cross") (EApp (EApp (EVar "projectJsonFindings") (EVar "run")) (EVar "quads"))) (DoLet false false (PVar "merged") (EBinOp "++" (EVar "refused") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EApp (EApp (EVar "map") (EVar "dropQuadParse")) (EVar "quads"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "cjAllToJson") (EVar "merged")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "cjLintTripleHasErr")) (EVar "merged")) (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))
+(DTypeSig true "faultEntry" (TyFun (TyCon "StdlibIndexError") (TyCon "FileDiags")))
+(DFunDef false "faultEntry" ((PVar "fault")) (ERecordCreate "FileDiags" ((fa "path" (EFieldAccess (EVar "fault") "path")) (fa "source" (EFieldAccess (EVar "fault") "source")) (fa "diags" (EListLit (EFieldAccess (EVar "fault") "diagnostic"))))))
+(DTypeSig true "namedPaths" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "namedPaths" ((PVar "paths")) (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "paths")) (EVar "mostNamed"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "paths"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))
+(DTypeSig false "mostNamed" (TyCon "Int"))
+(DFunDef false "mostNamed" () (ELit (LInt 5)))
 (DTypeSig true "projectJsonFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "LintedSource")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "projectJsonFindings" ((PVar "run") (PVar "quads")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "activeProjectFindings") (EVar "run")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "quadSummaries") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable"))) (EVar "quads"))) (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EVar "map") (EVar "quadToSrc")) (EVar "quads")))) (EApp (EVar "applyFindingDeny") (EFieldAccess (EVar "run") "lrDeny"))))
 (DTypeSig false "activeProjectFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
@@ -1661,7 +1689,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "take" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -1675,7 +1703,7 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false) (mem "expandLintTarget" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "Directive" false) (mem "Finding" false) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "Summary" false) (mem "applicabilityText" false) (mem "maxApplicability" false) (mem "ruleMetaName" false) (mem "allProjectRules" false) (mem "StdlibIndex" false) (mem "allRules" false) (mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixLeftovers" false) (mem "fixPassLimit" false) (mem "fixSource" false) (mem "FixRun" true) (mem "runParts" false) (mem "isFindingError" false) (mem "LintedSource" true) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "LintedFile" true) (mem "lintProgramRanked" false) (mem "indexKeyFor" false) (mem "rankedIndexRules" false) (mem "splitByIndex" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "withCanonPath" false) (mem "mkFileFactsIn" false) (mem "fixPlaceOf" false) (mem "localModStates" false) (mem "testSiblingSource" false) (mem "projectRuleSelected" false) (mem "selectRules" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false))))
+(DUse false (UseGroup ("tools" "lint") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "StdlibIndexError" true) (mem "Directive" false) (mem "Finding" false) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "Summary" false) (mem "applicabilityText" false) (mem "maxApplicability" false) (mem "ruleMetaName" false) (mem "allProjectRules" false) (mem "StdlibIndex" false) (mem "allRules" false) (mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixLeftovers" false) (mem "fixPassLimit" false) (mem "fixSource" false) (mem "FixRun" true) (mem "runParts" false) (mem "isFindingError" false) (mem "LintedSource" true) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "LintedFile" true) (mem "lintProgramRanked" false) (mem "indexKeyFor" false) (mem "rankedIndexRules" false) (mem "splitByIndex" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "withCanonPath" false) (mem "mkFileFactsIn" false) (mem "fixPlaceOf" false) (mem "localModStates" false) (mem "testSiblingSource" false) (mem "projectRuleSelected" false) (mem "selectRules" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false))))
 (DUse false (UseGroup ("tools" "lint_walk") ((mem "lintStdlibDir" false) (mem "underStdlibDir" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "recordingStdlibIndex" false) (mem "withStdlibLocalMods" false) (mem "localModOfQuestion" false) (mem "stdlibRecorded" false) (mem "stdlibAnswersHold" false))))
@@ -1785,8 +1813,14 @@ writeFixedSource target src newSrc n =
 (DFunDef false "lintCacheCtx" ((PCon "False") PWild) (EVar "None"))
 (DFunDef false "lintCacheCtx" ((PCon "True") (PCon "True")) (EVar "None"))
 (DFunDef false "lintCacheCtx" ((PCon "True") (PCon "False")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (ELit (LString "."))))) (DoLet false false (PVar "binStamp") (EApp (EVar "ruleSetStamp") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "binStamp") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "cacheDirOf") (EApp (EVar "lintCacheOverride") (ELit LUnit))) (EVar "root")) (EVar "binStamp")))))))
-(DTypeSig true "runLintJsonCmd" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runLintJsonCmd" ((PVar "run") (PVar "files")) (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EVar "lintFilesToDiagQuads") (EVar "run")) (EVar "files"))) (DoLet false false (PVar "cross") (EApp (EApp (EVar "projectJsonFindings") (EVar "run")) (EVar "quads"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EApp (EApp (EMethodRef "map") (EVar "dropQuadParse")) (EVar "quads")))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "cjAllToJson") (EVar "merged")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "cjLintTripleHasErr")) (EVar "merged")) (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))
+(DTypeSig true "runLintJsonCmd" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "runLintJsonCmd" ((PVar "run") (PVar "refused") (PVar "files")) (EBlock (DoLet false false (PVar "quads") (EApp (EApp (EVar "lintFilesToDiagQuads") (EVar "run")) (EVar "files"))) (DoLet false false (PVar "cross") (EApp (EApp (EVar "projectJsonFindings") (EVar "run")) (EVar "quads"))) (DoLet false false (PVar "merged") (EBinOp "++" (EVar "refused") (EApp (EApp (EVar "mergeProjectIntoTriples") (EVar "cross")) (EApp (EApp (EMethodRef "map") (EVar "dropQuadParse")) (EVar "quads"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "cjAllToJson") (EVar "merged")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "cjLintTripleHasErr")) (EVar "merged")) (EApp (EVar "stageExit") (ELit (LInt 1))) (ELit LUnit)))))
+(DTypeSig true "faultEntry" (TyFun (TyCon "StdlibIndexError") (TyCon "FileDiags")))
+(DFunDef false "faultEntry" ((PVar "fault")) (ERecordCreate "FileDiags" ((fa "path" (EFieldAccess (EVar "fault") "path")) (fa "source" (EFieldAccess (EVar "fault") "source")) (fa "diags" (EListLit (EFieldAccess (EVar "fault") "diagnostic"))))))
+(DTypeSig true "namedPaths" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "namedPaths" ((PVar "paths")) (EBlock (DoLet false false (PVar "more") (EBinOp "-" (EApp (EVar "listLen") (EVar "paths")) (EVar "mostNamed"))) (DoLet false false (PVar "rest") (EIf (EBinOp ">" (EVar "more") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "more")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "paths"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "rest"))) (ELit (LString ""))))))
+(DTypeSig false "mostNamed" (TyCon "Int"))
+(DFunDef false "mostNamed" () (ELit (LInt 5)))
 (DTypeSig true "projectJsonFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyCon "LintedSource")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "projectJsonFindings" ((PVar "run") (PVar "quads")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "activeProjectFindings") (EVar "run")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "quadSummaries") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable"))) (EVar "quads"))) (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EMethodRef "map") (EVar "quadToSrc")) (EVar "quads")))) (EApp (EVar "applyFindingDeny") (EFieldAccess (EVar "run") "lrDeny"))))
 (DTypeSig false "activeProjectFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
