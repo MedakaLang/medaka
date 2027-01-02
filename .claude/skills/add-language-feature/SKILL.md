@@ -139,10 +139,9 @@ make preflight                           # derives the gate set from your diff â
 Then the gates for the stages you touched:
 
 ```sh
-bash test/diff_compiler_check_test.mdk          # front-end + typecheck
-bash test/diff_compiler_eval.sh           # eval
+./medaka test --native test/diff_compiler_check_test.mdk  # front-end + typecheck, multi-module path included
+./medaka gate run diff_compiler_eval      # eval
 ./medaka test --native test/diff_compiler_snapshot_frontend_test.mdk  # every snapshot family, printer (# PRINTER) included
-bash test/diff_compiler_check_test.mdk  # multi-module path
 ```
 
 Because a new construct threads through the compiler's *own* source, also run:
