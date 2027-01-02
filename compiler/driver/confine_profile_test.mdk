@@ -9,8 +9,8 @@ import types.capability_manifest.{
   InvocationProtocol(..),
   ManifestRequest(..),
 }
-import types.effect_domain.{Param(..)}
-import string.{repeat}
+import types.effect_domain.{Param(..), pathSpelling}
+import string.{join, repeat}
 import test.{expectEach, expectEqual}
 
 manifestOf : List FrozenAtom -> CapabilityManifest
@@ -64,7 +64,7 @@ test "a program's profile has a line for each element of a file label, and one l
     (
       "elements of each file label, in the order read, written, started",
       expectEqual
-        "rin/a\nrin/b\nwout/log\nxgit\nx./bin/tool"
+        "rin/a\nrin/b\nwout/log\nxgit\nxbin/tool"
         (profileOf [
           host
             "Exec"
@@ -98,6 +98,46 @@ test "a program's profile has a line for each element of a file label, and one l
             "Net"
             (PProduct [("Host", PPrefix None)])
             (FrozenConst (PProduct [("Host", PPrefix (Some "example.org"))])),
+        ]),
+    ),
+  ]
+
+test "a profile's element is spelled as the manifest prints it" =
+  let written = [
+    "c/dotted/./*",
+    "d//slashed//*",
+    "./one",
+    "e/./",
+    "link/.",
+    "f/../g//h",
+    "//abs/./x*",
+  ]
+  let spelled line = "r\{pathSpelling line}"
+  expectEach [
+    (
+      "a file label",
+      expectEqual
+        "rc/dotted/*\nrd/slashed/*\nrone\nre/\nrlink/.\nrf/../g/h\nr/abs/x*"
+        (profileOf [host "FileRead" (PPath None) (paths written)]),
+    ),
+    (
+      "the manifest's spelling",
+      expectEqual
+        (join "\n" (map spelled written))
+        (profileOf [host "FileRead" (PPath None) (paths written)]),
+    ),
+    (
+      "a program, whose `./` tells it from a name looked up in PATH",
+      expectEqual
+        "x./tool\nxbin/x*\nxgit"
+        (profileOf [
+          host
+            "Exec"
+            (PProgram None)
+            (FrozenJoin
+              (map
+                (e => FrozenConst (PProgram (Some e)))
+                ["./tool", "./bin//x*", "git"])),
         ]),
     ),
   ]
