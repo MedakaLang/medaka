@@ -46,12 +46,10 @@ public export data ExternalUse = ExternalUse {
 -- each use of a name that no source declares.
 --
 -- [exSite] is what the set of files made of the file, and [exAsked] each module an
--- import of it was looked up by, as written, with the module and file found;
--- [exEntry] says whether it was searched for as a program's or a test's imports are.
+-- import of it was looked up by, as written, with the module and file found.
 -- What is kept of a file holds while these are as they were.
 public export data Extra = Extra {
   exSite : String,
-  exEntry : Bool,
   exAsked : List (String, Option String),
   exWritten : Option (List (List String)),
   exBelow : Option (List (Int, Int)),
@@ -69,7 +67,7 @@ public export data Extra = Extra {
 -- The first number of an entry.  It changes with what an entry holds or how the
 -- bytes say it, so no reader takes an entry of another shape.
 formatMark : Int
-formatMark = 20261225
+formatMark = 20270102
 
 -- The last number of an entry.
 endMark : Int
@@ -314,7 +312,6 @@ getAnswer r = match getNatural r
 putExtra : Extra -> Writer -> Unit
 putExtra extra w =
   putText extra.exSite w
-  putBool extra.exEntry w
   putList (putKeyed (putOption putText)) extra.exAsked w
   putOption (putList (putList putText)) extra.exWritten w
   putOption (putList putIntPair) extra.exBelow w
@@ -334,7 +331,6 @@ putExtra extra w =
 getExtra : Reader -> Option Extra
 getExtra r =
   let site = getText r
-  let entry = getBool r
   let asked = getList (getKeyed (getOption getText)) r
   let spellings = getOption (getList (getList getText)) r
   let below = getOption (getList getIntPair) r
@@ -353,7 +349,6 @@ getExtra r =
     map
       (p => Extra {
         exSite = site,
-        exEntry = entry,
         exAsked = asked,
         exWritten = spellings,
         exBelow = below,

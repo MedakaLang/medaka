@@ -206,10 +206,14 @@ test "an entry that reads a file that does not parse is checked alone, and the o
       ),
     ])
 
--- `util` is the one beside the entry, so `shared` reads another file under each entry.
+-- `shared` reads `util`, and neither of the files of that name beside the programs.
 homes : List (String, String)
 homes = [
   ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("util.mdk", """
+    export u : Int
+    u = 1
+    """),
   ("a/util.mdk", """
     export u : String
     u = ""
@@ -246,12 +250,12 @@ homes = [
     """),
 ]
 
-test "an entry whose files read others beside it than below the project is left out of the load" = inFiles
+test "an entry with a file beside it that its imports do not read is loaded with the others" = inFiles
   homes
   (dir =>
     let tc = toolchain ()
     let snap = openSnapshot (newSession ()) tc.pnStdlibDir "\{dir}/shared.mdk"
-    let graph = graphOf tc.pnStdlibDir snap
+    let graph = graphOf snap
     let entries = entriesIn graph (_ => False) ["\{dir}/shared.mdk"]
     let members = match jointOf snap graph 100000 entries
       Some joint => sort (map (e => nameOf e.enPath) joint.jnMembers)
@@ -265,7 +269,9 @@ test "an entry whose files read others beside it than below the project is left 
       ),
       (
         "those loaded together",
-        expectEqual ["other_test.mdk", "shared_test.mdk"] members,
+        expectEqual
+          ["main.mdk", "main.mdk", "other_test.mdk", "shared_test.mdk"]
+          members,
       ),
     ])
 
@@ -467,39 +473,7 @@ test "a syntax error is new, and nothing is called gone for want of a check" = i
       ),
     ]))
 
--- Nothing beside the project's manifest is called `util`, so a load finds the one in its
--- entry's directory: `a/util` below `a/main`, `b/util` below `b/main`.
-twoHomes : List (String, String)
-twoHomes = [
-  ("medaka.toml", "[project]\nname = \"homes\"\n"),
-  ("a/util.mdk", """
-    export u : Int
-    u = 1
-    """),
-  ("b/util.mdk", """
-    export u : Int
-    u = 2
-    """),
-  ("shared.mdk", """
-    import util.{u}
-
-    export v : Int
-    v = u + 1
-    """),
-  ("a/main.mdk", """
-    import shared.{v}
-
-    main = println v
-    """),
-  ("b/main.mdk", """
-    import shared.{v}
-
-    main = println v
-    """),
-]
-
--- An entry's directory is searched first for its own imports and last for those of the
--- files below it: `c/lone` reads `c/util`, and below `main` it reads `util`.
+-- `c/lone` reads `util`, not the `c/util` beside it, as an entry and below `main` alike.
 nearAndFar : List (String, String)
 nearAndFar = [
   ("medaka.toml", "[project]\nname = \"near\"\n"),
@@ -531,13 +505,10 @@ uString = """
   """
 
 -- Of each: the changed file, its new text, the entries, the files with a new error.
-test "a change is checked from every entry that reads the file" = expectAll [
-  inFiles twoHomes (dir => flatMap (homeCase dir) [
-    ("b/util.mdk", uString, ["b/main.mdk"], ["shared.mdk"]),
-    ("a/util.mdk", uString, ["a/main.mdk"], ["shared.mdk"]),
-  ]),
-  inFiles nearAndFar (dir => flatMap (homeCase dir) [
-    ("c/util.mdk", uString, ["c/lone.mdk"], ["lone.mdk"]),
+test "a change is checked from the entries that read the file, and not from a file beside it" = inFiles
+  nearAndFar
+  (dir => flatMap (homeCase dir) [
+    ("c/util.mdk", uString, ["c/util.mdk"], []),
     ("util.mdk", uString, ["main.mdk"], ["lone.mdk"]),
     (
       "c/lone.mdk",
@@ -547,11 +518,10 @@ test "a change is checked from every entry that reads the file" = expectAll [
       export w : String
       w = ""
       """,
-      ["c/lone.mdk", "main.mdk"],
+      ["main.mdk"],
       [],
     ),
-  ]),
-]
+  ])
 
 homeCase : String ->
   (String, String, List String, List String) ->
@@ -568,21 +538,6 @@ homeCase dir (file, text, entries, errors) = onCheck
       ],
     ),
   ])
-
-test "one entry's reading of an import is not taken for another's" = inFiles
-  twoHomes
-  (dir =>
-    let text = """
-      import util.{u}
-
-      export v : Int
-      v = u + 2
-      """
-    onCheck (changed dir "shared.mdk" text 100000) (check => [
-      ("nothing new", expectEqual [] (filesOf check.ccDelta.dlNew)),
-      ("nothing before", expectEqual 0 (length check.ccDelta.dlKept)),
-      ("nothing left out", expectEqual [] check.ccUnchecked),
-    ]))
 
 -- `prog` is a program that a test imports, so a load of the test reads it as a module.
 -- What its `main` gives cannot be shown, which only a check of `prog` as a program says.
