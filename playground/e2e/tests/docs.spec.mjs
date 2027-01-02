@@ -42,7 +42,7 @@ async function open(options, route = '/') {
   const response = await page.goto(BASE + route, { waitUntil: 'load' });
   return { context, page, outside, errors, status: response.status() };
 }
-const searched = (page, text) => page.waitForFunction((t) => document.getElementById('search-count').textContent.includes(t), text, { timeout: 5000 });
+const searched = (page, text) => page.waitForFunction((t) => document.getElementById('search-count')?.textContent.includes(t), text, { timeout: 5000 });
 
 async function templates() {
   for (const colorScheme of THEMES) {
