@@ -1,5 +1,5 @@
 # META
-source_lines=3807
+source_lines=3810
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
