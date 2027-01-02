@@ -2,7 +2,7 @@
   Writes the appends the checker does not see whole, as Medaka source and as the
   model's verdict on each: whether `ATm.cat` of the parts is within the pattern of
   the signature (`ATm.le`).  The parts are texts over the characters `a`, `.` and
-  `/`, a name nothing is known of, and a directory typed at a path pattern.
+  `/`, a name nothing is known of, and a value typed at a path pattern or an exact path.
 
     lead   : "<text>" ++ n                   under each of seven patterns
     tail   : "<lead>" ++ n ++ "<text>"       under two
@@ -14,9 +14,18 @@
     inner  : "<text>" ++ ("<start>" ++ n)    for three starts
     twice  : dir ++ dir'                     for each pair of patterns
 
+  Then under each of eighteen patterns with a directory, a stem or an exact path:
+
+    seen, lead at : "<text>", and with a name after it
+    value         : a value typed at each of eighteen, alone, and with a text, a text and
+                    a name, or a text before it (`valued`)
+    (value, text) : the same grouped to the left, with a name or a text last (`grouped`)
+    branch        : an `if` between a text, with a name after it or not, and a text; then
+                    a text after the `if` (`joined`)
+
   The compiler reads a run of appends as one and the model reads each append by
-  itself, so a case is grouped in the source as the model is asked it, and says
-  nothing of the same parts grouped otherwise.
+  itself.  A case is grouped in the source as the model is asked it, but for those of
+  `grouped`, which the model is asked grouped to the right.
 
   `unseen.mdk` has a function to a case, and `unseen.tsv` a line to a case: the line
   of the function's signature, `1` where the model accepts it and `0` where it does
@@ -161,12 +170,28 @@ def grouped (n : Nat) : List Case :=
     (if Path.hasDots (Path.comps t.toList) then [] else bounds).map fun b =>
       typed "(text, name), text" b s!"(a/ ++) ++ {t}" "String" "n" s!"(\"a/\" ++ n) ++ \"{t}\"" (ATm.cat [] (lit "a/") (ATm.cat [] ATm.top (lit t)))
 
+/-- A branch whose arms are a text, a name after it or not, and a text; then a text. -/
+def joined (n : Nat) : List Case :=
+  (firsts.flatMap fun a => firsts.flatMap fun b => (texts n).flatMap fun u => bounds.flatMap fun bd =>
+    -- Under a pattern whose directory is a `..`, the compiler takes a branch between a name in
+    -- it and the directory itself to be the whole domain (#6373).
+    let itself := b == ".." || b == "a/.." || b == "a/." && u.startsWith "."
+    (if itself && [under "..", under "a/..", stem ".." "a", stem "a/.." "a"].contains bd then [] else
+      [(s!"\"{a}\" ++ n", ATm.cat [] (lit a) ATm.top)]) ++ [(s!"\"{a}\"", lit a)] |>.map fun (arm, q) =>
+      let run := s!"(if n == \"\" then {arm} else \"{b}\")"
+      let j : ATm := .join q (lit b)
+      if u == "" then typed "branch" bd s!"{arm} or {b}" "String" "n" run j
+      else typed "branch, text" bd s!"({arm} or {b}) ++ {u}" "String" "n" s!"{run} ++ \"{u}\"" (ATm.cat [] j (lit u)))
+where
+  firsts : List String := ["a", "a/", "a/a", "a/..", "a/../a", "a/../../a", "a/.", "./a", "..", "../a", "/a", "aa"]
+
 def main (args : List String) : IO Unit := do
   match args with
   | [out, n] =>
     let n := n.toNat!
     let cases := leads n ++ tails (n - 1) ++ belows (n - 1) ++ fronts (n - 1) ++ pasts (n - 1) ++
-      inners (n - 1) ++ twices ++ bounded (n - 1) ++ valued (n - 3) ++ grouped (n - 2)
+      inners (n - 1) ++ twices ++ bounded (n - 1) ++ valued (n - 3) ++ grouped (n - 2) ++
+      joined (n - 3)
     let mut src := #[]
     let mut tsv := #[]
     for (c, i) in cases.zipIdx do

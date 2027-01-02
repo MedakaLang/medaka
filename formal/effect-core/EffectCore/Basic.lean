@@ -266,8 +266,8 @@ theorem Pat.open_sound {p : Pat} {x : Str} (h : p.den x) (y : Str) : p.open.den 
     · exact Path.ledStem_append h y
   | file _ => exact Pat.lengthened_sound (Path.same_led_self h) y
 
-/-- What the exact path `s` and then `t`, followed by a text the checker does not
-    see, is within: the pattern of the directory the whole is spelled in, with the
+/-- What an exact path spelled `w`, followed by a text the checker does not see, is
+    within: the pattern of the directory the whole is spelled in, with the
     name begun there as its stem. -/
 def Pat.begun (w : Str) : Pat :=
   if (Path.split w).2 = [] ∨ (Path.split w).2 = ['.'] then .dir (Path.split w).1
@@ -540,15 +540,29 @@ theorem ATm.none_den {a : ATm} (h : a.none = true) {δ : Nat → Auth} {x : Str}
   rw [h.2] at hp
   cases hp
 
-/-- An authority with no pattern another of its patterns covers.  Of two that cover
+/-- Whether `q` may be left out of an authority that has `p`: `p` covers it, and where `p`
+    is of the text order, `q` has no `..` and does not stop on a `.`, which the
+    next text may make one.  The text `a/../x` begins with `a/`, and a path pattern asked
+    of the two afterwards holds the one and not the other. -/
+def Pat.absorbs (p q : Pat) : Bool :=
+  p.covers q && match p, q with
+    | .pre (_ :: _), .exact t | .pre (_ :: _), .pre t =>
+      !Path.hasDots (Path.comps t) && (Path.split t).2 != ['.']
+    | _, _ => true
+
+theorem Pat.absorbs_sound {p q : Pat} (h : p.absorbs q = true) (t : Str) (hd : q.den t) : p.den t := by
+  simp only [Pat.absorbs, Bool.and_eq_true] at h
+  exact Pat.covers_sound h.1 t hd
+
+/-- An authority with no pattern another of its patterns absorbs.  Of two that absorb
     each other, as two spellings of one path do, the first stays. -/
 def Auth.norm (a : Auth) : Auth := go [] a
 where
   go : Auth → Auth → Auth
     | kept, [] => kept
     | kept, p :: rest =>
-      if kept.any (·.covers p) then go kept rest
-      else go (kept.filter (fun q => !p.covers q) ++ [p]) rest
+      if kept.any (·.absorbs p) then go kept rest
+      else go (kept.filter (fun q => !p.absorbs q) ++ [p]) rest
 
 theorem Auth.norm_go (a kept : Auth) (t : Str) (h : Auth.den kept t ∨ Auth.den a t) :
     (Auth.norm.go kept a).den t := by
@@ -567,13 +581,13 @@ theorem Auth.norm_go (a kept : Auth) (t : Str) (h : Auth.den kept t ∨ Auth.den
       · exact Or.inl h
       · rcases List.mem_cons.mp hr with e | hr
         · subst e
-          exact Or.inl ⟨q, hq, Pat.covers_sound hqp t hd⟩
+          exact Or.inl ⟨q, hq, Pat.absorbs_sound hqp t hd⟩
         · exact Or.inr ⟨r, hr, hd⟩
     · apply ih
       rcases h with ⟨r, hr, hd⟩ | ⟨r, hr, hd⟩
       · left
-        by_cases hc : p.covers r = true
-        · exact ⟨p, by simp, Pat.covers_sound hc t hd⟩
+        by_cases hc : p.absorbs r = true
+        · exact ⟨p, by simp, Pat.absorbs_sound hc t hd⟩
         · exact ⟨r, by simp [hr, hc], hd⟩
       · rcases List.mem_cons.mp hr with e | hr
         · subst e

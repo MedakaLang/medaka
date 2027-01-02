@@ -510,21 +510,26 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      and a value typed at any of the three keeps what the compiler keeps of it when
      text is appended. One lemma carries the rules: what follows a text lengthens one
      component of it or none, and leaves those before that one as they are. The
-     compiler and the model agree on 50,197 appends under such signatures. Four rules of
-     the model changed before it did.
+     compiler and the model agree on 116,149 appends under such signatures, 65,952 of
+     them with a branch. Four rules of the model changed before it did, and one more in
+     review: of `"a/" ++ name` or `"a/.."` the first absorbed the second, which a text
+     after the two then hid. The branches are in the measurement since.
    - The generator writes paths: in one program in two the label is `FileRead` and the
-     signatures write the three patterns. In the first 48,000 programs the compiler
-     accepted three the model refused, none with a run that leaves its row, and each
+     signatures write the three patterns. In the first 144,000 programs the compiler
+     accepted five the model refused, none with a run that leaves its row, and each
      changed the model or its judge. The compiler reads a run of appends as one
      (`Solve.regroup`). The solver and the checker counted an authority's patterns
      differently at the limit of `ATm.cat`, which now leaves out a pattern another one
-     covers. And an `if` between two functions that take callbacks of different effects
+     absorbs. A text passed to a generic function or to a lambda is a text not seen
+     to the compiler, and the solver tries that reading second. And an `if` between two functions that take callbacks of different effects
      takes a callback within both their rows, for which the model had no type (`Ty.near`).
-     Then 48,000 from fresh seeds (4000000 to 6015999, 16,000 from each million), half of
-     each order: both accept 17,998,
-     both refuse 27,427, 16,330 have a run that leaves its row, and the compiler accepts
-     none of those and none the model refuses. Of the 24,000 with paths both accept 8,623,
-     and 8,216 have such a run.
+     The last 48,000 of them (seeds 13000000 to 15015999, 16,000 from each million; half
+     of each order), judged by the model as the fifth left it: both accept 18,159, both
+     refuse 27,257, 16,476 have a run that leaves its row, as its requests are spelled, and
+     the compiler accepts none of those and none the model refuses. Of the 24,000 with paths both accept 8,768,
+     and 8,360 have such a run. These programs are weak evidence for the rules on
+     appends, which the enumeration above tests: about one path program in ten has a
+     function that appends to a parameter typed at a path.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
    seeds for a pull request that reaches the compiler or the model (no required check).

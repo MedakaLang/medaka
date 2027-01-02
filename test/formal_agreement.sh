@@ -291,10 +291,11 @@ impl_first="$(count '$2 == "refuse" && $3 ~ /^i/')"
 pcount() { awk -F '\t' "NR == FNR { if (\$9 == 1) p[\$1] = 1; next } p[\$1] && $1 { n++ } END { print n + 0 }" "$WORK/units.tsv" "$WORK/joined.tsv"; }
 with_paths="$(ucount '$9 == 1')"
 paths_signed="$(ucount '$9 == 1 && $10 > 0')"
+paths_appended="$(ucount '$9 == 1 && $11 > 0')"
 paths_accept="$(pcount '$2 == "accept" && $8 == "accept"')"
 paths_escape="$(pcount '$6 ~ /\/read/')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $with_paths of the path order ($paths_signed with a stem or an exact path in a signature, $paths_accept accepted by both, $paths_escape with a run that leaves its row by a read); $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $with_paths of the path order ($paths_signed with a stem or an exact path in a signature, $paths_appended where a function appends to a parameter typed at a path pattern, $paths_accept accepted by both, $paths_escape with a run that leaves its row by a read); $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
 echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $impl_first the model refuses an impl first; in $driver_first it refuses a driver and no function)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure; $coarse_data of them have a data type)"
@@ -365,8 +366,8 @@ if [ "$COUNT" -ge 200 ]; then
     echo "formal_agreement: FAIL: of $COUNT cases, $with_data have a data type, in $data_used a function uses one (fewer than 1 in 4 fails) and in $data_signed a signature names one (fewer than 1 in 5 fails): the generator no longer makes them, so the run says nothing of the rules for data types."
     fail=1
   fi
-  if [ $((with_paths * 3)) -lt "$COUNT" ] || [ $((paths_signed * 3)) -lt "$with_paths" ] || [ $((paths_accept * 5)) -lt "$with_paths" ] || [ $((paths_escape * 10)) -lt "$with_paths" ]; then
-    echo "formal_agreement: FAIL: of $COUNT cases, $with_paths are of the path order (fewer than 1 in 3 fails); of those $paths_signed write a stem or an exact path in a signature (fewer than 1 in 3 fails), $paths_accept are accepted by both (fewer than 1 in 5 fails) and $paths_escape have a run that leaves its row by a read (fewer than 1 in 10 fails): the run says little of the rules for paths."
+  if [ $((with_paths * 3)) -lt "$COUNT" ] || [ $((paths_signed * 3)) -lt "$with_paths" ] || [ $((paths_appended * 20)) -lt "$with_paths" ] || [ $((paths_accept * 5)) -lt "$with_paths" ] || [ $((paths_escape * 10)) -lt "$with_paths" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $with_paths are of the path order (fewer than 1 in 3 fails); of those $paths_signed write a stem or an exact path in a signature (fewer than 1 in 3 fails), in $paths_appended a function appends to a parameter typed at a path pattern (fewer than 1 in 20 fails), $paths_accept are accepted by both (fewer than 1 in 5 fails) and $paths_escape have a run that leaves its row by a read (fewer than 1 in 10 fails): the run says little of the rules for paths."
     fail=1
   fi
   if [ $((with_iface * 4)) -lt "$COUNT" ] || [ $((with_context * 20)) -lt "$COUNT" ] || [ $((context_used * 25)) -lt "$COUNT" ]; then

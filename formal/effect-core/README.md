@@ -222,7 +222,7 @@ A signature on a file label writes three patterns. `d/*` is `Pat.dir` and is rea
 
 What a path pattern holds to the checker, each rule proved for these meanings:
 
-- An exact text is within `d/*` when `Path.within` says so, and a pattern `d'/*` when
+- An exact text, and each arm of an `if` that is one, is within `d/*` when `Path.within` says so, and a pattern `d'/*` when
   the components of `d'` begin with those of `d` and no `..` follows them (`Path.under`,
   `Path.under_admits`).
 - A text pattern is within `d/*` when the directory it is spelled in is: `data/x*` is
@@ -238,7 +238,11 @@ What a path pattern holds to the checker, each rule proved for these meanings:
   which the next characters lengthen (`Pat.lengthened`). An exact path `d` followed by such a
   text is within `d*` as well, and a text within `d/st*` stays within it.
   One lemma carries these: what follows a text lengthens one component of it or none, and
-  leaves those before that one as they are (`Path.lex_lengthen`).
+  leaves those before that one as they are (`Path.lex_lengthen`). `./*` and `/*` name
+  their directory with no name to lengthen, and stay.
+- An authority of several patterns leaves out one that another absorbs (`Auth.norm`). A
+  text pattern absorbs no text with a `..`, though the text begins with it: `a/../x` stays
+  beside `a/*`, so that a path pattern asked of the two later still refuses it.
 - Any other `..` the checker sees in a text appended to a pattern gives the whole domain. So
   does a `.` at the front of a text appended to a value typed at a path pattern, which may
   end in `/.`, and so does lengthening a directory whose path has a `..` after a name or
@@ -296,8 +300,9 @@ name can climb out of the working directory and come back in.
   lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
   is refused and not that the next name is compared. And no frame is an exact path.
 - The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
-  50,197 functions. Each reads a text before, between or after a name and a value typed at a
-  directory, a stem or an exact path, under a row that writes one of the three. The script
+  116,149 functions. Each reads a text before, between or after a name and a value typed at a
+  directory, a stem or an exact path, under a row that writes one of the three. In 65,952
+  the text is a branch between two, with a text after it or not. The script
   fails where the compiler and `ATm.cat` answer differently, and where a shape of 300 cases
   or more has fewer than 50 on either side. Most cases are grouped in the source as the
   model is asked them; 27,018 are grouped to the left in the source and asked grouped to the
@@ -313,6 +318,13 @@ Not in the model yet:
   within its pattern, as both are to the compiler. Where the two are compared, the run is
   grouped to the right before the checker is asked (`Solve.regroup`; the script fails if
   that changes a run), and the appends above are asked so.
+  A `let` or an `if` between the two appends stops the grouping, in the model alone: of
+  `let p = dir ++ "/"` and then `p ++ name` the compiler keeps the pattern and the model
+  does not. A program the compiler accepts and the model refuses may be this and no hole;
+  the script has not met one.
+- What a generic function is used at, and what a lambda's parameter is. The compiler writes
+  `String` where a text fills either, and the model the text's own authority where that checks and the whole
+  domain where it does not (`Solve.solve`).
 - A `..` after an unseen name. `"a/" ++ (name ++ "/../x")` is within `a/*` to the model,
   which forgets the text after an unseen name, and the whole domain to the compiler. The
   run refuses such a path where it leads out.
@@ -323,7 +335,8 @@ Not in the model yet:
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
   `Path.admitsAt` does not, and where the named directory is missing or is a file it
-  refuses every text, which `Path.admitsAt` does not either. The measured shapes of
+  refuses every text, which `Path.admitsAt` does not either. An exact path with such a
+  `..` is refused there too, which `Pat.holds` does not say. The measured shapes of
   such a pattern have the directory there and read a lead that spells the pattern's
   directory, where the two agree.
 - Where a generated program's requests lead. The model's judge of a run holds a request to
@@ -373,7 +386,7 @@ two arrows change places. (A method keeps its row variable: the compiler refuses
 whose variable is left on an argument alone, whatever its impls do.) Each function, and
 each function an impl defines, also gets two drivers, which apply it to arguments that
 keep what its signature says, and the model runs them. The second driver of a function
-passes the other of two texts (the empty one, or a prefix itself) and callbacks that do
+passes the other of two texts (the empty one, or a prefix or a directory itself) and callbacks that do
 nothing. Where a function with no context has a type variable, both drivers pass callbacks
 that act, and the variables stand for text and unit the other way round in the second, so
 a callback over two type variables reads in one and prints in the other. A callback that
@@ -452,8 +465,9 @@ signature, fewer than 1 in 4 has an interface, fewer than 1 in 20 a function und
 context or fewer than 1 in 25 one that names the method of its context, fewer than 1 in 4
 a data type that a function of the case uses or fewer than 1 in 5 one that a signature
 names, fewer than 1 in 8 a driver that takes a result of a data type apart and applies
-or reads what it held, fewer than 1 in 3 is of the path order or fewer than 1 in 3 of those
-writes a stem or an exact path in a signature (all read from
+or reads what it held, fewer than 1 in 3 is of the path order, fewer than 1 in 3 of those
+writes a stem or an exact path in a signature or fewer than 1 in 20 of them has a function
+that appends to a parameter typed at a path pattern (all read from
 `units.tsv`, which the generator writes beside its verdicts), both accept fewer than 1 in 5
 of those of the path order or fewer than 1 in 10 of them has a run that leaves its row by a
 read, fewer than 1 in 100 a

@@ -448,6 +448,17 @@ def closedOf (d : Nat) (dd : DataDef) (t : Ty := strT) : Ty :=
 def dataLets (D : List DataDef) : List Ty :=
   (List.range D.length).map fun d => closedOf d D[d]!
 
+/-- The variables in scope typed at a pattern or a binder, in the path order alone: a
+    text appended to one is where that order has rules of its own. -/
+def placed (c : Ctx) : List Nat :=
+  if !o.paths then [] else (List.range c.Γ.length).filter fun i =>
+    match c.Γ[i]! with
+    | .str q => !q.vars.isEmpty || (!q.lits.isEmpty && q.lits != [.pre []])
+    | _ => false
+
+/-- What follows such a variable. -/
+def suffixes : List String := ["/x", "/", "x", "/a/b", "/./x", "/../x", "/..", "..", "."]
+
 mutual
 partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
   -- The variable that holds a method is used only applied, where its argument
@@ -508,7 +519,7 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
     [(2, 0), (1, 2)] ++ (if hs.isEmpty then [] else [(6, 1)]) ++
       (if pos = .block then [(5, 3)] else []) ++
       (match target with
-       | .str _ => [(2, 4), (3, 5)]
+       | .str _ => [(2, 4), (3, 5)] ++ (if (placed c).isEmpty then [] else [(12, 8)])
        | .unit => [(3, 6)]
        | .arr .. => [(5, 7)]
        | _ => [])
@@ -527,6 +538,10 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
   | 4 => return .cat (← gen c (n - 1) .inline strT) (← gen c (n - 1) .inline strT)
   | 5 => return .read (← gen c (n - 1) .inline strT)
   | 6 => return .print (← gen c (n - 1) .inline strT)
+  | 8 =>
+    let v : Tm := .var (← pick (placed c))
+    let e : Tm := .cat v (← if (← chance 2 3) then return .lit (← pick suffixes).toList else gen c (n - 1) .inline strT)
+    return if (← chance 1 2) then .read e else e
   | _ =>
     match target with
     | .arr a _ b =>
@@ -965,7 +980,8 @@ partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef)
     | [.exact t] => .lit t
     | [.pre []] => .lit (if alt then [] else s "data/q")
     | [.pre t] => .lit (t ++ (if alt then [] else ['q']))
-    | [.dir d] => .lit (d ++ ['/'] ++ (if alt then [] else ['q']))
+    -- The directory itself: a text appended to it lengthens its name.
+    | [.dir d] => .lit (if alt then d else d ++ s "/q")
     | [.stem d st] => .lit (d ++ ['/'] ++ st ++ (if alt then [] else ['q']))
     | [.file t] => .lit t
     | _ => .lit (s "data/q")
@@ -1207,13 +1223,25 @@ def takesApart (shapes : List Shape) : Tm → Bool
   | .app f _ => isApart shapes f || takesApart shapes f
   | _ => false
 
+/-- Whether a body appends to the variable `k`. -/
+def appendsTo (k : Nat) : Tm → Bool
+  | .cat (.var j) b => j == k || appendsTo k b
+  | .cat a b => appendsTo k a || appendsTo k b
+  | .app f a => appendsTo k f || appendsTo k a
+  | .letE a b => appendsTo k a || appendsTo (k + 1) b
+  | .lam _ b => appendsTo (k + 1) b
+  | .ite c a b => appendsTo k c || appendsTo k a || appendsTo k b
+  | .read a | .print a => appendsTo k a
+  | _ => false
+
 /-- The line of a case in the table of units: its interfaces, its functions with a
     context, those of them whose body names the method of the context, its data
     types, its functions whose signature names a data type or whose body
     builds a value of one or takes one apart, and those of them whose signature
     names one, its drivers that take a result of a data type apart and apply
-    or read what it held, whether its patterns are of paths, and its functions whose
-    signature writes a stem or an exact path. -/
+    or read what it held, whether its patterns are of paths, its functions whose
+    signature writes a stem or an exact path, and its functions that append to a
+    parameter typed at a path pattern. -/
 def Case.units (c : Case) (seed : Nat) : String :=
   let given := (List.range c.n).filter fun i => c.shapes.getD i .fn matches .given _
   let k := 2 * c.datas.length
@@ -1227,7 +1255,13 @@ def Case.units (c : Case) (seed : Nat) : String :=
      toString ((c.P.drop c.n).filter fun fd => takesApart c.shapes fd.body).length,
      if o.paths then "1" else "0",
      toString (c.driven.filter fun i =>
-       hasPath c.P[i]!.param || c.P[i]!.row.fr.lits.any hasPath.named || hasPath c.P[i]!.res).length]
+       hasPath c.P[i]!.param || c.P[i]!.row.fr.lits.any hasPath.named || hasPath c.P[i]!.res).length,
+     toString (c.driven.filter fun i =>
+       (match c.P[i]!.param with
+        | .str q => q.lits.any (fun p => match p with
+          | .dir _ | .stem .. | .file _ => true
+          | _ => false)
+        | _ => false) && appendsTo 0 c.P[i]!.body).length]
 
 /-- How the source names what a term names: a method for the function of an impl. -/
 def Case.surface (c : Case) : Surface.Names :=
