@@ -27,12 +27,12 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_term_env.{lookupVar}
 import types.tc_solve.{isLocalAbsName}
 import types.tc_signatures.{declareRigidVars}
-import types.tc_solve_check.{localAbsSlots}
+import types.tc_solve_check.{localAbsSlots, refuseUnanswerable}
 import types.tc_types.{TcEnv(..), GraphCtx, ModuleCtx}
 import types.tc_recording.{openScope, captureScope, closeScope}
 import types.tc_groups.{
   GoalMarks(..), goalMarks, genLocalBinding, residualsOf, deferQuantified,
-  recordSchemeContext, refuseOpenedContext, inferredContext
+  recordSchemeContext, refuseOpenedContext, inferredContext, liveGoalsSince
 }
 import types.tc_state.{currentScopeStore, wLive}
 import types.tc_goal_preds.{liveCallObls}
@@ -300,6 +300,7 @@ generalizeLocal env local (x, loc, bid) residuals isValue t =
 -- Returns the context the binder generalized under.
 registerLocalScheme : ModuleCtx -> String -> Scheme -> GoalMarks -> List VecObl
 registerLocalScheme mctx x sch marks =
+  refuseUnanswerable mctx [sch] (liveGoalsSince mctx marks)
   declareQuantified mctx sch
   -- Obligations registered universally; do not gate to IMPL/DEFAULT
   -- bodies only. See docs/spec/DICT-SEMANTICS.md § "4.1 `gen` at a local binder".
