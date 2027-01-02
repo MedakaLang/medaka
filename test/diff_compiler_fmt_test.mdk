@@ -122,6 +122,7 @@ import string.{
   lines,
   replaceAll,
   split,
+  splitOnce,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -1197,7 +1198,29 @@ testGoldenFailure rel =
       if contains "E-PANIC" err then
         Some "\{name}: test_main panicked — \{debug err}"
       else
-        testGoldenCompare name rel (chompNewlines (stripUnitAutoPrint out))
+        testGoldenCompare
+          name
+          rel
+          (join
+            "\n"
+            (map
+              withoutTestLine
+              (lines (chompNewlines (stripUnitAutoPrint out)))))
+
+{- | A line of a report without the line number of the test it names, as the
+   goldens hold it: an edit above a test moves the number and changes nothing
+   the golden is about. `test_cmd_test.mdk` pins the number.
+
+   > withoutTestLine "  ok   stdlib/map.mdk:12: size empty"
+   "  ok   stdlib/map.mdk: size empty"
+   > withoutTestLine "stdlib/map.mdk: 3/3 passed"
+   "stdlib/map.mdk: 3/3 passed" -}
+withoutTestLine : String -> String
+withoutTestLine line = match splitOnce ".mdk:" line
+  Some (before, after) if startsWith "  " before => match splitOnce ": " after
+    Some (number, rest) if isSome (Int.parse number) => "\{before}.mdk: \{rest}"
+    _ => line
+  _ => line
 
 testGoldenCompare : String -> String -> String -> <FileRead, IO> Option String
 testGoldenCompare name rel got =
