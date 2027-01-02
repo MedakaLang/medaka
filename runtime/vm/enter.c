@@ -200,6 +200,7 @@ static long long run_entry(long long word, long long entry, mdk_vm_result *value
   mdk_vm_fault fault;
   struct mdk_args_scope scope;
   mdk_args_scope_enter(&scope, handle->arguments);
+  mdk_signal_end_interpreted();
   int ok = mdk_vm_run(program, (uint32_t)((entry - 1) / 2), limits, value, &fault);
   mdk_args_scope_leave(&scope);
   GC_reachable_here(handle);
@@ -401,6 +402,7 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
         report.source_count = report.located ? 0 : count;
         struct mdk_args_scope args;
         mdk_args_scope_enter(&args, arguments);
+        mdk_signal_end_interpreted();
         mdk_vm_result value = {0};
         if (!mdk_vm_initialize(program, limits, &fault)) result = fault_result("initialize", &fault);
         else if (!mdk_vm_run(program, selected, limits, &value, &fault))

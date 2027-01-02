@@ -423,6 +423,9 @@ hostMessage : Int -> String -> String
 hostMessage 0 step = step
 hostMessage _ "interpreter missing" =
   "the file exists; the interpreter its #! line names was not found"
+-- The kernel's profile of the run refused it, which the runtime says in full.
+hostMessage 13 step
+  | stringStartsWith "permission denied: " step = step
 hostMessage number _ = errnoText number
 
 errnoCode : Int -> String

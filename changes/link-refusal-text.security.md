@@ -21,4 +21,15 @@ a `"dir/*"` permission now fails as `readFile` of that name does. Reading or
 writing an open file whose name goes through a link also needs a free file
 descriptor now, and fails with `EMFILE` when there is none.
 
-An `Exec` permission spelled through such a link still tells the difference.
+A permission spelled through a link, such as `"current/config"` where `current`
+is a link, holds for the place the link led to when the permission came into
+force. If the link is changed after that to go through any other directory, the
+path is refused, also where that way comes back to the same file. A permission
+for the directory the link is in still follows it to any place inside.
+
+An `Exec` permission spelled through such a link, or a program started through
+one, is refused in the same way, and a refused start no longer tells whether a
+link had a target. Where the text of a link alone shows that it leaves the
+permitted directories and comes back, the error says so. Links to programs as
+systems have them, such as `/usr/bin/awk` to `/etc/alternatives/awk` and back,
+work as before.

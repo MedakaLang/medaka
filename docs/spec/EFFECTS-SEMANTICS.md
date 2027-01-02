@@ -528,6 +528,22 @@ bounds in force, as it holds a file operation, by the real file that would run:
   bound names. An exact element that is a link admits what the link names;
   under a pattern a link is judged by the file it leads to, which must itself
   be one the pattern admits.
+- A program path is refused when its way strays: when one text on it, the
+  path's own or the target of a link it passes, enters a name and then leaves
+  it by a `..`, and that name is a directory the authority neither admits
+  programs under nor passes on the way to one. Whether the program is there
+  would tell whether that directory is. A `..` a link's target begins with is
+  none of these, and a link with an absolute target is followed, so a link
+  that leads to another link outside the bound and by it back in
+  (`/usr/bin/awk`, by `/etc/alternatives/awk`) is admitted by what it leads
+  to. An element of a declared bound entered while other `Exec` bounds are in
+  force is judged by each of them in the same way, and one that strays admits
+  nothing. An element whose own text strays admits the paths that pass it by
+  that text, while each link on the way has the text it had when the bound was
+  entered, or one that names no directory but those on the way to the element's
+  own file. A path that matches a file element by the element's spelling is held
+  to the same. A refusal says that a link leaves and comes back where a link's text
+  alone shows it.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again. With a
   bound or with none, a name is looked up once, by the runtime: the first
@@ -551,6 +567,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
 - A refusal is `ENOTCAPABLE` in the wording above: an `Err` from `runCommand`,
   one for each refused row of `runCommandBatch`, and from `process.start` and
   `process.submit` an error of the kind `NotCapable`, with no child created.
+  Where several authorities refuse a start it names the outermost. That a path
+  cannot be resolved is said only when the place it stops at is one the
+  authority admits, or the program has no name; otherwise the path is outside
+  the granted authority, whatever is at that place.
 
 A bound says which program file starts. The runtime's checks do not follow
 the child; on Linux the kernel holds it to the run's bounds under
