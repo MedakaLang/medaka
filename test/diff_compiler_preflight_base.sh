@@ -945,6 +945,21 @@ _own="$(store_take 'builder_take builder-g5-cg-tail cg')"
 _own="$(store_take 'builder_take builder-g5-cg-tail cg' keeps-untried)"
 [ "$_own" = "took codegen=cg backend=be-of-tree generation=5 main=yes untried=no package=package of the tree key=key of the tree runtime=rt-of-tree pair=rec by=builder-g5-cg-tail" ] \
   || fail "stored builder: this code generator's, in a tree with a package, was installed as: $_own"
+# A package of another runtime ABI goes, so that the builder brings its own.
+eval "$(sed -n '/^drop_foreign_package() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+# abi_case WANT TEXT LABEL: whether a kept package that holds TEXT stays under ABI 5.
+abi_case() {
+  PKG_KEEP_DIR="$STORE/abi"; PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"; ABI_VERSION=5
+  BUILDER="$PKG_KEEP_DIR/builder"
+  mkdir -p "$PKG_KEEP_DIR"
+  printf '%s\n' "$2" >"$PKG_KEEP_DIR/package.o"; echo k >"$PKG_KEEP_DIR/key"; echo r >"$PKG_KEEP_RUNTIME"; echo b >"$BUILDER"
+  drop_foreign_package >/dev/null
+  _ab="$(ls "$PKG_KEEP_DIR" | tr '\n' ' ')"
+  [ "$_ab" = "$1" ] || fail "kept package: $3: left '$_ab', should be '$1'"
+}
+abi_case "builder key package.o runtime " "x mdk_runtime_abi_5 y" "this tree's ABI"
+abi_case "" "x mdk_runtime_abi_4 y" "an earlier ABI"
+abi_case "" "x mdk_runtime_abi_55 y" "an ABI this one is a prefix of"
 # The entry's key is of the sources it was stored from, which are not this tree's.
 _last="$(store_take builder_take_last)"
 [ "$_last" = "took codegen=b backend= generation=5 main=yes untried=yes package=package of builder-g5-b-tail key= runtime= pair=rec by=builder-g5-b-tail" ] \
