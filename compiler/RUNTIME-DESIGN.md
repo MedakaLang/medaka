@@ -639,8 +639,9 @@ stack arguments is not dependable: clang 22 for x86-64 treats every `musttail` o
 sibling call, so it neither writes the callee's stack arguments nor corrects the amount
 the callee pops, and the AArch64 backend can reload caller spills before correcting that
 amount after a call that is not a tail call. This placement is between native code
-only. The vector entries the C runtime calls are as before, so the ABI version is too.
-The shared runtime vector adapters are non-inlined direct-return bridges.
+only, and the vector entries the C runtime calls do not change with it. It is part of
+the ABI version all the same (6; earlier versions passed stack arguments), because an
+object of one placement must not link with an object of another. The shared runtime vector adapters are non-inlined direct-return bridges.
 
 Versioned runtime and
 program symbols make the compatibility check bidirectional: new code rejects an

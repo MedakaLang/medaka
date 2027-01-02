@@ -2,7 +2,7 @@
 
 export
 abiVersion : Int
-abiVersion = 5
+abiVersion = 6
 
 wordBytes : Int
 wordBytes = 8
