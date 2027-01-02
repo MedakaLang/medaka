@@ -1957,6 +1957,31 @@ test "what is wrong with an alias's argument is refused wherever the alias is wr
     "alias_argument_dropped_row_reject.mdk:37:22: the row <Stdout> leads an impl's head",
   ]
 
+test "an alias of a joined authority carries neither term in a public constructor" = expectCheckReject
+  (fixture "alias_phantom_export_reject.mdk")
+  [
+    "alias_phantom_export_reject.mdk:8:51: constructor `Half` of public type `Half` carries its authority parameter `p` in no field",
+    "alias_phantom_export_reject.mdk:10:50: constructor `Lit` of public type `Lit` carries its authority parameter `p` in no field",
+  ]
+
+test "a local function is held to the type it is written under" = expectAll [
+  expectCheckReject (fixture "local_written_row_reject.mdk") [
+    "local_written_row_reject.mdk:10:6: `g` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:16:6: `g` reaches the whole domain where only r is admitted",
+    "local_written_row_reject.mdk:21:49: `g` reaches the whole domain where only p is admitted",
+    "local_written_row_reject.mdk:26:50: `g` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:32:6: `g` performs <Stdout> on a caller-chosen row <r>",
+    "local_written_row_reject.mdk:40:6: `g` performs <FileRead \"a\"> on a caller-chosen row <Stdout | r>",
+    "local_written_row_reject.mdk:49:6: `go` reaches \"out\" where only r is admitted",
+    "local_written_row_reject.mdk:56:6: `go` reaches the whole domain where only r is admitted",
+  ],
+  expectVerbExitStartsWith
+    "run"
+    [fixture "local_written_row_accept.mdk"]
+    0
+    "k\nfree\n4\n",
+]
+
 test "an alias parameter at labels of two orders is reported once, at the row" = expectCheckRejectLine
   (fixture "alias_two_orders_reject.mdk")
   [

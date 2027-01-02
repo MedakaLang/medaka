@@ -122,6 +122,7 @@ import frontend.ast.{
   Variant(..),
   authTermNames,
   writtenTerms,
+  writtenTerms,
   authTermsSurface,
   firstTyLoc,
   firstTyLocList,
@@ -775,7 +776,9 @@ tyCarries mctx seen p x0 = go x0
   where
     go (TyVar n) = n == p
     go (TyQual t ps _) =
-      isNonEmptyL ps && allList (q => authTermNames [q] == [p]) ps || go t
+      isNonEmptyL ps
+          && allList (q => authTermNames [q] == [p]) (writtenTerms ps)
+        || go t
     go (TyTuple ts) = anyList (tyCarries mctx seen p) ts
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
@@ -1652,6 +1655,7 @@ namedAtomBinders gctx ty = atomBindersIn (namedAtomBinder gctx) ty
 -- The names an atom's parameter binds, each with its domain: the label's for
 -- the whole parameter, and for a product's axis that axis's own. An axis the
 -- schema does not declare binds nothing; it is reported as unknown.
+export
 namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinder gctx a = match a.eatParam
   EPName n => [(n, dtopFor gctx (EffLabel a.eatLabel a.eatOrigin))]

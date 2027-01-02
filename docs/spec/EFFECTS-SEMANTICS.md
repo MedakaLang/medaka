@@ -1669,6 +1669,18 @@ alike. A method's binder keeps its bound in every impl and default body and
 at every use. Where nothing declares the variable the bound is an obligation
 and no assumption: an annotation's binder is a variable inference solves, and
 so is the binder of a signed binding the value restriction keeps at one type.
+
+**A local function is held to the type it is written under.** In
+`let g : T = x => e`, and in a member of a local group written so, a binder of `T`
+and a row variable of its result stand for what the caller of `g` chooses, as a
+signature's do. When the scope of `g` closes, a relation that bounds such a binder
+from below (`"out" ⊑ r`), a binder inferred as its label's whole domain, and a
+label performed inside such a row variable are refused at `g`. A relation that
+bounds the binder from above stays a residual and is asked at each use, and a row
+variable that meets one of the enclosing declaration's is that declaration's. The calls `g` makes to itself share one
+instance of its type, so a local function that calls itself with another value of a
+binder its type names is refused, and is written at the top level. An annotation on
+any other expression is a use, whose rows and authorities are chosen there (§5.1).
 A binder that writes its domain (`@Store*`) cannot also write a bound, since a
 type takes one `@`, and such a binder's bound, where one is inferred, stays in
 the context.

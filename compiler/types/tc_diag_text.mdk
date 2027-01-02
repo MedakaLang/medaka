@@ -2343,6 +2343,7 @@ hostLabelHiddenHelp : String -> String
 hostLabelHiddenHelp name =
   "the language's own `\{name}` can be written only in a module that neither declares nor imports another `\{name}`"
 
+export
 renderDeclaredRow : List Atom -> List String -> String
 renderDeclaredRow declared [] = "<\{renderAtoms declared}>"
 renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"

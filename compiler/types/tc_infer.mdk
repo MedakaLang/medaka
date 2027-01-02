@@ -104,7 +104,7 @@ import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
 import types.tc_local_binding.{
   OpenLocal(..), openLocalBinding, generalizeLocal, forgetLocalAbs,
   openLocalScope, closeLocalScope, registerLocalContext, declareQuantified,
-  groupSchemesOf
+  groupSchemesOf, heldMember
 }
 import types.tc_vars.{
   enterLevel, freshVar, openRow, optionOrFresh, poisonMismatchVars,
@@ -136,6 +136,7 @@ import support.ordmap.{
   omLookup,
 }
 import types.evidence.{ScopeId(..)}
+import list.{indexed}
 import map.{Map}
 import support.util.{
   isEmptyL,
@@ -322,8 +323,9 @@ blockRecLet env x xloc bid e =
   let local = openLocalBinding mctx x
   let (t, residuals) = inferRecursiveValue env x e
   closeLocalScope mctx local.olScope
+  let kept = heldMember env residuals 0 (x, e, t)
   exitLevel mctx ()
-  let sch = generalizeLocal env local (x, xloc, bid) residuals True t
+  let sch = generalizeLocal env local (x, xloc, bid) kept True t
   seedAlphaLets (extendLocalVar env x sch) x e
 
 -- The type of a local binding's right-hand side [e], and the rows evaluating
@@ -344,6 +346,20 @@ prependRows : List EffRow -> List EffRow -> List EffRow
 prependRows [] rest = rest
 prependRows (row :: rows) rest = row :: prependRows rows rest
 
+-- `heldMember` over a group of bindings.
+heldGroup : TcEnv ->
+  List (LetBind, (String, BindingSummary)) ->
+  Map Int (List AuthResidual) ->
+  Map Int (List AuthResidual)
+heldGroup env members residuals =
+  fold
+    (acc (index, (LetBind name clauses _ _, (_, owned))) =>
+      match map funClausePair clauses
+        [([], rhs)] => heldMember env acc index (name, rhs, owned.bsValue)
+        _ => acc)
+    residuals
+    (indexed members)
+
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockLet env (PVar x xloc bid) e = inferLetVar env x xloc bid e
 blockLet env pat e = bindLetPattern env pat (infer env e)
@@ -360,9 +376,10 @@ inferLetVar env x xloc bid e =
   let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
     (isNonexpansive env e, t),
   ]
+  let kept = heldMember env residuals 0 (x, e, t)
   exitLevel mctx ()
   let isValue = localIsValue env local.olMarks x bid t evaluated [e]
-  let sch = generalizeLocal env local (x, Some xloc, bid) residuals isValue t
+  let sch = generalizeLocal env local (x, Some xloc, bid) kept isValue t
   extendLocalLet env x sch e
 
 -- [env] with what the pattern [pat] binds in a value of the type [t].
@@ -1532,14 +1549,10 @@ processLetGroup env binds =
       env.teDyn
       NumBoundaryOwnedGroup
       (map (letBindGeneralizes env) (zipL binds summaries))
+  let kept = heldGroup env (zipL binds summaries) residuals
   exitLevel mctx ()
   let genv =
-    generalizeGroup
-      env
-      marks
-      residuals
-      (map snd inferred)
-      (zipL binds placeholders)
+    generalizeGroup env marks kept (map snd inferred) (zipL binds placeholders)
   -- Each member's scheme takes its obligations as a lone `let`'s does
   -- (`registerLocalScheme`).
   let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls

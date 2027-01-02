@@ -30,7 +30,7 @@ import types.effect_authority.{
 import types.effect_rows.{EffLabel(..), effLabelName}
 import types.repr.{noTypeNames, ppAuthority}
 import frontend.ast.{
-  EffAtomTy(..), authTermNames, EffParamTy(..), Loc(..), Ty(..)
+  EffAtomTy(..), authTermNames, writtenTerms, EffParamTy(..), Loc(..), Ty(..)
 }
 import map.{Map}
 import support.util.{
@@ -335,7 +335,8 @@ signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
 
 writtenIndexSlots : List Kind -> List Ty -> List Unit
 writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
-  if listLen (authTermNames ps) < listLen ps then
+  let terms = writtenTerms ps
+  if listLen (authTermNames terms) < listLen terms then
     () :: writtenIndexSlots ks as2
   else
     writtenIndexSlots ks as2
