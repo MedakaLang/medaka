@@ -142,7 +142,6 @@ goalAsServed : ModuleCtx -> Polarity -> Mono -> Mono -> Mono
 goalAsServed mctx sign0 head0 goal0 = go sign0 head0 goal0
   where
     go sign head goal = match (sign, normalize head, normalize goal)
-      (PInv, _, held) => held
       (_, TVar _ | TQual _ _, held) => held
       (PContra | PPhantom, h, TQual g _) => go sign h g
       (_, h, TQual g q) => TQual (go sign h g) q
