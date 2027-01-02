@@ -1,5 +1,5 @@
 # META
-source_lines=736
+source_lines=737
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — runs a module's `test "…"` declarations
@@ -33,7 +33,7 @@ import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Pat(..), noDeclLoc, noBinderId}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.build_request.{
-  probeBuildPaths, BuildOptions(..), BuildPaths(..), probeBuildOptions
+  BuildOptions(..), BuildPaths(..), probeBuildOptions
 }
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
@@ -57,6 +57,7 @@ import tools.probe_backend.{
   ProbeBackend,
   ProbeSubject(..),
   buildProbe,
+  probeBuildPaths,
   probeBuildFailure,
   probeLabel,
   probeLinksLibraries,
@@ -743,7 +744,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Pat" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
@@ -752,7 +753,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildPaths" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "resumeAfter" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "timedOutText" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
@@ -879,7 +880,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Pat" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "GroupOffer" true) (mem "groupArgumentsName" false) (mem "groupArgumentsPrefix" false) (mem "groupEntryName" false) (mem "groupEntryPrefix" false) (mem "memberOffer" false) (mem "offerHolds" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
@@ -888,7 +889,7 @@ fromFields backend note _ _ _ _ =
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildPaths" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "freshProbeNonce" false) (mem "abortLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "resumeAfter" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "timedOutText" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))

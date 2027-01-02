@@ -36,7 +36,8 @@ UNEXECUTED = ['endpoint directions/types/flags/shared identities/distinct stderr
 # The grader's own copy of the runtime's opening calls: the probe that rewrote them
 # does not vouch for its own list.
 OPEN_SITES = {'mdk_rgn_stats_open': ['open'],
-              'mdk_performed_on': ['open'], 'mdk_confine_rule': ['open'], 'mdk_confine_temp_empty': ['openat'],
+              'mdk_performed_on': ['open'], 'mdk_confine_rule': ['open'], 'mdk_start_refused': ['open'],
+              'mdk_confine_temp_empty': ['openat'],
               'mdk_confine_temp_make': ['open', 'openat'], 'mdk_temp_file': ['open'], 'mdk_open_dir_at': ['openat'],
               'mdk_open_plain_dir': ['openat2', 'open'], 'mdk_path_is_file': ['openat2'],
               'mdk_open_held': ['open', 'open'], 'mdk_place_open_at': ['open', 'openat'], 'mdk_entry_hold': ['open'],

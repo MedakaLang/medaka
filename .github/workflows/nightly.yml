@@ -835,6 +835,9 @@ jobs:
   #       byte comparison here.
   #   diff_interface_onoff  every control and fallback row and a sample at merge, the
   #       whole sweep here.
+  #   effect_containment  the escapes, every engine's seams and a sample of the swept
+  #       programs at merge; every program of the swept fixture directories here, so a
+  #       fixture added with no row in the test's lists reds the next night.
   #   compiler/ir/core_ir_sexp_test.mdk  (`make test`, not a registry gate) a sample that
   #       carries every construct the engine fixtures' dumps do at merge; every engine
   #       fixture here, with the check that the sample still drops no construct.
@@ -905,6 +908,12 @@ jobs:
         env:
           ONOFF_TIER: "full"
         run: sh test/diff_interface_onoff.sh
+
+      - name: Effect containment, the whole sweep
+        if: success() || failure()
+        env:
+          MEDAKA_CONTAINMENT_FULL: "1"
+        run: ./medaka test --native compiler/tools/containment_gate_test.mdk
 
       - name: Core IR dump round trip, every engine fixture
         if: success() || failure()

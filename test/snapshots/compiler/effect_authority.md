@@ -1,5 +1,5 @@
 # META
-source_lines=1051
+source_lines=1068
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
-  setCardCap, productNorm, renderAxisVal, domainKey, orderKey, orderLabel,
+  setCardCap, productNorm, renderAxisVal, domainKey, orderKey, primaryTexts,
   retagParam, joinsInAnyGrouping, patternKeepsSuffix, patternCloseParam
 }
 import support.util.{
@@ -959,27 +959,44 @@ renderAuthorityWith name a = match authNorm a
   AProduct axes => " " ++ renderTuple name axes
 
 -- A qualifier's term as `@` reads it back.  A qualifier names no label, and an
--- unlabelled literal is text, so a constant of a path or a program domain is
--- written under the built-in label of its order.  A term with a binder needs
--- none: the binder's domain is the term's.
+-- unlabelled literal is text, so a constant of another domain is written under the
+-- label [labelOf] gives its domain, `orderLabel` where the labels in scope are not
+-- known.  A term with a binder needs none: the binder's domain is the term's.  A set
+-- is written in parentheses, and so is a Product's tuple that no label reads from a
+-- string, as its axes.
 export
-renderQualifierWith : (Ref Authvar -> String) -> Authority -> String
-renderQualifierWith name a = match authNorm a
-  AConst p => labelledConst p
+renderQualifierWith : (Param -> Option String) ->
+  (Ref Authvar -> String) ->
+  Authority ->
+  String
+renderQualifierWith labelOf name a = match authNorm a
+  AConst p => match labelledTerms labelOf p
+    Some [only] => only
+    Some terms => joinedTerms terms
+    None => match p
+      PSet _ | PProduct _ => "(\{trimLeft (drender p)})"
+      _ => trimLeft (drender p)
   AJoin (ms@(_ :: _)) if allList isConst ms =>
-    "(" ++ joinWith " | " (map labelledOperand ms) ++ ")"
+    joinedTerms (flatMap (operandTerms labelOf) ms)
+  other@(AProduct _) => "(\{trimLeft (renderAuthorityWith name other)})"
   other => trimLeft (renderAuthorityWith name other)
 
-labelledOperand : Authority -> String
-labelledOperand (AConst p) = labelledConst p
-labelledOperand a = trimLeft (renderAuthorityWith (_ => "_") a)
+joinedTerms : List String -> String
+joinedTerms terms = "(\{joinWith " | " terms})"
 
-labelledConst : Param -> String
-labelledConst p =
-  let written = trimLeft (drender p)
-  match orderLabel p
-    Some l if written /= "" => "\{l} \{written}"
-    _ => written
+operandTerms : (Param -> Option String) -> Authority -> List String
+operandTerms labelOf (AConst p) =
+  optionOr [trimLeft (drender p)] (labelledTerms labelOf p)
+operandTerms _ a = [trimLeft (renderAuthorityWith (_ => "_") a)]
+
+-- The terms that write [p] under its label, a literal each.
+labelledTerms : (Param -> Option String) -> Param -> Option (List String)
+labelledTerms labelOf p = match (p, primaryTexts p)
+  (PProduct _, None) => None
+  (PProduct _, Some texts) =>
+    map (l => map (s => "\{l}\{drender (PPrefix (Some s))}") texts) (labelOf p)
+  _ if isSubTop p => None
+  _ => map (l => ["\{l}\{drender p}"]) (labelOf p)
 
 isConst : Authority -> Bool
 isConst (AConst _) = True
@@ -1055,7 +1072,7 @@ paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false) (mem "patternCloseParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "domainKey" false) (mem "orderKey" false) (mem "primaryTexts" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false) (mem "patternCloseParam" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1306,13 +1323,15 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "holdsVariable" (PWild (POr (PCon "AConst" PWild) (PCon "AProduct" PWild))) (EVar "False"))
 (DTypeSig true "renderAuthorityWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "renderAuthorityWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AJoin" (PList)) () (ELit (LString " {}"))) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "drender") (EVar "p"))) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "++" (ELit (LString " ")) (EApp (EVar "name") (EVar "cell")))) (arm (PCon "AJoin" (PVar "ms")) () (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EApp (EVar "renderOperand") (EVar "name"))) (EVar "ms")))) (ELit (LString ")")))) (arm (PCon "AProduct" (PVar "axes")) () (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "renderTuple") (EVar "name")) (EVar "axes"))))))
-(DTypeSig true "renderQualifierWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String"))))
-(DFunDef false "renderQualifierWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "labelledConst") (EVar "p"))) (arm (PCon "AJoin" (PAs "ms" (PCons PWild PWild))) ((GBool (EApp (EApp (EVar "allList") (EVar "isConst")) (EVar "ms")))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EVar "labelledOperand")) (EVar "ms")))) (ELit (LString ")")))) (arm (PVar "other") () (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))))
-(DTypeSig false "labelledOperand" (TyFun (TyCon "Authority") (TyCon "String")))
-(DFunDef false "labelledOperand" ((PCon "AConst" (PVar "p"))) (EApp (EVar "labelledConst") (EVar "p")))
-(DFunDef false "labelledOperand" ((PVar "a")) (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (ELam (PWild) (ELit (LString "_")))) (EVar "a"))))
-(DTypeSig false "labelledConst" (TyFun (TyCon "Param") (TyCon "String")))
-(DFunDef false "labelledConst" ((PVar "p")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoExpr (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) ((GBool (EBinOp "/=" (EVar "written") (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm PWild () (EVar "written"))))))
+(DTypeSig true "renderQualifierWith" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DFunDef false "renderQualifierWith" ((PVar "labelOf") (PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EMatch (EApp (EApp (EVar "labelledTerms") (EVar "labelOf")) (EVar "p")) (arm (PCon "Some" (PList (PVar "only"))) () (EVar "only")) (arm (PCon "Some" (PVar "terms")) () (EApp (EVar "joinedTerms") (EVar "terms"))) (arm (PCon "None") () (EMatch (EVar "p") (arm (POr (PCon "PSet" PWild) (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ")")))) (arm PWild () (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))))) (arm (PCon "AJoin" (PAs "ms" (PCons PWild PWild))) ((GBool (EApp (EApp (EVar "allList") (EVar "isConst")) (EVar "ms")))) (EApp (EVar "joinedTerms") (EApp (EApp (EVar "flatMap") (EApp (EVar "operandTerms") (EVar "labelOf"))) (EVar "ms")))) (arm (PAs "other" (PCon "AProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))) (ELit (LString ")")))) (arm (PVar "other") () (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))))
+(DTypeSig false "joinedTerms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinedTerms" ((PVar "terms")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "terms")))) (ELit (LString ")"))))
+(DTypeSig false "operandTerms" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "operandTerms" ((PVar "labelOf") (PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "optionOr") (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (EApp (EApp (EVar "labelledTerms") (EVar "labelOf")) (EVar "p"))))
+(DFunDef false "operandTerms" (PWild (PVar "a")) (EListLit (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (ELam (PWild) (ELit (LString "_")))) (EVar "a")))))
+(DTypeSig false "labelledTerms" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "labelledTerms" ((PVar "labelOf") (PVar "p")) (EMatch (ETuple (EVar "p") (EApp (EVar "primaryTexts") (EVar "p"))) (arm (PTuple (PCon "PProduct" PWild) (PCon "None")) () (EVar "None")) (arm (PTuple (PCon "PProduct" PWild) (PCon "Some" (PVar "texts"))) () (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (ELit (LString ""))))) (EVar "texts")))) (EApp (EVar "labelOf") (EVar "p")))) (arm PWild ((GBool (EApp (EVar "isSubTop") (EVar "p")))) (EVar "None")) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "drender") (EVar "p")))) (ELit (LString "")))))) (EApp (EVar "labelOf") (EVar "p"))))))
 (DTypeSig false "isConst" (TyFun (TyCon "Authority") (TyCon "Bool")))
 (DFunDef false "isConst" ((PCon "AConst" PWild)) (EVar "True"))
 (DFunDef false "isConst" (PWild) (EVar "False"))
@@ -1343,7 +1362,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false) (mem "patternCloseParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "domainKey" false) (mem "orderKey" false) (mem "primaryTexts" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false) (mem "patternCloseParam" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1594,13 +1613,15 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "holdsVariable" (PWild (POr (PCon "AConst" PWild) (PCon "AProduct" PWild))) (EVar "False"))
 (DTypeSig true "renderAuthorityWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "renderAuthorityWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AJoin" (PList)) () (ELit (LString " {}"))) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "drender") (EVar "p"))) (arm (PCon "AVar" (PVar "cell")) () (EBinOp "++" (ELit (LString " ")) (EApp (EVar "name") (EVar "cell")))) (arm (PCon "AJoin" (PVar "ms")) () (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderOperand") (EVar "name"))) (EVar "ms")))) (ELit (LString ")")))) (arm (PCon "AProduct" (PVar "axes")) () (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "renderTuple") (EVar "name")) (EVar "axes"))))))
-(DTypeSig true "renderQualifierWith" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String"))))
-(DFunDef false "renderQualifierWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "labelledConst") (EVar "p"))) (arm (PCon "AJoin" (PAs "ms" (PCons PWild PWild))) ((GBool (EApp (EApp (EVar "allList") (EVar "isConst")) (EVar "ms")))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EVar "labelledOperand")) (EVar "ms")))) (ELit (LString ")")))) (arm (PVar "other") () (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))))
-(DTypeSig false "labelledOperand" (TyFun (TyCon "Authority") (TyCon "String")))
-(DFunDef false "labelledOperand" ((PCon "AConst" (PVar "p"))) (EApp (EVar "labelledConst") (EVar "p")))
-(DFunDef false "labelledOperand" ((PVar "a")) (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (ELam (PWild) (ELit (LString "_")))) (EVar "a"))))
-(DTypeSig false "labelledConst" (TyFun (TyCon "Param") (TyCon "String")))
-(DFunDef false "labelledConst" ((PVar "p")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoExpr (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) ((GBool (EBinOp "/=" (EVar "written") (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "")))) (arm PWild () (EVar "written"))))))
+(DTypeSig true "renderQualifierWith" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DFunDef false "renderQualifierWith" ((PVar "labelOf") (PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EMatch (EApp (EApp (EVar "labelledTerms") (EVar "labelOf")) (EVar "p")) (arm (PCon "Some" (PList (PVar "only"))) () (EVar "only")) (arm (PCon "Some" (PVar "terms")) () (EApp (EVar "joinedTerms") (EVar "terms"))) (arm (PCon "None") () (EMatch (EVar "p") (arm (POr (PCon "PSet" PWild) (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ")")))) (arm PWild () (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))))) (arm (PCon "AJoin" (PAs "ms" (PCons PWild PWild))) ((GBool (EApp (EApp (EVar "allList") (EVar "isConst")) (EVar "ms")))) (EApp (EVar "joinedTerms") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "operandTerms") (EVar "labelOf"))) (EVar "ms")))) (arm (PAs "other" (PCon "AProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))) (ELit (LString ")")))) (arm (PVar "other") () (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "other"))))))
+(DTypeSig false "joinedTerms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "joinedTerms" ((PVar "terms")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "terms")))) (ELit (LString ")"))))
+(DTypeSig false "operandTerms" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "operandTerms" ((PVar "labelOf") (PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "optionOr") (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (EApp (EApp (EVar "labelledTerms") (EVar "labelOf")) (EVar "p"))))
+(DFunDef false "operandTerms" (PWild (PVar "a")) (EListLit (EApp (EVar "trimLeft") (EApp (EApp (EVar "renderAuthorityWith") (ELam (PWild) (ELit (LString "_")))) (EVar "a")))))
+(DTypeSig false "labelledTerms" (TyFun (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "labelledTerms" ((PVar "labelOf") (PVar "p")) (EMatch (ETuple (EVar "p") (EApp (EVar "primaryTexts") (EVar "p"))) (arm (PTuple (PCon "PProduct" PWild) (PCon "None")) () (EVar "None")) (arm (PTuple (PCon "PProduct" PWild) (PCon "Some" (PVar "texts"))) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (ELit (LString ""))))) (EVar "texts")))) (EApp (EVar "labelOf") (EVar "p")))) (arm PWild ((GBool (EApp (EVar "isSubTop") (EVar "p")))) (EVar "None")) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "drender") (EVar "p")))) (ELit (LString "")))))) (EApp (EVar "labelOf") (EVar "p"))))))
 (DTypeSig false "isConst" (TyFun (TyCon "Authority") (TyCon "Bool")))
 (DFunDef false "isConst" ((PCon "AConst" PWild)) (EVar "True"))
 (DFunDef false "isConst" (PWild) (EVar "False"))

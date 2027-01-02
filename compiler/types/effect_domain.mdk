@@ -562,6 +562,20 @@ orderLabel (PPath _) = Some "FileRead"
 orderLabel (PProgram _) = Some "Exec"
 orderLabel _ = None
 
+-- The strings that a label of [p]'s Product reads as [p], where there are such: a
+-- string reads as an element of the first axis (`productPrimaryLift`), so no other
+-- axis may be narrowed.
+export
+primaryTexts : Param -> Option (List String)
+primaryTexts p = match canonParam p
+  PProduct ((_, first) :: rest) if allList
+    (axis => isSubTop (snd axis))
+    rest => match first
+    PPrefix (Some s) => Some [s]
+    PSet (Some (xs@(_ :: _))) => Some xs
+    _ => None
+  _ => None
+
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
 -- its first tuple, in schema order, that it is rebuilt in.

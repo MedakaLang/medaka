@@ -1,5 +1,5 @@
 # META
-source_lines=1312
+source_lines=1326
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -565,6 +565,20 @@ orderLabel : Param -> Option String
 orderLabel (PPath _) = Some "FileRead"
 orderLabel (PProgram _) = Some "Exec"
 orderLabel _ = None
+
+-- The strings that a label of [p]'s Product reads as [p], where there are such: a
+-- string reads as an element of the first axis (`productPrimaryLift`), so no other
+-- axis may be narrowed.
+export
+primaryTexts : Param -> Option (List String)
+primaryTexts p = match canonParam p
+  PProduct ((_, first) :: rest) if allList
+    (axis => isSubTop (snd axis))
+    rest => match first
+    PPrefix (Some s) => Some [s]
+    PSet (Some (xs@(_ :: _))) => Some xs
+    _ => None
+  _ => None
 
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
@@ -1458,6 +1472,8 @@ retagParam _ p = p
 (DFunDef false "orderLabel" ((PCon "PPath" PWild)) (EApp (EVar "Some") (ELit (LString "FileRead"))))
 (DFunDef false "orderLabel" ((PCon "PProgram" PWild)) (EApp (EVar "Some") (ELit (LString "Exec"))))
 (DFunDef false "orderLabel" (PWild) (EVar "None"))
+(DTypeSig true "primaryTexts" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "primaryTexts" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PProduct" (PCons (PTuple PWild (PVar "first")) (PVar "rest"))) ((GBool (EApp (EApp (EVar "allList") (ELam ((PVar "axis")) (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "axis"))))) (EVar "rest")))) (EMatch (EVar "first") (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PSet" (PCon "Some" (PAs "xs" (PCons PWild PWild)))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))
@@ -1871,6 +1887,8 @@ retagParam _ p = p
 (DFunDef false "orderLabel" ((PCon "PPath" PWild)) (EApp (EVar "Some") (ELit (LString "FileRead"))))
 (DFunDef false "orderLabel" ((PCon "PProgram" PWild)) (EApp (EVar "Some") (ELit (LString "Exec"))))
 (DFunDef false "orderLabel" (PWild) (EVar "None"))
+(DTypeSig true "primaryTexts" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "primaryTexts" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PProduct" (PCons (PTuple PWild (PVar "first")) (PVar "rest"))) ((GBool (EApp (EApp (EVar "allList") (ELam ((PVar "axis")) (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "axis"))))) (EVar "rest")))) (EMatch (EVar "first") (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EApp (EVar "Some") (EListLit (EVar "s")))) (arm (PCon "PSet" (PCon "Some" (PAs "xs" (PCons PWild PWild)))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))

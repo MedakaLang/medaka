@@ -59,6 +59,7 @@ importLocReaching	Decl	1/14
 importedContextRows	Decl	2/14
 infer	Expr	31/43
 inferExpected	Expr	7/43
+inferHead	Expr	1/43
 inferOneIfaceDefaults	Decl	2/14
 inferTails	Expr	6/43
 interfaceRow	Decl	2/14

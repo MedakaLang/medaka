@@ -1,23 +1,61 @@
 -- Where this medaka is installed, from its environment or its own executable's directory.
 
-import support.util.{envOr}
+import list.{unique}
+import support.util.{envOr, joinWith}
 import support.path.{dirOf, joinPath, canonicalOrSelf}
 
 -- The running executable's directory.  `make medaka` puts `./medaka`, `./medaka_emitter` and
 -- `stdlib/` side by side, and an installed copy keeps that layout, so this directory stands for
--- MEDAKA_ROOT, and holds the emitter, when the environment does not name them.
+-- MEDAKA_ROOT when the environment does not name one.
 exeDir : Unit -> <IO> String
 exeDir () = dirOf (executablePath ())
 
+-- The emitter a build starts, as a program and its first arguments: what
+-- `MEDAKA_EMITTER` names, else `medaka_emitter` beside the running executable, else
+-- [medaka], which is the emitter when `MEDAKA_EMITTER_MODE=1` starts it.  [medaka] is a
+-- `medaka`: a test or a probe that links these modules is not one, and would start
+-- itself again.
 export
-defaultMedakaEmitter : Unit -> <IO> String
-defaultMedakaEmitter () = joinPath (exeDir ()) "medaka_emitter"
+emitterCommand : String -> <IO> (String, List String)
+emitterCommand medaka = match envOr "MEDAKA_EMITTER" ""
+  "" =>
+    let beside = joinPath (exeDir ()) "medaka_emitter"
+    if fileExists beside then
+      (beside, [])
+    else
+      ("env", ["MEDAKA_EMITTER_MODE=1", medaka])
+  named => (named, [])
 
 -- The medaka install's root: `MEDAKA_ROOT`, or when that is unset or empty the
 -- running binary's own directory.
 export
 installedRoot : Unit -> <IO> String
 installedRoot () = envOr "MEDAKA_ROOT" (exeDir ())
+
+-- What the prelude is read from, under an install's root.
+export
+libraryFiles : List String
+libraryFiles = ["stdlib/runtime.mdk", "stdlib/core.mdk"]
+
+-- Why [user] cannot run from the install's root [root]: the first of [files], paths
+-- under it, that is not there.
+export
+rootFault : String -> String -> List String -> <IO> Option String
+rootFault user root files =
+  let dirs = unique (map (file => "`\{dirOf file}/`") files)
+  map
+    (missing =>
+      "\{rootNamed root} has no \{missing}; \{user} needs a root that holds \{joinWith " and " dirs}")
+    (find (file => not (fileExists (joinPath root file))) files)
+
+-- [root] as a message names it, with what chose it.
+export
+rootNamed : String -> <IO> String
+rootNamed root =
+  if envOr "MEDAKA_ROOT" "" == root then
+    "MEDAKA_ROOT=\{root}"
+  else
+    "this medaka's directory, \{root},"
 
 -- The canonical stdlib directory of the medaka install.
 export

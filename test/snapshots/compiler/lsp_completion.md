@@ -30,7 +30,7 @@ import tools.lsp_positions.{lspPositionToOffset}
 import tools.name_places.{NamePlace(..)}
 import tools.receivers.{receivedValue}
 import tools.source_repair.{signaturesBut}
-import types.publish.{PubScheme, ScopeNames, ppPubScheme, pubSchemeIn}
+import types.publish.{PubScheme, ScopeNames, ppPubSchemeIn}
 import types.type_spelling.{TypeScope, anyScope}
 
 -- One name completion can offer: its spelling, the protocol's number for its kind, and
@@ -69,7 +69,7 @@ filterCompletions scope prefix = go omEmpty
     go _ [] = []
     go seen ((Offer n kind scheme) :: rest)
       | startsWith prefix n && not (omHasKey n seen) =
-        jCompletionItem n kind (map (ppPubScheme << pubSchemeIn scope) scheme)
+        jCompletionItem n kind (map (ppPubSchemeIn scope) scheme)
           :: go (omInsert n () seen) rest
       | otherwise = go seen rest
 
@@ -229,7 +229,7 @@ handleCompletion prelude idJson params docs =
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true))))
 (DUse false (UseGroup ("tools" "receivers") ((mem "receivedValue" false))))
 (DUse false (UseGroup ("tools" "source_repair") ((mem "signaturesBut" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "ScopeNames" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "ScopeNames" false) (mem "ppPubSchemeIn" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false))))
 (DData Private "Offer" () ((variant "Offer" (ConPos (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "PubScheme"))))) ())
 (DTypeSig false "kindFunction" (TyCon "Int"))
@@ -249,7 +249,7 @@ handleCompletion prelude idJson params docs =
 (DTypeSig false "kindLabel" (TyCon "Int"))
 (DFunDef false "kindLabel" () (ELit (LInt 23)))
 (DTypeSig false "filterCompletions" (TyFun (TyCon "TypeScope") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Offer")) (TyApp (TyCon "List") (TyCon "Json"))))))
-(DFunDef false "filterCompletions" ((PVar "scope") (PVar "prefix")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "Offer" (PVar "n") (PVar "kind") (PVar "scheme")) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")))) (EBinOp "::" (EApp (EApp (EApp (EVar "jCompletionItem") (EVar "n")) (EVar "kind")) (EApp (EApp (EVar "map") (EBinOp "<<" (EVar "ppPubScheme") (EApp (EVar "pubSchemeIn") (EVar "scope")))) (EVar "scheme"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "omEmpty"))))
+(DFunDef false "filterCompletions" ((PVar "scope") (PVar "prefix")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "Offer" (PVar "n") (PVar "kind") (PVar "scheme")) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")))) (EBinOp "::" (EApp (EApp (EApp (EVar "jCompletionItem") (EVar "n")) (EVar "kind")) (EApp (EApp (EVar "map") (EApp (EVar "ppPubSchemeIn") (EVar "scope"))) (EVar "scheme"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "omEmpty"))))
 (DTypeSig false "jCompletionItem" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Json")))))
 (DFunDef false "jCompletionItem" ((PVar "label") (PVar "kind") (PVar "detail")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "label")) (EApp (EVar "JString") (EVar "label"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (EVar "kind")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "d")))))) (EVar "detail")))))
 (DTypeSig false "offersAt" (TyFun (TyCon "NamePlace") (TyFun (TyCon "ScopeNames") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "Offer"))))))
@@ -300,7 +300,7 @@ handleCompletion prelude idJson params docs =
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true))))
 (DUse false (UseGroup ("tools" "receivers") ((mem "receivedValue" false))))
 (DUse false (UseGroup ("tools" "source_repair") ((mem "signaturesBut" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "ScopeNames" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "ScopeNames" false) (mem "ppPubSchemeIn" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false))))
 (DData Private "Offer" () ((variant "Offer" (ConPos (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "PubScheme"))))) ())
 (DTypeSig false "kindFunction" (TyCon "Int"))
@@ -320,7 +320,7 @@ handleCompletion prelude idJson params docs =
 (DTypeSig false "kindLabel" (TyCon "Int"))
 (DFunDef false "kindLabel" () (ELit (LInt 23)))
 (DTypeSig false "filterCompletions" (TyFun (TyCon "TypeScope") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Offer")) (TyApp (TyCon "List") (TyCon "Json"))))))
-(DFunDef false "filterCompletions" ((PVar "scope") (PVar "prefix")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "Offer" (PVar "n") (PVar "kind") (PVar "scheme")) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")))) (EBinOp "::" (EApp (EApp (EApp (EVar "jCompletionItem") (EVar "n")) (EVar "kind")) (EApp (EApp (EMethodRef "map") (EBinOp "<<" (EVar "ppPubScheme") (EApp (EVar "pubSchemeIn") (EVar "scope")))) (EVar "scheme"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "omEmpty"))))
+(DFunDef false "filterCompletions" ((PVar "scope") (PVar "prefix")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "Offer" (PVar "n") (PVar "kind") (PVar "scheme")) (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")))) (EBinOp "::" (EApp (EApp (EApp (EVar "jCompletionItem") (EVar "n")) (EVar "kind")) (EApp (EApp (EMethodRef "map") (EApp (EVar "ppPubSchemeIn") (EVar "scope"))) (EVar "scheme"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "omEmpty"))))
 (DTypeSig false "jCompletionItem" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Json")))))
 (DFunDef false "jCompletionItem" ((PVar "label") (PVar "kind") (PVar "detail")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "label")) (EApp (EVar "JString") (EVar "label"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (EVar "kind")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "d")) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "d")))))) (EVar "detail")))))
 (DTypeSig false "offersAt" (TyFun (TyCon "NamePlace") (TyFun (TyCon "ScopeNames") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "Offer"))))))

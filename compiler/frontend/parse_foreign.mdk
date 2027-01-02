@@ -48,6 +48,8 @@ foreignSyntax toks offs pos kind =
       ]
     else if message == recordNeedsCtorMsg then
       [headRule, bracketRule]
+    else if message == recordParamMsg then
+      [headRule, bodyBraceRule]
     else if message == unnamedDefinitionMsg then
       [headRule, typeRule]
     else
@@ -60,6 +62,12 @@ export
 recordNeedsCtorMsg : String
 recordNeedsCtorMsg =
   "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
+
+-- A `{` where a parameter or the `=` after the last goes.
+export
+recordParamMsg : String
+recordParamMsg =
+  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
 
 -- `()` where a type goes.
 export
@@ -702,6 +710,47 @@ skipPublic toks i = match peekTok toks i
   TPublic => skipPublic toks (i + 1)
   TExport => skipPublic toks (i + 1)
   _ => i
+
+-- `main() {`: braces around a definition's body, where its `=` was due.  Those of a
+-- pattern have the `=` or another parameter after them.
+bodyBraceRule : Site -> Option (Int, ParseDiagnosticKind)
+bodyBraceRule site =
+  let toks = site.siteToks
+  let open = site.sitePos
+  let named = peekTok toks site.siteHead
+  if peekTok toks open == TLBrace
+    && site.siteLine == site.siteHead
+    && isNameTok named
+    && isNone (firstIn toks site.siteHead open TEqual)
+    && endsDefinition toks (closing toks (open + 1)) then
+    Some (
+      open,
+      said (if named == TIdent "main" then
+        "a definition has no braces; write `main =`, with its lines indented below it"
+      else
+        "a definition has no braces; write `=` in place of the `{`, with its lines indented below"),
+    )
+  else
+    None
+
+-- The token after the bracket that closes the one open before [from].
+closing : Array Token -> Int -> Int
+closing toks from = go from 1
+  where
+    go i depth
+      | depth == 0 || i >= arrayLength toks = i
+      | opens (peekTok toks i) = go (i + 1) (depth + 1)
+      | closes (peekTok toks i) = go (i + 1) (depth - 1)
+      | otherwise = go (i + 1) depth
+
+-- Whether a definition ends before the token [i]: the next line does not go on with its
+-- `=` or its guards.
+endsDefinition : Array Token -> Int -> Bool
+endsDefinition toks i = peekTok toks i == TEof || isLayoutTok (peekTok toks i) && next i
+  where
+    next j
+      | isLayoutTok (peekTok toks j) = next (j + 1)
+      | otherwise = not (elem (peekTok toks j) [TEqual, TPipe])
 
 -- Whether the `{` at [open] follows the subject of a `match` on its line; one
 -- that follows the `match` itself opens the subject.

@@ -428,6 +428,57 @@ Each is checked with the files of its project that depend on it. A `medaka.toml`
 that changed counts as a change to every file of its project. It exits 1 on an
 error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
 
+In a repository with no commit yet, or on a new branch with none, the comparison is
+with the empty tree, so every file git does not ignore is in the change, and the
+answer's first line says so. A `--since` that names no commit is an error there too.
+
+## Testing against a changed copy of the library
+
+`MEDAKA_ROOT` names the directory that `./medaka` reads the library and the C runtime
+from, and a changed copy is tested there. The copy holds `stdlib/` and `runtime/` and
+nothing else: the compiler is the `medaka` you start, on every engine, and the one a
+test starts through `test_process.medakaBin` unless `MEDAKA` names another.
+
+From the top of a checkout that is built:
+
+```sh
+copy=$(mktemp -d)
+cp -r stdlib runtime "$copy"
+
+# The control: unchanged, every test passes.
+MEDAKA_ROOT="$copy" ./medaka test --engines native,vm "$copy/stdlib/list_test.mdk"
+
+# The change.
+COPY="$copy" ./medaka run - <<'EOF'
+import env as Env
+import fs.{editFile}
+import string.{replaceOnce}
+
+main =
+  resultOrPanic
+    "edit"
+    (editFile
+      "\{Env.getOr "COPY" ""}/stdlib/list.mdk"
+      (replaceOnce
+        "partition p xs = partitionOnto p xs [] []"
+        "partition p xs = partitionOnto p (reverse xs) [] []"))
+EOF
+
+# The same command again: one test fails, on each engine.
+MEDAKA_ROOT="$copy" ./medaka test --engines native,vm "$copy/stdlib/list_test.mdk"
+
+rm -r "$copy"
+```
+
+Run the control first. A test that fails there says nothing of the change, and a test
+that still passes after the change does not notice it. Name the test file in the copy,
+not the checkout's: a test reads its siblings from its own directory.
+
+`--engines native` and `medaka build` read `stdlib/` and `runtime/`, `eval` and `vm`
+read `stdlib/`, and `wasm` reads `test/wasm/run.js` as well. A root that lacks one of
+them is refused before the first test, with the name of the missing file. The `runtime/`
+has to have the native ABI of the compiler, which is checked too.
+
 ## Formatter, doc, and lint flags
 
 ```sh

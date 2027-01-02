@@ -65,6 +65,9 @@ public export data AuthWanted c = AuthWanted {
   -- the obligation as its scope recorded it, once a universal of that scope
   -- has been read out of it (`leavingScope`); a failure names these
   awStated : Option (Authority, Authority),
+  -- the authority of the value the obligation is about, where the lower side is its
+  -- domain's top because the value's is of another order (`typeAuthority`)
+  awReadFrom : Option Authority,
 }
 
 data SummaryNode = SummaryNode {
@@ -95,6 +98,9 @@ public export data SummaryFailure c = SummaryFailure {
   esfLabel : Option String,
   -- the binding whose residual this failed obligation is (`awResidualOf`)
   esfResidualOf : Option String,
+  -- what reached the variable on the obligation's lower side in another order than
+  -- its own, where that is why the lower side is the whole domain (`authInOrder`)
+  esfForeign : Option Authority,
 }
 
 -- What the closing binding group says about the authorities in its members'
@@ -288,16 +294,18 @@ recordRelation solver exact context lower upper =
 
 -- [label]: the row label the two authorities are atoms of, when the
 -- obligation is between two index rows' atoms and so compares as a row does.
+-- [reading]: what [lower] was read from (`awReadFrom`).
 export
 recordAuthorityAt : SummarySolver c ->
   Option String ->
   Option String ->
+  Option Authority ->
   Bool ->
   c ->
   Authority ->
   Authority ->
   Unit
-recordAuthorityAt solver label origin exact context lower upper =
+recordAuthorityAt solver label origin reading exact context lower upper =
   let scope = currentScope solver
   scope.essAuthorities :=
     AuthWanted {
@@ -308,6 +316,7 @@ recordAuthorityAt solver label origin exact context lower upper =
         awExact = exact,
         awResidualOf = origin,
         awStated = None,
+        awReadFrom = reading,
       }
       :: scope.essAuthorities.value
 
@@ -652,6 +661,7 @@ validateRelations solver frozen publish escape xs0 = go xs0
               esfWrittenUpper = None,
               esfLabel = None,
               esfResidualOf = None,
+              esfForeign = None,
             }
             :: go rest
       else
@@ -682,6 +692,7 @@ validateRelations solver frozen publish escape xs0 = go xs0
                   escape
                   rel.esrExact,
               esfResidualOf = None,
+              esfForeign = None,
             }
             :: failures
         else
@@ -732,6 +743,7 @@ authorityEscapes scope context exact upper xs0 = go xs0
                     awExact = exact,
                     awResidualOf = None,
                     awStated = None,
+                    awReadFrom = None,
                   })
                   (authSplit (atomAuth x) (atomAuth y))
                 ++ scope.essAuthorities.value
@@ -1776,6 +1788,7 @@ keptResidual outside eligible w =
         awExact = w.awExact,
         awResidualOf = w.awResidualOf,
         awStated = w.awStated,
+        awReadFrom = w.awReadFrom,
       }
       Some (members, kept)
     _ => None
@@ -1824,7 +1837,7 @@ decideAuthorities solver scope rigid outward binder leaves wanteds =
               _ => solver.essRoot := owed :: solver.essRoot.value
             []
           else
-            [unprovenFailure w lo hi])
+            [unprovenFailure wanteds w lo hi])
       wanteds)
 
 -- A universal this scope's close ends: rigid in it and not after it.
@@ -1933,7 +1946,7 @@ closeRootAuthorities solver rigid exported widen site =
       (w =>
         let lo = authNorm w.awLower
         let hi = authNorm w.awUpper
-        if proven w lo hi then [] else [unprovenFailure w lo hi])
+        if proven w lo hi then [] else [unprovenFailure wanteds w lo hi])
       wanteds)
 
 -- Whether [lo] is proven within [hi] for the obligation [w]: in its label's
@@ -1956,15 +1969,44 @@ beyondFor w bound = match w.awLabel
 
 -- The failure of an obligation that is not `proven`.  One the text order admits
 -- is reported against the bound as a path reads it, which is the reading it
--- fails; an index equality names the two indices as they are written.
-unprovenFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
-unprovenFailure w lo hi = match w.awStated
+-- fails; an index equality names the two indices as they are written.  [wanteds] are
+-- the obligations solved with it.
+unprovenFailure : List (AuthWanted c) ->
+  AuthWanted c ->
+  Authority ->
+  Authority ->
+  SummaryFailure c
+unprovenFailure wanteds w lo hi = match w.awStated
   Some (statedLo, statedHi) =>
     let stated = { w | awUpper = statedHi, awStated = None }
     authorityFailure stated (authNorm statedLo) (authNorm statedHi)
   None => match (w.awLabel, w.awExact, pathReadingUnmet lo hi)
     (None, False, Some asPath) => authorityFailure w lo asPath
-    _ => authorityFailure w lo hi
+    _ =>
+      let failure = authorityFailure w lo hi
+      { failure | esfForeign = foreignLower wanteds w.awLower lo }
+
+-- The constant of another order that [wanteds] put below the variable [lower], through
+-- any variables between, where [lower] is solved as [solved], the whole domain.
+foreignLower : List (AuthWanted c) -> Authority -> Authority -> Option Authority
+foreignLower wanteds lower solved
+  | authIsTop solved = go M.empty [lower]
+  | otherwise = None
+  where
+    isForeign p = isSome (authOrder p) && authOrder p /= authOrder solved
+    go _ [] = None
+    go seen ((AVar cell) :: rest)
+      | M.has (authvarId cell) seen = go seen rest
+      | otherwise =
+        let below =
+          wanteds
+            |> filter (w => isVar (authvarId cell) w.awUpper)
+            |> flatMap (w => toList w.awReadFrom ++ [w.awLower])
+        go (M.insert (authvarId cell) () seen) (below ++ rest)
+    -- As recorded: a variable solved since is still walked through.
+    go seen ((AJoin ms) :: rest) = go seen (ms ++ rest)
+    go seen ((p@(AConst _ | AProduct _)) :: rest) =
+      if isForeign p then Some p else go seen rest
 
 -- [relations] less those the outermost scope leaves to the module root: each
 -- names a flexible row made before the scope opened, or lowered below it, which
@@ -2187,6 +2229,7 @@ relationFailure rel = SummaryFailure {
   esfWrittenUpper = None,
   esfLabel = None,
   esfResidualOf = None,
+  esfForeign = None,
 }
 
 authorityFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
@@ -2199,6 +2242,7 @@ authorityFailure w lo hi = SummaryFailure {
   esfWrittenUpper = Some w.awUpper,
   esfLabel = w.awLabel,
   esfResidualOf = w.awResidualOf,
+  esfForeign = None,
 }
 
 -- A flexible leaf created before this scope opened, or at an enclosing level,

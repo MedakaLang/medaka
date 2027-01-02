@@ -24,8 +24,12 @@ readPreludeFile path = do
 readPreludeText : String -> <IO> Result String String
 readPreludeText path = match readFile path
   Err e =>
+    let remedy = match getEnv "MEDAKA_ROOT"
+      None | Some "" => "set MEDAKA_ROOT to your medaka checkout"
+      Some root =>
+        "MEDAKA_ROOT=\{root} names a directory that has to hold `stdlib/`"
     Err
-      "error: cannot read the stdlib prelude at `\{path}`: \{hostTextAt path e}; set MEDAKA_ROOT to your medaka checkout"
+      "error: cannot read the stdlib prelude at `\{path}`: \{hostTextAt path e}; \{remedy}"
   Ok src => Ok src
 
 validatedPrelude : String -> String -> Result String String

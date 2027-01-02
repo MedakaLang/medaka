@@ -81,8 +81,9 @@ import tools.mcp_check.{checkChangedText}
 export
 checkHelpText : String
 checkHelpText = stringConcat [
-  "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
-  "  medaka check [--json | --types | --quiet] [--allow-internal] <file.mdk>\n",
+  "medaka check — Type-check files without running them\n", "\n", "Usage:\n",
+  "  medaka check [--types | --quiet] [--allow-internal] <file.mdk | dir>...\n",
+  "  medaka check --json [--allow-internal] <file.mdk>\n",
   "  medaka check --changed [--since <rev>]\n", "\n",
   "  --json            emit the {\"files\":[...]} structured-diagnostics\n",
   "                    envelope instead of human text\n",
@@ -103,7 +104,11 @@ checkHelpText = stringConcat [
   "                    files that import one that is gone; takes no file\n",
   "                    and no other flag than --since\n",
   "  --since <rev>     with --changed: the commit to compare with (default:\n",
-  "                    HEAD)\n", "\n",
+  "                    HEAD, or the empty tree in a repository that has no\n",
+  "                    commit yet)\n", "\n",
+  "Several files and directories are checked in one process, which is much\n",
+  "faster than a call for each, with a verdict line for each file; the exit is\n",
+  "1 when any has an error.\n", "\n",
   "A check of one file keeps what it found of each module that checked clean,\n",
   "and the next check does not check that module again while its text and what\n",
   "it reads of its imports are unchanged. The store is check/ under\n",
@@ -138,7 +143,7 @@ checkArgSpec =
     ])
 
 -- `medaka check --changed`: the answer the MCP server's check tool gives with no file.
-runCheckChangedCmd : String -> <IO> Unit
+runCheckChangedCmd : Option String -> <IO> Unit
 runCheckChangedCmd since =
   let stdlibDir = joinPath (installedRoot ()) "stdlib"
   let answer = do
@@ -197,7 +202,7 @@ runCheckCmd argv =
       let other = if jsonMode then "--json" else "--types"
       ePutStrLn "medaka check: --quiet and \{other} do not combine"
       stageExit 1
-    _ if changedMode => runCheckChangedCmd (optionOr "HEAD" since)
+    _ if changedMode => runCheckChangedCmd since
     [] if not jsonMode => runCheckProjectCmd manyFlags
     [target] if not jsonMode
       && isOk (listDir target) => runCheckManyTargets manyFlags [target]

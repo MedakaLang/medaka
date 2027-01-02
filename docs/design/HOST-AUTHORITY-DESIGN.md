@@ -871,11 +871,51 @@ through `/proc` or a descriptor's name keeps the canonical path. The element
 and the walk are read one after the other, and so are the name of an open
 stream and its canonical form: a second process that keeps turning the link
 between a target inside and one that leaves and comes back can still tell what
-the canonical path tells, from a few dozen calls. A program alone cannot.
+the canonical path tells, from a few dozen calls. A program alone cannot, for an
+element is fixed with the links its spelling passes as well: the place of each
+and its text (`mdk_way_links`). A program that may write a directory the
+spelling passes could point such a link out of the bound and back, and learn
+from the answer whether the place outside is there. So a path that matches by
+the element's spelling is first walked link by link, and at the first link that
+is none of those the element no longer answers for it (`mdk_way_kept`); what the
+new text leads to is not looked at. One kind of new text is followed: one that
+names no directory but those on the way to the element's own place, as `./kept`
+where the link said `kept`. An element with no link on its way has none of
+this to do, and a link *under* a pattern's directory is the walk's affair, so a
+`current -> releases/7` beneath `"app/*"` can be pointed at another release.
 
-An element of `Exec` is not fixed this way: it is the canonical path and no
-more, so one spelt through such a link still tells whether the outside place
-exists (#6357).
+**An element of `Exec` is judged by another rule.** The walk above refuses a
+link with an absolute target and a link that leaves the bound at all. Programs
+are reached through both every day: `/usr/bin/awk` is a link to
+`/etc/alternatives/awk`, which is a link to `/usr/bin/mawk`, and `/bin/python3`
+passes two more. So what is refused is narrower: a way on which one text, the
+path's or one link's, enters a name and then leaves it by a `..`, where that
+name is a directory the bound does not know of (`mdk_program_way`,
+`mdk_program_strays`). `in/l -> ../out/d/../../in/kept` is such a link. A `..`
+that a link's target begins with is not such a `..`: it leaves the directories
+the link is in, which are there. An element of a bound entered inside others is
+judged by each of them so, and one that any refuses is fixed to nothing. A
+program path is judged so at the start, by the call's grant and by every bound.
+None of some 7,000 links under `/usr`, `/etc` and `/opt` of a Debian 13 machine
+has this shape.
+
+An element written through such a link of its own, in the row of `main` or a
+policy, names it: the names that spelling passes are the element's to pass, for
+as long as every link on it is one the element was fixed through, by the check
+above.
+
+A refusal adds that a link leaves the authority and comes back where the text of
+a link says so by itself: one in a directory the authority knows, reached
+through no link outside it (`mdk_target_leaves`). Where only the walk shows it, the
+message is the plain one, since the walk has read what stands outside.
+
+Two things still tell. A link of the bound that leads to a *link* outside which
+leads back in is followed, since that is the alternatives' shape, so a program
+that may make a link in its bound learns whether such a link stands at a place.
+It learns nothing of a file, of a directory or of a link that leads elsewhere.
+And a name is looked up in `PATH` through links, as the system does, so a
+program that may write a directory of `PATH` learns from "no such program"
+against a refusal whether its link there has a target.
 
 A stream whose name goes through a link is walked at each read and write, which
 takes descriptors: where none are left the call fails with `EMFILE`, and a
@@ -1141,9 +1181,12 @@ inside the bound. The two ports call by path, and give `EACCES` there.
   (`cfg/sub/../a.txt` under `"cfg/*"`), since its walk holds the directory
   the `..` steps back into; no walk holds one here. What a link on a
   program path leads to is still read: the path is admitted or refused by
-  where the link leads, and a refusal says whether a link on it had a
-  target, of any name a program path can hold. One wording for every
-  refused start would close that; it is not taken here.
+  where the link leads. A refusal says the same whether a link on the path
+  had a target outside the bound or not: "cannot be resolved to a real path"
+  is said only where the place the path stops at is the authority's own. It
+  names the outermost authority that refuses, since which of several inner
+  ones refuses first would depend on the link's target. A link that leaves
+  the bound and comes back is refused ("The rule", above).
 - **An open stream.** The open is judged by the rule and acts at its place.
   Each read and write is judged against the grant and the bounds in force, by
   its path and by the path the stream had when it was opened. The stream's path

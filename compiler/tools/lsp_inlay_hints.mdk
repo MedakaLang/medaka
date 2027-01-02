@@ -17,7 +17,7 @@ import tools.lsp_documents.{Docs, docsParsed, docsGet, readAs, repairedSource}
 import tools.lsp_message.{requestUri, writeMessage, responseMsg}
 import tools.lsp_placement.{placementOf, selectProfileOf}
 import tools.syntax_queries.{innerDecl, jPosition}
-import types.publish.{PubScheme, ppPubScheme, pubSchemeIn}
+import types.publish.{PubScheme, ppPubSchemeIn}
 import types.type_spelling.{TypeScope}
 
 -- The binding name a decl introduces a value hint for, or None (mirror
@@ -119,8 +119,7 @@ inlayZip index arr decls poss scope env = go decls poss
           Some sch => match inlayNamePos index arr p
             None => go ds ps
             Some (line, col) =>
-              jInlayHint line col ": \{ppPubScheme (pubSchemeIn scope sch)}"
-                :: go ds ps
+              jInlayHint line col ": \{ppPubSchemeIn scope sch}" :: go ds ps
     go _ _ = []
 
 -- One InlayHint { position, label, paddingLeft } (mirror the OCaml create).

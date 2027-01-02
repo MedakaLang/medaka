@@ -1,5 +1,5 @@
 # META
-source_lines=833
+source_lines=882
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), peekTok as tokenAt, isLayoutTok}
@@ -52,6 +52,8 @@ foreignSyntax toks offs pos kind =
       ]
     else if message == recordNeedsCtorMsg then
       [headRule, bracketRule]
+    else if message == recordParamMsg then
+      [headRule, bodyBraceRule]
     else if message == unnamedDefinitionMsg then
       [headRule, typeRule]
     else
@@ -64,6 +66,12 @@ export
 recordNeedsCtorMsg : String
 recordNeedsCtorMsg =
   "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
+
+-- A `{` where a parameter or the `=` after the last goes.
+export
+recordParamMsg : String
+recordParamMsg =
+  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
 
 -- `()` where a type goes.
 export
@@ -707,6 +715,47 @@ skipPublic toks i = match peekTok toks i
   TExport => skipPublic toks (i + 1)
   _ => i
 
+-- `main() {`: braces around a definition's body, where its `=` was due.  Those of a
+-- pattern have the `=` or another parameter after them.
+bodyBraceRule : Site -> Option (Int, ParseDiagnosticKind)
+bodyBraceRule site =
+  let toks = site.siteToks
+  let open = site.sitePos
+  let named = peekTok toks site.siteHead
+  if peekTok toks open == TLBrace
+    && site.siteLine == site.siteHead
+    && isNameTok named
+    && isNone (firstIn toks site.siteHead open TEqual)
+    && endsDefinition toks (closing toks (open + 1)) then
+    Some (
+      open,
+      said (if named == TIdent "main" then
+        "a definition has no braces; write `main =`, with its lines indented below it"
+      else
+        "a definition has no braces; write `=` in place of the `{`, with its lines indented below"),
+    )
+  else
+    None
+
+-- The token after the bracket that closes the one open before [from].
+closing : Array Token -> Int -> Int
+closing toks from = go from 1
+  where
+    go i depth
+      | depth == 0 || i >= arrayLength toks = i
+      | opens (peekTok toks i) = go (i + 1) (depth + 1)
+      | closes (peekTok toks i) = go (i + 1) (depth - 1)
+      | otherwise = go (i + 1) depth
+
+-- Whether a definition ends before the token [i]: the next line does not go on with its
+-- `=` or its guards.
+endsDefinition : Array Token -> Int -> Bool
+endsDefinition toks i = peekTok toks i == TEof || isLayoutTok (peekTok toks i) && next i
+  where
+    next j
+      | isLayoutTok (peekTok toks j) = next (j + 1)
+      | otherwise = not (elem (peekTok toks j) [TEqual, TPipe])
+
 -- Whether the `{` at [open] follows the subject of a `match` on its line; one
 -- that follows the `match` itself opens the subject.
 isMatchHeader : Array Token -> Int -> Bool
@@ -843,9 +892,11 @@ isPatternAtom _ = False
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false))))
 (DData Private "Site" () ((variant "Site" (ConNamed (field "siteToks" (TyApp (TyCon "Array") (TyCon "Token"))) (field "siteOffs" (TyApp (TyCon "Array") (TyCon "Int"))) (field "sitePos" (TyCon "Int")) (field "siteLine" (TyCon "Int")) (field "siteHead" (TyCon "Int"))))) ())
 (DTypeSig true "foreignSyntax" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "ParseDiagnosticKind") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "ParseDiagnosticKind"))))))))
-(DFunDef false "foreignSyntax" ((PVar "toks") (PVar "offs") (PVar "pos") (PVar "kind")) (EBlock (DoLet false false (PVar "site") (ERecordCreate "Site" ((fa "siteToks" (EVar "toks")) (fa "siteOffs" (EVar "offs")) (fa "sitePos" (EVar "pos")) (fa "siteLine" (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "pos"))) (fa "siteHead" (EApp (EApp (EVar "headStart") (EVar "toks")) (EVar "pos")))))) (DoLet false false (PVar "message") (EApp (EVar "renderParseProblem") (EVar "kind"))) (DoLet false false (PVar "rules") (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "expected "))) (EVar "message")) (EApp (EApp (EVar "startsWith") (ELit (LString "unexpected "))) (EVar "message"))) (EListLit (EVar "headRule") (EVar "typeRule") (EVar "lineRule") (EVar "operatorRule") (EVar "spellingRule") (EVar "bracketRule") (EVar "layoutRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordNeedsCtorMsg")) (EListLit (EVar "headRule") (EVar "bracketRule")) (EIf (EBinOp "==" (EVar "message") (EVar "unnamedDefinitionMsg")) (EListLit (EVar "headRule") (EVar "typeRule")) (EListLit (EVar "headRule")))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "rule")) (EApp (EVar "rule") (EVar "site")))) (EVar "rules")))))
+(DFunDef false "foreignSyntax" ((PVar "toks") (PVar "offs") (PVar "pos") (PVar "kind")) (EBlock (DoLet false false (PVar "site") (ERecordCreate "Site" ((fa "siteToks" (EVar "toks")) (fa "siteOffs" (EVar "offs")) (fa "sitePos" (EVar "pos")) (fa "siteLine" (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "pos"))) (fa "siteHead" (EApp (EApp (EVar "headStart") (EVar "toks")) (EVar "pos")))))) (DoLet false false (PVar "message") (EApp (EVar "renderParseProblem") (EVar "kind"))) (DoLet false false (PVar "rules") (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "expected "))) (EVar "message")) (EApp (EApp (EVar "startsWith") (ELit (LString "unexpected "))) (EVar "message"))) (EListLit (EVar "headRule") (EVar "typeRule") (EVar "lineRule") (EVar "operatorRule") (EVar "spellingRule") (EVar "bracketRule") (EVar "layoutRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordNeedsCtorMsg")) (EListLit (EVar "headRule") (EVar "bracketRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordParamMsg")) (EListLit (EVar "headRule") (EVar "bodyBraceRule")) (EIf (EBinOp "==" (EVar "message") (EVar "unnamedDefinitionMsg")) (EListLit (EVar "headRule") (EVar "typeRule")) (EListLit (EVar "headRule"))))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "rule")) (EApp (EVar "rule") (EVar "site")))) (EVar "rules")))))
 (DTypeSig true "recordNeedsCtorMsg" (TyCon "String"))
 (DFunDef false "recordNeedsCtorMsg" () (ELit (LString "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression")))
+(DTypeSig true "recordParamMsg" (TyCon "String"))
+(DFunDef false "recordParamMsg" () (ELit (LString "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`")))
 (DTypeSig true "unitTypeMsg" (TyCon "String"))
 (DFunDef false "unitTypeMsg" () (ELit (LString "`()` is a value, not a type; its type is written `Unit`, and what a function performs goes before its result, as in `main : <Stdout> Unit`")))
 (DTypeSig true "unnamedDefinitionMsg" (TyCon "String"))
@@ -984,6 +1035,12 @@ isPatternAtom _ = False
 (DFunDef false "colonInBraces" ((PVar "key")) (EIf (EApp (EVar "isNameTok") (EVar "key")) (EApp (EApp (EVar "ForeignForm") (ELit (LString "a record's field is given its value with `=`, as in `Point { x = 1 }`"))) (EApp (EVar "Some") (ETuple (ELit (LString ":")) (ELit (LString "="))))) (EIf (EVar "otherwise") (EApp (EVar "said") (ELit (LString "a map is written `Map { key => value }`, with `import map.{Map}`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "skipPublic" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "skipPublic" ((PVar "toks") (PVar "i")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (arm (PCon "TPublic") () (EApp (EApp (EVar "skipPublic") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "TExport") () (EApp (EApp (EVar "skipPublic") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm PWild () (EVar "i"))))
+(DTypeSig false "bodyBraceRule" (TyFun (TyCon "Site") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "ParseDiagnosticKind")))))
+(DFunDef false "bodyBraceRule" ((PVar "site")) (EBlock (DoLet false false (PVar "toks") (EFieldAccess (EVar "site") "siteToks")) (DoLet false false (PVar "open") (EFieldAccess (EVar "site") "sitePos")) (DoLet false false (PVar "named") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EFieldAccess (EVar "site") "siteHead"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "open")) (EVar "TLBrace")) (EBinOp "==" (EFieldAccess (EVar "site") "siteLine") (EFieldAccess (EVar "site") "siteHead"))) (EApp (EVar "isNameTok") (EVar "named"))) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EVar "firstIn") (EVar "toks")) (EFieldAccess (EVar "site") "siteHead")) (EVar "open")) (EVar "TEqual")))) (EApp (EApp (EVar "endsDefinition") (EVar "toks")) (EApp (EApp (EVar "closing") (EVar "toks")) (EBinOp "+" (EVar "open") (ELit (LInt 1)))))) (EApp (EVar "Some") (ETuple (EVar "open") (EApp (EVar "said") (EIf (EBinOp "==" (EVar "named") (EApp (EVar "TIdent") (ELit (LString "main")))) (ELit (LString "a definition has no braces; write `main =`, with its lines indented below it")) (ELit (LString "a definition has no braces; write `=` in place of the `{`, with its lines indented below")))))) (EVar "None")))))
+(DTypeSig false "closing" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "closing" ((PVar "toks") (PVar "from")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth")) (EIf (EBinOp "||" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "toks")))) (EVar "i") (EIf (EApp (EVar "opens") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EApp (EVar "closes") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "go") (EVar "from")) (ELit (LInt 1)))))
+(DTypeSig false "endsDefinition" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "endsDefinition" ((PVar "toks") (PVar "i")) (ELetGroup ((lgb "next" (clause ((PVar "j")) (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "j"))) (EApp (EVar "next") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "j"))) (EListLit (EVar "TEqual") (EVar "TPipe")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (EVar "TEof")) (EBinOp "&&" (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "next") (EVar "i"))))))
 (DTypeSig false "isMatchHeader" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isMatchHeader" ((PVar "toks") (PVar "open")) (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "-" (EVar "open") (ELit (LInt 1)))) (EVar "TMatch")) (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "open"))) (EVar "open")) (EVar "TMatch"))))
 (DTypeSig false "opensBlock" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -1014,9 +1071,11 @@ isPatternAtom _ = False
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false))))
 (DData Private "Site" () ((variant "Site" (ConNamed (field "siteToks" (TyApp (TyCon "Array") (TyCon "Token"))) (field "siteOffs" (TyApp (TyCon "Array") (TyCon "Int"))) (field "sitePos" (TyCon "Int")) (field "siteLine" (TyCon "Int")) (field "siteHead" (TyCon "Int"))))) ())
 (DTypeSig true "foreignSyntax" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "ParseDiagnosticKind") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "ParseDiagnosticKind"))))))))
-(DFunDef false "foreignSyntax" ((PVar "toks") (PVar "offs") (PVar "pos") (PVar "kind")) (EBlock (DoLet false false (PVar "site") (ERecordCreate "Site" ((fa "siteToks" (EVar "toks")) (fa "siteOffs" (EVar "offs")) (fa "sitePos" (EVar "pos")) (fa "siteLine" (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "pos"))) (fa "siteHead" (EApp (EApp (EVar "headStart") (EVar "toks")) (EVar "pos")))))) (DoLet false false (PVar "message") (EApp (EVar "renderParseProblem") (EVar "kind"))) (DoLet false false (PVar "rules") (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "expected "))) (EVar "message")) (EApp (EApp (EVar "startsWith") (ELit (LString "unexpected "))) (EVar "message"))) (EListLit (EVar "headRule") (EVar "typeRule") (EVar "lineRule") (EVar "operatorRule") (EVar "spellingRule") (EVar "bracketRule") (EVar "layoutRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordNeedsCtorMsg")) (EListLit (EVar "headRule") (EVar "bracketRule")) (EIf (EBinOp "==" (EVar "message") (EVar "unnamedDefinitionMsg")) (EListLit (EVar "headRule") (EVar "typeRule")) (EListLit (EVar "headRule")))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "rule")) (EApp (EVar "rule") (EVar "site")))) (EVar "rules")))))
+(DFunDef false "foreignSyntax" ((PVar "toks") (PVar "offs") (PVar "pos") (PVar "kind")) (EBlock (DoLet false false (PVar "site") (ERecordCreate "Site" ((fa "siteToks" (EVar "toks")) (fa "siteOffs" (EVar "offs")) (fa "sitePos" (EVar "pos")) (fa "siteLine" (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "pos"))) (fa "siteHead" (EApp (EApp (EVar "headStart") (EVar "toks")) (EVar "pos")))))) (DoLet false false (PVar "message") (EApp (EVar "renderParseProblem") (EVar "kind"))) (DoLet false false (PVar "rules") (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "expected "))) (EVar "message")) (EApp (EApp (EVar "startsWith") (ELit (LString "unexpected "))) (EVar "message"))) (EListLit (EVar "headRule") (EVar "typeRule") (EVar "lineRule") (EVar "operatorRule") (EVar "spellingRule") (EVar "bracketRule") (EVar "layoutRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordNeedsCtorMsg")) (EListLit (EVar "headRule") (EVar "bracketRule")) (EIf (EBinOp "==" (EVar "message") (EVar "recordParamMsg")) (EListLit (EVar "headRule") (EVar "bodyBraceRule")) (EIf (EBinOp "==" (EVar "message") (EVar "unnamedDefinitionMsg")) (EListLit (EVar "headRule") (EVar "typeRule")) (EListLit (EVar "headRule"))))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "rule")) (EApp (EVar "rule") (EVar "site")))) (EVar "rules")))))
 (DTypeSig true "recordNeedsCtorMsg" (TyCon "String"))
 (DFunDef false "recordNeedsCtorMsg" () (ELit (LString "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression")))
+(DTypeSig true "recordParamMsg" (TyCon "String"))
+(DFunDef false "recordParamMsg" () (ELit (LString "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`")))
 (DTypeSig true "unitTypeMsg" (TyCon "String"))
 (DFunDef false "unitTypeMsg" () (ELit (LString "`()` is a value, not a type; its type is written `Unit`, and what a function performs goes before its result, as in `main : <Stdout> Unit`")))
 (DTypeSig true "unnamedDefinitionMsg" (TyCon "String"))
@@ -1155,6 +1214,12 @@ isPatternAtom _ = False
 (DFunDef false "colonInBraces" ((PVar "key")) (EIf (EApp (EVar "isNameTok") (EVar "key")) (EApp (EApp (EVar "ForeignForm") (ELit (LString "a record's field is given its value with `=`, as in `Point { x = 1 }`"))) (EApp (EVar "Some") (ETuple (ELit (LString ":")) (ELit (LString "="))))) (EIf (EVar "otherwise") (EApp (EVar "said") (ELit (LString "a map is written `Map { key => value }`, with `import map.{Map}`"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "skipPublic" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "skipPublic" ((PVar "toks") (PVar "i")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (arm (PCon "TPublic") () (EApp (EApp (EVar "skipPublic") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm (PCon "TExport") () (EApp (EApp (EVar "skipPublic") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (arm PWild () (EVar "i"))))
+(DTypeSig false "bodyBraceRule" (TyFun (TyCon "Site") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "ParseDiagnosticKind")))))
+(DFunDef false "bodyBraceRule" ((PVar "site")) (EBlock (DoLet false false (PVar "toks") (EFieldAccess (EVar "site") "siteToks")) (DoLet false false (PVar "open") (EFieldAccess (EVar "site") "sitePos")) (DoLet false false (PVar "named") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EFieldAccess (EVar "site") "siteHead"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "open")) (EVar "TLBrace")) (EBinOp "==" (EFieldAccess (EVar "site") "siteLine") (EFieldAccess (EVar "site") "siteHead"))) (EApp (EVar "isNameTok") (EVar "named"))) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EVar "firstIn") (EVar "toks")) (EFieldAccess (EVar "site") "siteHead")) (EVar "open")) (EVar "TEqual")))) (EApp (EApp (EVar "endsDefinition") (EVar "toks")) (EApp (EApp (EVar "closing") (EVar "toks")) (EBinOp "+" (EVar "open") (ELit (LInt 1)))))) (EApp (EVar "Some") (ETuple (EVar "open") (EApp (EVar "said") (EIf (EBinOp "==" (EVar "named") (EApp (EVar "TIdent") (ELit (LString "main")))) (ELit (LString "a definition has no braces; write `main =`, with its lines indented below it")) (ELit (LString "a definition has no braces; write `=` in place of the `{`, with its lines indented below")))))) (EVar "None")))))
+(DTypeSig false "closing" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "closing" ((PVar "toks") (PVar "from")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth")) (EIf (EBinOp "||" (EBinOp "==" (EVar "depth") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "toks")))) (EVar "i") (EIf (EApp (EVar "opens") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EApp (EVar "closes") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "go") (EVar "from")) (ELit (LInt 1)))))
+(DTypeSig false "endsDefinition" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "endsDefinition" ((PVar "toks") (PVar "i")) (ELetGroup ((lgb "next" (clause ((PVar "j")) (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "j"))) (EApp (EVar "next") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "j"))) (EListLit (EVar "TEqual") (EVar "TPipe")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")) (EVar "TEof")) (EBinOp "&&" (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "next") (EVar "i"))))))
 (DTypeSig false "isMatchHeader" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isMatchHeader" ((PVar "toks") (PVar "open")) (EBinOp "&&" (EBinOp "/=" (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "-" (EVar "open") (ELit (LInt 1)))) (EVar "TMatch")) (EApp (EApp (EApp (EApp (EVar "between") (EVar "toks")) (EApp (EApp (EVar "lineStart") (EVar "toks")) (EVar "open"))) (EVar "open")) (EVar "TMatch"))))
 (DTypeSig false "opensBlock" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))

@@ -701,7 +701,7 @@ profileOf grants =
 test "a policy's kernel profile has a line for each grant the kernel can hold" = expectAll
   [
     expectEqual
-      (Ok "rnotes/*\nra.txt\nW\nxgit\nx./bin/*\nN\nL")
+      (Ok "rnotes/*\nra.txt\nW\nxgit\nx./bin/*\nN\nL\nPpol.toml")
       (profileOf [
         ("Stdout", Whole),
         ("FileLink", Whole),
@@ -710,9 +710,23 @@ test "a policy's kernel profile has a line for each grant the kernel can hold" =
         ("FileWrite", Whole),
         ("FileRead", Elements ["notes/*", "a.txt"]),
       ]),
-    expectEqual (Ok "") (profileOf [("Stdout", Whole), ("Clock", Whole)]),
-    expectEqual (Ok "R\nX") (profileOf [("FileRead", Whole), ("Exec", Whole)]),
-    expectEqual (Ok "W") (profileOf [("FileWrite", Axes [("path", None)])]),
+    expectEqual
+      (Ok "Ppol.toml")
+      (profileOf [("Stdout", Whole), ("Clock", Whole)]),
+    -- A file's name that a line cannot carry is left out.
+    expectEqual
+      (Ok "N")
+      (policyProfile RunPolicy {
+        file = "a\nW",
+        grants = [("Net", Whole)],
+        declared = [],
+      }),
+    expectEqual
+      (Ok "R\nX\nPpol.toml")
+      (profileOf [("FileRead", Whole), ("Exec", Whole)]),
+    expectEqual
+      (Ok "W\nPpol.toml")
+      (profileOf [("FileWrite", Axes [("path", None)])]),
     expectErrContains
       "line break"
       (profileOf [("FileRead", Elements ["notes/a\nW"])]),

@@ -7,7 +7,7 @@ import driver.build_report.{
   BuildReport(..), buildErr, withBuildNotes, withIrScope, withPlanNotes,
   withEnvelopeOk, refusedWith
 }
-import driver.install_root.{defaultMedakaEmitter}
+import driver.install_root.{emitterCommand}
 import driver.scratch_dir.{withBuildScratch, sweepStaleTempDirs}
 import driver.build_request.{
   BuildTarget(..), BuildPaths(..), BuildRun(..), BuildOptions(..),
@@ -29,7 +29,7 @@ import driver.emitter_call.{
 import driver.prelude_object.{preludeObjOf}
 import driver.clang_link.{LinkJob(..), clangLink}
 import driver.wasm_build.{runBuildWasm}
-import driver.native_abi.{nativeIrMatchesAbi, nativeAbiError}
+import driver.native_abi.{nativeIrMatchesAbi, nativeAbiError, nativeRootFault}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{envOr}
 import list.{head}
@@ -103,13 +103,15 @@ runBuildNative : BuildPaths ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
-runBuildNative paths options frontGate = withBuildScratch
-  (tmpDir => runBuildNativeIn BuildRun {
-    brPaths = paths,
-    brTmpDir = tmpDir,
-    brOptions = options,
-    brGate = frontGate,
-  })
+runBuildNative paths options frontGate =
+  match nativeRootFault "a native build" paths.bpRoot
+    Some why => buildErr "error: \{why}"
+    None => withBuildScratch (tmpDir => runBuildNativeIn BuildRun {
+      brPaths = paths,
+      brTmpDir = tmpDir,
+      brOptions = options,
+      brGate = frontGate,
+    })
 
 -- The build verb's own switches and no other: the rest of `BuildOptions` is for the engine
 -- entries.  Under `MEDAKA_BUILD_BUILDER=1` a program of a development tree's own project is
@@ -186,7 +188,6 @@ runBuildNativeRootsGo run builder =
   let inputAbs = paths.bpInput
   let outPath = paths.bpOut
   let cc = paths.bpCc
-  let emitter = joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
   let runtimeP = joinPath root "stdlib/runtime.mdk"
   let preludeP = joinPath root "stdlib/core.mdk"
   let rtC = joinPath root "runtime/medaka_rt.c"
@@ -200,13 +201,10 @@ runBuildNativeRootsGo run builder =
   let llPath = joinPath tmpDir "program.ll"
   let emitArgsBase =
     [runtimeP, preludeP, inputAbs] ++ inputRoots ++ [compilerDir, stdlibDir]
-  let emitter2 = match builder
-    Some probe => probe.bbEmitter
-    None => envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
-  let useNative = emitter2 /= ""
-  let emitProg0 = if useNative then emitter2 else paths.bpMedaka
-  let emitArgs0 =
-    if useNative then emitArgsBase else "run" :: emitter :: emitArgsBase
+  let (emitProg0, emitterArgs) = match builder
+    Some probe => (probe.bbEmitter, [])
+    None => emitterCommand paths.bpMedaka
+  let emitArgs0 = emitterArgs ++ emitArgsBase
   -- With a prebuilt prelude object on offer the emitter emits the program alone, and declares
   -- what the object defines (`preludeObjOf`).
   let (emitProg1, emitArgs1) =
@@ -215,7 +213,7 @@ runBuildNativeRootsGo run builder =
     else
       withEmitHalf "program" emitProg0 emitArgs0
   let (emitProg2, emitArgs2) =
-    if useNative && isNone builder then
+    if isNone builder then
       withPreludeCompiler emitProg1 emitArgs1
     else
       (emitProg1, emitArgs1)

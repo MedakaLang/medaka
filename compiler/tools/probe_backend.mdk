@@ -11,19 +11,21 @@
 
 import driver.build_cmd.{runBuildNativeRoots}
 import driver.build_report.{BuildReport, buildErr, buildOk, ppBuildReport}
+import driver.clang_flags.{buildCc}
 import driver.install_root.{installedRoot}
-import driver.build_request.{BuildPaths, BuildOptions}
+import driver.build_request.{BuildPaths(..), BuildOptions(..)}
 import driver.wasm_build.{
   runBuildWasmRoots, toolReachable, wasmEmitterMissing, wasmEmitterUnset,
   wasmToolsRemedy
 }
 import tools.probe_transcript.{
-  Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
+  Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, runningMedaka,
+  spliceLine
 }
 import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.doctest.{Engine(..), engineName}
 import types.target_profile.{lookupProfile}
-import support.path.{joinPath}
+import support.path.{dirOf, joinPath}
 import support.util.{envOr, joinNl, joinWith, lookupAssoc, splitNl}
 import list.{findMap}
 import string.{
@@ -73,6 +75,20 @@ probeEngine VmProbe = EngVm
 export
 probeLabel : ProbeBackend -> String
 probeLabel backend = engineName (probeEngine backend)
+
+-- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
+-- come from the environment, the entry and output vary per caller.
+export
+probeBuildPaths : String -> String -> <IO> BuildPaths
+probeBuildPaths input out =
+  let root = installedRoot ()
+  BuildPaths {
+    bpRoot = root,
+    bpMedaka = envOr "MEDAKA" (runningMedaka root),
+    bpCc = buildCc (),
+    bpInput = input,
+    bpOut = out,
+  }
 
 -- Build the probe entry `paths.bpInput` to `paths.bpOut` in the scratch dir
 -- [tmpDir].
@@ -147,15 +163,18 @@ probeRunToken VmProbe paths = match lookupAssoc paths.bpOut !builtTokens
 probeRunToken _ _ = Ok ""
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
--- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
--- resolves to `<root>/medaka_emitter`.
+-- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter is
+-- the one beside `MEDAKA`, and with none there it stays unset, since that
+-- `medaka` is its own emitter.
 probeEnv : BuildPaths -> <IO> List String
-probeEnv paths = [
-  "MEDAKA_ROOT=" ++ paths.bpRoot,
-  "MEDAKA=" ++ paths.bpMedaka,
-  "MEDAKA_EMITTER="
-    ++ envOr "MEDAKA_EMITTER" (joinPath paths.bpRoot "medaka_emitter"),
-]
+probeEnv paths =
+  let beside = joinPath (dirOf paths.bpMedaka) "medaka_emitter"
+  let emitter = if fileExists beside then beside else ""
+  [
+    "MEDAKA_ROOT=\{paths.bpRoot}",
+    "MEDAKA=\{paths.bpMedaka}",
+    "MEDAKA_EMITTER=\{envOr "MEDAKA_EMITTER" emitter}",
+  ]
 
 -- The `env` argument list after the seed assignment: the assignments, then the
 -- command, which hands [arguments] to the probe program.  The wasm host reads

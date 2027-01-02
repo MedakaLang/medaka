@@ -174,7 +174,6 @@ locKey : Option Loc -> String
 locWithin : Loc -> Loc -> Bool
 localCyclicValueMsg : String -> List String -> List String -> String
 lowerTypeNote : List String -> String
-lowerTypes : List (String, String)
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
@@ -207,7 +206,8 @@ optionOfOtherHint : Mono -> Mono -> Option String
 optionResultHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
 orderRefusal : Authority -> Authority -> Option Param
-orderRefusalMsg : String -> String -> Param -> Param -> String
+orderRefusalMsg : String -> String -> Option String -> Param -> Param -> String
+orderRemedy : Option String -> Param -> String
 orderWord : String -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
@@ -253,6 +253,7 @@ repeatedFieldMsg : String -> String -> String
 repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 residualFailureMsg : String -> String -> String -> String
+residualOrderMsg : String -> String -> Option String -> Param -> Param -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowLeakMsg : RowLeak -> String
 rowText : String -> String

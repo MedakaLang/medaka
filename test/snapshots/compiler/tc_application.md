@@ -1,5 +1,5 @@
 # META
-source_lines=473
+source_lines=532
 stages=DESUGAR,MARK
 # SOURCE
 -- The application rule over types already inferred: the callee's type is met, the argument
@@ -41,7 +41,8 @@ import types.tc_vars.{freshVar, openRow, poisonMismatchVars}
 import types.tc_value_slots.{argumentInto}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
-  stripLocE, Expr(..), Loc(..), Pat(..), isPreludeSpelling, orElseLoc
+  stripLocE, Expr(..), Lit(..), Loc(..), OpPlace(..), Pat(..),
+  isPreludeSpelling, orElseLoc
 }
 import types.effect_rows.{EffRow(..)}
 import types.repr.{Mono(..), Scheme(..), normalize}
@@ -123,15 +124,15 @@ functionScheme s = match normalize (schemeMono s)
 -- `f x`, where [x] may be the tuple of a call written `f(a, b)`.  A domain that is no
 -- tuple meets it here, and that mismatch carries the hint; the result is then
 -- explained.  A domain that takes any type accepts it, and the hint is kept for an
--- error on the residual type.
+-- error on the residual type.  [later] are the arguments the application has after [x].
 export
-inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
-inferCall env f x ft xt = match tupleCallShapeHint f x ft
+inferCall : TcEnv -> List Expr -> Expr -> Expr -> Mono -> Mono -> Mono
+inferCall env later f x ft xt = match tupleCallShapeHint later f x ft
   None => inferApp env (EApp f x) ft xt
   Some (help, fix) =>
     let mctx = env.teDyn.dcModule
     let hinted =
-      { env | teDyn = { env.teDyn | dcTupleCall = Some (help, fix) } }
+      { env | teDyn = { env.teDyn | dcForeignCall = Some (help, fix) } }
     let (erred, res) = erredDuring mctx (_ => inferApp hinted (EApp f x) ft xt)
     if erred then
       let explained = freshVar mctx ()
@@ -215,26 +216,84 @@ buildTupleCallHint name es f x = match renderCallArgs es
 
 -- detect the tuple-call shape on the PRISTINE ft (before inferApp) and return the
 -- (help, fix) to record against the residual result type, else None.  Fires only
--- when the argument is a tuple literal of arity N ≥ 2, the callee takes N arguments,
--- or more and its first param is of a known type (one that takes any type accepts the
+-- when the argument is a tuple literal of arity N ≥ 2, the callee takes the N
+-- elements and the arguments after the tuple, or takes more, is written against the
+-- tuple and its first param is of a known type (one that takes any type accepts the
 -- tuple), and its first param is not itself an N-tuple (the genuine tuple-arg case),
 -- and the callee is a named spine.
-tupleCallShapeHint : Expr ->
+tupleCallShapeHint : List Expr ->
+  Expr ->
   Expr ->
   Mono ->
   Option (String, Option (Loc, String))
-tupleCallShapeHint f x ft = do
+tupleCallShapeHint later f x ft = do
   es <- tupleArgElems x
   let n = listLen es
   let arity = funArity ft
-  if n < 2 || arity < n then
+  let given = n + listLen later
+  if n < 2 || arity < given then
     None
-  else if arity > n && isNone (domainHeadName ft) then
+  else if arity > given
+    && (isNone (domainHeadName ft)
+      || not (touches (exprLoc f) (exprLoc x))) then
     None
   else if domainIsTupleOfArity ft n then
     None
   else
     map (name => buildTupleCallHint name es f x) (appSpineName f)
+
+-- Whether the second span begins where the first ends.
+touches : Option Loc -> Option Loc -> Bool
+touches (Some (Loc _ _ _ el ec)) (Some (Loc _ sl sc _ _)) = el == sl && ec == sc
+touches _ _ = False
+
+-- [env] for reading the argument [x] of [f], which may be the `!(…)` of a macro call in
+-- another language: a `!` against the name before it, or before a literal that is no
+-- `Ref`.
+export
+argumentEnv : TcEnv -> Expr -> Expr -> TcEnv
+argumentEnv env f x = match macroCallHint f x
+  None => env
+  hint => { env | teDyn = { env.teDyn | dcForeignCall = hint } }
+
+macroCallHint : Expr -> Expr -> Option (String, Option (Loc, String))
+macroCallHint f x = match stripLocE x
+  EUnOp "!" e (OpPlace at _) if isNamed f
+    && (touches (exprLoc f) (Some at) || isLiteral e) =>
+    map (name => macroCallHelp name f e) (appSpineName f)
+  _ => None
+
+isNamed : Expr -> Bool
+isNamed f = match stripLocE f
+  EApp _ _ => False
+  _ => True
+
+isLiteral : Expr -> Bool
+isLiteral e = match stripLocE e
+  ELit _ | ETuple _ | ENumLit _ _ _ => True
+  _ => False
+
+-- The help for `name!(…)`, where [e] is what the parentheses hold.
+macroCallHelp : String -> Expr -> Expr -> (String, Option (Loc, String))
+macroCallHelp name f e =
+  let call = match (tupleArgElems e, renderCallArgs [e])
+    (None, Some [arg]) => Some "\{name} \{arg}"
+    _ => None
+  let remedy = match (call, tupleArgElems e)
+    (Some written, _) => "write `\{written}`"
+    (None, Some (first :: _)) if isStringLit first =>
+      "write one string with the values inside it, as in `\{name} \"x is \\{x}\"`"
+    _ => "write `\{name} x`"
+  let fix = do
+    written <- call
+    span <- tupleCallSpanLoc f e
+    Some (span, written)
+  ("Medaka has no macros, and a `!` reads a `Ref`; \{remedy}", fix)
+
+isStringLit : Expr -> Bool
+isStringLit e = match stripLocE e
+  ELit (LString _) => True
+  _ => False
 
 -- The type constructor of [ft]'s first parameter, when it is known.
 domainHeadName : Mono -> Option String
@@ -492,7 +551,7 @@ wordOperatorOf app = match stripLocE app
 (DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "openRow" false) (mem "poisonMismatchVars" false))))
 (DUse false (UseGroup ("types" "tc_value_slots") ((mem "argumentInto" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "isPreludeSpelling" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "Expr" true) (mem "Lit" true) (mem "Loc" true) (mem "OpPlace" true) (mem "Pat" true) (mem "isPreludeSpelling" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "orElseOpt" false) (mem "joinWith" false) (mem "listLen" false))))
@@ -523,8 +582,8 @@ wordOperatorOf app = match stripLocE app
 (DFunDef false "callMeantHelp" (PWild PWild) (EVar "None"))
 (DTypeSig false "functionScheme" (TyFun (TyCon "Scheme") (TyCon "Bool")))
 (DFunDef false "functionScheme" ((PVar "s")) (EMatch (EApp (EVar "normalize") (EApp (EVar "schemeMono") (EVar "s"))) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig true "inferCall" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))))
-(DFunDef false "inferCall" ((PVar "env") (PVar "f") (PVar "x") (PVar "ft") (PVar "xt")) (EMatch (EApp (EApp (EApp (EVar "tupleCallShapeHint") (EVar "f")) (EVar "x")) (EVar "ft")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "hinted") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcTupleCall" (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix")))))))))) (DoLet false false (PTuple (PVar "erred") (PVar "res")) (EApp (EApp (EVar "erredDuring") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "hinted")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PVar "explained") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "explained")) (EVar "explained"))) (DoExpr (EVar "explained"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates")) (EBinOp "::" (ETuple (EVar "res") (EVar "help") (EVar "fix")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates") "value")))) (DoExpr (EVar "res")))))))))
+(DTypeSig true "inferCall" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))))
+(DFunDef false "inferCall" ((PVar "env") (PVar "later") (PVar "f") (PVar "x") (PVar "ft") (PVar "xt")) (EMatch (EApp (EApp (EApp (EApp (EVar "tupleCallShapeHint") (EVar "later")) (EVar "f")) (EVar "x")) (EVar "ft")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "hinted") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcForeignCall" (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix")))))))))) (DoLet false false (PTuple (PVar "erred") (PVar "res")) (EApp (EApp (EVar "erredDuring") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "hinted")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PVar "explained") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "explained")) (EVar "explained"))) (DoExpr (EVar "explained"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates")) (EBinOp "::" (ETuple (EVar "res") (EVar "help") (EVar "fix")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates") "value")))) (DoExpr (EVar "res")))))))))
 (DTypeSig false "isDoLoweredAndThenCallee" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isDoLoweredAndThenCallee" ((PCon "EApp" (PVar "callee") PWild)) (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EVar "callee")))
 (DFunDef false "isDoLoweredAndThenCallee" (PWild) (EVar "False"))
@@ -545,8 +604,23 @@ wordOperatorOf app = match stripLocE app
 (DFunDef false "tupleCallSpanLoc" ((PVar "f") (PVar "x")) (EMatch (ETuple (EApp (EVar "exprLoc") (EVar "f")) (EApp (EVar "exprLoc") (EVar "x"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "buildTupleCallHint" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))))
 (DFunDef false "buildTupleCallHint" ((PVar "name") (PVar "es") (PVar "f") (PVar "x")) (EMatch (EApp (EVar "renderCallArgs") (EVar "es")) (arm (PCon "Some" (PVar "parts")) () (EBlock (DoLet false false (PVar "argsCsv") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "parts"))) (DoLet false false (PVar "argsSpaced") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "parts"))) (DoLet false false (PVar "spread") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "argsSpaced"))) (ELit (LString "")))) (DoLet false false (PVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka calls functions with spaces, not parentheses: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EVar "argsCsv"))) (ELit (LString ")` passes the single tuple `("))) (EApp (EVar "$core.display") (EVar "argsCsv"))) (ELit (LString ")`; did you mean `"))) (EApp (EVar "$core.display") (EVar "spread"))) (ELit (LString "`?")))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "map") (ELam ((PVar "span")) (ETuple (EVar "span") (EVar "spread")))) (EApp (EApp (EVar "tupleCallSpanLoc") (EVar "f")) (EVar "x")))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "es"))) (DoLet false false (PVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka calls functions with spaces, not parentheses: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "(...)` passes one "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "-tuple, not "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " arguments; separate them with spaces, as in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " x y`")))) (DoExpr (ETuple (EVar "help") (EVar "None")))))))
-(DTypeSig false "tupleCallShapeHint" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))))
-(DFunDef false "tupleCallShapeHint" ((PVar "f") (PVar "x") (PVar "ft")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleArgElems") (EVar "x"))) (ELam ((PVar "es")) (ELet false (PVar "n") (EApp (EVar "listLen") (EVar "es")) (ELet false (PVar "arity") (EApp (EVar "funArity") (EVar "ft")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EBinOp "<" (EVar "arity") (EVar "n"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (EVar "n")) (EApp (EVar "isNone") (EApp (EVar "domainHeadName") (EVar "ft")))) (EVar "None") (EIf (EApp (EApp (EVar "domainIsTupleOfArity") (EVar "ft")) (EVar "n")) (EVar "None") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "buildTupleCallHint") (EVar "name")) (EVar "es")) (EVar "f")) (EVar "x")))) (EApp (EVar "appSpineName") (EVar "f")))))))))))
+(DTypeSig false "tupleCallShapeHint" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))))
+(DFunDef false "tupleCallShapeHint" ((PVar "later") (PVar "f") (PVar "x") (PVar "ft")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleArgElems") (EVar "x"))) (ELam ((PVar "es")) (ELet false (PVar "n") (EApp (EVar "listLen") (EVar "es")) (ELet false (PVar "arity") (EApp (EVar "funArity") (EVar "ft")) (ELet false (PVar "given") (EBinOp "+" (EVar "n") (EApp (EVar "listLen") (EVar "later"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EBinOp "<" (EVar "arity") (EVar "given"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (EVar "given")) (EBinOp "||" (EApp (EVar "isNone") (EApp (EVar "domainHeadName") (EVar "ft"))) (EApp (EVar "not") (EApp (EApp (EVar "touches") (EApp (EVar "exprLoc") (EVar "f"))) (EApp (EVar "exprLoc") (EVar "x")))))) (EVar "None") (EIf (EApp (EApp (EVar "domainIsTupleOfArity") (EVar "ft")) (EVar "n")) (EVar "None") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "buildTupleCallHint") (EVar "name")) (EVar "es")) (EVar "f")) (EVar "x")))) (EApp (EVar "appSpineName") (EVar "f"))))))))))))
+(DTypeSig false "touches" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
+(DFunDef false "touches" ((PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec"))) (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild))) (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EVar "sc"))))
+(DFunDef false "touches" (PWild PWild) (EVar "False"))
+(DTypeSig true "argumentEnv" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
+(DFunDef false "argumentEnv" ((PVar "env") (PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "macroCallHint") (EVar "f")) (EVar "x")) (arm (PCon "None") () (EVar "env")) (arm (PVar "hint") () (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcForeignCall" (EVar "hint"))))))))))
+(DTypeSig false "macroCallHint" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
+(DFunDef false "macroCallHint" ((PVar "f") (PVar "x")) (EMatch (EApp (EVar "stripLocE") (EVar "x")) (arm (PCon "EUnOp" (PLit (LString "!")) (PVar "e") (PCon "OpPlace" (PVar "at") PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isNamed") (EVar "f")) (EBinOp "||" (EApp (EApp (EVar "touches") (EApp (EVar "exprLoc") (EVar "f"))) (EApp (EVar "Some") (EVar "at"))) (EApp (EVar "isLiteral") (EVar "e")))))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "macroCallHelp") (EVar "name")) (EVar "f")) (EVar "e")))) (EApp (EVar "appSpineName") (EVar "f")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isNamed" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isNamed" ((PVar "f")) (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" PWild PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
+(DTypeSig false "isLiteral" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isLiteral" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (POr (PCon "ELit" PWild) (PCon "ETuple" PWild) (PCon "ENumLit" PWild PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "macroCallHelp" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
+(DFunDef false "macroCallHelp" ((PVar "name") (PVar "f") (PVar "e")) (EBlock (DoLet false false (PVar "call") (EMatch (ETuple (EApp (EVar "tupleArgElems") (EVar "e")) (EApp (EVar "renderCallArgs") (EListLit (EVar "e")))) (arm (PTuple (PCon "None") (PCon "Some" (PList (PVar "arg")))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arg"))) (ELit (LString ""))))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "remedy") (EMatch (ETuple (EVar "call") (EApp (EVar "tupleArgElems") (EVar "e"))) (arm (PTuple (PCon "Some" (PVar "written")) PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`")))) (arm (PTuple (PCon "None") (PCon "Some" (PCons (PVar "first") PWild))) ((GBool (EApp (EVar "isStringLit") (EVar "first")))) (EBinOp "++" (EBinOp "++" (ELit (LString "write one string with the values inside it, as in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " \"x is \\{x}\"`")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " x`")))))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EVar "call")) (ELam ((PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "tupleCallSpanLoc") (EVar "f")) (EVar "e"))) (ELam ((PVar "span")) (EApp (EVar "Some") (ETuple (EVar "span") (EVar "written")))))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka has no macros, and a `!` reads a `Ref`; ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))) (EVar "fix")))))
+(DTypeSig false "isStringLit" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isStringLit" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "domainHeadName" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "domainHeadName" ((PVar "ft")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EVar "headTyconNameMono") (EVar "dom"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "containerParamIsThenable" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -593,7 +667,7 @@ wordOperatorOf app = match stripLocE app
 (DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "openRow" false) (mem "poisonMismatchVars" false))))
 (DUse false (UseGroup ("types" "tc_value_slots") ((mem "argumentInto" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "isPreludeSpelling" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "Expr" true) (mem "Lit" true) (mem "Loc" true) (mem "OpPlace" true) (mem "Pat" true) (mem "isPreludeSpelling" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "orElseOpt" false) (mem "joinWith" false) (mem "listLen" false))))
@@ -624,8 +698,8 @@ wordOperatorOf app = match stripLocE app
 (DFunDef false "callMeantHelp" (PWild PWild) (EVar "None"))
 (DTypeSig false "functionScheme" (TyFun (TyCon "Scheme") (TyCon "Bool")))
 (DFunDef false "functionScheme" ((PVar "s")) (EMatch (EApp (EVar "normalize") (EApp (EVar "schemeMono") (EVar "s"))) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig true "inferCall" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))))
-(DFunDef false "inferCall" ((PVar "env") (PVar "f") (PVar "x") (PVar "ft") (PVar "xt")) (EMatch (EApp (EApp (EApp (EVar "tupleCallShapeHint") (EVar "f")) (EVar "x")) (EVar "ft")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "hinted") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcTupleCall" (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix")))))))))) (DoLet false false (PTuple (PVar "erred") (PVar "res")) (EApp (EApp (EVar "erredDuring") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "hinted")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PVar "explained") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "explained")) (EVar "explained"))) (DoExpr (EVar "explained"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates")) (EBinOp "::" (ETuple (EVar "res") (EVar "help") (EVar "fix")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates") "value")))) (DoExpr (EVar "res")))))))))
+(DTypeSig true "inferCall" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))))
+(DFunDef false "inferCall" ((PVar "env") (PVar "later") (PVar "f") (PVar "x") (PVar "ft") (PVar "xt")) (EMatch (EApp (EApp (EApp (EApp (EVar "tupleCallShapeHint") (EVar "later")) (EVar "f")) (EVar "x")) (EVar "ft")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "hinted") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcForeignCall" (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix")))))))))) (DoLet false false (PTuple (PVar "erred") (PVar "res")) (EApp (EApp (EVar "erredDuring") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "hinted")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PVar "explained") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "explained")) (EVar "explained"))) (DoExpr (EVar "explained"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates")) (EBinOp "::" (ETuple (EVar "res") (EVar "help") (EVar "fix")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "tupleCallCandidates") "value")))) (DoExpr (EVar "res")))))))))
 (DTypeSig false "isDoLoweredAndThenCallee" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isDoLoweredAndThenCallee" ((PCon "EApp" (PVar "callee") PWild)) (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EVar "callee")))
 (DFunDef false "isDoLoweredAndThenCallee" (PWild) (EVar "False"))
@@ -646,8 +720,23 @@ wordOperatorOf app = match stripLocE app
 (DFunDef false "tupleCallSpanLoc" ((PVar "f") (PVar "x")) (EMatch (ETuple (EApp (EVar "exprLoc") (EVar "f")) (EApp (EVar "exprLoc") (EVar "x"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "file") (PVar "sl") (PVar "sc") PWild PWild)) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "buildTupleCallHint" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))))
 (DFunDef false "buildTupleCallHint" ((PVar "name") (PVar "es") (PVar "f") (PVar "x")) (EMatch (EApp (EVar "renderCallArgs") (EVar "es")) (arm (PCon "Some" (PVar "parts")) () (EBlock (DoLet false false (PVar "argsCsv") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "parts"))) (DoLet false false (PVar "argsSpaced") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "parts"))) (DoLet false false (PVar "spread") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "argsSpaced"))) (ELit (LString "")))) (DoLet false false (PVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka calls functions with spaces, not parentheses: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "("))) (EApp (EVar "$core.display") (EVar "argsCsv"))) (ELit (LString ")` passes the single tuple `("))) (EApp (EVar "$core.display") (EVar "argsCsv"))) (ELit (LString ")`; did you mean `"))) (EApp (EVar "$core.display") (EVar "spread"))) (ELit (LString "`?")))) (DoLet false false (PVar "fix") (EApp (EApp (EMethodRef "map") (ELam ((PVar "span")) (ETuple (EVar "span") (EVar "spread")))) (EApp (EApp (EVar "tupleCallSpanLoc") (EVar "f")) (EVar "x")))) (DoExpr (ETuple (EVar "help") (EVar "fix"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "es"))) (DoLet false false (PVar "help") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka calls functions with spaces, not parentheses: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "(...)` passes one "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "-tuple, not "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " arguments; separate them with spaces, as in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " x y`")))) (DoExpr (ETuple (EVar "help") (EVar "None")))))))
-(DTypeSig false "tupleCallShapeHint" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))))
-(DFunDef false "tupleCallShapeHint" ((PVar "f") (PVar "x") (PVar "ft")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleArgElems") (EVar "x"))) (ELam ((PVar "es")) (ELet false (PVar "n") (EApp (EVar "listLen") (EVar "es")) (ELet false (PVar "arity") (EApp (EVar "funArity") (EVar "ft")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EBinOp "<" (EVar "arity") (EVar "n"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (EVar "n")) (EApp (EVar "isNone") (EApp (EVar "domainHeadName") (EVar "ft")))) (EVar "None") (EIf (EApp (EApp (EVar "domainIsTupleOfArity") (EVar "ft")) (EVar "n")) (EVar "None") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "buildTupleCallHint") (EVar "name")) (EVar "es")) (EVar "f")) (EVar "x")))) (EApp (EVar "appSpineName") (EVar "f")))))))))))
+(DTypeSig false "tupleCallShapeHint" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))))
+(DFunDef false "tupleCallShapeHint" ((PVar "later") (PVar "f") (PVar "x") (PVar "ft")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleArgElems") (EVar "x"))) (ELam ((PVar "es")) (ELet false (PVar "n") (EApp (EVar "listLen") (EVar "es")) (ELet false (PVar "arity") (EApp (EVar "funArity") (EVar "ft")) (ELet false (PVar "given") (EBinOp "+" (EVar "n") (EApp (EVar "listLen") (EVar "later"))) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EBinOp "<" (EVar "arity") (EVar "given"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp ">" (EVar "arity") (EVar "given")) (EBinOp "||" (EApp (EVar "isNone") (EApp (EVar "domainHeadName") (EVar "ft"))) (EApp (EVar "not") (EApp (EApp (EVar "touches") (EApp (EVar "exprLoc") (EVar "f"))) (EApp (EVar "exprLoc") (EVar "x")))))) (EVar "None") (EIf (EApp (EApp (EVar "domainIsTupleOfArity") (EVar "ft")) (EVar "n")) (EVar "None") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "buildTupleCallHint") (EVar "name")) (EVar "es")) (EVar "f")) (EVar "x")))) (EApp (EVar "appSpineName") (EVar "f"))))))))))))
+(DTypeSig false "touches" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
+(DFunDef false "touches" ((PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec"))) (PCon "Some" (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild))) (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EVar "sc"))))
+(DFunDef false "touches" (PWild PWild) (EVar "False"))
+(DTypeSig true "argumentEnv" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
+(DFunDef false "argumentEnv" ((PVar "env") (PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "macroCallHint") (EVar "f")) (EVar "x")) (arm (PCon "None") () (EVar "env")) (arm (PVar "hint") () (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcForeignCall" (EVar "hint"))))))))))
+(DTypeSig false "macroCallHint" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
+(DFunDef false "macroCallHint" ((PVar "f") (PVar "x")) (EMatch (EApp (EVar "stripLocE") (EVar "x")) (arm (PCon "EUnOp" (PLit (LString "!")) (PVar "e") (PCon "OpPlace" (PVar "at") PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isNamed") (EVar "f")) (EBinOp "||" (EApp (EApp (EVar "touches") (EApp (EVar "exprLoc") (EVar "f"))) (EApp (EVar "Some") (EVar "at"))) (EApp (EVar "isLiteral") (EVar "e")))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "macroCallHelp") (EVar "name")) (EVar "f")) (EVar "e")))) (EApp (EVar "appSpineName") (EVar "f")))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isNamed" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isNamed" ((PVar "f")) (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" PWild PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
+(DTypeSig false "isLiteral" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isLiteral" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (POr (PCon "ELit" PWild) (PCon "ETuple" PWild) (PCon "ENumLit" PWild PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "macroCallHelp" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
+(DFunDef false "macroCallHelp" ((PVar "name") (PVar "f") (PVar "e")) (EBlock (DoLet false false (PVar "call") (EMatch (ETuple (EApp (EVar "tupleArgElems") (EVar "e")) (EApp (EVar "renderCallArgs") (EListLit (EVar "e")))) (arm (PTuple (PCon "None") (PCon "Some" (PList (PVar "arg")))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "arg"))) (ELit (LString ""))))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "remedy") (EMatch (ETuple (EVar "call") (EApp (EVar "tupleArgElems") (EVar "e"))) (arm (PTuple (PCon "Some" (PVar "written")) PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`")))) (arm (PTuple (PCon "None") (PCon "Some" (PCons (PVar "first") PWild))) ((GBool (EApp (EVar "isStringLit") (EVar "first")))) (EBinOp "++" (EBinOp "++" (ELit (LString "write one string with the values inside it, as in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " \"x is \\{x}\"`")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "write `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " x`")))))) (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EVar "call")) (ELam ((PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "tupleCallSpanLoc") (EVar "f")) (EVar "e"))) (ELam ((PVar "span")) (EApp (EVar "Some") (ETuple (EVar "span") (EVar "written")))))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "Medaka has no macros, and a `!` reads a `Ref`; ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))) (EVar "fix")))))
+(DTypeSig false "isStringLit" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isStringLit" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELit" (PCon "LString" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "domainHeadName" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "domainHeadName" ((PVar "ft")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EVar "headTyconNameMono") (EVar "dom"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "containerParamIsThenable" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyCon "Bool"))))

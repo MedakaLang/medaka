@@ -1,5 +1,5 @@
 # META
-source_lines=1597
+source_lines=1600
 stages=DESUGAR,MARK
 # SOURCE
 {- | Running other programs, to their end or alongside this one.
@@ -427,6 +427,9 @@ hostMessage : Int -> String -> String
 hostMessage 0 step = step
 hostMessage _ "interpreter missing" =
   "the file exists; the interpreter its #! line names was not found"
+-- The kernel's profile of the run refused it, which the runtime says in full.
+hostMessage 13 step
+  | stringStartsWith "permission denied: " step = step
 hostMessage number _ = errnoText number
 
 errnoCode : Int -> String
@@ -1670,6 +1673,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "hostMessage" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "hostMessage" ((PLit (LInt 0)) (PVar "step")) (EVar "step"))
 (DFunDef false "hostMessage" (PWild (PLit (LString "interpreter missing"))) (ELit (LString "the file exists; the interpreter its #! line names was not found")))
+(DFunDef false "hostMessage" ((PLit (LInt 13)) (PVar "step")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "permission denied: "))) (EVar "step")) (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "hostMessage" ((PVar "number") PWild) (EApp (EVar "errnoText") (EVar "number")))
 (DTypeSig false "errnoCode" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "errnoCode" ((PLit (LInt 1))) (ELit (LString "EPERM")))
@@ -1978,6 +1982,7 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DTypeSig false "hostMessage" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "hostMessage" ((PLit (LInt 0)) (PVar "step")) (EVar "step"))
 (DFunDef false "hostMessage" (PWild (PLit (LString "interpreter missing"))) (ELit (LString "the file exists; the interpreter its #! line names was not found")))
+(DFunDef false "hostMessage" ((PLit (LInt 13)) (PVar "step")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "permission denied: "))) (EVar "step")) (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "hostMessage" ((PVar "number") PWild) (EApp (EVar "errnoText") (EVar "number")))
 (DTypeSig false "errnoCode" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "errnoCode" ((PLit (LInt 1))) (ELit (LString "EPERM")))

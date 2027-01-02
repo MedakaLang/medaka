@@ -103,6 +103,37 @@ The run itself is under the same profile, beneath the runtime's own checks. A
 call the runtime would wrongly let through is still refused by the kernel when
 it leaves the profile.
 
+## When the profile refuses something
+
+A program the run starts learns of a refusal as `Permission denied`, as from any
+other missing right, and reports it in its own words: `env: 'x': Permission
+denied`, or an exit code and nothing else. Medaka does not see that refusal. So
+when a command works in a shell and fails under `medaka run --policy`, suspect
+the profile first: run it once with `--no-confine`, or a built binary with
+`MEDAKA_CONFINE=off`. If it works then, the policy lacks a file, a program or
+`Net` that the command uses.
+
+A start of the run's own that the profile refuses says so. `runCommand` gives
+exit code 127 and this on standard error, on one line, and `process.run` and
+`process.start` give it in their error:
+
+```text
+Permission denied: the kernel profile of `policy.toml` does not let
+./bin/tool be started; see `medaka docs effects-9-kernel-backstop`
+```
+
+The usual causes are a script whose first line names an interpreter the policy
+does not grant, and a program that was replaced after the run started. In a
+built binary the message names the program's own row in place of a policy. For
+a script it says "the interpreter of ./bin/tool" and not which, since a program
+can start a file it may not read: look at the script's first line. Where the
+profile lacks the loader of a compiled program, or the interpreter of a script
+that is itself an interpreter, the message is the plain `Permission denied`. A
+file the system itself would not start, such as one without the right to
+execute, keeps the plain `Permission denied`.
+
+## Where the profile is wider or narrower
+
 The kernel grants a file or a whole directory, so for a started program the
 profile is wider than the policy in these ways. The run's own calls stay held
 to the elements, by the runtime.

@@ -6,6 +6,7 @@
 --
 -- Closure rule: this module may not import `tc_scheme` or a module above it.
 
+import types.tc_authority_report.{labelHere}
 import types.tc_diag_text.{orderRefusal, orderRefusalMsg}
 import types.tc_unify.{unifyIn, bindVar, bindFrom, flowSides}
 import types.tc_types.{DynCtx(..), ModuleCtx}
@@ -17,7 +18,7 @@ import types.tc_mono.{
   monoHasPackedArrow, monoHasQualifier, spineHeadsClash, tyvarId
 }
 import types.tc_joins.{valueJoinOps}
-import types.tc_unify_authority.{wantAuthority, unifyIndex}
+import types.tc_unify_authority.{wantAuthority, wantAuthorityFrom, unifyIndex}
 import types.tc_held.{JoinContext(..)}
 import types.tc_vars.{
   freshAuthvar, occursAdjust, optionOrFresh, tyvarLevel, freshInferenceEffvar,
@@ -50,9 +51,13 @@ wantSlotAuthority mctx xt lower q = match slotOrderRefusal xt lower q
       (orderRefusalMsg
         mctx.mcCells.currentFn.value
         (ppAuthority (Ref noTypeNames) (Ref 0) q)
+        (labelHere mctx p)
         bound
         p)
-  None => wantAuthority mctx lower q
+  None => match normalize xt
+    TQual _ own if authIsTop lower =>
+      wantAuthorityFrom mctx None (Some own) False lower q
+    _ => wantAuthority mctx lower q
 
 -- A value whose type nothing has fixed yet takes the slot's underlying type
 -- [d] at an authority of its own, which the slot's judgment then holds under

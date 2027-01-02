@@ -1,5 +1,5 @@
 # META
-source_lines=143
+source_lines=176
 stages=DESUGAR,MARK
 # SOURCE
 -- type_spelling: how a diagnostic or a signature writes the name of a type.  Two modules
@@ -12,8 +12,9 @@ import frontend.ast.{
   Ident(..), NameRef(..), Ty(..), TyConOrigin(..), identOriginOf, sameTyConHead
 }
 import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
+import types.effect_domain.{Param(..), domainKey, orderKey, orderLabel}
 import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), effrowNorm}
-import list.{drop, take}
+import list.{drop, head, sortOn, take}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
@@ -25,26 +26,58 @@ export data TypeScope = TypeScope {
   meansAnother : String -> TyConOrigin -> Bool,
   -- The module the printed file is, where it was checked as a file of no module.
   fileModule : Option String,
+  -- The label a qualifier there writes a literal of this element's domain under.
+  domainLabel : Param -> Option String,
 }
 
 -- A place whose names are not known: every bare name means what it is printed for.
 export
 anyScope : TypeScope
-anyScope = TypeScope { meansAnother = _ _ => False, fileModule = None }
+anyScope = TypeScope {
+  meansAnother = _ _ => False,
+  fileModule = None,
+  domainLabel = orderLabel,
+}
 
 -- [scope] for the types of the file that is the module [mid].
 export
 scopeOfFile : String -> TypeScope -> TypeScope
 scopeOfFile mid scope = { scope | fileModule = Some mid }
 
--- The names of a module, given what each bare type name means in it.
+-- The names of a module, given what each bare type name means in it and the labels it
+-- can write, each with the top of its domain.
 export
-typeScopeOf : (String -> Option NameRef) -> TypeScope
-typeScopeOf meaning =
+typeScopeOf : (String -> Option NameRef) ->
+  (Unit -> List (String, Param)) ->
+  TypeScope
+typeScopeOf meaning labels =
   let another n o = match (meaning n, identOriginOf o)
     (Some (Global (Ident _ meant _)), Some origin) => meant /= origin
     _ => False
-  { anyScope | meansAnother = another }
+  { anyScope | meansAnother = another, domainLabel = labelAmong labels }
+
+-- The label a literal in the domain of [p] is written under in [scope]; None for one
+-- written with no label, and where no label in scope has that domain.
+export
+labelIn : TypeScope -> Param -> Option String
+labelIn scope p = scope.domainLabel p
+
+-- The label among [labels] that reads a literal in the domain of [p]: the built-in one
+-- of its order where that is there, as no spelling is kept of the label an authority
+-- was written under.  None for text and for a set, which are written with no label.
+labelAmong : (Unit -> List (String, Param)) -> Param -> Option String
+labelAmong _ (PUnit | PPrefix _ | PSet _) = None
+labelAmong labels p =
+  let reading =
+    filterList
+      ((_, top) => domainKey top == domainKey p && orderKey top == orderKey p)
+      (labels ())
+  let usual = orderLabel p
+  map
+    fst
+    (orElse
+      (find ((l, _) => Some l == usual) reading)
+      (head (sortOn fst reading)))
 
 -- [ts], the types of one message or one signature, with the names a reader would take
 -- for another type qualified by their module: a name [scope] gives another meaning, and
@@ -148,17 +181,23 @@ withArgs (o :: rest) args =
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginOf" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "qualifiedLabel" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "effrowNorm" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "sortOn" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false))))
-(DData Abstract "TypeScope" () ((variant "TypeScope" (ConNamed (field "meansAnother" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))) (field "fileModule" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Abstract "TypeScope" () ((variant "TypeScope" (ConNamed (field "meansAnother" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))) (field "fileModule" (TyApp (TyCon "Option") (TyCon "String"))) (field "domainLabel" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
 (DTypeSig true "anyScope" (TyCon "TypeScope"))
-(DFunDef false "anyScope" () (ERecordCreate "TypeScope" ((fa "meansAnother" (ELam (PWild PWild) (EVar "False"))) (fa "fileModule" (EVar "None")))))
+(DFunDef false "anyScope" () (ERecordCreate "TypeScope" ((fa "meansAnother" (ELam (PWild PWild) (EVar "False"))) (fa "fileModule" (EVar "None")) (fa "domainLabel" (EVar "orderLabel")))))
 (DTypeSig true "scopeOfFile" (TyFun (TyCon "String") (TyFun (TyCon "TypeScope") (TyCon "TypeScope"))))
 (DFunDef false "scopeOfFile" ((PVar "mid") (PVar "scope")) (ERecordUpdate (EVar "scope") ((fa "fileModule" (EApp (EVar "Some") (EVar "mid"))))))
-(DTypeSig true "typeScopeOf" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyCon "TypeScope")))
-(DFunDef false "typeScopeOf" ((PVar "meaning")) (EBlock (DoLet false true (PVar "another") (ELam ((PVar "n")) (ELam ((PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "anyScope") ((fa "meansAnother" (EVar "another")))))))
+(DTypeSig true "typeScopeOf" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (TyCon "TypeScope"))))
+(DFunDef false "typeScopeOf" ((PVar "meaning") (PVar "labels")) (EBlock (DoLet false true (PVar "another") (ELam ((PVar "n")) (ELam ((PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "anyScope") ((fa "meansAnother" (EVar "another")) (fa "domainLabel" (EApp (EVar "labelAmong") (EVar "labels"))))))))
+(DTypeSig true "labelIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "labelIn" ((PVar "scope") (PVar "p")) (EApp (EFieldAccess (EVar "scope") "domainLabel") (EVar "p")))
+(DTypeSig false "labelAmong" (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "labelAmong" (PWild (POr (PCon "PUnit") (PCon "PPrefix" PWild) (PCon "PSet" PWild))) (EVar "None"))
+(DFunDef false "labelAmong" ((PVar "labels") (PVar "p")) (EBlock (DoLet false false (PVar "reading") (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PVar "top"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EVar "p"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (EApp (EVar "orderKey") (EVar "p")))))) (EApp (EVar "labels") (ELit LUnit)))) (DoLet false false (PVar "usual") (EApp (EVar "orderLabel") (EVar "p"))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "orElse") (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "l") PWild)) (EBinOp "==" (EApp (EVar "Some") (EVar "l")) (EVar "usual")))) (EVar "reading"))) (EApp (EVar "head") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EVar "reading"))))))))
 (DTypeSig true "qualifyTypes" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "qualifyTypes" ((PVar "scope") (PVar "ts")) (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EApp (EApp (EApp (EVar "fold") (EVar "typeOrigins")) (EVar "omEmpty")) (EVar "ts"))) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EApp (EApp (EVar "map") (EApp (EVar "withQualified") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty")))) (EVar "ts")))))
 (DTypeSig true "writtenHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))
@@ -191,17 +230,23 @@ withArgs (o :: rest) args =
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginOf" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "qualifiedLabel" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "effrowNorm" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "sortOn" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false))))
-(DData Abstract "TypeScope" () ((variant "TypeScope" (ConNamed (field "meansAnother" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))) (field "fileModule" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Abstract "TypeScope" () ((variant "TypeScope" (ConNamed (field "meansAnother" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))) (field "fileModule" (TyApp (TyCon "Option") (TyCon "String"))) (field "domainLabel" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
 (DTypeSig true "anyScope" (TyCon "TypeScope"))
-(DFunDef false "anyScope" () (ERecordCreate "TypeScope" ((fa "meansAnother" (ELam (PWild PWild) (EVar "False"))) (fa "fileModule" (EVar "None")))))
+(DFunDef false "anyScope" () (ERecordCreate "TypeScope" ((fa "meansAnother" (ELam (PWild PWild) (EVar "False"))) (fa "fileModule" (EVar "None")) (fa "domainLabel" (EVar "orderLabel")))))
 (DTypeSig true "scopeOfFile" (TyFun (TyCon "String") (TyFun (TyCon "TypeScope") (TyCon "TypeScope"))))
 (DFunDef false "scopeOfFile" ((PVar "mid") (PVar "scope")) (ERecordUpdate (EVar "scope") ((fa "fileModule" (EApp (EVar "Some") (EVar "mid"))))))
-(DTypeSig true "typeScopeOf" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyCon "TypeScope")))
-(DFunDef false "typeScopeOf" ((PVar "meaning")) (EBlock (DoLet false true (PVar "another") (ELam ((PVar "n")) (ELam ((PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "anyScope") ((fa "meansAnother" (EVar "another")))))))
+(DTypeSig true "typeScopeOf" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (TyCon "TypeScope"))))
+(DFunDef false "typeScopeOf" ((PVar "meaning") (PVar "labels")) (EBlock (DoLet false true (PVar "another") (ELam ((PVar "n")) (ELam ((PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "anyScope") ((fa "meansAnother" (EVar "another")) (fa "domainLabel" (EApp (EVar "labelAmong") (EVar "labels"))))))))
+(DTypeSig true "labelIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "labelIn" ((PVar "scope") (PVar "p")) (EApp (EFieldAccess (EVar "scope") "domainLabel") (EVar "p")))
+(DTypeSig false "labelAmong" (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "labelAmong" (PWild (POr (PCon "PUnit") (PCon "PPrefix" PWild) (PCon "PSet" PWild))) (EVar "None"))
+(DFunDef false "labelAmong" ((PVar "labels") (PVar "p")) (EBlock (DoLet false false (PVar "reading") (EApp (EApp (EVar "filterList") (ELam ((PTuple PWild (PVar "top"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "top")) (EApp (EVar "domainKey") (EVar "p"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (EApp (EVar "orderKey") (EVar "p")))))) (EApp (EVar "labels") (ELit LUnit)))) (DoLet false false (PVar "usual") (EApp (EVar "orderLabel") (EVar "p"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "l") PWild)) (EBinOp "==" (EApp (EVar "Some") (EVar "l")) (EVar "usual")))) (EVar "reading"))) (EApp (EVar "head") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EVar "reading"))))))))
 (DTypeSig true "qualifyTypes" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "qualifyTypes" ((PVar "scope") (PVar "ts")) (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "typeOrigins")) (EVar "omEmpty")) (EVar "ts"))) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EApp (EApp (EMethodRef "map") (EApp (EVar "withQualified") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty")))) (EVar "ts")))))
 (DTypeSig true "writtenHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))

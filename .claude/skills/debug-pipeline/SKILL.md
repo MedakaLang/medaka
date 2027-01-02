@@ -242,6 +242,8 @@ MEDAKA_ROOT="$PWD" /tmp/alt/medaka run /tmp/hello.mdk # exit 0: 12345
 
 🚨 **[D-TWO-ARM-STDLIB] The differential is UNSOUND when the target is a `stdlib/*` file** —
 it manufactures false FINDINGS. ⇒ **Give each arm its own tree or set `MEDAKA_ROOT` per arm.**
+One compiler against a changed library (a mutation check, old library against new):
+`docs/ops/TOOLING-REFERENCE.md` § "Testing against a changed copy of the library".
 
 🚨 **[D-TWO-ARM-RUNTIME] `medaka build` also needs `runtime/` beside the binary** (only the
 FIRST `build` exposes the gap). Derive the mechanism, don't trust this paragraph:

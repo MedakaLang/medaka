@@ -1,14 +1,11 @@
 # META
-source_lines=108
+source_lines=92
 stages=DESUGAR,MARK
 # SOURCE
 -- What a build is asked for: its target, the files and programs it touches, and its switches.
 
-import driver.install_root.{installedRoot}
-import driver.clang_flags.{buildCc, BuildProfile(..)}
+import driver.clang_flags.{BuildProfile(..)}
 import driver.front_gate.{GateAsk}
-import support.util.{envOr}
-import support.path.{joinPath}
 import types.target_profile.{TargetProfile}
 
 -- Backend target: TNative = the LLVM/clang native binary (default); TWasm =
@@ -17,7 +14,8 @@ public export data BuildTarget = TNative | TWasm
 
 -- BuildPaths:
 --   bpRoot   = the install root the assets lie under
---   bpMedaka = the medaka executable, which runs the emitter when there is no emitter binary
+--   bpMedaka = the medaka executable: the emitter when no emitter binary is there
+--              (`driver.install_root.emitterCommand`), and what a VM probe is built and run by
 --   bpCc     = the C compiler
 --   bpInput  = the absolute path of the entry
 --   bpOut    = the output path
@@ -92,30 +90,13 @@ defaultBuildOptions = BuildOptions {
   boRegionFunctions = None,
 }
 
--- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
--- come from the environment, the entry and output vary per caller.
-export
-probeBuildPaths : String -> String -> <IO> BuildPaths
-probeBuildPaths input out =
-  let root = installedRoot ()
-  BuildPaths {
-    bpRoot = root,
-    bpMedaka = envOr "MEDAKA" (joinPath root "medaka"),
-    bpCc = buildCc (),
-    bpInput = input,
-    bpOut = out,
-  }
-
 -- What `medaka test`'s compiled engines ask for: a probe link.
 export
 probeBuildOptions : BuildOptions
 probeBuildOptions = { defaultBuildOptions | boProfile = BuildProbe }
 # DESUGAR
-(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "clang_flags") ((mem "buildCc" false) (mem "BuildProfile" true))))
+(DUse false (UseGroup ("driver" "clang_flags") ((mem "BuildProfile" true))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false))))
 (DData Public "BuildTarget" () ((variant "TNative" (ConPos)) (variant "TWasm" (ConPos))) ())
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
@@ -123,16 +104,11 @@ probeBuildOptions = { defaultBuildOptions | boProfile = BuildProbe }
 (DData Public "BuildRun" () ((variant "BuildRun" (ConNamed (field "brPaths" (TyCon "BuildPaths")) (field "brTmpDir" (TyCon "String")) (field "brOptions" (TyCon "BuildOptions")) (field "brGate" (TyApp (TyCon "Option") (TyCon "GateAsk")))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")) (fa "boRegionFunctions" (EVar "None")))))
-(DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
-(DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "probeBuildOptions" () (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boProfile" (EVar "BuildProbe")))))
 # MARK
-(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
-(DUse false (UseGroup ("driver" "clang_flags") ((mem "buildCc" false) (mem "BuildProfile" true))))
+(DUse false (UseGroup ("driver" "clang_flags") ((mem "BuildProfile" true))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false))))
 (DData Public "BuildTarget" () ((variant "TNative" (ConPos)) (variant "TWasm" (ConPos))) ())
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
@@ -140,7 +116,5 @@ probeBuildOptions = { defaultBuildOptions | boProfile = BuildProbe }
 (DData Public "BuildRun" () ((variant "BuildRun" (ConNamed (field "brPaths" (TyCon "BuildPaths")) (field "brTmpDir" (TyCon "String")) (field "brOptions" (TyCon "BuildOptions")) (field "brGate" (TyApp (TyCon "Option") (TyCon "GateAsk")))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")) (fa "boRegionFunctions" (EVar "None")))))
-(DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
-(DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "probeBuildOptions" () (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boProfile" (EVar "BuildProbe")))))

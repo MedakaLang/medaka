@@ -1964,7 +1964,7 @@ test "an example writes the qualifier an import derives from the module the load
             Err e => [fail e])
           ["eval", "native", "vm"]))
 
--- The stale-binary notice under `--json`.  A copy of the tree's stdlib beside a
+-- The stale-binary notice under `--json`.  A copy of the tree's library and runtime beside a
 -- `compiler/` holding one file makes `<dir>/root` a MEDAKA_ROOT whose source
 -- fingerprint differs from the one baked into the binary, so the binary is stale
 -- under it.
@@ -1976,7 +1976,12 @@ staleNeedle = "built from compiler or stdlib source that differs from"
 mkStaleRoot : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 mkStaleRoot dir = do
   _ <- runVerb "mkdir" ["-p", "\{dir}/root/compiler"]
-  _ <- runVerb "cp" ["-r", underRoot "stdlib", "\{dir}/root/stdlib"]
+  _ <- runVerb "cp" [
+    "-r",
+    underRoot "stdlib",
+    underRoot "runtime",
+    "\{dir}/root",
+  ]
   writeFile "\{dir}/root/compiler/x.mdk" "x = 1\n"
 
 -- `medaka <args>` under `root` with MEDAKA_SEED=7 and `strict` as MEDAKA_STRICT
@@ -4012,3 +4017,106 @@ test "the program of a file's tests ends when `medaka test` is killed" =
         ((_, out, _) => expectEqual "gone" (trim out)))
   else
     expectTrue True
+
+-- An install's root that lacks what a verb reads.  `<dir>/root` holds the library and
+-- what [besides] names, each as the running tree's.
+withPartialRoot : List String ->
+  List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withPartialRoot besides files body = withFixtures files (dir =>
+  let copied = do
+    _ <- runVerb "mkdir" ["\{dir}/root"]
+    traverse
+      (name => runVerb "cp" ["-r", underRoot name, "\{dir}/root/\{name}"])
+      ("stdlib" :: besides)
+  match copied
+    Ok _ => body dir
+    Err e => fail e)
+
+-- `medaka <args>` under `<dir>/root`, where nothing names a compiler but the
+-- command itself.
+underPartialRoot : String ->
+  String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+underPartialRoot dir medaka args =
+  runVerb
+    "env"
+    ([
+        "-u",
+        "MEDAKA",
+        "-u",
+        "MEDAKA_EMITTER",
+        "-u",
+        "MEDAKA_STRICT",
+        "MEDAKA_ROOT=\{dir}/root",
+        medaka,
+      ]
+      ++ args)
+
+passingTest : String
+passingTest = """
+  import test.{expectEqual}
+
+  test "one" = expectEqual 1 1
+  """
+
+test "a root with no runtime is refused once, before any test of any file" =
+  withPartialRoot
+    []
+    [("a_test.mdk", passingTest), ("b_test.mdk", passingTest)]
+    (dir => withSpawn
+      (underPartialRoot dir (medakaBin ()) [
+        "test",
+        "--native",
+        "\{dir}/a_test.mdk",
+        "\{dir}/b_test.mdk",
+      ])
+      (found =>
+        expectEqual
+          (
+            1,
+            "",
+            "medaka test: MEDAKA_ROOT=\{dir}/root has no runtime/medaka_rt.c; `medaka test --engines native` needs a root that holds `stdlib/` and `runtime/`\n",
+          )
+          found))
+
+test "a root that holds the library alone runs the VM engine, by the running medaka" =
+  withPartialRoot
+    []
+    [("a_test.mdk", passingTest)]
+    (dir => withSpawn
+      (underPartialRoot dir (medakaBin ()) [
+        "test",
+        "--engines",
+        "vm",
+        "\{dir}/a_test.mdk",
+      ])
+      ((code, out, err) =>
+        labelFail
+          (out ++ err)
+          (expectAll [
+            expectEqual 0 code,
+            expectTextContainsAll ["1/1 passed"] out,
+          ])))
+
+-- A `medaka` copied with no emitter beside it builds as its own emitter.
+test "a medaka with no emitter beside it builds a program" =
+  withPartialRoot
+    ["runtime", "medaka"]
+    [("main.mdk", "main = println 12345\n")]
+    (dir => withSpawn
+      (underPartialRoot dir "\{dir}/root/medaka" [
+        "build",
+        "\{dir}/main.mdk",
+        "-o",
+        "\{dir}/main",
+      ])
+      ((code, out, err) =>
+        labelFail
+          (out ++ err)
+          (expectAll [
+            expectEqual 0 code,
+            expectEqual (Ok (0, "12345\n", "")) (runVerb "\{dir}/main" []),
+          ])))

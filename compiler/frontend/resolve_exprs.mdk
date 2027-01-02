@@ -5,7 +5,7 @@ import frontend.ast.{
   patBindings, Ident(..), Ns(..), identModule, letBindName, Loc(..), orElseLoc,
   patLoc, writtenLoc, Lit(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
   noDeclLoc, DoStmt(..), InterpPart(..), GuardArm(..), FieldAssign(..),
-  Section(..), FunClause(..), LetBind(..), Expr(..), stripLocE
+  Section(..), FunClause(..), LetBind(..), Expr(..), stripLocE, stripLocP
 }
 import hash_map as HM
 import frontend.ast_walk.{firstExprLoc}
@@ -18,7 +18,8 @@ import frontend.resolve_definitions.{
   clauseArityErrors, funClauseArity
 }
 import frontend.resolve_env.{
-  Env(..), ownersOf, Scope(..), scopeExtend, scopeAdd, lookupValue
+  Env(..), ownersOf, Scope(..), emptyScope, hasCtor, scopeExtend, scopeAdd,
+  lookupValue
 }
 import frontend.resolve_error.{CtorPlace(..), ErrorContext(..), ResError(..)}
 import frontend.resolve_refs.{
@@ -41,7 +42,17 @@ checkPatAt place cur env x0 = go x0
     go (PCon c _ ps) =
       map (withCtorPlace place) (ctorOccurrenceErrs env c cur)
         ++ flatMap (checkPat cur env) ps
-    go (PCons a b) = checkPat cur env a ++ checkPat cur env b
+    go (PCons a b) =
+      optionOrElse
+          (_ => checkPat cur env a)
+          (colonPathError
+            env
+            emptyScope
+            True
+            (orElseLoc (patLoc a) cur)
+            (barePat a)
+            (patHead b))
+        ++ checkPat cur env b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
@@ -205,8 +216,7 @@ checkExpr cur env scope (EIf c t el) =
   checkExpr cur env scope c
     ++ checkExpr cur env scope t
     ++ checkExpr cur env scope el
-checkExpr cur env scope (EBinOp _ a b _) =
-  chainErrors cur env scope a (checkExpr cur env scope b)
+checkExpr cur env scope (e@(EBinOp _ _ _ _)) = chainErrors cur env scope e []
 checkExpr cur env scope (EUnOp _ a _) = checkExpr cur env scope a
 checkExpr cur env scope (EInfix op a b) =
   checkVar cur env scope op
@@ -284,9 +294,67 @@ chainErrors : Option Loc ->
 chainErrors cur0 env scope e0 later0 = go cur0 e0 later0
   where
     go _ (ELoc l e) later = go (Some l) e later
-    go cur (EBinOp _ a b _) later =
-      go cur a (errorsBefore later (checkExpr cur env scope b))
+    go cur (EBinOp op a b _) later =
+      let after = errorsBefore later (checkExpr cur env scope b)
+      let path =
+        if op == "::" then
+          colonPathError
+            env
+            scope
+            False
+            (orElseLoc (firstExprLoc a) cur)
+            (bareName a)
+            (exprHead b)
+        else
+          None
+      match path
+        Some errs => errorsBefore after errs
+        None => go cur a after
     go cur e later = errorsBefore later (checkExpr cur env scope e)
+
+-- The error of `T::C`, a type and one of its constructors written as another language's
+-- path, which reads as a cons: the name alone on its left, at [at], and the first on its
+-- right.  None for any other cons.
+colonPathError : Env ->
+  Scope ->
+  Bool ->
+  Option Loc ->
+  Option String ->
+  Option String ->
+  Option (List ResError)
+colonPathError env scope inPattern at (Some q) (Some c)
+  | hasCtor env c && readsTypeAsModule env scope q c =
+    Some [Within ColonPath (TypeAsQualifier q c inPattern at)]
+colonPathError _ _ _ _ _ _ = None
+
+-- The name that [e] is.
+bareName : Expr -> Option String
+bareName e = match stripLocE e
+  EVar n => Some n
+  _ => None
+
+-- The name that [e] begins with, before its arguments and the rest of a cons: no other
+-- part of it is asked about.
+-- lint-disable-next-line rule-walker-wildcard
+exprHead : Expr -> Option String
+exprHead e = match stripLocE e
+  EApp f _ => exprHead f
+  EBinOp "::" a _ _ => exprHead a
+  _ => bareName e
+
+barePat : Pat -> Option String
+barePat p = match stripLocP p
+  PCon c _ [] => Some c
+  _ => None
+
+-- The same of a pattern.
+-- lint-disable-next-line rule-walker-wildcard
+patHead : Pat -> Option String
+patHead p = match stripLocP p
+  PCon c _ _ => Some c
+  PRec c _ _ _ => Some c
+  PCons first _ => patHead first
+  _ => None
 
 errorsBefore : List ResError -> List ResError -> List ResError
 errorsBefore [] errs = errs

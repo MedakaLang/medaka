@@ -13,7 +13,7 @@ isTextType : Mono -> Bool
 letters : String
 nameOf : Ref TypeNames -> Ref Int -> Int -> String
 nameTaken : String -> TypeNames -> Bool
-namesWithBounds : List AuthResidual -> TypeNames
+namesWithBounds : (Param -> Option String) -> List AuthResidual -> TypeNames
 noTypeNames : TypeNames
 normalize : Mono -> Mono
 normalizeLink : Ref Tyvar -> Mono -> Mono
@@ -41,12 +41,15 @@ ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppGo : Ref TypeNames -> Ref Int -> Int -> Mono -> String
 ppGoal : IfaceRef -> List Mono -> String
 ppMono : Mono -> String
+ppMonoIn : (Param -> Option String) -> Mono -> String
 ppMonosShared : List Mono -> String
+ppPlainScheme : (Param -> Option String) -> Scheme -> String
 ppPredArgsShared : List Mono -> String
 ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
 ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppScheme : Scheme -> String
 ppSchemeCon : List VecObl -> Scheme -> String
+ppSchemeIn : (Param -> Option String) -> List VecObl -> Scheme -> String
 ppTy : Ty -> String
 ppTyAtom : Ty -> String
 ppTyFunArg : Ty -> String

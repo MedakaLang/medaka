@@ -53,8 +53,8 @@
 
      MEDAKA_CONTAINMENT_FULL=1 medaka test compiler/tools/containment_gate_test.mdk
 
-   which takes minutes. It also runs every fixture on the tree evaluator, which
-   otherwise runs only `treeSample`. `unswept` lists each program the sweep
+   which takes minutes, and which the nightly workflow runs. It also runs every
+   fixture on the tree evaluator, which otherwise runs only `treeSample`. `unswept` lists each program the sweep
    leaves out, with the reason. A program the checker refuses has no run: it has
    "reject" in its name or is listed in `refusedPrograms`.
 
@@ -984,6 +984,7 @@ sampled = [
 -- run` does not provide without a policy: run as built binaries.
 sweptNative : List String
 sweptNative = [
+  "guide_scripts/shout",
   "effect_builtin_param_fixtures/qualifier_label_accept",
   "effect_param_fixtures/path_order_accept",
   "native_fixtures/confinement/nul_host_names",
@@ -1062,6 +1063,7 @@ unswept = [
       "int_shift_edges",
       "nested_pattern_locals",
       "platform_and_terminal",
+      "read_pool_jobs",
       "sha256_native_kernel",
       "string_kernel",
       "string_ranges_infix",
@@ -1108,6 +1110,7 @@ refusedPrograms =
       "type_error_plugin",
     ]
     ++ under "effect_builtin_param_fixtures" [
+      "alias_imported_lib",
       "authority_set_surface_launder",
       "prefix_set_variable_launder",
       "qualifier_order_unsigned_whole",
@@ -1154,6 +1157,7 @@ refusedPrograms =
       "top_level_value",
     ]
     ++ [
+      "effect_param_fixtures/given_same_name_modules/main",
       "effect_set_fixtures/set_cap_saturate_ctrl",
       "native_fixtures/confinement/constant_dotdot",
     ]

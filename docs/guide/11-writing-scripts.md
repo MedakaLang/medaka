@@ -1204,7 +1204,10 @@ progress with none of those in between can call `flushStdout ()` to show a line 
 once. When standard output cannot be written, as on a full disk, the script says so
 on standard error and exits with status 1. When its reader has gone away, as in
 `script | head -1`, the script stops at its next write without a message, and the
-shell sees status 141, as from any other tool. A program started with `runCommand`
+shell sees status 141, as from any other tool. A script stopped by SIGTERM or
+Ctrl-C writes what waits in the buffer first, for at most a second, and the shell
+sees status 143 or 130; a built binary that calls C code of its own, or was
+built with `--no-confine`, loses that text. A program started with `runCommand`
 or `process` is stopped the same way when the reader of its own output leaves.
 
 A script that does not start has no status of its own: `medaka run` exits with

@@ -3,8 +3,9 @@
 -- name in one.
 
 import support.foreign_names.{
-  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
-  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, libraryRenames
+  camelCase, exportAliases, foreignCtorAliases, foreignTypeAliases,
+  foreignValueAliases, haskellCtorAliases, haskellTypeAliases,
+  haskellValueAliases, libraryName
 }
 import support.name_index.{nsNames}
 import support.ordmap.{omEmpty, omInsert, omLookup}
@@ -34,9 +35,10 @@ suggestName env scope n =
       ++ foreignValueAliases
       ++ haskellCtorAliases
       ++ foreignCtorAliases
-  match lookupAssoc n aliases
+  let aliased name = lookupAssoc name aliases
+  match orElse (aliased n) (andThen (camelCase n) aliased)
     Some sug => Some sug
-    None => match lookupAssoc n libraryRenames
+    None => match libraryName n
       Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
@@ -66,12 +68,17 @@ suggestExportName exp n =
 -- The name among [names], the exports of module [mid], that another language
 -- calls [n]: a row of the alias tables answers only when the module exports
 -- its right-hand name, and a row of `libraryRenames` only in a module it is
--- meant in.
+-- meant in.  A name in snake case is then looked up in camel case, as the module's
+-- own and as another language's.
 export
 aliasAmong : String -> List String -> String -> Option String
 aliasAmong mid names n =
-  let answers alias = fst alias == n && contains (snd alias) names
-  map snd (find answers (exportAliases mid))
+  let aliased name =
+    let answers alias = fst alias == name && contains (snd alias) names
+    map snd (find answers (exportAliases mid))
+  let camel = camelCase n
+  let own = if any (c => contains c names) camel then camel else None
+  orElse (orElse (aliased n) own) (andThen camel aliased)
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.

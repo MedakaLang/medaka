@@ -35,7 +35,9 @@
    `test/CI-COVERAGE-TOOLS.txt` records why it is reached there rather than
    through a `test/gates.toml` row. -}
 
-import test.{Expectation(..)}
+import fs.{readFile, walkFiles}
+import string.{contains, endsWith, lines, startsWith, stripPrefix}
+import test.{Expectation(..), expectEqual}
 import test_process.{expectFloor, testAssertionCount, underRoot}
 
 {- | Grades one module's floor: its executed-assertion count must be at
@@ -45,6 +47,40 @@ import test_process.{expectFloor, testAssertionCount, underRoot}
 floorExpectation : String -> Int -> <Exec, IO> Expectation
 floorExpectation path floor =
   expectFloor path floor (testAssertionCount (underRoot path) [])
+
+-- `make test` runs the directory `compiler/types` whole, so its files need no name.
+runAsDirectory : String -> Bool
+runAsDirectory path = startsWith "compiler/types/" path
+
+declaresTest : String -> Bool
+declaresTest text =
+  any (l => startsWith "test \"" l || startsWith "prop \"" l) (lines text)
+
+-- The `*_test.mdk` files of `compiler/` that declare a test and that no runner names.
+unrunTests : Unit -> <Env, FileRead> Result String (List String)
+unrunTests () = do
+  make <- mapErr display (readFile (underRoot "Makefile"))
+  gates <- mapErr display (readFile (underRoot "test/gates.toml"))
+  found <- mapErr display (walkFiles (underRoot "compiler"))
+  let named path = contains path make || contains "run = \"\{path}\"" gates
+  let candidates =
+    found
+      |> filter (endsWith "_test.mdk")
+      |> filterMap (stripPrefix (underRoot ""))
+      |> filter (path => not (runAsDirectory path || named path))
+  filterDeclaring candidates
+
+filterDeclaring : List String -> <Env, FileRead> Result String (List String)
+filterDeclaring [] = Ok []
+filterDeclaring (path :: rest) = do
+  text <- mapErr display (readFile (underRoot path))
+  more <- filterDeclaring rest
+  Ok (if declaresTest text then path :: more else more)
+
+{- A test file is outside every entry's import closure, so one that no line of
+   the Makefile and no gate names is run by nobody and can be red unseen. -}
+test "every compiler test file is named by the Makefile or is a gate" =
+  expectEqual (Ok ["compiler/driver/link_libraries_test.mdk"]) (unrunTests ())
 
 test "compiler/tools/gate_cost.mdk executed >= 20 assertions" =
   floorExpectation "compiler/tools/gate_cost.mdk" 20

@@ -67,7 +67,7 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
       dyn.dcModule
       TMethodMismatch
       "method `\{mname}` has type \{written} but its interface declares \{declared}"
-  None => match dyn.dcTupleCall
+  None => match dyn.dcForeignCall
     Some (help, fix) => pushMismatchOncePerExpr dyn a b (Some help) fix
     None => typeMismatchReportJoin dyn a b
 

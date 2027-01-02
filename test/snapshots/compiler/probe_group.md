@@ -1,5 +1,5 @@
 # META
-source_lines=373
+source_lines=375
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -44,7 +44,7 @@ import string.{split, splitOnce}
 import int as Int
 import driver.build_report.{ppBuildReport}
 import driver.build_request.{
-  BuildOptions(..), BuildPaths(..), probeBuildOptions, probeBuildPaths
+  BuildOptions(..), BuildPaths(..), probeBuildOptions
 }
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
@@ -53,7 +53,9 @@ import driver.emit_child.{standInText}
 import driver.load_records.{loadedDigests}
 import driver.loader.{loadProgramFilesE}
 import driver.search_roots.{targetEntryRoots}
-import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
+import tools.probe_backend.{
+  ProbeBackend(..), buildProbe, probeBuildPaths, probeLabel
+}
 import tools.probe_transcript.{
   probeNameNonce, runtimeAlias, runtimeDependencyName, runtimeShimModule
 }
@@ -384,13 +386,13 @@ sourcesAgree own text loaded =
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "loadedDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesE" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeBuildPaths" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
 (DTypeSig true "groupEntryPrefix" (TyCon "String"))
 (DFunDef false "groupEntryPrefix" () (ELit (LString "__tsg_")))
@@ -470,13 +472,13 @@ sourcesAgree own text loaded =
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
-(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "loadedDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesE" false))))
 (DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeBuildPaths" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
 (DTypeSig true "groupEntryPrefix" (TyCon "String"))
 (DFunDef false "groupEntryPrefix" () (ELit (LString "__tsg_")))

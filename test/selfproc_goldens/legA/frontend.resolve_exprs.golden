@@ -1,4 +1,6 @@
 assignedField : FieldAssign -> String
+bareName : Expr -> Option String
+barePat : Pat -> Option String
 chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
 checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
@@ -21,8 +23,10 @@ checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
 checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
+colonPathError : Env -> Scope -> Bool -> Option Loc -> Option String -> Option String -> Option (List ResError)
 conversionNotes : List (String, String)
 errorsBefore : List ResError -> List ResError -> List ResError
+exprHead : Expr -> Option String
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
 fieldsOwnedBy : (String, String) -> HashMap String (List (String, String)) -> List String
 foreignCallOf : Expr -> Expr -> ResError -> ResError
@@ -34,6 +38,7 @@ lastInCall : Expr -> Expr
 letSiteLoc : Loc -> Option Loc -> Option Loc
 orBinderErrors : Option Loc -> List Pat -> List ResError
 ownsAField : (String, String) -> HashMap String (List (String, String)) -> Bool
+patHead : Pat -> Option String
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recPatFieldName : RecPatField -> String

@@ -34,6 +34,7 @@ OPEN_SITES = {
     'mdk_rgn_stats_open': ['open'],
     'mdk_performed_on': ['open'],
     'mdk_confine_rule': ['open'],
+    'mdk_start_refused': ['open'],
     'mdk_confine_temp_empty': ['openat'],
     'mdk_confine_temp_make': ['open', 'openat'],
     'mdk_temp_file': ['open'],

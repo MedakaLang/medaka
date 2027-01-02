@@ -472,7 +472,10 @@ snapshotFrom : StoreFor ->
 snapshotFrom storeFor buffers session stdlibDir root =
   let files = gatherFiles buffers stdlibDir root
   let id = digestOf root files
-  match find (s => s.snId == id && s.snRoot == root) !session
+  -- [id] says nothing of the files a walk cut short did not read, and a check may
+  -- have read one of them, so what was found then can be out of date.
+  let isSame s = files.flWhole && s.snId == id && s.snRoot == root
+  match find isSame !session
     Some snap =>
       session := snap :: filter (s => s.snId /= id) !session
       snap
@@ -682,10 +685,20 @@ filesOf : HashMap String String ->
 filesOf texts seen second whole closed isLibrary pkg =
   let (paths, complete) = enumerateWithin walkLimit closed pkg.pkRoot
   if not complete then whole := False
+  let found = map (path => (path, canonicalOrSelf path)) paths
+  -- A file is held under its own path, and a link to it gives a second one, whichever
+  -- the walk met first.
+  let top = canonicalOrSelf pkg.pkRoot
+  let isOwn (path, real) =
+    map (rest => "\{top}/\{rest}") (stripPrefix "\{pkg.pkRoot}/" path)
+      == Some real
+  let held = hmNew ()
+  each ((path, real) => if isOwn (path, real) then hmSet real path held) found
+  let isSecond path real =
+    isSome (hmGet real seen) || any (/= path) (hmGet real held)
   filterMap
-    (path =>
-      let real = canonicalOrSelf path
-      if isSome (hmGet real seen) then
+    ((path, real) =>
+      if isSecond path real then
         if not isLibrary then second := (path, real) :: !second
         None
       else if isLibrary && endsWith "_test.mdk" path then
@@ -701,7 +714,7 @@ filesOf texts seen second whole closed isLibrary pkg =
             Some text => Some text
             None => toOption (readFile path),
         })
-    paths
+    found
 
 digestOfText : Option String -> String
 digestOfText text = optionOr "?" (map hashStringHex text)

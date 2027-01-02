@@ -1,0 +1,71 @@
+import fs.{createSymlink}
+import string.{trim}
+
+-- Points a link of the tree `test/exec_bound_test.mdk` lays out somewhere else
+-- while the bounds of `main` are in force.  `app/current` leads from one release
+-- to the next, inside what the row names.  `own/l` and `pat/l` are links that
+-- elements of the row are written through: once they lead elsewhere, no answer
+-- may tell whether the place their new target names is there.
+
+ran : Result String (Int, String, String) -> String
+ran (Err e) = e
+ran (Ok (0, out, _)) = trim out
+ran (Ok (code, out, _)) = "exit \{intToString code}: \{debug out}"
+
+got : Result String String -> String
+got (Err e) = e
+got (Ok text) = trim text
+
+inApp : String -> <Exec "./app/*", FileRead "app/*"> String
+inApp at =
+  "\{ran (runCommand "./app/\{at}/tool" [])}; \{got (readFile "app/\{at}/conf")}"
+
+-- Its elements are taken each time it is entered.
+current : Unit ->
+  <Exec "./app/current/tool", FileRead "app/current/conf"> String
+current () =
+  "\{ran (runCommand "./app/current/tool" [])}; \{got (readFile "app/current/conf")}"
+
+release : String -> <FileLink, FileWrite "app/*"> Unit
+release n =
+  bestEffort
+    "the link made next fails if this one stays"
+    (removeFile "app/current")
+  match createSymlink "releases/\{n}" "app/current"
+    Ok _ => ()
+    Err e => panic (debug e)
+
+own : Unit -> <Exec "./own/l/tool", FileRead "own/l/conf"> String
+own () = "\{ran (runCommand "./own/l/tool" [])}; \{got (readFile "own/l/conf")}"
+
+pattern : Unit -> <Exec "./pat/l/*", FileRead "pat/l/*"> String
+pattern () =
+  "\{ran (runCommand "./pat/l/tool" [])}; \{got (readFile "pat/l/conf")}"
+
+-- `own/l` and `pat/l`, through `other/[place]` and back to what they led to.
+through : String -> <FileLink, FileWrite "own/*", FileWrite "pat/*"> Unit
+through place =
+  bestEffort "the link made next fails if this one stays" (removeFile "own/l")
+  bestEffort "the link made next fails if this one stays" (removeFile "pat/l")
+  match (
+    createSymlink "../other/\{place}/../../own/kept" "own/l",
+    createSymlink "../other/\{place}/../../pat/kept" "pat/l",
+  )
+    (Ok _, Ok _) => ()
+    (made, _) => panic (debug made)
+
+main : <Exec "./app/*", Exec "./own/l/tool", Exec "./pat/l/*", FileLink, FileRead "app/*", FileRead "own/l/conf", FileRead "pat/l/*", FileWrite "app/*", FileWrite "own/*", FileWrite "pat/*", Stdout> Unit
+main =
+  println "release 7: \{inApp "current"}"
+  println "release 7, by its own element: \{current ()}"
+  println "an exact element: \{own ()}"
+  println "a pattern: \{pattern ()}"
+  release "8"
+  println "release 8: \{inApp "current"}"
+  println "release 8, by its own element: \{current ()}"
+  through "there"
+  println "an exact element, by a place that is there: \{own ()}"
+  println "a pattern, by a place that is there: \{pattern ()}"
+  through "nowhere"
+  println "an exact element, by an absent place: \{own ()}"
+  println "a pattern, by an absent place: \{pattern ()}"

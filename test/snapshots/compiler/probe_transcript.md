@@ -1,5 +1,5 @@
 # META
-source_lines=786
+source_lines=798
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -69,6 +69,7 @@ import frontend.lexer.{
   lineStartsOf,
   offsetToLineColFast,
 }
+import support.path.{joinPath}
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import string.{contains, indexOf, replaceAll, stripPrefix, trimAscii}
@@ -92,6 +93,17 @@ public export data Section = Section {
 export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
+
+-- The `medaka` a run starts for its workers and probes: the binary the user ran when
+-- this process is the `medaka test` CLI, the one caller that adopts a run seed
+-- (`test_seed.initTestSeed`), so that the verdicts are that binary's own whatever
+-- library [root] holds.  A test or a probe that links this module is not the CLI: its
+-- children are the one at the root.
+export
+runningMedaka : String -> <IO> String
+runningMedaka root = match !testSeedRef
+  Some _ => executablePath ()
+  None => joinPath root "medaka"
 
 -- A policy file as the run read it: the name it was given by, and its text.
 public export data PolicySource = PolicySource {
@@ -791,6 +803,7 @@ applyEdit _ (UnitArg _ col) l =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "trimAscii" false))))
@@ -799,6 +812,8 @@ applyEdit _ (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "runningMedaka" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "runningMedaka" ((PVar "root")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))))
 (DData Public "PolicySource" () ((variant "PolicySource" (ConNamed (field "psFile" (TyCon "String")) (field "psText" (TyCon "String"))))) ())
 (DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "PolicySource"))))
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
@@ -985,6 +1000,7 @@ applyEdit _ (UnitArg _ col) l =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "trimAscii" false))))
@@ -993,6 +1009,8 @@ applyEdit _ (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "runningMedaka" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "runningMedaka" ((PVar "root")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))))
 (DData Public "PolicySource" () ((variant "PolicySource" (ConNamed (field "psFile" (TyCon "String")) (field "psText" (TyCon "String"))))) ())
 (DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "PolicySource"))))
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))

@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 
 import frontend.parse_hints.{matchContinuationHint}
 import frontend.parse_prescan.{letMutRemovedMsg}
-import frontend.parse_foreign.{recordNeedsCtorMsg}
+import frontend.parse_foreign.{recordNeedsCtorMsg, recordParamMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark, runPWith,
   contextTokens, contextOffsets, contextLineStarts, contextHasTab, contextP,
@@ -42,7 +42,7 @@ import frontend.parse_names.{
 }
 import frontend.parse_patterns.{
   lamParamPats, exprToParams, exprToPat, punLabel, stripLoc, stripLoc1,
-  isIntMinLit, asAtOrElse, noPatternHere, recordParamMsg, parseArmPat, parsePat,
+  isIntMinLit, asAtOrElse, noPatternHere, parseArmPat, parsePat,
   reservedKeywordMsg, parseParamPat
 }
 import frontend.parse_types.{annotTail, parseTy}
@@ -2448,7 +2448,7 @@ fieldPathExtend None _ = None
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
 (DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
-(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false) (mem "recordParamMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
@@ -2458,7 +2458,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
-(DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
+(DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
 (DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EVar "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))
@@ -3182,7 +3182,7 @@ fieldPathExtend None _ = None
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
 (DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
-(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false) (mem "recordParamMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
@@ -3192,7 +3192,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
-(DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
+(DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
 (DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))

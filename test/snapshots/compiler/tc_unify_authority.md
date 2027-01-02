@@ -1,5 +1,5 @@
 # META
-source_lines=370
+source_lines=376
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify_authority: unification over authorities and the indices of a type: equating two,
@@ -218,23 +218,26 @@ wantAuthority mctx lower upper = wantAuthorityWith mctx False lower upper
 export
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantAuthorityWith mctx exact lower upper =
-  wantAuthorityFrom mctx None exact lower upper
+  wantAuthorityFrom mctx None None exact lower upper
 
 -- [origin]: the binding whose scheme carried this obligation as a residual,
--- when it is one re-emitted at a use of that binding.
+-- when it is one re-emitted at a use of that binding.  [reading]: the authority of the
+-- value, where [lower] is the top it is read as in another order.
 -- Against a Product tuple that holds variables the obligation is one per axis
 -- (`authSplit`), so a variable on an axis is solved from its own axis.
 export
 wantAuthorityFrom : ModuleCtx ->
   Option String ->
+  Option Authority ->
   Bool ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityFrom mctx origin exact lower upper =
+wantAuthorityFrom mctx origin reading exact lower upper =
   let demand = if exact then IndexMatch else Inclusion
   let want =
-    pair => wantAuthorityOne mctx None origin demand (fst pair) (snd pair)
+    pair =>
+      wantAuthorityOne mctx None origin reading demand (fst pair) (snd pair)
   fold
     (_ pair =>
       want pair
@@ -270,7 +273,8 @@ wantIndexHalf : ModuleCtx ->
 wantIndexHalf mctx label covering lower upper =
   let demand = if covering then IndexCover else IndexMatch
   fold
-    (_ pair => wantAuthorityOne mctx label None demand (fst pair) (snd pair))
+    (_ pair =>
+      wantAuthorityOne mctx label None None demand (fst pair) (snd pair))
     ()
     (authSplit lower upper)
 
@@ -294,16 +298,18 @@ isCovering _ = False
 wantAuthorityOne : ModuleCtx ->
   Option String ->
   Option String ->
+  Option Authority ->
   AuthorityDemand ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityOne mctx label origin demand lower upper
+wantAuthorityOne mctx label origin reading demand lower upper
   | EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries =
     EffectSolver.recordAuthorityAt
       mctx.mcCells.effectSummaries
       label
       origin
+      reading
       (isIndexHalf demand)
       (obligationSiteHere mctx (isCovering demand))
       (authNorm lower)
@@ -417,13 +423,13 @@ widenOpenedFor mctx level q =
 (DTypeSig true "wantAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "wantAuthority" ((PVar "mctx") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "False")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "wantAuthorityWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
-(DFunDef false "wantAuthorityWith" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EVar "exact")) (EVar "lower")) (EVar "upper")))
-(DTypeSig true "wantAuthorityFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
-(DFunDef false "wantAuthorityFrom" ((PVar "mctx") (PVar "origin") (PVar "exact") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "exact") (EVar "IndexMatch") (EVar "Inclusion"))) (DoLet false false (PVar "want") (ELam ((PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "None")) (EVar "origin")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "pair")) (EBlock (DoExpr (EApp (EVar "want") (EVar "pair"))) (DoExpr (EIf (EApp (EVar "not") (EVar "exact")) (EApp (EApp (EVar "each") (EVar "want")) (EApp (EVar "pathReading") (EVar "pair"))) (ELit LUnit)))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
+(DFunDef false "wantAuthorityWith" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EVar "None")) (EVar "exact")) (EVar "lower")) (EVar "upper")))
+(DTypeSig true "wantAuthorityFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
+(DFunDef false "wantAuthorityFrom" ((PVar "mctx") (PVar "origin") (PVar "reading") (PVar "exact") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "exact") (EVar "IndexMatch") (EVar "Inclusion"))) (DoLet false false (PVar "want") (ELam ((PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "None")) (EVar "origin")) (EVar "reading")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "pair")) (EBlock (DoExpr (EApp (EVar "want") (EVar "pair"))) (DoExpr (EIf (EApp (EVar "not") (EVar "exact")) (EApp (EApp (EVar "each") (EVar "want")) (EApp (EVar "pathReading") (EVar "pair"))) (ELit LUnit)))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
 (DTypeSig false "pathReading" (TyFun (TyTuple (TyCon "Authority") (TyCon "Authority")) (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyCon "Authority")))))
 (DFunDef false "pathReading" ((PTuple (PVar "lower") (PVar "upper"))) (EBlock (DoLet false false (PVar "asPath") (EApp (EApp (EVar "authRetag") (EApp (EVar "PPath") (EVar "None"))) (EVar "upper"))) (DoLet false false (PVar "textAdmits") (EBinOp "||" (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper")) (EApp (EVar "isNone") (EApp (EVar "authConsts") (EApp (EVar "authNorm") (EVar "lower")))))) (DoExpr (EMatch (EApp (EVar "authConsts") (EApp (EVar "authNorm") (EVar "upper"))) (arm (PCon "Some" (PCons (PCon "PPrefix" (PCon "Some" PWild)) PWild)) () (EIf (EBinOp "&&" (EVar "textAdmits") (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "asPath")))) (EListLit (ETuple (EVar "lower") (EVar "asPath"))) (EListLit))) (arm PWild () (EListLit))))))
 (DTypeSig true "wantIndexHalf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
-(DFunDef false "wantIndexHalf" ((PVar "mctx") (PVar "label") (PVar "covering") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "covering") (EVar "IndexCover") (EVar "IndexMatch"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "label")) (EVar "None")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
+(DFunDef false "wantIndexHalf" ((PVar "mctx") (PVar "label") (PVar "covering") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "covering") (EVar "IndexCover") (EVar "IndexMatch"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "label")) (EVar "None")) (EVar "None")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
 (DData Private "AuthorityDemand" () ((variant "Inclusion" (ConPos)) (variant "IndexMatch" (ConPos)) (variant "IndexCover" (ConPos))) ())
 (DTypeSig false "isIndexHalf" (TyFun (TyCon "AuthorityDemand") (TyCon "Bool")))
 (DFunDef false "isIndexHalf" ((PCon "Inclusion")) (EVar "False"))
@@ -431,8 +437,8 @@ widenOpenedFor mctx level q =
 (DTypeSig false "isCovering" (TyFun (TyCon "AuthorityDemand") (TyCon "Bool")))
 (DFunDef false "isCovering" ((PCon "IndexCover")) (EVar "True"))
 (DFunDef false "isCovering" (PWild) (EVar "False"))
-(DTypeSig false "wantAuthorityOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "AuthorityDemand") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
-(DFunDef false "wantAuthorityOne" ((PVar "mctx") (PVar "label") (PVar "origin") (PVar "demand") (PVar "lower") (PVar "upper")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordAuthorityAt") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "label")) (EVar "origin")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand")))) (EApp (EVar "authNorm") (EVar "lower"))) (EApp (EVar "authNorm") (EVar "upper"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EVar "label")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "authHolds") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EVar "label")) (EApp (EVar "not") (EApp (EVar "isIndexHalf") (EVar "demand")))) (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "solveFlexibleUpper") (EVar "mctx")) (EVar "lower")) (EVar "upper")) (arm (PCon "True") () (ELit LUnit)) (arm (PCon "False") () (EIf (EApp (EVar "isIndexHalf") (EVar "demand")) (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lower")) (EVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "reportAuthorityFailure") (EVar "mctx")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "origin")) (EVar "lower")) (EVar "upper"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "wantAuthorityOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyFun (TyCon "AuthorityDemand") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))))
+(DFunDef false "wantAuthorityOne" ((PVar "mctx") (PVar "label") (PVar "origin") (PVar "reading") (PVar "demand") (PVar "lower") (PVar "upper")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordAuthorityAt") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "label")) (EVar "origin")) (EVar "reading")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand")))) (EApp (EVar "authNorm") (EVar "lower"))) (EApp (EVar "authNorm") (EVar "upper"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EVar "label")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "authHolds") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EVar "label")) (EApp (EVar "not") (EApp (EVar "isIndexHalf") (EVar "demand")))) (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "solveFlexibleUpper") (EVar "mctx")) (EVar "lower")) (EVar "upper")) (arm (PCon "True") () (ELit LUnit)) (arm (PCon "False") () (EIf (EApp (EVar "isIndexHalf") (EVar "demand")) (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lower")) (EVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "reportAuthorityFailure") (EVar "mctx")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "origin")) (EVar "lower")) (EVar "upper"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "solveFlexibleUpper" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool")))))
 (DFunDef false "solveFlexibleUpper" ((PVar "mctx") (PVar "lower") (PVar "upper")) (EMatch (EApp (EVar "authNorm") (EVar "upper")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "False") (EMatch (EApp (EApp (EVar "withoutVar") (EVar "cell")) (EVar "lower")) (arm (PList) () (EVar "True")) (arm (PVar "rest") () (EBlock (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EApp (EApp (EVar "widenOpenedFor") (EVar "mctx")) (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authJoinAll") (EVar "rest"))))) (DoExpr (EVar "True"))))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "withoutVar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
@@ -484,13 +490,13 @@ widenOpenedFor mctx level q =
 (DTypeSig true "wantAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "wantAuthority" ((PVar "mctx") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "False")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "wantAuthorityWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))
-(DFunDef false "wantAuthorityWith" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EVar "exact")) (EVar "lower")) (EVar "upper")))
-(DTypeSig true "wantAuthorityFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
-(DFunDef false "wantAuthorityFrom" ((PVar "mctx") (PVar "origin") (PVar "exact") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "exact") (EVar "IndexMatch") (EVar "Inclusion"))) (DoLet false false (PVar "want") (ELam ((PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "None")) (EVar "origin")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "pair")) (EBlock (DoExpr (EApp (EVar "want") (EVar "pair"))) (DoExpr (EIf (EApp (EVar "not") (EVar "exact")) (EApp (EApp (EDictApp "each") (EVar "want")) (EApp (EVar "pathReading") (EVar "pair"))) (ELit LUnit)))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
+(DFunDef false "wantAuthorityWith" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityFrom") (EVar "mctx")) (EVar "None")) (EVar "None")) (EVar "exact")) (EVar "lower")) (EVar "upper")))
+(DTypeSig true "wantAuthorityFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
+(DFunDef false "wantAuthorityFrom" ((PVar "mctx") (PVar "origin") (PVar "reading") (PVar "exact") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "exact") (EVar "IndexMatch") (EVar "Inclusion"))) (DoLet false false (PVar "want") (ELam ((PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "None")) (EVar "origin")) (EVar "reading")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "pair")) (EBlock (DoExpr (EApp (EVar "want") (EVar "pair"))) (DoExpr (EIf (EApp (EVar "not") (EVar "exact")) (EApp (EApp (EDictApp "each") (EVar "want")) (EApp (EVar "pathReading") (EVar "pair"))) (ELit LUnit)))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
 (DTypeSig false "pathReading" (TyFun (TyTuple (TyCon "Authority") (TyCon "Authority")) (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyCon "Authority")))))
 (DFunDef false "pathReading" ((PTuple (PVar "lower") (PVar "upper"))) (EBlock (DoLet false false (PVar "asPath") (EApp (EApp (EVar "authRetag") (EApp (EVar "PPath") (EVar "None"))) (EVar "upper"))) (DoLet false false (PVar "textAdmits") (EBinOp "||" (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper")) (EApp (EVar "isNone") (EApp (EVar "authConsts") (EApp (EVar "authNorm") (EVar "lower")))))) (DoExpr (EMatch (EApp (EVar "authConsts") (EApp (EVar "authNorm") (EVar "upper"))) (arm (PCon "Some" (PCons (PCon "PPrefix" (PCon "Some" PWild)) PWild)) () (EIf (EBinOp "&&" (EVar "textAdmits") (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "asPath")))) (EListLit (ETuple (EVar "lower") (EVar "asPath"))) (EListLit))) (arm PWild () (EListLit))))))
 (DTypeSig true "wantIndexHalf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
-(DFunDef false "wantIndexHalf" ((PVar "mctx") (PVar "label") (PVar "covering") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "covering") (EVar "IndexCover") (EVar "IndexMatch"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "label")) (EVar "None")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
+(DFunDef false "wantIndexHalf" ((PVar "mctx") (PVar "label") (PVar "covering") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "demand") (EIf (EVar "covering") (EVar "IndexCover") (EVar "IndexMatch"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "pair")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wantAuthorityOne") (EVar "mctx")) (EVar "label")) (EVar "None")) (EVar "None")) (EVar "demand")) (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (ELit LUnit)) (EApp (EApp (EVar "authSplit") (EVar "lower")) (EVar "upper"))))))
 (DData Private "AuthorityDemand" () ((variant "Inclusion" (ConPos)) (variant "IndexMatch" (ConPos)) (variant "IndexCover" (ConPos))) ())
 (DTypeSig false "isIndexHalf" (TyFun (TyCon "AuthorityDemand") (TyCon "Bool")))
 (DFunDef false "isIndexHalf" ((PCon "Inclusion")) (EVar "False"))
@@ -498,8 +504,8 @@ widenOpenedFor mctx level q =
 (DTypeSig false "isCovering" (TyFun (TyCon "AuthorityDemand") (TyCon "Bool")))
 (DFunDef false "isCovering" ((PCon "IndexCover")) (EVar "True"))
 (DFunDef false "isCovering" (PWild) (EVar "False"))
-(DTypeSig false "wantAuthorityOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "AuthorityDemand") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
-(DFunDef false "wantAuthorityOne" ((PVar "mctx") (PVar "label") (PVar "origin") (PVar "demand") (PVar "lower") (PVar "upper")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordAuthorityAt") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "label")) (EVar "origin")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand")))) (EApp (EVar "authNorm") (EVar "lower"))) (EApp (EVar "authNorm") (EVar "upper"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EVar "label")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "authHolds") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EVar "label")) (EApp (EVar "not") (EApp (EVar "isIndexHalf") (EVar "demand")))) (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "solveFlexibleUpper") (EVar "mctx")) (EVar "lower")) (EVar "upper")) (arm (PCon "True") () (ELit LUnit)) (arm (PCon "False") () (EIf (EApp (EVar "isIndexHalf") (EVar "demand")) (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lower")) (EVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "reportAuthorityFailure") (EVar "mctx")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "origin")) (EVar "lower")) (EVar "upper"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "wantAuthorityOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyFun (TyCon "AuthorityDemand") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))))
+(DFunDef false "wantAuthorityOne" ((PVar "mctx") (PVar "label") (PVar "origin") (PVar "reading") (PVar "demand") (PVar "lower") (PVar "upper")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordAuthorityAt") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "label")) (EVar "origin")) (EVar "reading")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand")))) (EApp (EVar "authNorm") (EVar "lower"))) (EApp (EVar "authNorm") (EVar "upper"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EVar "label")) (EApp (EVar "isIndexHalf") (EVar "demand"))) (EApp (EApp (EVar "authHolds") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EVar "label")) (EApp (EVar "not") (EApp (EVar "isIndexHalf") (EVar "demand")))) (EApp (EApp (EVar "authSub") (EVar "lower")) (EVar "upper"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "solveFlexibleUpper") (EVar "mctx")) (EVar "lower")) (EVar "upper")) (arm (PCon "True") () (ELit LUnit)) (arm (PCon "False") () (EIf (EApp (EVar "isIndexHalf") (EVar "demand")) (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EApp (EVar "isCovering") (EVar "demand"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lower")) (EVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "reportAuthorityFailure") (EVar "mctx")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "origin")) (EVar "lower")) (EVar "upper"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "solveFlexibleUpper" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool")))))
 (DFunDef false "solveFlexibleUpper" ((PVar "mctx") (PVar "lower") (PVar "upper")) (EMatch (EApp (EVar "authNorm") (EVar "upper")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "False") (EMatch (EApp (EApp (EVar "withoutVar") (EVar "cell")) (EVar "lower")) (arm (PList) () (EVar "True")) (arm (PVar "rest") () (EBlock (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EApp (EApp (EVar "widenOpenedFor") (EVar "mctx")) (EApp (EVar "authvarLevel") (EVar "cell"))) (EApp (EVar "authJoinAll") (EVar "rest"))))) (DoExpr (EVar "True"))))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "withoutVar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
