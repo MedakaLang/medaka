@@ -837,11 +837,11 @@ test "an effect leak names the signature only when the binding's own body exceed
     [
       [
         Some
-          "`f`'s signature declares no effects; write `<Audit>` before its result type, or leave the signature off",
+          "`f`'s signature declares no effects; write `<Audit>` before its result type, or leave the signature off; `Audit` comes from `emitAudit`",
       ],
       [
         Some
-          "`f`'s signature declares <Other>, and a signature names every effect its body performs",
+          "`f`'s signature declares <Other>, and a signature names every effect its body performs; `Audit` comes from `emitAudit`",
       ],
       [None],
       [None],
@@ -881,15 +881,15 @@ test "an effect leak names the signature when the label's parameter comes from a
     [
       [
         Some
-          "`f`'s signature declares no effects; write `<FileRead>` before its result type, or leave the signature off",
+          "`f`'s signature declares no effects; write `<FileRead>` before its result type, or leave the signature off; `FileRead` comes from `readIt`",
       ],
       [
         Some
-          "`f`'s signature declares no effects; write `<FileRead \"a.txt\">` before its result type, or leave the signature off",
+          "`f`'s signature declares no effects; write `<FileRead \"a.txt\">` before its result type, or leave the signature off; `FileRead` comes from `readIt`",
       ],
       [
         Some
-          "`f`'s signature declares <Audit>, and a signature names every effect its body performs",
+          "`f`'s signature declares <Audit>, and a signature names every effect its body performs; `FileRead` comes from `readIt`",
       ],
       [None],
     ]
@@ -3097,7 +3097,10 @@ test "a clause's effects are held to the row on its last parameter's arrow" =
           """),
       -- The signature declares the label, on another arrow.
       expectEqual
-        [None]
+        [
+          Some
+            "`Audit` comes from `emitAudit`, and the signature of `f` does not allow it there",
+        ]
         (helpsFor """
           f : Unit -> <Audit> Unit -> Unit
           f _ _ = emitAudit ()

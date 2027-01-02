@@ -580,13 +580,6 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
       reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
         (Some KType, fty),
       ]
-    go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
-      checkAuthorityKindLabels mctx ks
-      checkAliasPatternSlots mctx (zip ps ks) rhs
-      checkHeadKinds mctx n nloc ps ks [rhs]
-      reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
-        (Some KType, rhs),
-      ]
     go (DInterface { name, typarams, typaramKinds, supers, methods, ifaceOrigin = o, ... }) =
       checkIfaceHeadKinds
         mctx
@@ -607,6 +600,21 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
     go (DExtern (ExternDecl { edTy = ty, edLoc = loc })) =
       reportMixedVariables mctx [] (Some loc) [ty]
       reportWrittenKinds mctx sc [] (Some loc) [(Some KType, ty)]
+    go _ = ()
+
+-- The kinds of an alias's head and right-hand side, [sc] the module's.
+export
+checkAliasKinds : ModuleCtx -> KindScope -> Decl -> Unit
+checkAliasKinds mctx sc d0 = go d0
+  where
+    go (DAttrib _ d) = go d
+    go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
+      checkAuthorityKindLabels mctx ks
+      checkAliasPatternSlots mctx (zip ps ks) rhs
+      checkHeadKinds mctx n nloc ps ks [rhs]
+      reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
+        (Some KType, rhs),
+      ]
     go _ = ()
 
 -- An alias parameter of an ordinary `Authority L` kind admits an exact
@@ -1685,10 +1693,10 @@ returnRowE : ModuleCtx ->
   Ty ->
   (EffRow, SigVars, List (String, Mono), Ty)
 returnRowE mctx etbl tvs ty = match leadingRowE mctx etbl tvs ty
-  Some (labels, tail, etbl2, tvs2, inner) =>
+  Some (labels, tail, etbl2, tvs2, inner) => throughAlias mctx etbl etbl2 (_ =>
     let row = writtenRowE mctx etbl2 labels tail
     let under = underRowsE mctx labels tail etbl2 tvs2 inner
-    (row, under.stSigVars, under.stVars, under.stTy)
+    (row, under.stSigVars, under.stVars, under.stTy))
   None => (pureRow, etbl, tvs, ty)
 
 -- A written row is read in two places: before an arrow's result
@@ -1732,7 +1740,7 @@ leadsWithRow aliases ty =
 
 -- A written type with the scope it converts in: its row variables and
 -- authority binders, and the variable each written name has.
-data ScopedTy = ScopedTy {
+public export data ScopedTy = ScopedTy {
   stSigVars : SigVars,
   stVars : List (String, Mono),
   stTy : Ty,
@@ -1896,6 +1904,7 @@ readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
 readForReports _ _ _ (TyVar _) = ()
 readForReports mctx etbl tvs arg = reported (fromAstTypeE mctx etbl tvs arg)
 
+export
 reported : Mono -> Unit
 reported _ = ()
 
@@ -1937,10 +1946,14 @@ fromAstTypeE mctx etbl tvs written =
   refuseContextRows mctx etbl tvs written
   let ty = underContext written
   match leadingRowE mctx etbl tvs ty
-    Some (labels, tail, etbl2, tvs2, inner) =>
-      checkEffectAtoms mctx labels
-      let under = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx under.stSigVars under.stVars under.stTy
+    Some (labels, tail, etbl2, tvs2, inner) => throughAlias
+      mctx
+      etbl
+      etbl2
+      (_ =>
+        checkEffectAtoms mctx labels
+        let under = underRowsE mctx labels tail etbl2 tvs2 inner
+        fromAstPartE mctx under.stSigVars under.stVars under.stTy)
     None => fromAstPartE mctx etbl tvs ty
 
 -- A type in a place where no reader takes a row: everything under a type's
@@ -1993,7 +2006,10 @@ fromAstPartE mctx etbl tvs (TyApp a b) = match tyAppSpine (TyApp a b)
 fromAstPartE mctx etbl tvs (TyFun a b) =
   let domain = fromAstDomainE mctx etbl tvs a
   let (row, etbl2, tvs2, under) = returnRowE mctx etbl tvs b
-  TFun domain row (fromAstPartE mctx etbl2 tvs2 under)
+  TFun
+    domain
+    row
+    (throughAlias mctx etbl etbl2 (_ => fromAstPartE mctx etbl2 tvs2 under))
 fromAstPartE mctx etbl tvs (TyTuple ts) =
   tupleMono (map (fromAstPartE mctx etbl tvs) ts)
 fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
@@ -2310,11 +2326,21 @@ aliasPartE mctx etbl tvs use written =
   let rhs = locateTyAt use.auLoc written
   match leadingRowE mctx etbl tvs rhs
     Some (labels, tail, etbl2, tvs2, inner) =>
-      checkEffectAtoms mctx labels
       refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
-      let under = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx under.stSigVars under.stVars under.stTy
-    None => fromAstPartE mctx etbl tvs rhs
+      leavingSaidErrors mctx (_ =>
+        checkEffectAtoms mctx labels
+        let under = underRowsE mctx labels tail etbl2 tvs2 inner
+        fromAstPartE mctx under.stSigVars under.stVars under.stTy)
+    None => leavingSaidErrors mctx (_ => fromAstPartE mctx etbl tvs rhs)
+
+-- [k], which reads a part of a type written in the scope [etbl].  Where the scope
+-- [under] the part stands in is an alias's, the part is the text of that alias: it was
+-- judged where the alias is declared (`checkAliasKinds`, `judgeAliases` in
+-- `compiler/types/tc_decls.mdk`), so a use says only what was not said of it there.
+throughAlias : ModuleCtx -> SigVars -> SigVars -> (Unit -> a) -> a
+throughAlias mctx etbl under k = match (under.svAlias, etbl.svAlias)
+  (Some _, None) => leavingSaidErrors mctx k
+  _ => k ()
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
 -- with the alias's parameters bound to the arguments (alias parameters shadow
@@ -2358,6 +2384,7 @@ aliasUseOf mctx etbl key n loc params args = AliasUse {
 -- (`writtenBindingForce`, `returnRowE`) look through an alias with this, so
 -- they read the row `fromAstTypeE` elaborates.  A misapplied alias is not
 -- looked through; `fromAstTypeApp` reports it.
+export
 aliasScopeE : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->

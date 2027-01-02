@@ -83,9 +83,9 @@ import types.tc_occurrence.{
   recordNegatedLitRange, recordUnopSite, siteHeadCell, siteRouteCell
 }
 import types.tc_expr_shape.{
-  stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName, endsInLambda,
-  endsIn, appSpineExpr, plainAppHead, lamUnderLoc, sourceBindingArity,
-  isOmittedElse, valueSpanLoc
+  stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName,
+  takesAPartsValue, endsIn, appSpineExpr, plainAppHead, lamUnderLoc,
+  sourceBindingArity, isOmittedElse, valueSpanLoc
 }
 import types.tc_pat.{
   bindParams, bindPat, closeExistentialScope, extendPatVars, inferPat,
@@ -113,7 +113,8 @@ import types.tc_vars.{
 }
 import types.tc_value_slots.{
   builtAt, givesSlots, partInto, meetsBuilt, returningAtSlots, parameterSlot,
-  isArrow, funDomain, argumentInto, argumentIntoOrd, checkedInto, storedAt
+  funDomain, argumentInto, argumentIntoOrd, checkedInto, joinDeclared,
+  returnedInto, storedAt
 }
 import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsSince}
 import support.diag_codes.{DiagCode(..)}
@@ -799,9 +800,7 @@ inferExpected env (ETuple es) expected =
     infer env (ETuple es)
 inferExpected env (EHeadAnnot e ty) expected = inferPinnedAt env e ty expected
 inferExpected env e expected
-  | isArrow expected && endsInLambda e = inferTails env (Some expected) e
-  | not (buildsValue e) && endsIn buildsValue e && givesSlots expected =
-    inferTails env (Some expected) e
+  | takesAPartsValue e = inferTails env (Some expected) e
   | otherwise = inferResultFirst env e expected
 
 -- The members of a list literal, each checked into [elem], the type the
@@ -834,7 +833,7 @@ inferTupleAt env es slots =
 
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
 checkedEach env es slots =
-  zipWith (e slot => (exprLoc e, inferPart env e slot)) es slots
+  zipWith (e slot => (valueSpanLoc e, inferPart env e slot)) es slots
 
 -- A part of a new value at its slot.  Only a part that builds a value itself is
 -- read against the slot, which gives its own parts theirs; any other part is
@@ -921,9 +920,10 @@ pipedArgument env x ft expected = match normalize ft
   _ => infer env x
 
 -- An expression whose value is one of its parts' (EFFECTS-SEMANTICS §4.1): a
--- lambda among them meets [want], the arrow the whole expression is written
--- against.  Any other part has its own type, which the whole expression's check
--- relates to [want].
+-- lambda among them meets [want], the type the whole expression is written
+-- against, and a part that cannot be of that type is reported as it stands
+-- (`joinDeclared`).  Any other part has its own type, which the whole
+-- expression's check relates to [want].
 inferTails : TcEnv -> Option Mono -> Expr -> Mono
 inferTails env None e = infer env e
 inferTails env want (located@(ELoc l e))
@@ -1194,8 +1194,10 @@ inferIf env want c t e =
   let tt = inferTails env want t
   let ee = inferTails env want e
   let context = if isOmittedElse e then JoinElselessIf else JoinIf
-  let joined =
-    joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
+  let joined = joinDeclared env.teDyn context want [
+    (valueSpanLoc t, tt),
+    (valueSpanLoc e, ee),
+  ]
   storedAt env [(t, tt), (e, ee)] joined
   joined
 
@@ -1227,7 +1229,7 @@ inferProduced : TcEnv -> List Expr -> List (Option Loc, Mono)
 inferProduced _env [] = []
 inferProduced env (e :: es) =
   let value = infer env e
-  (exprLoc e, value) :: inferProduced env es
+  (valueSpanLoc e, value) :: inferProduced env es
 
 inferEach : TcEnv -> List Expr -> List Mono
 inferEach _env [] = []
@@ -1374,7 +1376,7 @@ inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
 inferMatch env want scrut arms =
   let scrutTy = infer env scrut
   let values = inferArms env want scrut scrutTy arms
-  let result = joinValueTypes env.teDyn JoinMatch values
+  let result = joinDeclared env.teDyn JoinMatch want values
   storedAt
     env
     (zipL (map ((Arm _ _ body) => body) arms) (map snd values))
@@ -1397,7 +1399,7 @@ inferArms env want scrut scrutTy arms = go arms
     go [] = []
     go ((Arm pat gs body) :: rest) =
       let value = inferArm env want scrut scrutTy pat gs body
-      (exprLoc body, value) :: go rest
+      (valueSpanLoc body, value) :: go rest
 
 inferArm : TcEnv ->
   Option Mono ->
@@ -1653,7 +1655,12 @@ inferClauseEff outer peel (written, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          inferChecked (extendPatVars env pats (snd pr)) body expected
+          let bodyEnv = extendPatVars env pats (snd pr)
+          returnedInto
+            bodyEnv
+            body
+            expected
+            (inferExpected bodyEnv body expected)
         None => infer (extendPatVars env pats (snd pr)) body
       None => infer (extendPatVars env pats (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)

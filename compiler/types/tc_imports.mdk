@@ -359,7 +359,7 @@ registerImportOverlay env prog overlay =
       (e p => if isAliasDecl (fst p) then registerData e (fst p) else e)
       env
       served
-  -- Cycles out before any field elaborates, as in `registerDeclsAliasesFirst`.
+  -- Cycles out before any field elaborates, as in `registerAliases`.
   rejectCyclicAliases env.teDyn.dcModule prog
   fold
     (e p => match snd p

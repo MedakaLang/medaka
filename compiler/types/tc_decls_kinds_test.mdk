@@ -61,12 +61,16 @@ moduleErrors core modules =
 
 -- [src] is rejected with exactly one error, a kind error saying [fragment].
 rejectsOnceWith : String -> String -> Expectation
-rejectsOnceWith fragment src = match checkedErrors src
+rejectsOnceWith = rejectsOnceAs "T-WRITTEN-KIND-MISMATCH"
+
+-- [src] is rejected with exactly one error, of code [wanted] and saying [fragment].
+rejectsOnceAs : String -> String -> String -> Expectation
+rejectsOnceAs wanted fragment src = match checkedErrors src
   [(code, msg)] => expectAll [
-    expectEqual "T-WRITTEN-KIND-MISMATCH" code,
+    expectEqual wanted code,
     expectTextContainsAll [fragment] msg,
   ]
-  errors => fail "expected exactly one kind error, got \{debug errors}"
+  errors => fail "expected exactly one error, got \{debug errors}"
 
 optionUnapplied : String
 optionUnapplied = "`Option` expects 1 type argument, got 0; write `Option a`"
@@ -1147,3 +1151,103 @@ test "a goal another type poses is reported beside a head with the wrong number 
           foo _ _ = 1
         main = foo "x" 2
         """))
+
+-- ── aliases that no use could read ────────────────────────────────────────
+
+-- Each is an error with no use of it, and one error with uses by another alias and by a
+-- `data`: the uses are of a mistake already said.
+test "an alias with an ill-kinded right-hand side is one error, used or not" =
+  let uses =
+    """
+    type Outer = List Bad
+    data D = D Outer
+    f : Outer -> Bad
+    f x = f x
+    """
+  expectEach
+    (map
+      ((label, code, fragment, src) => (
+        label,
+        expectAll [
+          rejectsOnceAs code fragment src,
+          rejectsOnceAs code fragment "\{src}\n\{uses}",
+        ],
+      ))
+      [
+        (
+          "too few arguments of a type",
+          "T-WRITTEN-KIND-MISMATCH",
+          "`Option` expects 1 type argument, got 0",
+          "type Bad = Option",
+        ),
+        (
+          "too few arguments of an alias",
+          "T-ALIAS-ARITY",
+          "type alias `Pair` takes 2 arguments but is applied to 1",
+          "type Pair a b = (a, b)\ntype Bad = Pair Int",
+        ),
+        (
+          "a row on no arrow",
+          "T-EFFECT-KIND-MISMATCH",
+          "the row <Stdout> is on no arrow here",
+          "type Bad = List (<Stdout> Int)",
+        ),
+      ])
+
+test "an alias's mistake is told in its own module and not in one that uses it" =
+  expectEqual
+    [
+      (
+        "lib",
+        "T-ALIAS-ARITY",
+        "type alias `Pair` takes 2 arguments but is applied to 1",
+      ),
+    ]
+    (moduleErrors "public export data Option a = None | Some a\n" [
+      ("lib", "type Pair a b = (a, b)\nexport type Bad = Pair Int"),
+      ("main", "import lib.{Bad}\nf : Bad -> Int\nf _ = 1"),
+    ])
+
+test "a use's own mistake is told beside that of the alias it applies" =
+  expectEqual
+    [
+      (
+        "T-ALIAS-ARITY",
+        "type alias `Pair` takes 2 arguments but is applied to 1",
+      ),
+      (
+        "T-ALIAS-ARITY",
+        "type alias `Bad` takes 0 arguments but is applied to 1",
+      ),
+    ]
+    (checkedErrors
+      "type Pair a b = (a, b)\ntype Bad = Pair Int\nf : Bad Int -> Int\nf _ = 1")
+
+test "an alias that only a result's place can read is accepted" =
+  expectEqual
+    []
+    (checkedErrors
+      "type Act a = <Stdout> a\ntype Run (e : Effect) a = Unit -> <e> a\ntype Here (p : Authority FileRead) = String -> <FileRead p> Int\nf : Int -> Act Int\nf x = x")
+
+-- The atoms of a parameter are judged at the declaration whether or not a use reads it, and
+-- a binder inside the right-hand side only by its reading.
+test "an alias's authority at two domains is one error" =
+  let domains = """
+    effect Dir Prefix
+    effect Keys Set
+    """
+  let wanted = "authority `p` is used at labels from different domains"
+  expectAll [
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      wanted
+      "\{domains}\ntype Bad (p : Authority Keys) = Unit -> <Dir p> Unit",
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      wanted
+      "\{domains}\ntype Bad (p : Authority Keys) = Unit -> <Dir p> Unit\ntype Outer (p : Authority Keys) = Bad p",
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      wanted
+      "\{domains}\ntype Bad = (p : String) -> <Dir p, Keys p> Int",
+  ]

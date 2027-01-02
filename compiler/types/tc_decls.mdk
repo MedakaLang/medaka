@@ -57,7 +57,8 @@ import types.tc_decls_types.{
   atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
   binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
   namedArgTypes, namedAtomBinders, patternSlotNamesIn, payloadTypesE,
-  qualifiedKindScope, recFieldMono, checkBinderDomains, reportBinderDomains,
+  ScopedTy(..), aliasScopeE, qualifiedKindScope, recFieldMono, checkAliasKinds,
+  checkBinderDomains, reportBinderDomains, reported,
   reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
   sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
   writtenBindingForce, reportMixedVariables, dedupByName
@@ -128,6 +129,7 @@ import frontend.ast.{
   mapRowAtomLocs,
   mapTyFull,
   mkIdent,
+  tyConBuiltin,
   tyWithLoc,
   tabKeyEq,
   tabKeyName,
@@ -915,7 +917,7 @@ tabKeyModule (TkBare _ _) = None
 -- Cycle-detection pre-pass over aliasTableRef.  MUST run after the aliases are
 -- in the table and BEFORE any fromAstType* call (which would infinite-loop on a
 -- cyclic alias via the recursive expansion added in stages 2–3); a declaration's
--- fields elaborate during registration, so `registerDeclsAliasesFirst` and
+-- fields elaborate during registration, so `registerAliases` and
 -- `registerImportOverlay` run it between their alias and non-alias folds.
 -- A rerun finds nothing new and the diagnostic is message-deduped.
 -- For each alias found on a cycle:
@@ -1174,7 +1176,18 @@ sigVarsForWith : ModuleCtx ->
   List String ->
   List (String, Param) ->
   SigVars
-sigVarsForWith mctx kinds ty rowNames auths =
+sigVarsForWith = sigVarsBeside []
+
+-- `sigVarsForWith` where a check of the declaration the type comes from judges the
+-- domains of the authorities [judged].
+sigVarsBeside : List String ->
+  ModuleCtx ->
+  List (String, List Kind) ->
+  Ty ->
+  List String ->
+  List (String, Param) ->
+  SigVars
+sigVarsBeside judged mctx kinds ty rowNames auths =
   -- Binders are read off the signature's arrow spine, through any alias that
   -- stands on it (`signatureSpine`).
   let spine = signatureSpine mctx ty
@@ -1190,7 +1203,10 @@ sigVarsForWith mctx kinds ty rowNames auths =
       spine
       (map fst stated ++ map fst (authorityNamesWritten mctx.mcGraph spine))
   let uses = stated ++ map ((n, (top, _)) => (n, top)) bounds
-  reportBinderDomains mctx ty uses
+  reportBinderDomains
+    mctx
+    ty
+    (filterList (u => not (contains (fst u) judged)) uses)
   let written = namedArgDomains spine
   let ranged =
     binderIsPattern
@@ -1620,7 +1636,7 @@ recordCtors gctx o name vis params variants =
       :: gctx.crossRun.universeDataCtors.value
 
 -- Called once per head, by `recordDeclKinds` ahead of the declarations
--- (`registerAllDataGo`): a constant-time prepend, never a scan of the table,
+-- (`registerAllData`): a constant-time prepend, never a scan of the table,
 -- which grows with every imported module.
 recordParamKinds : ModuleCtx -> TyConOrigin -> String -> List Kind -> Unit
 recordParamKinds mctx o name kinds =
@@ -2242,7 +2258,10 @@ constraintMethodPredicateSlot mctx tvs sigVars fullIds c =
 -- (`registerAllDataScoped`).
 export
 registerAllData : TcEnv -> List Decl -> TcEnv
-registerAllData env ds = registerAllDataScoped env ds ds
+registerAllData env ds =
+  let aliased = registerAliases env ds ds
+  judgeAliases aliased.teDyn.dcModule ds
+  registerPastAliases aliased ds
 
 -- #2112: register [ds], but run the polarity fixpoint over [allDs] — the
 -- WHOLE declaration list [ds] was filtered from — and keep only [ds]'s own
@@ -2255,29 +2274,66 @@ registerAllData env ds = registerAllDataScoped env ds ds
 export
 registerAllDataScoped : TcEnv -> List Decl -> List Decl -> TcEnv
 registerAllDataScoped env ds allDs =
-  seedParamPolarityFixpointScoped env.teDyn.dcModule ds allDs
-  registerAllDataGo env ds
+  registerPastAliases (registerAliases env ds allDs) ds
 
--- Every head's declared kinds are recorded before any declaration's fields
--- elaborate, so a field may name a head declared later in the same list
+-- What precedes every field's elaboration.  Every head's declared kinds are
+-- recorded, so a field may name a head declared later in the same list
 -- (`data A (p : Authority L) = A (H p)` above `data H (p : Authority L)`).
-registerAllDataGo : TcEnv -> List Decl -> TcEnv
-registerAllDataGo env ds =
-  recordDeclKinds env.teDyn.dcModule ds
-  registerDeclsAliasesFirst env ds
-
 -- Aliases enter the alias table ahead of every other declaration, so a field
 -- naming an alias declared later in the list expands the same as one naming an
 -- alias declared above it.  An alias adds no env entry, so the split fold only
 -- changes the table's contents by the time fields elaborate.  The table then
 -- holds every alias the fields can name, cyclic ones included, so cycles are
--- rejected between the two folds: a field naming a cyclic alias would
--- otherwise expand it forever.
-registerDeclsAliasesFirst : TcEnv -> List Decl -> TcEnv
-registerDeclsAliasesFirst env ds =
+-- rejected here: a field naming a cyclic alias would otherwise expand it
+-- forever.
+registerAliases : TcEnv -> List Decl -> List Decl -> TcEnv
+registerAliases env ds allDs =
+  let mctx = env.teDyn.dcModule
+  seedParamPolarityFixpointScoped mctx ds allDs
+  recordDeclKinds mctx ds
   let env1 = fold (e d => if isAliasDecl d then registerData e d else e) env ds
-  rejectCyclicAliases env.teDyn.dcModule ds
-  fold (e d => if isAliasDecl d then e else registerData e d) env1 ds
+  rejectCyclicAliases mctx ds
+  env1
+
+registerPastAliases : TcEnv -> List Decl -> TcEnv
+registerPastAliases env ds =
+  fold (e d => if isAliasDecl d then e else registerData e d) env ds
+
+-- Judges each alias of [ds] as it is declared, whether or not anything uses it.
+-- A use reads the right-hand side again and leaves out what was said of it here
+-- (`throughAlias`), so this runs before any field or signature converts.
+judgeAliases : ModuleCtx -> List Decl -> Unit
+judgeAliases mctx ds =
+  let aliases = filterList isAliasDecl ds
+  if isNonEmptyL aliases then
+    let sc = kindScopeOf mctx
+    each (checkAliasKinds mctx sc) aliases
+    each (judgeAliasRhs mctx) aliases
+
+-- The right-hand side as a use at the alias's own parameters reads it, standing as an
+-- arrow's result, where a row it leads with has a reader.  A cyclic alias is out of the
+-- table and has no reading.
+judgeAliasRhs : ModuleCtx -> Decl -> Unit
+judgeAliasRhs mctx (DAttrib _ d) = judgeAliasRhs mctx d
+judgeAliasRhs outer (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasOrigin = o, tyAliasNameLoc = loc, ... }) =
+  let mctx = mctxAtIfSome loc outer
+  let named = TyCon { tyConName = n, tyConLoc = loc, tyConOrigin = o }
+  let use = fold (f p => TyApp f (TyVar p)) named ps
+  let kinds = qualifiedKindScope mctx [] use
+  let (tyVars, rows, auths) = signatureNames mctx kinds use
+  -- `checkDeclAuthorityUses` judges the parameters' domains, at the atoms.
+  let etbl = sigVarsBeside ps mctx kinds use rows auths
+  match aliasScopeE mctx etbl (freshTvMap mctx tyVars) use
+    Some scoped =>
+      let (rhs, tvs) = recoveredScope mctx scoped.stVars scoped.stTy
+      reported
+        (fromAstTypeE
+          mctx
+          scoped.stSigVars
+          tvs
+          (TyFun (tyConBuiltin "Unit" None) rhs))
+    None => ()
+judgeAliasRhs _ _ = ()
 
 -- Only `type` declares an alias, so the wildcard is right for every other Decl.
 export

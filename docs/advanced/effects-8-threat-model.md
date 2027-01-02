@@ -53,7 +53,7 @@ error: quiet.mdk:3:20: performs <Stderr> where only <> is allowed [T-EFFECT-LEAK
   |
 3 |   let _ = ePutStrLn "tallying"
   |                     ^
-  help: `tally`'s signature declares no effects; write `<Stderr>` before its result type, or leave the signature off
+  help: `tally`'s signature declares no effects; write `<Stderr>` before its result type, or leave the signature off; `Stderr` comes from `ePutStrLn`
 ```
 
 This holds through callbacks, interfaces, and data that stores a function, which

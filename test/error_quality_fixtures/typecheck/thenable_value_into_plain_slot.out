@@ -15,3 +15,4 @@ error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_slot.mdk:
   |
 4 | main = println (f (x => forEach (y => println y) [x]))
   |                                               ^
+  help: `Stdout` comes from `println`

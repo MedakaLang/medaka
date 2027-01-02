@@ -67,7 +67,7 @@ error: probe.mdk:3:10: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK
   |
 3 |   println "doubling"
   |           ^
-  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off; `Stdout` comes from `println`
 ```
 
 So a signature tells you whether a function can touch the outside world, and the
