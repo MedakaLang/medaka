@@ -88,6 +88,16 @@ public export data GoalBoundary = GoalBoundary {
   gbWindow : GoalWindow,
 }
 
+-- A goal of a local binding that nothing in the module answers, the variables the schemes
+-- of the binding's group quantify, and the report of the goal.  A use of one of the group
+-- poses the goal where the use stands.  The verdict is the binding's close's: after it the
+-- binding's own inferred context is a given of its scope and would answer the goal.
+public export data UnusedGoal = UnusedGoal {
+  ugQuantified : Map Int Unit,
+  ugGoal : UObligation,
+  ugRefuse : Unit -> Unit,
+}
+
 -- The verdict a held goal waits for: whether it is determined, at its boundary with the
 -- live variables no longer rigid (`undeterminedVectorVerdict`), or whether the context a
 -- binder wrote gives it (`judgeWrittenGoal`).  Two questions, neither the other's failure.

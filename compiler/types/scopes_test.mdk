@@ -9,8 +9,8 @@ import types.repr.{IfaceRef(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeFrame(..), ScopeOwner(..),
   ScopeStore(..), binderAt, captureScopeCursor, closeScopeCursor,
-  enclosingDefaultBody, freshScope, freshScopeStore, openScopeCursor,
-  scopeFrame, visibleChain, visibleOnChain
+  enclosingBinding, enclosingDefaultBody, freshScope, freshScopeStore,
+  openScopeCursor, scopeFrame, visibleChain, visibleOnChain
 }
 import support.util.{listLen, splitOnChar}
 
@@ -452,3 +452,16 @@ prop "fresh scope ids are monotonic over a generated tree" (raw : List Int) =
 
 prop "copied stores detach frames and counters over a generated tree" (raw : List Int) =
   copyIsolationLaw raw
+
+test "the enclosing binding is the top-level one a nested scope is in" =
+  let store = freshScopeStore ()
+  let root = freshScope store None 0 "scope-test" ModuleOwner
+  let top = freshScope store (Some root) 1 "scope-test" (BindingOwner "f")
+  let local = freshScope store (Some top) 2 "scope-test" (LocalBindingOwner "g")
+  let inner = freshScope store (Some local) 3 "scope-test" AnnotationOwner
+  let tested = freshScope store (Some root) 1 "scope-test" (TestOwner "t")
+  let helper =
+    freshScope store (Some tested) 2 "scope-test" (LocalBindingOwner "h")
+  expectEqual
+    [Some "f", Some "f", Some "f", None, None]
+    (map (enclosingBinding store) [top, local, inner, helper, root])

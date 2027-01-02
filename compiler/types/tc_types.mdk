@@ -24,7 +24,7 @@ import types.tc_decl_envs.{
 }
 import types.tc_boundary_goals.{
   LiveGoal(..), AnnotatedGoal(..), GoalBoundary(..), HeldWrittenGoal(..),
-  StatedContext(..)
+  StatedContext(..), UnusedGoal(..)
 }
 import types.tc_grant_state.{GrantState(..)}
 import types.tc_held.{
@@ -586,6 +586,7 @@ public export data ModuleCells = ModuleCells {
   heldLiveGoalsRef : Ref (List (GoalBoundary, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, each with that boundary (`recordLiveRoots`)
   heldWrittenGoals : Windowed HeldWrittenGoal,  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
   annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals that an annotation's predicates answer but for rows and authorities, newest first (`settleWrittenGoals`)
+  unusedLocalGoalsRef : Ref (List UnusedGoal),  -- the goals nothing in the module answers, of the local bindings of the member being inferred that nothing has used so far (`refuseUnanswerable`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
