@@ -2583,21 +2583,68 @@ the type at its domain's top (§4.1: an unqualified type forgets authority), and
 a qualifier or an authority literal in a head is refused at the declaration; a
 variable it writes takes the goal's type whole, qualifier included. So
 `impl Mk (List String)` is the instance selection finds for every
-`List (String @q)`, and it holds only at `q = ⊤`. Where `q` is an allowance
-the use chose, a value passed to a method of the instance, the allowance rises
-to the top: the argument is used at `List String`, its qualifier forgotten, as
-it would be by a function over `List String`. Where `q` is written, or is a
-binder's authority, the use is an error: the instance was checked at
-`List String`, and a string it returns is bounded by nothing. The consequence
-runs in the direction a function's does. `sz : f -> Int` at
-`impl Sz (List String)` accepts a list of qualified strings; `mk : Unit -> f`
-at `impl Mk (List String)` produces a `List String` and never a
-`List (String @"a.com/*")`; `idf : f -> f` at `impl Id String` returns an
-unqualified `String` whatever it was given, where at `impl Id (List a)` the
-elements keep their qualifier, because the head's variable carries it. An
+`List (String @q)`. Whether it holds at a `q` below `⊤` is a question of what
+the interface does with its parameter.
+
+An interface is the record of its methods and of its superinterfaces' records,
+and an instance's dictionary is that record at the instance's head. A
+dictionary built at one type serves a goal at another where the record at the
+first is usable as the record at the second, by the order on types (§5). So an
+interface's parameter has a variance, inferred as a data type's is (§6.4) from
+its occurrences in the methods' types: an argument position takes the parameter
+in, a result position gives it out, and a position under a type constructor
+takes that slot's variance. A superinterface's parameter counts at the
+superinterface's variance. A method's own context is an argument, a dictionary
+the caller gives, so it counts at the other sign. A default body adds nothing,
+since it is held to its method's type. The judgment is of the interface and not
+of an instance, and each parameter of an interface is judged by itself.
+
+The head's type is the wider of the two, so the instance holds at every `q`
+where the sign of the position in the head, composed with the parameter's
+variance, is that of an argument:
+
+- `sz : f -> Int` takes its parameter in, so `impl Sz (List String)` serves
+  `Sz (List (String @q))` at every `q`, and the goal keeps its qualifier
+  (`test/dict_fixtures/goal-consumed-authority.mdk`). `Display`, `Debug`, `Eq`
+  and `Hashable` are such interfaces.
+- `mk : Unit -> f` gives its parameter out, so `impl Mk (List String)` produces a
+  `List String` and never a `List (String @"a.com/*")`. At a head that takes a
+  text in, `impl Mk (String -> Unit)`, it serves `Mk (String @q -> Unit)`.
+- `idf : f -> f` does both, as `Semigroup`, `Ord` and `Num` do, and
+  `impl Id String` returns an unqualified `String` whatever it was given. At
+  `impl Id (List a)` the elements keep their qualifier, because the head's
+  variable carries it.
+- A parameter no method names, or names only under a slot that holds nothing of
+  it, serves every goal: `impl Mark String` of an interface with no methods, and
+  `nm : Proxy a -> String` where `data Proxy a = Proxy`, in whichever module
+  `Proxy` is declared
+  (`test/effect_param_fixtures/interface_variance_modules/phantom_accept.mdk`).
+- A parameter that stands for a type constructor (`f` in `f a -> Int`) is held at
+  the head's own type: nothing says how the constructor uses its argument
+  (§6.8).
+
+Elsewhere the instance holds only at `q = ⊤`
+(`test/dict_fixtures/goal-consumed-authority-rejected.mdk`). Where `q` is an
+allowance the use chose, a value passed to a method of the instance, the
+allowance rises to the top: the argument is used at `List String`, its
+qualifier forgotten, as it would be by a function over `List String`. Where `q`
+is written, or is a binder's authority, the use is an error: the instance was
+checked at `List String`, and a string it gives back is bounded by nothing. An
 instance reached through another's `requires`, or through a constrained
 function's dictionary, is held the same way: the dictionary is built at the
-instance's head and passed anywhere, so no use of it can be at another type.
+instance's head and passed anywhere, so a use of it is at that type or at one
+the dictionary serves. Which instance is selected, and the dictionary that is
+built, are the same whether the goal is qualified or not.
+
+Where the instance serves the goal, nothing raises the allowance, and it settles at
+the least solution (§4.1), as at a call of a function that takes the value in. So a
+function with no signature that hashes, compares or shows what it stores gives its
+result the bound of what it stored, and a caller that needs a wider one writes the
+signature (`test/effect_param_fixtures/unsigned_helper_keeps_bound_reject.mdk`).
+
+The rule is proved of the record of methods in `formal/effect-core`
+(`EffectCore/Variance.lean`), and the compiler is measured against it on every
+small method type (`test/formal_agreement.sh`).
 
 An operator's operands are arguments of its method. `p == q` and `xs < ys`
 pose their goal at the slot the operands flow into, not at an operand's

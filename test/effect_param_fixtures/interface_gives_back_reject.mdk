@@ -1,0 +1,154 @@
+-- An instance at `String` does not serve a goal at `String @FileRead "cfg/*"`
+-- where the interface can give a value of its parameter back: what the instance
+-- gives back is bounded by nothing.
+data Cell a = MkCell (Ref a)
+
+data Pair a b = MkPair a b
+
+held : Ref (String @FileRead "cfg/*")
+held = Ref "cfg/b"
+
+-- As a result.
+interface Pick a where
+  pick : a -> a -> a
+
+impl Pick String where
+  pick _ _ = "/etc/passwd"
+
+picking : Pick a => Ref a -> a
+picking r = pick !r !r
+
+atResult : Unit -> String @FileRead "cfg/*"
+atResult _ = picking held
+
+-- As the result of a superinterface's method.
+interface Takes a requires Pick a where
+  takes : a -> Unit
+
+impl Takes String where
+  takes _ = ()
+
+superPicking : Takes a => Ref a -> a
+superPicking r = pick !r !r
+
+atSuper : Unit -> String @FileRead "cfg/*"
+atSuper _ = superPicking held
+
+-- As the result of a method with a default body.
+interface Dflt a where
+  same : a -> a
+  same x = x
+
+impl Dflt String where
+  same _ = "/etc/passwd"
+
+defaulting : Dflt a => Ref a -> a
+defaulting r = same !r
+
+atDefault : Unit -> String @FileRead "cfg/*"
+atDefault _ = defaulting held
+
+-- Through a cell a method is given, and one under a data type.
+interface Fill a where
+  fill : Ref a -> Unit
+
+impl Fill String where
+  fill r = r := "/etc/passwd"
+
+filling : Fill a => Ref a -> Unit
+filling r = fill r
+
+atCell : Unit -> Unit
+atCell _ = filling held
+
+interface Fill2 a where
+  fill2 : Cell a -> Unit
+
+impl Fill2 String where
+  fill2 (MkCell r) = r := "/etc/passwd"
+
+filling2 : Fill2 a => Ref a -> Unit
+filling2 r = fill2 (MkCell r)
+
+atData : Unit -> Unit
+atData _ = filling2 held
+
+-- To a callback.
+interface Feed a where
+  feed : (a -> Unit) -> Unit
+
+impl Feed String where
+  feed k = k "/etc/passwd"
+
+feeding : Feed a => Ref a -> Unit
+feeding r = feed (x => r := x)
+
+atCallback : Unit -> Unit
+atCallback _ = feeding held
+
+-- Through the context of a method, whose dictionary the caller gives.
+interface Via a where
+  via : Pick a => a -> Unit
+
+impl Via String where
+  via _ = ()
+
+vying : Via a => Ref a -> Unit
+vying _ = ()
+
+atContext : Unit -> Unit
+atContext _ = vying held
+
+-- The interface takes its parameter in, and the head is a function, which the
+-- instance may call with any text, or a cell, which it may write.
+interface Eat a where
+  eat : a -> Unit
+
+impl Eat (String -> Unit) where
+  eat f = f "/etc/passwd"
+
+impl Eat (Ref String) where
+  eat r = r := "/etc/passwd"
+
+eating : Eat a => Ref a -> Unit
+eating r = eat !r
+
+reader : Ref (String @FileRead "cfg/*" -> Unit)
+reader = Ref (_ => ())
+
+atFunction : Unit -> Unit
+atFunction _ = eating reader
+
+atNestedCell : Unit -> Unit
+atNestedCell _ = eating (Ref held)
+
+-- The second of two parameters, where the first is only taken in.
+interface Conv a b where
+  conv : a -> b -> b
+
+impl Conv String String where
+  conv _ _ = "/etc/passwd"
+
+converting : Conv a b => Ref a -> Ref b -> b
+converting p q = conv !p !q
+
+atSecond : Unit -> String @FileRead "cfg/*"
+atSecond _ = converting (Ref "z") held
+
+-- A parameter that stands for a constructor is held at its head's own type.
+interface Holds f where
+  holds : f Int -> Unit
+
+impl Holds (Pair String) where
+  holds _ = ()
+
+pairs : Ref (Pair (String @FileRead "cfg/*") Int)
+pairs = Ref (MkPair "cfg/b" 1)
+
+holding : Holds f => Ref (f Int) -> Unit
+holding r = holds !r
+
+atConstructor : Unit -> Unit
+atConstructor _ = holding pairs
+
+main = println "x"

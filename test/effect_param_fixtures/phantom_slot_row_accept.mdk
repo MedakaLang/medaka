@@ -1,0 +1,10 @@
+-- The field under `Ph` holds nothing that can run `e`, so the one field that can says
+-- what a `W` does beside it, and a function of that row can be given to `MkW`.
+data Ph a = Ph Int
+
+data W (e : Effect) = MkW (Ph (Unit -> <e> Unit)) (Unit -> <Stdout | e> Unit)
+
+wrap : (Unit -> <Stdout | e> Unit) -> W e
+wrap f = MkW (Ph 0) f
+
+main = println "x"

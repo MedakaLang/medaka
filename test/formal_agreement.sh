@@ -51,6 +51,13 @@
 #     the model (formal/effect-core/scripts/PathCases.lean) says of the
 #     same text what its checker says and what its reading of the runtime
 #     says in that working directory.
+#   * the compiler answers otherwise than the model for an instance at
+#     `String` and a goal at `String @Store "a/*"` (the part before the
+#     paths): scripts/ServesCases.lean writes an interface, an impl and a use
+#     for every small method type at seven heads, with the method the
+#     interface's own, its superinterface's or a context's, each in one
+#     module and across an import, and says by the
+#     rule of EffectCore/Variance.lean whether the instance serves the goal.
 # Reports, and does not fail on, the cases the model accepts and the compiler
 # refuses: the compiler is coarser than the model where its spec says so.
 #
@@ -120,7 +127,7 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
-if ! (cd "$DIR" && "$LAKE" build effectgen) >"$WORK/build.log" 2>&1; then
+if ! (cd "$DIR" && "$LAKE" build effectgen EffectCore.Variance) >"$WORK/build.log" 2>&1; then
   cat "$WORK/build.log"
   echo "formal_agreement: FAIL: \`lake build effectgen\` in formal/effect-core did not succeed."
   exit 1
@@ -347,6 +354,55 @@ if [ "$COUNT" -ge 200 ]; then
     fail=1
   fi
 fi
+# The goals an instance serves (formal/effect-core/README.md, "The goals an
+# instance serves"). Each file holds a share of the cases; the compiler
+# refuses a case with T-AUTHORITY at the line the model's table gives for it.
+SV="$WORK/serves"
+rm -rf "$SV"
+mkdir -p "$SV"
+if ! (cd "$DIR" && "$LAKE" env lean --run scripts/ServesCases.lean "$SV" "$JOBS") > "$SV/model.err" 2>&1; then
+  cat "$SV/model.err"
+  echo "formal_agreement: FAIL: instances: scripts/ServesCases.lean did not write its cases."
+  exit 1
+fi
+i=0
+while [ "$i" -lt "$JOBS" ]; do
+  (
+    for sv in "g$i" "h$i"; do
+      MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json "$SV/$sv.mdk" > "$SV/$sv.json" 2> "$SV/$sv.err"
+      echo "$?" > "$SV/$sv.rc"
+    done
+  ) &
+  i=$((i + 1))
+done
+wait
+: > "$SV/both"
+for svt in "$SV"/*.tsv; do
+  sv="$(basename "$svt" .tsv)"
+  serves_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$SV/$sv.json" | grep -v '"T-AUTHORITY"' | sort -u | tr '\n' ' ')"
+  if [ "$(cat "$SV/$sv.rc")" -gt 1 ] || [ -n "$serves_codes" ] || ! grep -q '"diagnostics"' "$SV/$sv.json"; then
+    head -5 "$SV/$sv.err"
+    echo "formal_agreement: FAIL: instances: \`medaka check\` of $sv.mdk exited $(cat "$SV/$sv.rc") and gave the codes '$serves_codes' beside T-AUTHORITY, or no list of diagnostics: the generated file is not what was meant."
+    fail=1
+  fi
+  grep -o '"line": *[0-9]*' "$SV/$sv.json" | grep -o '[0-9]*$' | sort -un > "$SV/$sv.lines"
+  awk -F "$TAB" -v lines="$SV/$sv.lines" 'BEGIN { while ((getline l < lines) > 0) bad[l] = 1 } { print (($1 in bad) ? 0 : 1) "\t" $2 "\t" $3 }' "$svt" >> "$SV/both"
+done
+serves_all="$(grep -c . "$SV/both" || true)"
+serves_yes="$(awk -F "$TAB" '$2 == 1' "$SV/both" | wc -l | tr -d ' ')"
+serves_loose="$(awk -F "$TAB" '$1 == 1 && $2 == 0' "$SV/both" | wc -l | tr -d ' ')"
+serves_strict="$(awk -F "$TAB" '$1 == 0 && $2 == 1' "$SV/both" | wc -l | tr -d ' ')"
+echo "instances: $serves_all instances and goals at a narrower authority against EffectCore.serves, $serves_yes served"
+if [ "$serves_loose" -gt 0 ] || [ "$serves_strict" -gt 0 ]; then
+  echo "formal_agreement: FAIL: instances: the compiler lets an instance serve $serves_loose goal(s) the model says it does not (each is an authority that escapes) and refuses $serves_strict it does serve. The first (compiler, model, case):"
+  awk -F "$TAB" '$1 != $2' "$SV/both" | head -5
+  fail=1
+fi
+if [ "$serves_yes" -lt 100 ] || [ $((serves_all - serves_yes)) -lt 1000 ]; then
+  echo "formal_agreement: FAIL: instances: $serves_yes of $serves_all goals are served: too few on one side to show anything."
+  fail=1
+fi
+
 # The path order (formal/effect-core/README.md, "Paths"). The model says of a
 # text whether the checker takes it to be within the pattern `d/*`
 # (`Path.within`) and whether the runtime, in a given working directory,

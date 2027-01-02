@@ -10,6 +10,7 @@ import Lean.Util.CollectAxioms
 import EffectCore.Soundness
 import EffectCore.Interfaces
 import EffectCore.Data
+import EffectCore.Variance
 import EffectCore.Refuted
 import EffectCore.Frames.Sound
 
@@ -28,6 +29,8 @@ elab "#standard_axioms " ids:ident+ : command => do
   EffectCore.program_sound_closed
   EffectCore.iprogram_sound
   EffectCore.dprogram_sound
+  EffectCore.evidence_serves
+  EffectCore.returned_not_served
   EffectCore.catKeep_unsound
   EffectCore.text_prefix_not_beneath
   EffectCore.dots_append_not_beneath

@@ -1,7 +1,8 @@
 /-
   Effect Core.  The hole corpus, core side.
 
-  Each entry stands for a program the compiler once accepted and should not have, as
+  Each entry stands for a program the compiler once accepted and should not have (or,
+  for #6326, one just past a rule it has), as
   a core program the checker must refuse, with a control beside it that differs in
   one place and must be accepted.  The Medaka side of each entry is the pair of
   programs under `test/effect_hole_fixtures/`; `test/effect_hole_fixtures/INDEX.tsv`
@@ -554,10 +555,47 @@ def readBelow (tail : String) : FunDef :=
 def h6027 : Entry :=
   { issue := 6027, site := some 0, hole := [readBelow "b/secret"], control := [readBelow "/b/secret"] }
 
+/- MedakaLang/medaka#6326.  Not a program the compiler once accepted: the limit of a
+   rule it has (`EffectCore/Variance.lean`).  An instance at `String` serves a goal at
+   a narrower text where its interface only takes the parameter in, and here the
+   method gives it back.
+
+     interface Pass a where
+       pass : a -> a
+
+     impl Pass String where
+       pass _ = "/etc/passwd"
+
+     use : Pass a => a -> a
+     use x = pass x
+
+     go : String @FileRead "cfg/" -> String @FileRead "cfg/"
+     go x = use x
+
+   The context of `use` is the parameter that holds the method, and `go` uses `use`
+   at the narrower text.  In the control the method gives back a plain `String`. -/
+def passes (res : Ty) : Iface := { arity := 1, bounds := [], param := .tvar 0, row := Row.empty, res }
+
+def passString : Item := .impl { iface := 0, bounds := [], heads := [strT], body := .lit (s "/etc/passwd") }
+
+/-- `use : Pass a => a -> res`. -/
+def usePass (res : Ty) : Item :=
+  .fn { bounds := [], param := (passes res).ty, row := Row.empty,
+        res := .arr (.tvar 0) Row.empty res, body := .lam (.tvar 0) (.app (.var 1) (.var 0)) }
+
+def atPass (q : ATm) (res : Ty) : Item :=
+  .fn { bounds := [], param := .str q, row := Row.empty, res,
+        body := .app (.app (.fn 1 [] [] [.str q]) (.fn 0 [] [] [])) (.var 0) }
+
+def h6326 : Entry :=
+  { issue := 6326, site := some 2,
+    hole := progOf [passes (.tvar 0)] [passString, usePass (.tvar 0), atPass (pat "cfg/") (.str (pat "cfg/"))],
+    control := progOf [passes strT] [passString, usePass strT, atPass (pat "cfg/") strT] }
+
 def entries : List Entry :=
   [h3496, h3501, h1103, h3382, h2111, h2557,
    h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318,
-   h1094, h1121, h3502, h3636, h6027]
+   h1094, h1121, h3502, h3636, h6027, h6326]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=

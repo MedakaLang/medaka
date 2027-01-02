@@ -40,6 +40,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Soundness.lean` | `program_sound`: a checked program asks only for what its row admits |
 | `EffectCore/Interfaces.lean` | Interfaces by dictionary passing: the function an impl defines, and `iprogram_sound` |
 | `EffectCore/Data.lean` | Data types by elaboration: a data type is the type of its field; `dprogram_sound` |
+| `EffectCore/Variance.lean` | Which goals an instance serves: how an interface uses its parameter, and `evidence_serves` |
 | `EffectCore/Examples.lean` | Programs through the checker, historical hole shapes among them |
 | `EffectCore/Refuted.lean` | Rules the compiler once had, each refuted |
 | `EffectCore/Frames/Lang.lean` | The same language with the run-time file bound (frames, hidden grants, owner frames) |
@@ -51,6 +52,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Solve.lean` | The types a body does not write (a lambda's parameter, what a use of a function instantiates), found by inference |
 | `EffectCore/Gen.lean` | Generated programs, one signature of some narrowed; drivers that run each function; the model's verdict |
 | `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
+| `scripts/ServesCases.lean` | Writes an interface, an impl and a goal for every small method type, with the model's answer to each |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
 ## Type variables
@@ -95,6 +97,31 @@ impls wins and whether a context or an impl answers are the compiler's. The mode
 what follows once the choice is made, and the holes that were a wrong choice (#3523,
 #5292, #5318) are in the corpus as a use typed at its goal and not at its impl. An impl
 where an authority variable has no bound is no program (`IProg.item`).
+
+## The goals an instance serves
+
+`impl Display String` is the evidence for `Display String`. Whether it is also evidence
+for `Display (String @"cfg/*")` depends on what the interface does with its parameter
+(`EffectCore/Variance.lean`). The evidence is the record of the interface's methods, and
+of its superinterfaces' (`IfaceSig.flat`), at the types the impl writes. `Ty.only` says
+whether a parameter occurs in a method's type only where the method takes a value in, or
+only where it gives one out. An instance serves a goal (`serves`) when, for each parameter,
+the type is the head's own, or every method only takes the parameter in and the goal's type
+is the narrower, or every method only gives it out and the head's is, or no method names the
+parameter. `evidence_serves`
+proves it: each method at the heads is that method at the goal. `returned_not_served`
+refutes the rule without the condition, by an instance at `String` whose method gives back
+a text of its own (#5318).
+
+The two types are compared by the order on types, so a head such as `String -> Unit` has no
+rule of its own. A context of a method is a parameter of it, and a data type is its field.
+`scripts/ServesCases.lean` asks the rule and, of each method, the order on types at the head
+and at the goal, and fails where the two differ.
+
+Not covered: a parameter that stands for a type constructor (`f` in `f a -> Int`), which the
+compiler holds to the head's own type, and a cell (`Ref a`), which it takes to do both. Of data types the model has those of one field (see "Data types"),
+so `List`, a tuple, and a type of several constructors or that names itself are the compiler's
+reading alone.
 
 ## Data types
 
@@ -236,7 +263,9 @@ Not in the model yet:
 hole with both sides has an entry in the list `entries` of `EffectCore/Corpus.lean` and a
 pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unless the
 rows that claim a core side are exactly those entries;
-`test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
+`test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. One more row,
+of class `guard`, is no historical hole: #6326 is a program just past the rule for the goals
+an instance serves, with the rule's own side as its control. The other
 rows name the feature of the model they wait for. Adding that feature adds their entries.
 Three rows (#817, #1095, #1100) are about a method over `f e a`, and wait for an
 interface over a type constructor. One (#2122) is about what a declaration guarantees of
@@ -373,6 +402,14 @@ a text that may have been cut, so a cut hides no request that leaves a row; a ru
 at a limit has made the requests the whole run makes first. Where no text was cut and the
 run was not stopped, the run must be the model's own (`eval`), and the script fails where
 it is not. The summary line counts the cases of each kind.
+
+The script then asks the compiler about instances. `scripts/ServesCases.lean` writes an
+interface, an impl at a head over `String`, and a use of it at the same type over
+`String @Store "a/*"`, for 2,016 cases: each of 96 method types, at seven heads, with the method
+the interface's own, its superinterface's, or that of an interface its method has a context
+over. Each case is checked in one module and with the interface, the impl and the data types
+imported. `medaka check` must accept the uses `serves` says the instance serves, 579 of them,
+and refuse the others.
 
 To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
 FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.

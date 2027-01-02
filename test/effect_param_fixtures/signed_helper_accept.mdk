@@ -1,0 +1,16 @@
+-- The same with a signature, which gives the keys no bound.
+import hash_map.{HashMap}
+
+cfg : String @FileRead "cfg/*"
+cfg = "cfg/a"
+
+mk : Unit -> HashMap String Int
+mk _ =
+  let m = HashMap.new ()
+  HashMap.insertInPlace cfg 1 m
+  m
+
+main =
+  let m = mk ()
+  HashMap.insertInPlace "b" 2 m
+  println (HashMap.size m)

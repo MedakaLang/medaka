@@ -25,6 +25,10 @@
 #    Read after `./` in a working directory named `a`, the name `../a` is one
 #    the runtime admits under `./*` and the pattern, asked of no working
 #    directory, does not.
+# 5. The instance cases: scripts/ServesCases.lean, which the nightly comparison
+#    with the compiler reads the model's verdicts from, runs, finds the rule
+#    for the goals an instance serves and the order on types to agree on each
+#    case, and lists the cases it did, of which 579 are served.
 #
 # Needs `lake`, from the toolchain formal/effect-core/lean-toolchain names
 # (formal/effect-core/README.md says how to install it). With no `lake` this
@@ -40,7 +44,7 @@ DIR="$ROOT/formal/effect-core"
 INDEX="$ROOT/test/effect_hole_fixtures/INDEX.tsv"
 # The entries present when this floor was last raised. Lower it only with the
 # reason in the commit: fewer entries means a hole lost its core side.
-CORE_FLOOR=20
+CORE_FLOOR=21
 
 LAKE=""
 for cand in "$(command -v lake 2>/dev/null || true)" "${ELAN_HOME:-$HOME/.elan}/bin/lake"; do
@@ -106,7 +110,20 @@ for mod in Audit Corpus; do
   fi
 done
 
-# The script is no part of the build, so nothing above reads it.
+# Neither script below is part of the build, so nothing above reads it.
+mkdir "$WORK/serves"
+if ! (cd "$DIR" && "$LAKE" env lean --run scripts/ServesCases.lean "$WORK/serves" 1) >"$WORK/serves.err" 2>&1; then
+  cat "$WORK/serves.err"
+  echo "formal_effect_core: FAIL: scripts/ServesCases.lean did not run, or the rule for the goals an instance serves and the order on types differ on a case."
+  exit 1
+fi
+serves_all="$(grep -c . "$WORK/serves/g0.tsv")"
+serves_yes="$(cut -f 2 "$WORK/serves/g0.tsv" | grep -c '^1$')"
+if [ "$serves_all" != 2016 ] || [ "$serves_yes" != 579 ]; then
+  echo "formal_effect_core: FAIL: scripts/ServesCases.lean should list 2016 instances and goals, 579 of them served; it lists $serves_all, $serves_yes served."
+  exit 1
+fi
+
 if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean /w/a d d/ 4) >"$WORK/paths" 2>"$WORK/paths.err" \
   || ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean /w/a . ./ 4) >"$WORK/paths.here" 2>>"$WORK/paths.err"; then
   cat "$WORK/paths.err"

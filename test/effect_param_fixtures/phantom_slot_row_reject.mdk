@@ -1,0 +1,10 @@
+-- A `W e` prints beside `e`, whatever its phantom field names, so `g` may not say that
+-- it does only `e`.
+data Ph a = Ph Int
+
+data W (e : Effect) = MkW (Ph (Unit -> <e> Unit)) (Unit -> <Stdout | e> Unit)
+
+g : W e -> Unit -> <e> Unit
+g _ _ = ()
+
+main = println "x"

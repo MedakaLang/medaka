@@ -581,6 +581,9 @@ ARITY_N="${IR_ARITY_N:-400}"
 # ifacecycle: one cycle through N superinterfaces, which must not search the walk's path
 # at every step.
 IFACECYCLE_N="${IR_IFACECYCLE_N:-250}"
+# variancering: a cycle through N data types, one of which says how it uses its parameter,
+# which must not be worked out by a sweep over all N at each step round the cycle.
+VARIANCERING_N="${IR_VARIANCERING_N:-250}"
 # tuplewidth: a tuple pattern of N variables against one tuple type, whose heads and
 # variances must not be read again at every position.
 TUPLEWIDTH_N="${IR_TUPLEWIDTH_N:-500}"
@@ -843,6 +846,14 @@ gen_ifacecycle() {
   awk -v n="$1" 'BEGIN {
     for (i = 0; i < n; i++)
       printf "interface A%d a requires A%d a where\n  m%d : a -> Int\n\n", i, (i + 1) % n, i
+    print "main = println 1"
+  }' > "$2"
+}
+
+gen_variancering() {
+  awk -v n="$1" 'BEGIN {
+    for (i = 0; i < n; i++)
+      printf "data D%d a = D%d (D%d a -> Unit)%s\n", i, i, (i + 1) % n, (i == int(n / 2) ? " | Z a" : "")
     print "main = println 1"
   }' > "$2"
 }
@@ -1232,6 +1243,7 @@ fan_out deepgoal grade_shape deepgoal "$DEEPGOAL_N" clean
 fan_out uses grade_shape uses "$USES_N" one
 fan_out arity grade_shape arity "$ARITY_N" diags
 fan_out ifacecycle grade_shape ifacecycle "$IFACECYCLE_N" one
+fan_out variancering grade_shape variancering "$VARIANCERING_N" clean
 fan_out tuplewidth grade_shape tuplewidth "$TUPLEWIDTH_N" clean
 fan_out opchain grade_shape opchain "$OPCHAIN_N" diags
 fan_join
