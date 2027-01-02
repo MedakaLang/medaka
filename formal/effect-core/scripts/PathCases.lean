@@ -5,12 +5,17 @@
   pattern admits it whatever the working directory is (`Path.admits`), and
   whether the runtime admits it in the working directory given
   (`Path.admitsAt`), each `1` or `0`, then `=` and the name, with tabs between.
-  `test/formal_agreement.sh` asks the compiler the first and the runtime the
-  third of each name.
+  `test/formal_agreement.sh` asks the compiler the first of each name.
+
+  With `held` at the end it prints one verdict before the name: whether a read of
+  the lead and then the name, where the checker sees the lead alone, is carried
+  out in a function whose row is `d/*`.  Two frames are in force, what the
+  checker makes of the path (`Pat.start`) and the row, and both must hold it
+  (`Frames.Ev.granted`).  The script asks the runtime the same.
 
   Run after a build:  lake env lean --run scripts/PathCases.lean /w/a d d/ 7
 -/
-import EffectCore.Path
+import EffectCore.Frames.Refusal
 open EffectCore
 
 /-- Every text of one length over the three characters. -/
@@ -28,4 +33,11 @@ def main (args : List String) : IO Unit := do
       for t in exactly k do
         let text := lead.toList ++ t
         IO.println s!"{bit (Path.within d.toList text)}\t{bit (Path.admits d.toList text)}\t{bit (Path.admitsAt names d.toList text)}\t={String.ofList t}"
-  | _ => throw (IO.userError "usage: PathCases <working directory> <directory> <lead> <length>")
+  | [cwd, d, lead, n, "held"] =>
+    let names := Path.comps cwd.toList
+    let frames := [[Pat.start lead.toList], [Pat.dir d.toList]]
+    for k in List.range (n.toNat! + 1) do
+      for t in exactly k do
+        let ev := Frames.Ev.read (lead.toList ++ t) frames
+        IO.println s!"{bit (ev.granted names)}\t={String.ofList t}"
+  | _ => throw (IO.userError "usage: PathCases <working directory> <directory> <lead> <length> [held]")

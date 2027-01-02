@@ -21,7 +21,8 @@ def Ev.base : Ev → EffectCore.Ev
   | .read p _ => .read p
   | .print => .print
 
-/-- Every frame in force admits the request's text. -/
+/-- Every frame in force admits the request's text, by how it is spelled.  Whether the run
+    carries the request out is `Ev.granted` (`EffectCore/Frames/Refusal.lean`). -/
 def Ev.framesOK : Ev → Prop
   | .read p fs => ∀ F, F ∈ fs → Auth.den F p
   | .print => True

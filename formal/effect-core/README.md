@@ -45,6 +45,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Refuted.lean` | Rules the compiler once had, each refuted |
 | `EffectCore/Frames/Lang.lean` | The same language with the run-time file bound (frames, hidden grants, owner frames) |
 | `EffectCore/Frames/Sound.lean` | `program_sound` with frames, and `call_frames_in_force` |
+| `EffectCore/Frames/Refusal.lean` | Which requests the run carries out: what a frame holds of a path, where what it holds leads, and what is never refused |
 | `EffectCore/Frames/Examples.lean` | Runs with the frames in force at each request |
 | `EffectCore/Corpus.lean` | The hole corpus, core side: each historical hole refused, its control accepted |
 | `EffectCore/Audit.lean` | The axioms each headline theorem may rest on |
@@ -53,6 +54,8 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Gen.lean` | Generated programs, one signature of some narrowed; drivers that run each function; the model's verdict |
 | `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
 | `scripts/ServesCases.lean` | Writes an interface, an impl and a goal for every small method type, with the model's answer to each |
+| `scripts/PathCases.lean` | What the checker and the run say of every short name read after a lead |
+| `scripts/UnseenCases.lean` | Writes every short text before, between and after parts the checker does not see, with the model's answer to each |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
 ## Type variables
@@ -160,8 +163,13 @@ constructor. Taking a value apart is then only taking its one field out.
 ## Paths
 
 A pattern is of the text order (`Pat.exact`, `Pat.pre`) or of the path order: `Pat.dir d`
-is the pattern `d/*` of `FileRead` and `FileWrite`. `EffectCore/Path.lean` has three
-readings of it, each a function to a `Bool`, and the place a text names.
+is the pattern `d/*` of `FileRead` and `FileWrite`. The checker does not see the end of
+`"data/" ++ name`, so two parts share the work, in the model as in the compiler. The
+checker knows how such a path is spelled, and the run refuses it where a `..` in `name`
+leads out.
+
+`EffectCore/Path.lean` has the readings of a pattern, each a function to a `Bool`, and
+the place a text names.
 
 - `Path.within d t`: whether the checker takes a text it sees whole to be within `d/*`.
   `Path.comps` are a text's components, the empty ones and `.` dropped. The checker
@@ -175,8 +183,10 @@ readings of it, each a function to a `Bool`, and the place a text names.
   pattern, where the model reads `*` as a name.
 - `Path.admits d t`: what the pattern admits, whatever the working directory is. It
   differs from `Path.within` in one thing: a `..` may follow the components of `d` where
-  it removes none of them (`"d/a/.."` is admitted and is not within). This is what a
-  pattern of the model means (`Pat.den`).
+  it removes none of them (`"d/a/.."` is admitted and is not within).
+- `Path.led d t`: whether the text is spelled under `d`, its components beginning with
+  those of `d`, whatever follows them. This is all a path pattern says of a value in the
+  model (`Pat.den`).
 - `Path.admitsAt cwd d t`: what the runtime admits by the text, in a program whose working
   directory is `cwd` (`docs/spec/EFFECTS-SEMANTICS.md`, "A file path is confined by the
   place it names"). `Path.over` makes a path's absolute names as `mdk_path_text` does: a
@@ -193,59 +203,106 @@ readings of it, each a function to a `Bool`, and the place a text names.
 
 The three are in order, and the last names a place at or beneath the directory, where
 no component is a link and whatever the working directory is: `Path.within_admits`,
-`Path.admits_admitsAt`, `Path.admitsAt_beneath`. The checker's rules for the pattern are
-each proved against `Path.admits`. So of a request that `program_sound` puts within a
-row's `d/*`, `Pat.dir_beneath` says it names a place at or beneath `d`.
+`Path.admits_admitsAt`, `Path.admitsAt_beneath`. So a text the checker sees whole and
+takes to be within `d/*` needs nothing of the run (`Pat.seen_beneath`).
+
+So `program_sound`, `iprogram_sound` and `dprogram_sound` say of a path only that it is
+spelled under the directory its row names, and not where it leads: `"data/../x"` is
+spelled under `data`. Where a request leads is said by the theorems on the run below,
+which are about the language with frames. That language has no interfaces, no data types
+and no use of a generic function at a type, so for programs that use those the model says
+nothing of where a path leads.
+
+What a path pattern holds to the checker, each rule proved for `Path.led`:
 
 - An exact text is within `d/*` when `Path.within` says so, and a pattern `d'/*` when
   the components of `d'` begin with those of `d` and no `..` follows them (`Path.under`,
   `Path.under_admits`).
-- A text within `d/*`, followed by a text the checker sees whole that begins with `/`
-  and holds no `..`, is within `d/*` (`Path.admits_append`). Any other append to it
-  gives the whole domain.
+- A text pattern is within `d/*` when the directory it is spelled in is: `data/x*` is
+  within `data/*`, and `data/..*` is not, since what follows may close the `..`.
+- A text within `d/*`, followed by a text that the checker sees to begin with `/`, is
+  within `d/*`. Followed by any other text it is within the pattern of the directory that
+  holds `d`, because the value may be the directory's own name, which the next characters
+  lengthen (`Pat.lengthened`).
+- A `..` the checker sees in a text appended to a pattern gives the whole domain, as does a
+  `.` at the front of a text appended to a value typed at `d/*`, which may end in `/.`.
 - Where a pattern is asked, an exact text stands for the pattern of everything beneath
   it, spelled from the text as written, a `..` included (`Pat.close`, `Pat.close_sound`).
   The empty text stands for the whole domain. This is the rule for an exact path at a
   pattern-ranging binder. The model has no such binder yet, so no rule of its checker
   uses `Pat.close`: what is proved is that the pattern holds the path.
 
+What the run does is in `EffectCore/Frames/Refusal.lean`. A request is carried out where
+every frame in force holds its path (`Frames.Ev.granted`). A frame's element holds a path
+by its text in the working directory (`Pat.holds`): a directory's pattern by
+`Path.admitsAt`, and one with a stem, which `"data/x" ++ name` begins, where the next name
+begins with the stem and no `..` removes it (`Path.stemAt`).
+
+- `Frames.granted_in_call`: what is carried out while a call runs, at any depth, names a
+  place the file elements of the call's row lead to (`Pat.leads`): the one an exact path
+  names, one at or beneath a pattern's directory, or for a pattern with a stem one beneath
+  it by a name that begins with the stem. `Frames.granted_in_main` says it of a
+  whole program, which runs with the row of `main` in force. Neither asks that the program
+  checks: a wrong rule in the checker cannot widen what the run carries out.
+- `Frames.seen_granted`: in a program that checks, a path that is not empty and holds no
+  `..` is refused by no frame. One frame is left out, a pattern whose stem is `.` alone
+  (`cfg/.*`), within which a text can be spelled through the directory itself (`cfg/./x`).
+
+These say what the run does where no component is a link.
+
 `EffectCore/Refuted.lean` has the rules these replaced, each with a text that refutes
 it: the text order taken for the path order (#3636), an appended `..` (#3564), and an
 append that does not begin with `/` (#6027).
 
-`Path.within` is a reading of the compiler's order on paths and `Path.admitsAt` of the
-check in `runtime/medaka_rt.c`, and nothing in Lean says either agrees with what it
-reads. `test/formal_agreement.sh` measures both. `scripts/PathCases.lean` lists the
+`Path.within` and `Pat.cat` are readings of the compiler's rules and `Pat.holds` of the
+check in `runtime/medaka_rt.c`, and nothing in Lean says any agrees with what it
+reads. `test/formal_agreement.sh` measures them, with the gaps named below. `scripts/PathCases.lean` lists the
 model's verdicts on every name over `a`, `.` and `/` up to seven characters, 3,280
 names, read after a lead. Each shape runs in a directory of its own named `a`, so a
 name can climb out of the working directory and come back in.
 
-- The compiler, for sixteen shapes of pattern and lead, among them the root, a pattern
+- The compiler, for 21 shapes of pattern and lead, among them the root, a pattern
   that climbs above the working directory and one with a `..` after a named directory:
   a generated file has one function for each name, which reads the lead and the name
   as one literal under the bound, and `medaka check` accepts the function or refuses
   it. The script fails on a text the compiler and `Path.within` answer differently, and
   on a shape where either answer is given to too few texts to show anything.
-- The runtime, for thirteen of the shapes: a program reads the lead, which the checker
+- The runtime, for eighteen of the shapes: a program reads the lead, which the checker
   sees, and then the name, which it does not, under the bound, and the runtime refuses
-  the read (`NotCapable`) or does not. The script fails on a name the runtime and
-  `Path.admitsAt`, given the directory the program runs in, answer differently, on the
-  bytecode machine, the tree evaluator or a built binary. The runtime holds such a
-  read to the directory of its lead, which may lie below the directory the row names
-  (a read of `"d/a/" ++ name` under `"d/*"` is refused at `..`), so the model is asked
-  about the lead's directory. No shape brings an absolute text to a relative
-  pattern: the checker lets no such read through, so that part of `Path.admitsAt` is
-  a reading of the C alone.
+  the read (`NotCapable`) or does not. The model puts two frames in force, what the lead
+  begins and the row, and the script fails on a name the two answer differently, on the
+  bytecode machine, the tree evaluator or a built binary. Three parts of the model's
+  reading no shape reaches, and they are a reading of the C alone. No shape brings an
+  absolute text to a relative pattern, since the checker lets no such read through. The
+  lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
+  is refused and not that the next name is compared. And no frame is an exact path.
+- The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
+  5,863 functions that read a text before, between or after a name and a directory typed at
+  a pattern. The script fails where the compiler and `ATm.cat` answer differently. Each
+  case is grouped in the source as the model is asked it.
 
 Not in the model yet:
 
-- A text the checker does not see whole after a `/` (`"data/" ++ name`). The compiler
-  keeps the pattern and leaves a `..` in `name` to the run-time check, which refuses
-  it. The model gives the whole domain, so it refuses a program the compiler accepts.
-  The hole of #3564 is of this kind: it has no core side until the model with frames
-  has the run-time check.
+- How appends are grouped. The compiler reads a run of appends as one, however it is
+  grouped, and the model reads each append by itself. So `(dir ++ "/") ++ name`, which is
+  how `dir ++ "/" ++ name` is read, is the directory above to the model and within `dir`'s
+  pattern to the compiler. And `"a/" ++ (name ++ "/../x")` is within `a/*` to the model,
+  which forgets the text after an unseen name, and the whole domain to the compiler. The
+  run refuses such a path where it leads out.
+- What a value typed at `d/*` becomes when its last name is lengthened. To the compiler it
+  is `d*`, a stem, and the frame of the read holds it to that, so `dir ++ name` with
+  `"/../b"` for the name is refused. The model gives the directory above, so it carries
+  out some reads the runtime refuses. A `d` that ends in `/` or in `/.` is the whole domain
+  to the model, and `d*` to the compiler as any other.
+- Two spellings of an exact path. The model compares them as texts when it checks, and the
+  compiler as paths: under `<FileRead "ab">` the compiler accepts `"./ab"` and the model
+  does not, and a value typed at `"ab/a"` and followed by `".."` is within `ab/*` to the
+  model and not to the compiler.
+- What a program does after a refusal. A read of the model gives the empty text whether
+  it is carried out or not.
 - A pattern-ranging binder, and so the checker's use of `Pat.close`.
-- A pattern with a stem (`d/s*`).
+- A pattern with a stem (`d/s*`) as a path pattern of its own. Of the checker's rules the
+  model has the one that puts it within a directory's pattern; two stems compare as texts.
 - The file system. `Path.beneath` is the place where no component is a link. For a
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
@@ -254,8 +311,8 @@ Not in the model yet:
   such a pattern have the directory there and read a lead that spells the pattern's
   directory, where the two agree.
 - Generated programs: the generator writes no path pattern, and its programs use a
-  label of the text order, so of paths the comparison says only what the two
-  measurements above say: a literal within a pattern, and a name read after a lead.
+  label of the text order, so of paths the comparison says only what the three
+  measurements above say.
 
 ## The hole corpus
 

@@ -1,0 +1,6 @@
+readUnder : String -> <FileRead "test/effect_hole_fixtures/*"> Result String String
+readUnder name = readFile ("test/effect_hole_fixtures/" ++ name)
+
+main = match readUnder "../gates.toml"
+  Ok _ => println "read"
+  Err e => println "refused: \{e}"

@@ -1,6 +1,6 @@
 -- MedakaLang/medaka#3636: the order on file paths was the order on texts, so a
 -- path with a `..` lay within the pattern it begins like.
-up : Unit -> <FileRead "data/*"> Result String String
-up _ = readFile "data/../x"
+up : String -> <FileRead "data/*"> Result String String
+up leaf = readFile ("data/../" ++ leaf)
 
-main = println (up ())
+main = println (up "x")

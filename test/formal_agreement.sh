@@ -49,8 +49,13 @@
 #     bound, and a program reads the lead and then the name under the bound
 #     on the bytecode machine, the tree evaluator and as a built binary;
 #     the model (formal/effect-core/scripts/PathCases.lean) says of the
-#     same text what its checker says and what its reading of the runtime
-#     says in that working directory.
+#     same text what its checker says, and whether the frames it puts in
+#     force hold the read in that working directory.
+#   * the compiler answers otherwise than the model for an append it does not
+#     see whole (the part after the paths): scripts/UnseenCases.lean writes
+#     a text before, between and after a name nothing is known of and a
+#     directory typed at a pattern, and says whether `ATm.cat` of the parts
+#     is within the pattern of the signature.
 #   * the compiler answers otherwise than the model for an instance at
 #     `String` and a goal at `String @Store "a/*"` (the part before the
 #     paths): scripts/ServesCases.lean writes an interface, an impl and a use
@@ -127,7 +132,7 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
-if ! (cd "$DIR" && "$LAKE" build effectgen EffectCore.Variance) >"$WORK/build.log" 2>&1; then
+if ! (cd "$DIR" && "$LAKE" build effectgen EffectCore.Variance EffectCore.Frames.Refusal) >"$WORK/build.log" 2>&1; then
   cat "$WORK/build.log"
   echo "formal_agreement: FAIL: \`lake build effectgen\` in formal/effect-core did not succeed."
   exit 1
@@ -405,17 +410,18 @@ fi
 
 # The path order (formal/effect-core/README.md, "Paths"). The model says of a
 # text whether the checker takes it to be within the pattern `d/*`
-# (`Path.within`) and whether the runtime, in a given working directory,
-# admits it by its text (`Path.admitsAt`): its theorems put the first within
-# the second, by way of what a pattern of the model means. Here the compiler and the runtime are asked the same, of a lead and
-# then every name over `a`, `.` and `/` up to a length:
+# (`Path.within`) and whether the run carries a read of it out in a given
+# working directory (`Frames.Ev.granted`): its theorems put the first within
+# the second. Here the compiler and the runtime are asked the same, of a lead
+# and then every name over `a`, `.` and `/` up to a length:
 #   * seen: one function for each name reads the lead and the name as one
 #     literal under the bound, and `medaka check` accepts the function or
 #     refuses it with T-EFFECT-LEAK;
 #   * run: a program reads the lead, which the checker sees, and then a name
 #     it does not, under the bound, and a read the bound refuses is
-#     `NotCapable`. The runtime holds such a read to the directory of its
-#     lead, so that is the directory the model is asked about.
+#     `NotCapable`. The runtime holds such a read to what its lead begins,
+#     a directory or a stem in one, and to the row; the model puts the same
+#     two in force.
 # Each shape runs in a directory of its own named `a`, so that a name can
 # climb out of the working directory and come back in by its name.
 PATH_LEN="${FORMAL_AGREEMENT_PATH_LENGTH:-7}"
@@ -424,8 +430,8 @@ seen_names=0
 mkdir -p "$WORK/paths"
 PATHS_ROOT="$(cd "$WORK/paths" && pwd -P)"
 # $1 a name for the shape, $2 the directory of the pattern the program
-# declares, $3 the lead, $4 the directory of the lead, or `-` for a lead the
-# checker lets no unseen name follow (the shape is then judged seen only),
+# declares, $3 the lead, $4 `run`, or `-` for a lead the checker lets no
+# unseen name follow (the shape is then judged seen only),
 # $5 `few` where the runtime refuses few names of the shape by its nature.
 path_shape() {
   pw="$PATHS_ROOT/$1"
@@ -479,14 +485,13 @@ path_shape() {
   [ "$4" != "-" ] || return 0
 
   # Run.
-  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$cwd" "$4" "$3" "$PATH_LEN") > "$pw/model.run" 2> "$pw/model.err"; then
+  if ! (cd "$DIR" && "$LAKE" env lean --run scripts/PathCases.lean "$cwd" "$2" "$3" "$PATH_LEN" held) > "$pw/model" 2> "$pw/model.err"; then
     cat "$pw/model.err"
-    echo "formal_agreement: FAIL: paths, $1: the model did not list its verdicts for the lead's directory."
+    echo "formal_agreement: FAIL: paths, $1: the model did not list which reads it carries out."
     fail=1
     return
   fi
-  cut -f3,4 "$pw/model.run" > "$pw/model"
-  cut -f4 "$pw/model.run" > "$pw/names"
+  cut -f2 "$pw/model" > "$pw/names"
   cat > "$cwd/case.mdk" <<PATHS_EOF
 import fs.{readFile}
 import io_error.{Kind(..)}
@@ -537,23 +542,63 @@ PATHS_EOF
   fi
   path_names=$((path_names + shape_names))
 }
-path_shape plain d d/ d
-path_shape dot d ./d/ d
-path_shape slashes d d// d
-path_shape dotted-pattern ./d d/ d
-path_shape below d d/a/ d/a
-path_shape nested d/a d/a/ d/a
-path_shape here . ./ .
-path_shape absolute "$PATHS_ROOT/absolute/a/d" "$PATHS_ROOT/absolute/a/d/" "$PATHS_ROOT/absolute/a/d"
-path_shape root "" / "" few
-path_shape up .. ../ ..
-path_shape up-named ../a ../a/ ../a
-path_shape pops d/.. d/../ d/..
-path_shape pops-below d/.. d/../a/ d/../a
+path_shape plain d d/ run
+path_shape dot d ./d/ run
+path_shape slashes d d// run
+path_shape dotted-pattern ./d d/ run
+path_shape below d d/a/ run
+path_shape nested d/a d/a/ run
+path_shape here . ./ run
+path_shape absolute "$PATHS_ROOT/absolute/a/d" "$PATHS_ROOT/absolute/a/d/" run
+path_shape root "" / run few
+path_shape up .. ../ run
+path_shape up-named ../a ../a/ run
+path_shape pops d/.. d/../ run
+path_shape pops-below d/.. d/../a/ run
+path_shape stem d d/a run
+path_shape stem-here . a run
+path_shape stem-dot . .a run
+path_shape stem-up .. ../a run
+path_shape stop-dot d d/. run
 path_shape bare d d -
 path_shape apart a "" -
 path_shape root-dots "" /../ -
-echo "paths: $seen_names texts seen by the compiler against Path.within; $path_names names read on each of 3 engines against Path.admitsAt"
+echo "paths: $seen_names texts seen by the compiler against Path.within; $path_names names read on each of 3 engines against Frames.Ev.granted"
+
+# The appends the checker does not see whole (formal/effect-core/README.md,
+# "Paths"). A function is on two lines, and the model's table gives the first.
+UN="$WORK/unseen"
+rm -rf "$UN"
+mkdir -p "$UN"
+if ! (cd "$DIR" && "$LAKE" env lean --run scripts/UnseenCases.lean "$UN" 5) > "$UN/model.err" 2>&1; then
+  cat "$UN/model.err"
+  echo "formal_agreement: FAIL: appends: scripts/UnseenCases.lean did not write its cases."
+  exit 1
+fi
+MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json "$UN/unseen.mdk" > "$UN/out.json" 2> "$UN/out.err"
+un_rc=$?
+un_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$UN/out.json" | grep -v '"T-EFFECT-LEAK"' | sort -u | tr '\n' ' ')"
+if [ "$un_rc" -gt 1 ] || [ -n "$un_codes" ] || ! grep -q '"diagnostics"' "$UN/out.json"; then
+  head -5 "$UN/out.err"
+  echo "formal_agreement: FAIL: appends: \`medaka check\` exited $un_rc and gave the codes '$un_codes' beside T-EFFECT-LEAK, or no list of diagnostics: the generated file is not what was meant."
+  fail=1
+fi
+grep -o '"line": *[0-9]*' "$UN/out.json" | grep -o '[0-9]*$' | sort -un > "$UN/lines"
+awk -F "$TAB" -v lines="$UN/lines" 'BEGIN { while ((getline l < lines) > 0) bad[l] = 1 } { print ((($1 in bad) || (($1 + 1) in bad)) ? 0 : 1) "\t" $2 "\t" $3 "\t" $4 "\t" $5 }' "$UN/unseen.tsv" > "$UN/both"
+un_all="$(grep -c . "$UN/both" || true)"
+un_yes="$(awk -F "$TAB" '$2 == 1' "$UN/both" | wc -l | tr -d ' ')"
+un_loose="$(awk -F "$TAB" '$1 == 1 && $2 == 0' "$UN/both" | wc -l | tr -d ' ')"
+un_strict="$(awk -F "$TAB" '$1 == 0 && $2 == 1' "$UN/both" | wc -l | tr -d ' ')"
+echo "appends: $un_all paths the checker does not see whole against ATm.cat, $un_yes within the signature's pattern"
+if [ "$un_loose" -gt 0 ] || [ "$un_strict" -gt 0 ]; then
+  echo "formal_agreement: FAIL: appends: the compiler accepts $un_loose path(s) the model takes to be outside the pattern and refuses $un_strict it takes to be within. The first (compiler, model, shape, pattern, text):"
+  awk -F "$TAB" '$1 != $2' "$UN/both" | head -5
+  fail=1
+fi
+if [ "$un_yes" -lt 1000 ] || [ $((un_all - un_yes)) -lt 1000 ]; then
+  echo "formal_agreement: FAIL: appends: $un_yes of $un_all paths are within their pattern: too few on one side to show anything."
+  fail=1
+fi
 
 [ "$fail" -eq 0 ] || exit 1
 
