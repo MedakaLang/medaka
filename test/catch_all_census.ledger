@@ -75,6 +75,7 @@ isOmittedElse	Expr	1/43
 isReference	Expr	1/43
 isSetIndexMethod	Expr	9/43
 isWholeGrant	Expr	1/43
+judgeAliasRhs	Decl	1/14
 lamUnderLoc	Expr	2/43
 leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
