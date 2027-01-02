@@ -80,7 +80,7 @@ import tools.doc_groups.{
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import frontend.import_qualifier.{moduleQualifier}
 import json.{Json(..), jObject, jArray, render}
-import args.{ArgSpec, spec, value, withStrictDash}
+import args.{ArgSpec, spec, switch, value, withStrictDash}
 import list.{findMap, last, lookup, partition, unique, zip}
 import map as M
 import set as S
@@ -99,13 +99,21 @@ docHelpText : String
 docHelpText = stringConcat [
   "medaka doc — Generate Markdown documentation for a file or module library\n",
   "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
-  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
+  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n",
+  "  medaka doc --check [--except FILE] <file.mdk> [<file.mdk> ...]\n", "\n",
   "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
   "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
   "Library mode (--out DIR) writes one Markdown page per module, an\n",
   "index.md linking them, and an inventory.json (every name with its\n",
   "kind, signature, documentation and page) into DIR.\n", "\n",
-  "  --out DIR   output directory; enables library mode\n"
+  "Check mode (--check) writes nothing. It reads the page of each module of\n",
+  "the standard library given and reports, with exit 1, every name its prose\n",
+  "has in backticks that the page does not show: neither a name of the page\n",
+  "or the prelude, nor one written with its module's path, as in `list.sort`.\n",
+  "\n", "  --out DIR      output directory; enables library mode\n",
+  "  --check        check the names in the prose of each page\n",
+  "  --except FILE  with --check, spans that are no names: a line for each, with\n",
+  "                 the module, a tab and the span\n"
 ]
 
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
@@ -116,6 +124,8 @@ docArgSpec =
   withStrictDash
     (spec "doc" [
       value ["--out"] "DIR" "output directory; enables library mode",
+      switch ["--check"] "check the names in the prose of each page",
+      value ["--except"] "FILE" "with --check, spans that are no names",
     ])
 
 -- ── doc_entry ──────────────────────────────────────────────────────────────
@@ -1505,6 +1515,16 @@ implHomes mds = M.fromList (flatMap homesOf mds)
       map
         ((DocEntry name _ _ _ _ line) => ((name, line), moduleName))
         (filter isImpl entries)
+
+-- The modules that may hold the page of an impl [md] declares, by the names of its
+-- impls' types in lower case (`rebucketLibraryImpls`).
+export
+implPageNames : ModuleDoc -> List String
+implPageNames (ModuleDoc _ _ _ entries _) = filterMap pageName entries
+  where
+    pageName (DocEntry _ _ _ _ (KImplOn (Some head)) _) =
+      Some (toLowerAscii head)
+    pageName _ = None
 
 -- `Types: [`Option`](core.md#option)`, for the types a signature names that have
 -- an entry to link to.  `Int`, `List` and the other built-in types have none, so a

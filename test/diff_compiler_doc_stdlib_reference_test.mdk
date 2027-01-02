@@ -4,8 +4,8 @@
    It regenerates the reference with `medaka doc` into a scratch directory,
    checks that each generated page is byte-identical to its committed file,
    checks that every backticked prose name on a page is visible on that page
-   (the awk pass of the shell gate, ported line for line), and type-checks
-   every example program on a page.  `medaka test` runs the other examples,
+   (`medaka doc --check`, which the pre-commit hook runs over staged modules),
+   and type-checks every example program on a page.  `medaka test` runs the other examples,
    the ones that show a result.
 
    Runs under `medaka test --native`: it spawns the generator and reads files. -}
@@ -14,356 +14,19 @@ import list as L
 import set as S
 import fs.{walkDir}
 import string.{
-  take, drop, split, lines, join, replaceAll, startsWith, endsWith, stripSuffix,
-  words, toUpperAscii, trim
+  split, lines, join, replaceAll, startsWith, endsWith, stripSuffix, trim
 }
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir
 }
 import test.{Expectation, expectEach, expectGolden, fail, pass}
 
--- Per-file awk state, plus the sets the pass builds up across files.
-data Walk = Walk {
-  infence : Bool,
-  lang : String,
-  entry : String,
-  allow : S.Set String,
-  vis : S.Set String,
-  bad : List String,
-}
-
--- The script's KEYWORDS and BUILTINS.
-keywords : List String
-keywords = [
-  "match", "if", "then", "else", "let", "in", "data", "type", "impl",
-  "interface", "import", "export", "public", "deriving", "where", "do", "defer",
-  "extern", "prop", "test", "newtype", "True", "False", "not", "otherwise",
-  "main", "Int", "Float", "String", "Bool", "Char", "Unit", "List", "Array",
-  "Ref", "Option", "Result", "Effect", "Type"
-]
-
-isIdChar : String -> Bool
-isIdChar c =
-  c >= "a" && c <= "z"
-    || c >= "A" && c <= "Z"
-    || c >= "0" && c <= "9"
-    || c == "_"
-    || c == "'"
-
-isIdStart : String -> Bool
-isIdStart c = c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c == "_"
-
-isLowerStart : String -> Bool
-isLowerStart c = c >= "a" && c <= "z"
-
-isUpperStartTok : String -> Bool
-isUpperStartTok t = take 1 t >= "A" && take 1 t <= "Z"
-
 headOr : a -> List a -> a
 headOr d [] = d
 headOr _ (x :: _) = x
 
--- The runs of identifier characters on a line: awk's split on [^A-Za-z0-9_'].
-idTokens : String -> List String
-idTokens s = scanTok [] s []
-
-scanTok : List String -> String -> List String -> List String
-scanTok cur rest acc =
-  if rest == "" then
-    L.reverse (flushTok cur acc)
-  else if isIdChar (take 1 rest) then
-    scanTok (take 1 rest :: cur) (drop 1 rest) acc
-  else
-    scanTok [] (drop 1 rest) (flushTok cur acc)
-
--- `cur` holds the characters of the token in progress, last first.
-flushTok : List String -> List String -> List String
-flushTok cur acc =
-  if isEmpty cur then acc else stringConcat (L.reverse cur) :: acc
-
-isIdent : String -> Bool
-isIdent s = s /= "" && isIdStart (take 1 s) && idTokens s == [s]
-
--- awk: `^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)+$`
-isDotted : String -> Bool
-isDotted s = partsOk (split "." s)
-
-partsOk : List String -> Bool
-partsOk [] = False
-partsOk [_] = False
-partsOk ps = identParts ps
-
-identParts : List String -> Bool
-identParts parts = all isIdent parts
-
-hasLower : String -> Bool
-hasLower s = toUpperAscii s /= s
-
-hashCount : String -> Int
-hashCount s = if startsWith "#" s then 1 + hashCount (drop 1 s) else 0
-
--- awk: /^##+ `/ . Gives the first word of the name span and the whole span.
-headingSpan : String -> Option (String, String)
-headingSpan l =
-  if hashCount l >= 2 && startsWith " `" (drop (hashCount l) l) then
-    Some (headingWord (drop (hashCount l) l))
-  else
-    None
-
-headingWord : String -> (String, String)
-headingWord rest = headingWordOf (headOr "" (split "`" (drop 2 rest)))
-
-headingWordOf : String -> (String, String)
-headingWordOf s = (headOr "" (words s), s)
-
--- awk: a signature line `  name : type` inside a plain fence.
-sigName : String -> Option String
-sigName l = if startsWith "  " l then sigNameOf (drop 2 l) else None
-
-sigNameOf : String -> Option String
-sigNameOf rest =
-  if isLowerStart (take 1 rest)
-    && startsWith (headOr "" (idTokens rest) ++ " : ") rest then
-    Some (headOr "" (idTokens rest))
-  else
-    None
-
-sigList : String -> List String
-sigList l = match sigName l
-  Some n => [n]
-  None => []
-
-addAll : List String -> S.Set String -> S.Set String
-addAll xs set = fold (s x => S.insert x s) set xs
-
-fenceLine : Int -> Walk -> String -> Walk
-fenceLine phase st l =
-  if st.lang /= "" || phase == 4 then
-    st
-  else if phase == 3 then
-    { st | vis = addAll (idTokens l) st.vis }
-  else
-    { st |
-      allow =
-        addAll (L.filter isUpperStartTok (idTokens l) ++ sigList l) st.allow,
-    }
-
-headingLine : Int -> Walk -> String -> String -> Walk
-headingLine phase st hw s =
-  if phase <= 2 then
-    { st | allow = S.insert hw st.allow }
-  else if phase == 3 then
-    { st | vis = S.insert hw st.vis }
-  else
-    { st | entry = s }
-
-toggleFence : Walk -> String -> Walk
-toggleFence st l =
-  if st.infence then
-    { st | infence = False }
-  else
-    { st | infence = True, lang = drop 3 l }
-
--- awk: the spans of `...` in a line; an unclosed backtick opens nothing.
-spans : String -> List String
-spans l = spansOut (split "`" l)
-
-spansOut : List String -> List String
-spansOut [] = []
-spansOut [_] = []
-spansOut (_ :: rest) = spansIn rest
-
-spansIn : List String -> List String
-spansIn [] = []
-spansIn [_] = []
-spansIn (sp :: rest) = if sp == "" then spansOut rest else sp :: spansOut rest
-
-knownHere : S.Set String -> Walk -> String -> Bool
-knownHere exc st n = S.has n st.vis || S.has n st.allow || S.has n exc
-
--- What stays fixed while one page is walked: the walk's phase, the module the
--- page documents and its excused names.
-data Page = Page { phase : Int, modName : String, exc : S.Set String }
-
-identFinding : Page -> Walk -> String -> Option String
-identFinding (Page _ modName exc) st sp =
-  if knownHere exc st sp then
-    None
-  else
-    Some
-      "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` names nothing visible on the page"
-
-qualFinding : Page -> Walk -> String -> Option String
-qualFinding (Page _ modName exc) st sp =
-  if S.has sp exc
-    || S.has (headOr "" (split "." sp)) st.allow
-    || S.has (headOr "" (split "." sp)) st.vis then
-    None
-  else
-    Some
-      "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` qualifies with `\{headOr "" (split "." sp)}`, which is neither a stdlib module nor visible on the page"
-
-checkSpan : Page -> Walk -> String -> Option String
-checkSpan page st sp =
-  if isIdent sp && hasLower sp then
-    identFinding page st sp
-  else if isDotted sp then
-    qualFinding page st sp
-  else
-    None
-
-checkProse : Page -> Walk -> String -> Walk
-checkProse page st l =
-  { st | bad = st.bad ++ L.filterMap (checkSpan page st) (spans l) }
-
-stepPlain : Page -> Walk -> String -> Walk
-stepPlain page st l = match headingSpan l
-  Some (hw, s) => headingLine page.phase st hw s
-  None =>
-    if startsWith "#" l then
-      st
-    else if page.phase == 4 then
-      checkProse page st l
-    else
-      st
-
-stepLine : Page -> Walk -> String -> Walk
-stepLine page st l =
-  if startsWith "```" l then
-    toggleFence st l
-  else if st.infence then
-    fenceLine page.phase st l
-  else
-    stepPlain page st l
-
-walkFile : Page -> Walk -> List String -> Walk
-walkFile page st ls =
-  fold
-    (stepLine page)
-    { st | infence = False, lang = "", entry = "(module)" }
-    ls
-
-emptySet : S.Set String
-emptySet = S.fromList []
-
-emptyWalk : S.Set String -> Walk
-emptyWalk allow = Walk {
-  infence = False,
-  lang = "",
-  entry = "(module)",
-  allow = allow,
-  vis = emptySet,
-  bad = [],
-}
-
--- The allow set shared by every page: core.md and runtime.md (phases 1 and 2),
--- seeded with the keywords, module ids and namespace directories.
-preludeWalk : S.Set String -> List String -> List String -> Walk
-preludeWalk seed coreLs rtLs =
-  walkFile
-    (Page 2 "" emptySet)
-    (walkFile (Page 1 "" emptySet) (emptyWalk seed) coreLs)
-    rtLs
-
-allowOf : Walk -> S.Set String
-allowOf w = w.allow
-
-finalBad : Walk -> List String
-finalBad w = w.bad
-
-excNames : String -> List (String, String) -> List String
-excNames modName rows =
-  filterMap ((m, n) => if m == modName then Some n else None) rows
-
-excFor : String -> List (String, String) -> S.Set String
-excFor modName rows = S.fromList (excNames modName rows)
-
--- The page's findings: phase 3 collects what the page shows, phase 4 checks prose.
-pageFindings : String ->
-  S.Set String ->
-  List (String, String) ->
-  List String ->
-  List String
-pageFindings modName allow excRows ls =
-  let exc = excFor modName excRows
-  finalBad
-    (walkFile
-      (Page 4 modName exc)
-      (walkFile (Page 3 modName exc) (emptyWalk allow) ls)
-      ls)
-
-parseExc : List String -> List (String, String)
-parseExc ls =
-  map
-    (l => excRow (split "\t" l))
-    (filter (l => not (startsWith "#" l || l == "")) ls)
-
-excRow : List String -> (String, String)
-excRow (m :: n :: _) = (m, n)
-excRow [m] = (m, "")
-excRow [] = ("", "")
-
-excRowsFrom : Result String (List String) -> List (String, String)
-excRowsFrom (Err _) = []
-excRowsFrom (Ok ls) = parseExc ls
-
 readLinesOf : String -> <FileRead> Result String (List String)
 readLinesOf p = map lines (readFile p)
-
-pageVerdict : List String -> Expectation
-pageVerdict [] = pass
-pageVerdict msgs = fail (join "\n" msgs)
-
-pageRow : String ->
-  S.Set String ->
-  List (String, String) ->
-  String ->
-  <FileRead> Expectation
-pageRow scratch allow excRows modName =
-  match readLinesOf "\{scratch}/\{modName}.md"
-    Err e => fail "could not read \{modName}.md: \{e}"
-    Ok ls => pageVerdict (pageFindings modName allow excRows ls)
-
-pageEntries : String ->
-  S.Set String ->
-  List (String, String) ->
-  List String ->
-  <FileRead> List (String, Expectation)
-pageEntries scratch allow excRows ms =
-  map (m => (m ++ ".md", pageRow scratch allow excRows m)) ms
-
-namespaceOf : String -> List String
-namespaceOf id = match split "." id
-  [d, _] => [d]
-  _ => []
-
-namespaceDirs : List String -> List String
-namespaceDirs imports = flatMap namespaceOf imports
-
-preludeSeed : List String -> S.Set String
-preludeSeed ids = S.fromList (keywords ++ ids ++ namespaceDirs ids)
-
-visibilityEntries : String ->
-  List String ->
-  <FileRead, IO> List (String, Expectation)
-visibilityEntries scratch ids = match readLinesOf "\{scratch}/core.md"
-  Err e => [
-    ("name visibility", fail "no core.md to derive the prelude set from: \{e}"),
-  ]
-  Ok coreLs => match readLinesOf "\{scratch}/runtime.md"
-    Err e => [
-      (
-        "name visibility",
-        fail "no runtime.md to derive the prelude set from: \{e}",
-      ),
-    ]
-    Ok rtLs =>
-      pageEntries
-        scratch
-        (allowOf (preludeWalk (preludeSeed ids) coreLs rtLs))
-        (excRowsFrom
-          (readLinesOf (underRoot "test/STDLIB-DOC-NAME-EXCEPTIONS.txt")))
-        ids
 
 -- The per-file freshness rows: each expected file must be generated and committed, and byte-identical.
 fileRow : String -> String -> <FileRead, IO> Expectation
@@ -467,8 +130,17 @@ generatedRows entriesOf scratch = match checkedRels ()
 test "regenerated stdlib pages match docs/stdlib" =
   withScratchDir (generatedRows driftEntries)
 
-test "every prose name on a regenerated stdlib page is visible" =
-  withScratchDir (generatedRows proseEntries)
+test "every prose name of a stdlib page is visible on it" = match checkedRels ()
+  Err e => fail e
+  Ok rels =>
+    let args =
+      ["doc", "--check", "--except"]
+        ++ [underRoot "test/STDLIB-DOC-NAME-EXCEPTIONS.txt"]
+        ++ map (rel => underRoot (stdlibArg rel)) rels
+    match boundedVerbSeconds 600 (medakaBin ()) args
+      Err e => fail "could not run the check: \{e}"
+      Ok (0, _, _) => pass
+      Ok (_, _, err) => fail err
 
 test "every program on a regenerated stdlib page type-checks" =
   withScratchDir (generatedRows programEntries)
@@ -525,8 +197,3 @@ driftEntries : String ->
   List String ->
   <FileRead, IO> List (String, Expectation)
 driftEntries scratch rels = fileEntries scratch (namesOf (map moduleIdOf rels))
-
-proseEntries : String ->
-  List String ->
-  <FileRead, IO> List (String, Expectation)
-proseEntries scratch rels = visibilityEntries scratch (map moduleIdOf rels)
