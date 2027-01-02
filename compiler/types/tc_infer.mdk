@@ -56,8 +56,9 @@ import types.tc_groups.{
   GoalMarks(..), goalMarks, checkAnnotTooGeneral, checkLetGroupCycles,
   checkRecBindNonFunction, checkRecursiveValue, exprLoc, generalizeGroup,
   isNonexpansive, letBindGeneralizes, letGroupComponents, localIsValue,
-  refuseOpenedContext, inferredContext
+  refuseOpenedContext, inferredContext, liveGoalsSince
 }
+import types.tc_solve_check.{refuseUnanswerable}
 import types.tc_slot_variance.{monoHasNonCovariantSlot}
 import types.tc_boundary_goals.{
   NumBoundaryDisposition(..), DeclaringBinder(..), WrittenContext(..)
@@ -1661,6 +1662,7 @@ processLetGroup env binds =
   let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
   let callOblsDelta = liveCallObls mctx marks.gmCalls
   let schemes = groupSchemesOf genv binds
+  refuseUnanswerable mctx (map snd schemes) (liveGoalsSince mctx marks)
   each (p => declareQuantified mctx (snd p)) schemes
   let contextOver = oncePerVars (inferredContext mctx callOblsDelta addedObls)
   each

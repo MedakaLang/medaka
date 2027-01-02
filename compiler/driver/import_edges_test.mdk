@@ -14,8 +14,8 @@ import driver.package_graph.{
 }
 import frontend.ast.{moduleKey}
 
--- A file below the entry's manifest reached under two spellings: `util` from
--- the entry's directory and `src.util` from the project root.
+-- A file reached under two spellings in a load given two roots, one inside the
+-- other: `util` from `src` and `src.util` from the project root.
 export
 porder : String
 porder = "test/cross_project_fixtures/graph/porder/proj"

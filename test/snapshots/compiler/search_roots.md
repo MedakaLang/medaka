@@ -1,12 +1,13 @@
 # META
-source_lines=97
+source_lines=98
 stages=DESUGAR,MARK
 # SOURCE
 -- The project a file belongs to, and the roots its imports resolve against: the
--- directory its package is found from, the project root, the stdlib.
+-- project root, or the file's own directory when it is in no project, then the stdlib.
 
 import support.path.{canonicalOrSelf}
-import driver.package_graph.{entryDirOf, findManifestDir}
+import driver.package_graph.{entryDirOf, findManifestDir, nearestAbove}
+import support.util.{startsWith}
 
 -- The project root of [startDir]: the nearest directory at or above it that holds a
 -- `medaka.toml`, or `None` when there is none up to the top.
@@ -29,25 +30,13 @@ projectRootOfPath stdlibDir path =
   findProjectRootOrSelf (canonicalOrSelf (entryDirOf stdlibDir path))
 
 -- The module-resolution roots for a single entry file, from [entryDir], the
--- directory its package is found from (`entryDirOf`): that directory first,
--- then the project root found by walking up from there (`findProjectRoot`).
--- Two roots, not one, because they answer different questions and neither
--- subsumes the other:
---   * the entry's directory resolves a sibling import (`import helper`) next to the
---     entry file, wherever a `medaka.toml` lies;
---   * the project root resolves a dotted import from the top of the project
---     (`import frontend.ast` in `compiler/frontend/parser.mdk`, whose root is
---     `compiler/`).
--- They are one root when the entry lies at the project root, or in no project.
+-- directory its package is found from (`entryDirOf`): the project root above it,
+-- or [entryDir] itself in no project.  The directory of an entry inside a project
+-- is no root: it would give one file two meanings, one as the entry and another
+-- as a module of a program elsewhere in the project.
 export
 entrySearchRoots : String -> <IO> List String
-entrySearchRoots entryDir =
-  searchRootsAt entryDir (findProjectRootOrSelf entryDir)
-
--- The entry search roots of [entryDir] whose project root is [projRoot].
-searchRootsAt : String -> String -> List String
-searchRootsAt entryDir projRoot =
-  if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
+entrySearchRoots entryDir = [findProjectRootOrSelf entryDir]
 
 -- The project one single-document analysis derives once: [dpHome], the
 -- directory the entry's package is found from (`entryDirOf`), and [dpRoot],
@@ -80,17 +69,29 @@ projectDirOf project = optionOr project.dpHome project.dpRoot
 
 -- `targetSearchRoots` of the entry [project] derives, over [stdlibDir].
 export
-targetSearchRootsOf : DerivedProject -> String -> List String
+targetSearchRootsOf : DerivedProject -> String -> <IO> List String
 targetSearchRootsOf project stdlibDir =
-  searchRootsAt project.dpHome (projectDirOf project) ++ [stdlibDir]
+  [packageRootFrom stdlibDir project.dpHome (projectDirOf project), stdlibDir]
+
+-- The root of the package that files of [home] belong to: [project], the project
+-- root found from there, or the stdlib's own directory, spelled as [home] is, for a
+-- file of the stdlib, which is a package without a manifest.
+packageRootFrom : String -> String -> String -> <IO> String
+packageRootFrom stdlibDir home project =
+  let cStdlib = canonicalOrSelf stdlibDir
+  if startsWith "\{cStdlib}/" (canonicalOrSelf home) then
+    optionOr project (nearestAbove (d => canonicalOrSelf d == cStdlib) home)
+  else
+    project
 
 -- The roots a target file's imports resolve against short of the stdlib: the
 -- entry search roots of the directory its package is found from (see
--- `entrySearchRoots`), over [stdlibDir].
+-- `entrySearchRoots`), over [stdlibDir], which is the root of its own files.
 export
 targetEntryRoots : String -> String -> <IO> List String
 targetEntryRoots stdlibDir target =
-  entrySearchRoots (entryDirOf stdlibDir target)
+  let home = entryDirOf stdlibDir target
+  map (packageRootFrom stdlibDir home) (entrySearchRoots home)
 
 -- The roots a target file's imports resolve against: `targetEntryRoots`, then
 -- the stdlib. Every verb that loads a target by path resolves through this one
@@ -100,8 +101,10 @@ targetSearchRoots : String -> String -> <IO> List String
 targetSearchRoots stdlibDir target =
   targetEntryRoots stdlibDir target ++ [stdlibDir]
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "findManifestDir" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "findManifestDir" false) (mem "nearestAbove" false))))
+(DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DTypeSig true "findProjectRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findProjectRoot" ((PVar "startDir")) (EApp (EVar "findManifestDir") (EVar "startDir")))
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -109,9 +112,7 @@ targetSearchRoots stdlibDir target =
 (DTypeSig true "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "stdlibDir") (PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "path")))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
-(DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "searchRootsAt" ((PVar "entryDir") (PVar "projRoot")) (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))
+(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EListLit (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
 (DData Public "DerivedProject" () ((variant "DerivedProject" (ConNamed (field "dpHome" (TyCon "String")) (field "dpRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "deriveProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "DerivedProject")))))
 (DFunDef false "deriveProject" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (DoExpr (ERecordCreate "DerivedProject" ((fa "dpHome" (EVar "home")) (fa "dpRoot" (EApp (EVar "findProjectRoot") (EVar "home"))))))))
@@ -119,15 +120,19 @@ targetSearchRoots stdlibDir target =
 (DFunDef false "projectRootFrom" ((PVar "project") (PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot") (EApp (EVar "findProjectRoot") (EVar "dir"))))
 (DTypeSig true "projectDirOf" (TyFun (TyCon "DerivedProject") (TyCon "String")))
 (DFunDef false "projectDirOf" ((PVar "project")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot")))
-(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "searchRootsAt") (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EListLit (EVar "stdlibDir"))))
+(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EListLit (EApp (EApp (EApp (EVar "packageRootFrom") (EVar "stdlibDir")) (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EVar "stdlibDir")))
+(DTypeSig false "packageRootFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "packageRootFrom" ((PVar "stdlibDir") (PVar "home") (PVar "project")) (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cStdlib"))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "home"))) (EApp (EApp (EVar "optionOr") (EVar "project")) (EApp (EApp (EVar "nearestAbove") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "d")) (EVar "cStdlib")))) (EVar "home"))) (EVar "project")))))
 (DTypeSig true "targetEntryRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EApp (EVar "entrySearchRoots") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))))
+(DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "packageRootFrom") (EVar "stdlibDir")) (EVar "home"))) (EApp (EVar "entrySearchRoots") (EVar "home"))))))
 (DTypeSig true "targetSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "targetSearchRoots" ((PVar "stdlibDir") (PVar "target")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EListLit (EVar "stdlibDir"))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "findManifestDir" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "findManifestDir" false) (mem "nearestAbove" false))))
+(DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DTypeSig true "findProjectRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "findProjectRoot" ((PVar "startDir")) (EApp (EVar "findManifestDir") (EVar "startDir")))
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -135,9 +140,7 @@ targetSearchRoots stdlibDir target =
 (DTypeSig true "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "stdlibDir") (PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "path")))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
-(DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "searchRootsAt" ((PVar "entryDir") (PVar "projRoot")) (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))
+(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EListLit (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
 (DData Public "DerivedProject" () ((variant "DerivedProject" (ConNamed (field "dpHome" (TyCon "String")) (field "dpRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "deriveProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "DerivedProject")))))
 (DFunDef false "deriveProject" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (DoExpr (ERecordCreate "DerivedProject" ((fa "dpHome" (EVar "home")) (fa "dpRoot" (EApp (EVar "findProjectRoot") (EVar "home"))))))))
@@ -145,9 +148,11 @@ targetSearchRoots stdlibDir target =
 (DFunDef false "projectRootFrom" ((PVar "project") (PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot") (EApp (EVar "findProjectRoot") (EVar "dir"))))
 (DTypeSig true "projectDirOf" (TyFun (TyCon "DerivedProject") (TyCon "String")))
 (DFunDef false "projectDirOf" ((PVar "project")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot")))
-(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "searchRootsAt") (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EListLit (EVar "stdlibDir"))))
+(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EListLit (EApp (EApp (EApp (EVar "packageRootFrom") (EVar "stdlibDir")) (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EVar "stdlibDir")))
+(DTypeSig false "packageRootFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "packageRootFrom" ((PVar "stdlibDir") (PVar "home") (PVar "project")) (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cStdlib"))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "home"))) (EApp (EApp (EVar "optionOr") (EVar "project")) (EApp (EApp (EVar "nearestAbove") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "d")) (EVar "cStdlib")))) (EVar "home"))) (EVar "project")))))
 (DTypeSig true "targetEntryRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EApp (EVar "entrySearchRoots") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))))
+(DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "packageRootFrom") (EVar "stdlibDir")) (EVar "home"))) (EApp (EVar "entrySearchRoots") (EVar "home"))))))
 (DTypeSig true "targetSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "targetSearchRoots" ((PVar "stdlibDir") (PVar "target")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "target")) (EListLit (EVar "stdlibDir"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=153
+source_lines=163
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_boundary_goals: a binding boundary's view of its goals: the window of goals the
@@ -92,6 +92,16 @@ public export data GoalBoundary = GoalBoundary {
   gbWindow : GoalWindow,
 }
 
+-- A goal of a local binding that nothing in the module answers, the variables the schemes
+-- of the binding's group quantify, and the report of the goal.  A use of one of the group
+-- poses the goal where the use stands.  The verdict is the binding's close's: after it the
+-- binding's own inferred context is a given of its scope and would answer the goal.
+public export data UnusedGoal = UnusedGoal {
+  ugQuantified : Map Int Unit,
+  ugGoal : UObligation,
+  ugRefuse : Unit -> Unit,
+}
+
 -- The verdict a held goal waits for: whether it is determined, at its boundary with the
 -- live variables no longer rigid (`undeterminedVectorVerdict`), or whether the context a
 -- binder wrote gives it (`judgeWrittenGoal`).  Two questions, neither the other's failure.
@@ -170,6 +180,7 @@ public export data AnnotatedGoal = AnnotatedGoal {
 (DData Public "ArmedGuard" () ((variant "ArmedGuard" (ConNamed (field "agWindow" (TyCon "GoalWindow")) (field "agRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "agOuterBelow" (TyApp (TyCon "Option") (TyCon "Int"))) (field "agWithheld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgVerdict" (TyCon "HeldVerdict")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalBoundary" () ((variant "GoalBoundary" (ConNamed (field "gbRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "gbWindow" (TyCon "GoalWindow"))))) ())
+(DData Public "UnusedGoal" () ((variant "UnusedGoal" (ConNamed (field "ugQuantified" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ugGoal" (TyCon "UObligation")) (field "ugRefuse" (TyFun (TyCon "Unit") (TyCon "Unit")))))) ())
 (DData Public "HeldVerdict" () ((variant "HeldUndetermined" (ConPos (TyCon "GoalBoundary"))) (variant "HeldWritten" (ConPos (TyCon "WrittenContext")))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) (field "gwPredsByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos (TyCon "ScopeId")))) ())
@@ -191,6 +202,7 @@ public export data AnnotatedGoal = AnnotatedGoal {
 (DData Public "ArmedGuard" () ((variant "ArmedGuard" (ConNamed (field "agWindow" (TyCon "GoalWindow")) (field "agRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "agOuterBelow" (TyApp (TyCon "Option") (TyCon "Int"))) (field "agWithheld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgVerdict" (TyCon "HeldVerdict")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalBoundary" () ((variant "GoalBoundary" (ConNamed (field "gbRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "gbWindow" (TyCon "GoalWindow"))))) ())
+(DData Public "UnusedGoal" () ((variant "UnusedGoal" (ConNamed (field "ugQuantified" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ugGoal" (TyCon "UObligation")) (field "ugRefuse" (TyFun (TyCon "Unit") (TyCon "Unit")))))) ())
 (DData Public "HeldVerdict" () ((variant "HeldUndetermined" (ConPos (TyCon "GoalBoundary"))) (variant "HeldWritten" (ConPos (TyCon "WrittenContext")))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) (field "gwPredsByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos (TyCon "ScopeId")))) ())

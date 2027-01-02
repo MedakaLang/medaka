@@ -744,8 +744,7 @@ isDottedName root file =
 -- was.  An import `a.b` reads `a/b.mdk` in a directory the loader looks in, so
 -- a place is on its way when the place's path ends with the import's first
 -- segments, and with all of them for a file.  What is before them is the
--- directory: one of the file's project, the project being where each program
--- that reads the file starts, or the library's.  For a file with no manifest
+-- directory: the file's project's or the library's.  For a file with no manifest
 -- above it, it is the file's own directory or one above.  An import through a
 -- dependency writes the dependency's name first, and the path inside it after.
 export
@@ -800,7 +799,7 @@ importersAmong stdlibDir places sources =
         else
           let tops = spelled roots
           (
-            above => any (top => isUnder top above) tops,
+            above => elem above tops,
             setOf (map fst (flatMap readDeps roots)),
           )
       hmSet path found readsFrom
@@ -829,8 +828,8 @@ fromDirectory base path =
 -- of the files
 -- [targets] through an import, or read a file that does.  A file with no
 -- manifest above it resolves an import from its own directory, or from the
--- directory of the program that reached it, which is above its own, and so does
--- a program in a dot directory, or from its project's: so an
+-- directory of the program that reached it, which is above its own, and a
+-- program in a dot directory from its project's: so an
 -- import of `a.b` in a file reads a target when `a/b.mdk` ends the target's
 -- path and what is before it is the file's directory or above it.
 --

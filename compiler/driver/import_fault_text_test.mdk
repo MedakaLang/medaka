@@ -82,3 +82,38 @@ test "a replaced line offers the package's own name as the key, or a rename" = e
             "Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml.")),
     ),
   ]
+
+-- ── a module of the importer's own package ──────────────────────────────────
+
+-- The message of an import of [written] in the package `json5`, whose own name it
+-- starts with, when the package's spelling of it is [spelled].
+ownNameText : String -> Option String -> String
+ownNameText written spelled =
+  let notes = { noImportNotes |
+    inModules = ["parse", "util"],
+    inSpelling = map (s => (s, None)) spelled,
+  }
+  loadErrorMessage
+    (LoadImport written "parse.mdk" (OwnName "json5" "/r/json5") None notes)
+
+test "an import by the package's own name is told the name to write, or the modules there are" = expectEach
+  [
+    (
+      "a module of the package",
+      expectEqual
+        "import `json5.util` in parse.mdk: `json5` is this package's own name, and a package imports its own modules without it. Write `import util`."
+        (ownNameText "json5.util" (Some "util")),
+    ),
+    (
+      "no module of it",
+      expectEqual
+        "import `json5.utl` in parse.mdk: `json5` is this package's own name, and a package imports its own modules without it. It has no module `utl`. Its modules: `parse`, `util`."
+        (ownNameText "json5.utl" None),
+    ),
+    (
+      "the name alone",
+      expectEqual
+        "import `json5` in parse.mdk: `json5` is this package's own name, and a package imports its own modules without it. Its modules: `parse`, `util`."
+        (ownNameText "json5" None),
+    ),
+  ]

@@ -943,6 +943,7 @@ freshModuleCells seed mid = ModuleCells {
   heldLiveGoalsRef = Ref [],
   heldWrittenGoals = wNew (),
   annotatedGoalsRef = Ref [],
+  unusedLocalGoalsRef = Ref [],
   determinedRowsRef = Ref Map.empty,
   declaredSigVarIds = Ref omEmpty,
   tupleCallCandidates = Ref [],

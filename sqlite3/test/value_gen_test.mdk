@@ -20,7 +20,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEqual, expectNone,
   expectNotEqual, expectSatisfies
 }
-import value_gen.{
+import test.value_gen.{
   badTexts, corpus, edgeValues, literal, parseI64, parseRendered,
   parseShellLine, render, sameValue, shellQuery, step
 }

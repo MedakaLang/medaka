@@ -115,6 +115,16 @@ visibleOnChain chain binderScope =
 ordinalOnChain : Int -> List Int -> Bool
 ordinalOnChain i chain = anyList (== i) chain
 
+-- The top-level binding whose body holds [sid], None in a body no name refers to.
+export
+enclosingBinding : ScopeStore -> ScopeId -> Option String
+enclosingBinding store sid =
+  let frame = scopeFrame store sid
+  match (frame.sfOwner, frame.sfParent)
+    (BindingOwner name, _) => Some name
+    (_, Some parent) => enclosingBinding store parent
+    (_, None) => None
+
 export
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity
 enclosingDefaultBody store sid =

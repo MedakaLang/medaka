@@ -78,7 +78,7 @@ placedTrust _ (NoFile _) =
 
 -- The search roots of the document's imports, the stdlib last.
 export
-placedRoots : String -> Placement -> List String
+placedRoots : String -> Placement -> <IO> List String
 placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
 placedRoots stdlibDir (NoFile _) = [stdlibDir]
 

@@ -82,7 +82,7 @@ placedTrust _ (NoFile _) =
 
 -- The search roots of the document's imports, the stdlib last.
 export
-placedRoots : String -> Placement -> List String
+placedRoots : String -> Placement -> <IO> List String
 placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
 placedRoots stdlibDir (NoFile _) = [stdlibDir]
 
@@ -192,7 +192,7 @@ openDocumentAt opens path =
 (DTypeSig true "placedTrust" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyCon "EntryTrust")))))
 (DFunDef false "placedTrust" ((PVar "stdlibDir") (PCon "OnDisk" (PVar "file") (PVar "derived"))) (EApp (EApp (EApp (EVar "entryTrustFrom") (EApp (EVar "projectRootFrom") (EVar "derived"))) (EVar "file")) (EVar "stdlibDir")))
 (DFunDef false "placedTrust" (PWild (PCon "NoFile" PWild)) (ERecordCreate "EntryTrust" ((fa "etTrusted" (EVar "False")) (fa "etClass" (EVar "TrustNoFile")))))
-(DTypeSig true "placedRoots" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig true "placedRoots" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "placedRoots" ((PVar "stdlibDir") (PCon "OnDisk" PWild (PVar "derived"))) (EApp (EApp (EVar "targetSearchRootsOf") (EVar "derived")) (EVar "stdlibDir")))
 (DFunDef false "placedRoots" ((PVar "stdlibDir") (PCon "NoFile" PWild)) (EListLit (EVar "stdlibDir")))
 (DTypeSig true "uriOfPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -243,7 +243,7 @@ openDocumentAt opens path =
 (DTypeSig true "placedTrust" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyCon "EntryTrust")))))
 (DFunDef false "placedTrust" ((PVar "stdlibDir") (PCon "OnDisk" (PVar "file") (PVar "derived"))) (EApp (EApp (EApp (EVar "entryTrustFrom") (EApp (EVar "projectRootFrom") (EVar "derived"))) (EVar "file")) (EVar "stdlibDir")))
 (DFunDef false "placedTrust" (PWild (PCon "NoFile" PWild)) (ERecordCreate "EntryTrust" ((fa "etTrusted" (EVar "False")) (fa "etClass" (EVar "TrustNoFile")))))
-(DTypeSig true "placedRoots" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig true "placedRoots" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "placedRoots" ((PVar "stdlibDir") (PCon "OnDisk" PWild (PVar "derived"))) (EApp (EApp (EVar "targetSearchRootsOf") (EVar "derived")) (EVar "stdlibDir")))
 (DFunDef false "placedRoots" ((PVar "stdlibDir") (PCon "NoFile" PWild)) (EListLit (EVar "stdlibDir")))
 (DTypeSig true "uriOfPath" (TyFun (TyCon "String") (TyCon "String")))

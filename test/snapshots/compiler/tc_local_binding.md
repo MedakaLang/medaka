@@ -1,5 +1,5 @@
 # META
-source_lines=351
+source_lines=352
 stages=DESUGAR,MARK
 # SOURCE
 -- A local binding's dictionary scope: opened before its right side is inferred, closed after,
@@ -31,12 +31,12 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_term_env.{lookupVar}
 import types.tc_solve.{isLocalAbsName}
 import types.tc_signatures.{declareRigidVars}
-import types.tc_solve_check.{localAbsSlots}
+import types.tc_solve_check.{localAbsSlots, refuseUnanswerable}
 import types.tc_types.{TcEnv(..), GraphCtx, ModuleCtx}
 import types.tc_recording.{openScope, captureScope, closeScope}
 import types.tc_groups.{
   GoalMarks(..), goalMarks, genLocalBinding, residualsOf, deferQuantified,
-  recordSchemeContext, refuseOpenedContext, inferredContext
+  recordSchemeContext, refuseOpenedContext, inferredContext, liveGoalsSince
 }
 import types.tc_state.{currentScopeStore, wLive}
 import types.tc_goal_preds.{liveCallObls}
@@ -304,6 +304,7 @@ generalizeLocal env local (x, loc, bid) residuals isValue t =
 -- Returns the context the binder generalized under.
 registerLocalScheme : ModuleCtx -> String -> Scheme -> GoalMarks -> List VecObl
 registerLocalScheme mctx x sch marks =
+  refuseUnanswerable mctx [sch] (liveGoalsSince mctx marks)
   declareQuantified mctx sch
   -- Obligations registered universally; do not gate to IMPL/DEFAULT
   -- bodies only. See docs/spec/DICT-SEMANTICS.md § "4.1 `gen` at a local binder".
@@ -370,10 +371,10 @@ groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
 (DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupVar" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
 (DUse false (UseGroup ("types" "tc_signatures") ((mem "declareRigidVars" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "refuseUnanswerable" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "genLocalBinding" false) (mem "residualsOf" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "genLocalBinding" false) (mem "residualsOf" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false) (mem "liveGoalsSince" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wLive" false))))
 (DUse false (UseGroup ("types" "tc_goal_preds") ((mem "liveCallObls" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "qualifierAuthIds" false) (mem "schemeIds" false))))
@@ -433,7 +434,7 @@ groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
 (DTypeSig true "generalizeLocal" (TyFun (TyCon "TcEnv") (TyFun (TyCon "OpenLocal") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "BinderId")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "generalizeLocal" ((PVar "env") (PVar "local") (PTuple (PVar "x") (PVar "loc") (PVar "bid")) (PVar "residuals") (PVar "isValue") (PVar "t")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "marks") (EFieldAccess (EVar "local") "olMarks")) (DoLet false false (PVar "sch") (EApp (EApp (EApp (EApp (EApp (EVar "genLocalBinding") (EFieldAccess (EVar "env") "teDyn")) (EVar "marks")) (EApp (EApp (EVar "residualsOf") (ELit (LInt 0))) (EVar "residuals"))) (EVar "isValue")) (EVar "t"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalScheme") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EVar "marks"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordLocalBind") (EVar "mctx")) (EVar "x")) (EVar "loc")) (EVar "bid")) (EVar "t")) (EVar "context"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "registerLocalAbsIf") (EVar "mctx")) (EVar "x")) (EFieldAccess (EVar "local") "olScope")) (EVar "sch")) (EApp (EApp (EApp (EVar "localAbsSlots") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmObls")) (EFieldAccess (EVar "marks") "gmCalls")))) (DoExpr (EVar "sch"))))
 (DTypeSig false "registerLocalScheme" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "GoalMarks") (TyApp (TyCon "List") (TyCon "VecObl")))))))
-(DFunDef false "registerLocalScheme" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "marks")) (EBlock (DoExpr (EApp (EApp (EVar "declareQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "addedObls") (EApp (EApp (EApp (EVar "wLive") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EFieldAccess (EVar "marks") "gmObls"))) (DoLet false false (PVar "callOblsDelta") (EApp (EApp (EVar "liveCallObls") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmCalls"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalContext") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EApp (EApp (EApp (EVar "inferredContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseOpenedContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")) (EVar "context"))) (DoExpr (EVar "context"))))
+(DFunDef false "registerLocalScheme" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "marks")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refuseUnanswerable") (EVar "mctx")) (EListLit (EVar "sch"))) (EApp (EApp (EVar "liveGoalsSince") (EVar "mctx")) (EVar "marks")))) (DoExpr (EApp (EApp (EVar "declareQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "addedObls") (EApp (EApp (EApp (EVar "wLive") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EFieldAccess (EVar "marks") "gmObls"))) (DoLet false false (PVar "callOblsDelta") (EApp (EApp (EVar "liveCallObls") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmCalls"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalContext") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EApp (EApp (EApp (EVar "inferredContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseOpenedContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")) (EVar "context"))) (DoExpr (EVar "context"))))
 (DTypeSig true "registerLocalContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl"))) (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "registerLocalContext" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "contextOver")) (EBlock (DoExpr (EApp (EApp (EVar "deferQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "context") (EApp (EVar "contextOver") (EApp (EVar "schemeIds") (EVar "sch")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeContext") (EVar "mctx")) (EVar "omEmpty")) (EVar "x")) (EVar "context"))) (DoExpr (EVar "context"))))
 (DTypeSig true "declareQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Unit"))))
@@ -458,10 +459,10 @@ groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
 (DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupVar" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
 (DUse false (UseGroup ("types" "tc_signatures") ((mem "declareRigidVars" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "refuseUnanswerable" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "genLocalBinding" false) (mem "residualsOf" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "genLocalBinding" false) (mem "residualsOf" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false) (mem "liveGoalsSince" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wLive" false))))
 (DUse false (UseGroup ("types" "tc_goal_preds") ((mem "liveCallObls" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "qualifierAuthIds" false) (mem "schemeIds" false))))
@@ -521,7 +522,7 @@ groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
 (DTypeSig true "generalizeLocal" (TyFun (TyCon "TcEnv") (TyFun (TyCon "OpenLocal") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "BinderId")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "AuthResidual"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "generalizeLocal" ((PVar "env") (PVar "local") (PTuple (PVar "x") (PVar "loc") (PVar "bid")) (PVar "residuals") (PVar "isValue") (PVar "t")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "marks") (EFieldAccess (EVar "local") "olMarks")) (DoLet false false (PVar "sch") (EApp (EApp (EApp (EApp (EApp (EVar "genLocalBinding") (EFieldAccess (EVar "env") "teDyn")) (EVar "marks")) (EApp (EApp (EVar "residualsOf") (ELit (LInt 0))) (EVar "residuals"))) (EVar "isValue")) (EVar "t"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalScheme") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EVar "marks"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordLocalBind") (EVar "mctx")) (EVar "x")) (EVar "loc")) (EVar "bid")) (EVar "t")) (EVar "context"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "registerLocalAbsIf") (EVar "mctx")) (EVar "x")) (EFieldAccess (EVar "local") "olScope")) (EVar "sch")) (EApp (EApp (EApp (EVar "localAbsSlots") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmObls")) (EFieldAccess (EVar "marks") "gmCalls")))) (DoExpr (EVar "sch"))))
 (DTypeSig false "registerLocalScheme" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "GoalMarks") (TyApp (TyCon "List") (TyCon "VecObl")))))))
-(DFunDef false "registerLocalScheme" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "marks")) (EBlock (DoExpr (EApp (EApp (EVar "declareQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "addedObls") (EApp (EApp (EApp (EVar "wLive") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EFieldAccess (EVar "marks") "gmObls"))) (DoLet false false (PVar "callOblsDelta") (EApp (EApp (EVar "liveCallObls") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmCalls"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalContext") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EApp (EApp (EApp (EVar "inferredContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseOpenedContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")) (EVar "context"))) (DoExpr (EVar "context"))))
+(DFunDef false "registerLocalScheme" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "marks")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "refuseUnanswerable") (EVar "mctx")) (EListLit (EVar "sch"))) (EApp (EApp (EVar "liveGoalsSince") (EVar "mctx")) (EVar "marks")))) (DoExpr (EApp (EApp (EVar "declareQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "addedObls") (EApp (EApp (EApp (EVar "wLive") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EFieldAccess (EVar "marks") "gmObls"))) (DoLet false false (PVar "callOblsDelta") (EApp (EApp (EVar "liveCallObls") (EVar "mctx")) (EFieldAccess (EVar "marks") "gmCalls"))) (DoLet false false (PVar "context") (EApp (EApp (EApp (EApp (EVar "registerLocalContext") (EVar "mctx")) (EVar "x")) (EVar "sch")) (EApp (EApp (EApp (EVar "inferredContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseOpenedContext") (EVar "mctx")) (EVar "callOblsDelta")) (EVar "addedObls")) (EVar "context"))) (DoExpr (EVar "context"))))
 (DTypeSig true "registerLocalContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl"))) (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "registerLocalContext" ((PVar "mctx") (PVar "x") (PVar "sch") (PVar "contextOver")) (EBlock (DoExpr (EApp (EApp (EVar "deferQuantified") (EVar "mctx")) (EVar "sch"))) (DoLet false false (PVar "context") (EApp (EVar "contextOver") (EApp (EVar "schemeIds") (EVar "sch")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeContext") (EVar "mctx")) (EVar "omEmpty")) (EVar "x")) (EVar "context"))) (DoExpr (EVar "context"))))
 (DTypeSig true "declareQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Unit"))))

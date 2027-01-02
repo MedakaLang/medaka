@@ -1082,12 +1082,53 @@ up in the list `git` returns, and `ls-remote`'s own patterns are not used.
 A module's imports resolve against its own package alone (`contextOf` and
 `resolveImport`, `compiler/driver/package_graph.mdk:1700` and `:1777`):
 
-- a module of the entry's package sees its own root first, then the load's search
-  roots (the directory of the entry file, the project root, the stdlib last), and
-  the names its own manifest declares;
+- a module of the entry's package sees the project root, then the stdlib, and the
+  names its own manifest declares;
 - a module of a dependency sees that dependency's directory, then the stdlib, and
   the names that dependency's own manifest declares;
 - a module of the stdlib sees the stdlib alone, and no declared name.
+
+**An import starts at the project root.** `sub/char.mdk` is `sub.char` in every file of
+the project, `sub/a.mdk` included, and `import char` in `sub/a.mdk` is the root's
+`char.mdk`, or else the stdlib's `char`. Which file the command names does not enter, nor
+the directory it is run in, so a file means the same when it is checked or tested by itself
+and when a program imports it. Only a file with no `medaka.toml` above it has its own
+directory as the root. An import that the file beside the importer would have answered is
+refused with the spelling to write:
+
+```
+error: src/main.mdk:1:0: unknown module: helper; an import starts at the directory of medaka.toml, not of this file: write `import src.helper` [R-MODULE-LOAD]
+```
+
+Every verb, the language server and the MCP tools take the roots from one place
+(`entrySearchRoots`, `compiler/driver/search_roots.mdk`). Cargo, dune and cabal resolve a
+module against its package in the same way; Python puts the script's directory first, and
+added `-P` to turn that off.
+
+**A package does not import itself by its name.** A module of `json5` imports `util.mdk` of
+the same package as `import util`, never as `import json5.util`: inside a package a module
+has one spelling, and the prefix is for the packages that depend on it. The fault is the
+same whichever project loads the library, at the import:
+
+```
+error: parse.mdk:1:0: import `json5.util` in parse.mdk: `json5` is this package's own name, and a package imports its own modules without it. Write `import util`. [R-MODULE-LOAD]
+```
+
+Nor does a package declare itself: a dependency line whose directory is the package that
+holds the line is a manifest fault, as Cargo's is. For `json5 = "."` in the manifest of
+`json5`:
+
+<!-- fixture: keys/itself -->
+```
+./medaka.toml:5: dependency `json5` is the package that declares it (.), and a package does not depend on itself: its modules import each other without the package's name, `import util` for `util.mdk` beside medaka.toml. Remove the line. [R-PACKAGE-MANIFEST]
+```
+
+A directory of the package that has the package's own name is a directory like any other:
+with `json5/util.mdk` in `json5`, `import json5.util` reads that file. An example that is to
+import the library as its users do is a project of its own, with `json5 = ".."`. Rust has
+`crate::` for this because its paths are otherwise relative to the module; here they never
+are. OCaml's dune and Haskell's cabal give a library's modules their bare names inside it,
+as Medaka does.
 
 Nothing is inherited along the import chain, and a file under another package's root
 is not the package's to import (I5). The rules below hold on `check`,
@@ -1250,14 +1291,13 @@ where `alpha` declares `util` and `app` has a `util/` directory):
 ./../alpha/medaka.toml:5: dependency `util` has the name of the directory `./util` of the root package `app`, so `import util.x` could mean either, and a package named `util` cannot be declared here. To declare it, rename the directory `./util`, or rename the package in ./../alpha/../utilpkg/medaka.toml and declare it under its new name. [R-PACKAGE-MANIFEST]
 ```
 
-The check reads the package root and not the entry's directory, so the verdict is
-the same for every file run. A file `<name>.mdk` at the package root is the module
+The check reads the package root, so the verdict is the same for every file run. A file `<name>.mdk` at the package root is the module
 case, and the message names the file's path where the examples above say
 `directory`.
 
 An import under a declared name resolves in that package or fails; it never falls
 through to a search root. With `gamma` declared and no `extra` in it (probe
-`pfallthrough`, where `src/gamma/extra.mdk` exists beside the entry):
+`pfallthrough`, whose entry is `src/main.mdk`):
 
 ```
 error: app/src/main.mdk:2:0: import `gamma.extra` in app/src/main.mdk: package `gamma` (app/../gamma) has no module `extra`. Its modules: `core`. [R-MODULE-LOAD]
@@ -1292,9 +1332,7 @@ rejected in both import orders.
 git source's cache entry), or the stdlib root. A file belongs to the package whose
 root is nearest above it: the file lies under a root R, and no package root lies
 between R and the file, on the way down or in the file's own directory. Directories are
-compared by their real paths, so a symlink to the stdlib is the stdlib. The entry's
-package has several search roots (the directory of the entry file and the project
-root, when they differ); they are one package, and none of them bounds another.
+compared by their real paths, so a symlink to the stdlib is the stdlib.
 
 The package of an imported file is judged by its real path as well as by its spelling.
 A link on the way to the file, or the file itself, can lead into another package's
@@ -1329,7 +1367,7 @@ past another package root, the import is a fault there, and later roots are not 
 A declared name is searched the same way: `d.inner.y`, where `d` is declared and
 `d/inner/` holds a manifest, is a fault at the import, and the fault is in the file
 that wrote the import, a dependency's file included. Nothing is read in the wrong
-package's context, so the file `import helper` finds beside a nested package's module
+package's context, so the file `import helper` finds from a nested package's module
 is that package's `helper` and no other's.
 
 The fault carries `R-MODULE-LOAD` and is located at the import. It names the file, the
@@ -1486,8 +1524,8 @@ the directory of the entry on the fixture of that comment, a tree of
 `test/cross_project_fixtures/doors` (every link in it is a committed link).
 
 **E1. An entry is read in the package its real path lies in.** When that package is not
-the one its spelling lies in, the entry is read as the file at its real path: its search
-roots, its project root and every manifest fact (the dependencies, `[foreign-libraries]`,
+the one its spelling lies in, the entry is read as the file at its real path: its project
+root and every manifest fact (the dependencies, `[foreign-libraries]`,
 `allow-internal`, `site-root`, `[lint] internal`, `[target]`) are the real package's, so
 a privilege is never granted by the spelled package's manifest. In probe `e1`,
 `app/lnk.mdk` links to `app/sub/x.mdk`; `app/` and `app/sub/` each hold a manifest and a

@@ -13,7 +13,7 @@
    valgrind memcheck. -}
 
 import list.{filter}
-import probe_support.{
+import test.probe_support.{
   Case(..), Mode(..), Probe(..), ensureDir, expectSignatures, gradeAll,
   requireTools, runStraceIn, withBuiltProbe
 }

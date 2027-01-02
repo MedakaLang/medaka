@@ -5,7 +5,8 @@
 import support.path.{dirOf, baseOf, canonicalOrSelf}
 import driver.package_graph.{entryDirOfRoots}
 import string as Str
-import list.{last}
+import list.{head, last}
+import path as Path
 import support.util.{
   startsWith,
 }
@@ -97,12 +98,26 @@ fileUnderRoots (r :: rs) entry =
     fileUnderRoots rs entry
 
 -- Whether the root `r` holds the entry path `entry` as the user typed it:
--- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
--- relative, which covers `x.mdk` as well as `./x.mdk`.
+-- `entry` is below `r`, or both are relative and `r` is the working directory
+-- or a directory above it that `entry` does not leave, as `..` holds `x.mdk`
+-- and `../y.mdk`, and not `../../z.mdk`.
 export
 entryUnder : String -> String -> Bool
-entryUnder r entry =
-  startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+entryUnder r entry = match Str.stripPrefix "\{r}/" entry
+  Some rest => not (startsWith "../" rest)
+  None =>
+    not (startsWith "/" r)
+      && not (startsWith "/" entry)
+      && holdsFrom
+        (Path.segments (Path.normalize r))
+        (Path.segments (Path.normalize entry))
+
+-- `entryUnder` of two normalized relative paths, as their segments.
+holdsFrom : List String -> List String -> Bool
+holdsFrom ["."] entry = head entry /= Some ".."
+holdsFrom (".." :: up) (".." :: rest) =
+  holdsFrom (if isEmpty up then ["."] else up) rest
+holdsFrom up _ = all (== "..") up
 
 -- The file a load over [roots] (the stdlib root last) reads as the entry
 -- [entry]: the real file, spelled under the directory its package is found

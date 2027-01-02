@@ -1,5 +1,5 @@
 # META
-source_lines=659
+source_lines=652
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_num_default: numeric defaulting at a boundary: which variables of a `Num` goal no use can
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `tc_solve_check` or a module above it.
 
 import types.tc_solve.{
-  givenReachable, enclosingVarIds, goalsOnVar, goalWindowOf, outerRigidIds,
+  goalAnswerable, enclosingVarIds, goalsOnVar, goalWindowOf, outerRigidIds,
   posedByLocalUses, settleLocalGoals, uOblArgs
 }
 import types.tc_unify.{unifyIn}
@@ -21,7 +21,7 @@ import types.tc_types.{DynCtx, dynFor, GraphCtx, ModuleCtx}
 import types.tc_ambiguity.{
   registerAmbiguousConstraintsOwnedBy, oblDispatchMonos
 }
-import types.tc_solve_entail.{goalCandidates, goalRows, goalVectorClosed}
+import types.tc_solve_entail.{goalVectorClosed}
 import types.tc_boundary_goals.{
   NumBoundaryDisposition(..), ArmedGuard(..), NumGuard(..), NumBoundary(..)
 }
@@ -99,16 +99,9 @@ goalSatisfiableAfterDefault mctx guard id o =
   else
     let after = map (cohApply (Ref [(id, tconBuiltin "Int")])) args
     let rigidIds = outerRigidIds guard.agOuterBelow args guard.agRigidIds
-    goalSatisfiable mctx rigidIds o after
-      || not (goalSatisfiable mctx rigidIds o args)
-
--- Some instance head unifies with [args], [rigidIds] held rigid and the
--- instance's variables fresh, or a predicate in scope is one the goal can become.
-goalSatisfiable : ModuleCtx -> OrdMap Unit -> UObligation -> List Mono -> Bool
-goalSatisfiable mctx rigidIds o args =
-  isNonEmptyL
-      (goalCandidates mctx rigidIds args (goalRows mctx o.pred.iface args))
-    || givenReachable mctx rigidIds o.pred.iface args o.uoScope
+    let answerable vector =
+      goalAnswerable mctx rigidIds o.pred.iface vector o.uoScope
+    answerable after || not (answerable args)
 
 -- D1: one operation performs defaulting first, then ambiguity registration.  It
 -- returns the candidates D3 clause 3 withheld, for the boundary's verdict.
@@ -662,12 +655,12 @@ defaultLiveNumRoots mctx roots goals =
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
 # DESUGAR
-(DUse false (UseGroup ("types" "tc_solve") ((mem "givenReachable" false) (mem "enclosingVarIds" false) (mem "goalsOnVar" false) (mem "goalWindowOf" false) (mem "outerRigidIds" false) (mem "posedByLocalUses" false) (mem "settleLocalGoals" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalAnswerable" false) (mem "enclosingVarIds" false) (mem "goalsOnVar" false) (mem "goalWindowOf" false) (mem "outerRigidIds" false) (mem "posedByLocalUses" false) (mem "settleLocalGoals" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "OblProjection" true) (mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_ambiguity") ((mem "registerAmbiguousConstraintsOwnedBy" false) (mem "oblDispatchMonos" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "goalVectorClosed" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalVectorClosed" false))))
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "ArmedGuard" true) (mem "NumGuard" true) (mem "NumBoundary" true))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "isDeeperThanOwner" false) (mem "wLive" false) (mem "wRest" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohApply" false) (mem "containsI" false) (mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoArgUnboundIds" false) (mem "monoArrowUnboundIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "idSetInsertAll" false))))
@@ -691,9 +684,7 @@ hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
 (DTypeSig false "defaultKeepsGoalsSatisfiable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArmedGuard") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "defaultKeepsGoalsSatisfiable" ((PVar "mctx") (PVar "guard") (PVar "id")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "i")) (EFieldAccess (EFieldAccess (EVar "guard") "agWindow") "gwByIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "goalSatisfiableAfterDefault") (EVar "mctx")) (EVar "guard")) (EVar "id")) (EVar "o"))) (arm (PCon "None") () (EVar "True"))))) (EApp (EApp (EVar "goalsOnVar") (EFieldAccess (EVar "guard") "agWindow")) (EVar "id"))))
 (DTypeSig false "goalSatisfiableAfterDefault" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArmedGuard") (TyFun (TyCon "Int") (TyFun (TyCon "UObligation") (TyCon "Bool"))))))
-(DFunDef false "goalSatisfiableAfterDefault" ((PVar "mctx") (PVar "guard") (PVar "id") (PVar "o")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EVar "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EVar "True") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "map") (EApp (EVar "cohApply") (EApp (EVar "Ref") (EListLit (ETuple (EVar "id") (EApp (EVar "tconBuiltin") (ELit (LString "Int")))))))) (EVar "args"))) (DoLet false false (PVar "rigidIds") (EApp (EApp (EApp (EVar "outerRigidIds") (EFieldAccess (EVar "guard") "agOuterBelow")) (EVar "args")) (EFieldAccess (EVar "guard") "agRigidIds"))) (DoExpr (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "goalSatisfiable") (EVar "mctx")) (EVar "rigidIds")) (EVar "o")) (EVar "after")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "goalSatisfiable") (EVar "mctx")) (EVar "rigidIds")) (EVar "o")) (EVar "args"))))))))))
-(DTypeSig false "goalSatisfiable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UObligation") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
-(DFunDef false "goalSatisfiable" ((PVar "mctx") (PVar "rigidIds") (PVar "o") (PVar "args")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "args")))) (EApp (EApp (EApp (EApp (EApp (EVar "givenReachable") (EVar "mctx")) (EVar "rigidIds")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "args")) (EFieldAccess (EVar "o") "uoScope"))))
+(DFunDef false "goalSatisfiableAfterDefault" ((PVar "mctx") (PVar "guard") (PVar "id") (PVar "o")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EVar "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EVar "True") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "map") (EApp (EVar "cohApply") (EApp (EVar "Ref") (EListLit (ETuple (EVar "id") (EApp (EVar "tconBuiltin") (ELit (LString "Int")))))))) (EVar "args"))) (DoLet false false (PVar "rigidIds") (EApp (EApp (EApp (EVar "outerRigidIds") (EFieldAccess (EVar "guard") "agOuterBelow")) (EVar "args")) (EFieldAccess (EVar "guard") "agRigidIds"))) (DoLet false true (PVar "answerable") (ELam ((PVar "vector")) (EApp (EApp (EApp (EApp (EApp (EVar "goalAnswerable") (EVar "mctx")) (EVar "rigidIds")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "vector")) (EFieldAccess (EVar "o") "uoScope")))) (DoExpr (EBinOp "||" (EApp (EVar "answerable") (EVar "after")) (EApp (EVar "not") (EApp (EVar "answerable") (EVar "args"))))))))))
 (DTypeSig true "finalizeNumBoundary" (TyFun (TyCon "DynCtx") (TyFun (TyCon "NumBoundary") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "finalizeNumBoundary" ((PVar "dyn") (PVar "boundary")) (EBlock (DoLet false false (PVar "guard") (EApp (EApp (EVar "armNumGuard") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EFieldAccess (EVar "boundary") "nbGuard"))) (DoExpr (EApp (EApp (EApp (EVar "defaultAtBoundary") (EVar "dyn")) (EVar "guard")) (EVar "boundary"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "registerAmbiguousConstraintsOwnedBy") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "boundaryOwner") (EFieldAccess (EVar "boundary") "nbDisposition"))) (EFieldAccess (EFieldAccess (EVar "boundary") "nbGuard") "ngOuterBelow")) (EFieldAccess (EVar "boundary") "nbAmbiguityObls")) (EFieldAccess (EVar "boundary") "nbMembers"))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "guard") "agWithheld")))))
 (DTypeSig false "boundaryOwner" (TyFun (TyCon "NumBoundaryDisposition") (TyCon "Int")))
@@ -764,12 +755,12 @@ hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
 (DTypeSig false "hasVectorArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UObligation") (TyCon "Bool"))))
 (DFunDef false "hasVectorArgs" ((PVar "gctx") (PVar "o")) (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o"))) (ELit (LInt 2))))
 # MARK
-(DUse false (UseGroup ("types" "tc_solve") ((mem "givenReachable" false) (mem "enclosingVarIds" false) (mem "goalsOnVar" false) (mem "goalWindowOf" false) (mem "outerRigidIds" false) (mem "posedByLocalUses" false) (mem "settleLocalGoals" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalAnswerable" false) (mem "enclosingVarIds" false) (mem "goalsOnVar" false) (mem "goalWindowOf" false) (mem "outerRigidIds" false) (mem "posedByLocalUses" false) (mem "settleLocalGoals" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "OblProjection" true) (mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_ambiguity") ((mem "registerAmbiguousConstraintsOwnedBy" false) (mem "oblDispatchMonos" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "goalVectorClosed" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalVectorClosed" false))))
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "ArmedGuard" true) (mem "NumGuard" true) (mem "NumBoundary" true))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "isDeeperThanOwner" false) (mem "wLive" false) (mem "wRest" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohApply" false) (mem "containsI" false) (mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoArgUnboundIds" false) (mem "monoArrowUnboundIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "idSetInsertAll" false))))
@@ -793,9 +784,7 @@ hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
 (DTypeSig false "defaultKeepsGoalsSatisfiable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArmedGuard") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "defaultKeepsGoalsSatisfiable" ((PVar "mctx") (PVar "guard") (PVar "id")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "i")) (EFieldAccess (EFieldAccess (EDictApp "guard") "agWindow") "gwByIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EApp (EVar "goalSatisfiableAfterDefault") (EVar "mctx")) (EDictApp "guard")) (EVar "id")) (EVar "o"))) (arm (PCon "None") () (EVar "True"))))) (EApp (EApp (EVar "goalsOnVar") (EFieldAccess (EDictApp "guard") "agWindow")) (EVar "id"))))
 (DTypeSig false "goalSatisfiableAfterDefault" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArmedGuard") (TyFun (TyCon "Int") (TyFun (TyCon "UObligation") (TyCon "Bool"))))))
-(DFunDef false "goalSatisfiableAfterDefault" ((PVar "mctx") (PVar "guard") (PVar "id") (PVar "o")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EMethodRef "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EVar "True") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EMethodRef "map") (EApp (EVar "cohApply") (EApp (EVar "Ref") (EListLit (ETuple (EVar "id") (EApp (EVar "tconBuiltin") (ELit (LString "Int")))))))) (EVar "args"))) (DoLet false false (PVar "rigidIds") (EApp (EApp (EApp (EVar "outerRigidIds") (EFieldAccess (EDictApp "guard") "agOuterBelow")) (EVar "args")) (EFieldAccess (EDictApp "guard") "agRigidIds"))) (DoExpr (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "goalSatisfiable") (EVar "mctx")) (EVar "rigidIds")) (EVar "o")) (EVar "after")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "goalSatisfiable") (EVar "mctx")) (EVar "rigidIds")) (EVar "o")) (EVar "args"))))))))))
-(DTypeSig false "goalSatisfiable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UObligation") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
-(DFunDef false "goalSatisfiable" ((PVar "mctx") (PVar "rigidIds") (PVar "o") (PVar "args")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "args")))) (EApp (EApp (EApp (EApp (EApp (EVar "givenReachable") (EVar "mctx")) (EVar "rigidIds")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "args")) (EFieldAccess (EVar "o") "uoScope"))))
+(DFunDef false "goalSatisfiableAfterDefault" ((PVar "mctx") (PVar "guard") (PVar "id") (PVar "o")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EMethodRef "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EVar "True") (EBlock (DoLet false false (PVar "after") (EApp (EApp (EMethodRef "map") (EApp (EVar "cohApply") (EApp (EVar "Ref") (EListLit (ETuple (EVar "id") (EApp (EVar "tconBuiltin") (ELit (LString "Int")))))))) (EVar "args"))) (DoLet false false (PVar "rigidIds") (EApp (EApp (EApp (EVar "outerRigidIds") (EFieldAccess (EDictApp "guard") "agOuterBelow")) (EVar "args")) (EFieldAccess (EDictApp "guard") "agRigidIds"))) (DoLet false true (PVar "answerable") (ELam ((PVar "vector")) (EApp (EApp (EApp (EApp (EApp (EVar "goalAnswerable") (EVar "mctx")) (EVar "rigidIds")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "vector")) (EFieldAccess (EVar "o") "uoScope")))) (DoExpr (EBinOp "||" (EApp (EVar "answerable") (EVar "after")) (EApp (EVar "not") (EApp (EVar "answerable") (EVar "args"))))))))))
 (DTypeSig true "finalizeNumBoundary" (TyFun (TyCon "DynCtx") (TyFun (TyCon "NumBoundary") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "finalizeNumBoundary" ((PVar "dyn") (PVar "boundary")) (EBlock (DoLet false false (PVar "guard") (EApp (EApp (EVar "armNumGuard") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EFieldAccess (EVar "boundary") "nbGuard"))) (DoExpr (EApp (EApp (EApp (EVar "defaultAtBoundary") (EVar "dyn")) (EDictApp "guard")) (EVar "boundary"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "registerAmbiguousConstraintsOwnedBy") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "boundaryOwner") (EFieldAccess (EVar "boundary") "nbDisposition"))) (EFieldAccess (EFieldAccess (EVar "boundary") "nbGuard") "ngOuterBelow")) (EFieldAccess (EVar "boundary") "nbAmbiguityObls")) (EFieldAccess (EVar "boundary") "nbMembers"))) (DoExpr (EUnOp "!" (EFieldAccess (EDictApp "guard") "agWithheld")))))
 (DTypeSig false "boundaryOwner" (TyFun (TyCon "NumBoundaryDisposition") (TyCon "Int")))

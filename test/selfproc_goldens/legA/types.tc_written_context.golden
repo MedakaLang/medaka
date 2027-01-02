@@ -11,6 +11,7 @@ judgeAnnotatedGoal : ModuleCtx -> AnnotatedGoal -> Unit
 judgeGoalUnder : ModuleCtx -> WrittenContext -> (IfaceRef -> List Mono -> Bool) -> UObligation -> Unit
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
+refuseOpenWrittenGoal : ModuleCtx -> WrittenContext -> PredAt -> ScopeId -> Unit
 reportNeedsSpecificType : ModuleCtx -> WrittenContext -> PredAt -> Unit
 reportUncovered : ModuleCtx -> WrittenContext -> UObligation -> (IfaceRef, List Mono) -> Unit
 settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (WrittenContext, UObligation)

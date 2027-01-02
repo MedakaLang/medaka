@@ -1,0 +1,66 @@
+-- A local function keeps no goal that none of its uses could answer: it is refused where
+-- the method is written, used or not.
+effect Store Prefix
+
+load : (path : String) -> <Store path> String
+load _ = ""
+
+interface K a where
+  m : a -> a -> <Store> a
+
+impl K (Unit -> String) where
+  m f = g => g
+
+impl K Int where
+  m x _ = x
+
+unused : Unit -> Unit
+unused _ =
+  let h = u => m (_ => load "cfg/a") (_ => "b") u
+  ()
+
+used : Unit -> <Store> String
+used _ =
+  let h = u => m (_ => load "cfg/a") (_ => "b") u
+  h ()
+
+noInstance : Unit -> Unit
+noInstance _ =
+  let h = u => m [u] [u]
+  ()
+
+inWhere : Unit -> Unit
+inWhere _ = ()
+  where
+    h u = m (_ => load "cfg/a") (_ => "b") u
+
+-- A predicate of the context that the goal could become leaves it to the uses, and each
+-- use is held to the context.
+interface Pair a b where
+  pair : a -> b -> Int
+
+impl Pair Bool Char where
+  pair _ _ = 7
+
+otherUse : Pair a (List Int) => a -> Int
+otherUse x = k 'c'
+  where
+    k y = pair x [y]
+
+otherShape : Pair a (List Int) => a -> Int
+otherShape x = 1
+  where
+    k y = pair x (Some y)
+
+otherRow : Pair a (Int -> <> Int) => a -> Int
+otherRow x = 1
+  where
+    j y = pair x (n => let _ = println n in y)
+
+twoContexts : (Pair a (List Int), Pair a (List Char)) => a -> Int
+twoContexts x = k ()
+  where
+    k _ = pair x []
+
+twoContextsTop : (Pair a (List Int), Pair a (List Char)) => a -> Int
+twoContextsTop x = pair x []

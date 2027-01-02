@@ -1257,6 +1257,7 @@ funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s 
 heldLiveGoalsRef W -- list of goals; not keyed
 heldWrittenGoals - -- windowed list of goals; not keyed
 annotatedGoalsRef W -- list of goals; not keyed
+unusedLocalGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed
 importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s own imports (a per-module projection)
 indexDiscardsHeld W -- list of statements awaiting their container`s type; not keyed

@@ -14,6 +14,7 @@ checkUndeterminedObligations : ModuleCtx -> PredAt -> ScopeId -> Unit
 checkUngivenCall : ModuleCtx -> Bool -> ImplUniverse -> PredAt -> ScopeId -> Unit
 checkUngivenReq : ReqSite -> PredAt -> Unit
 consumeExactReturnOutcome : ModuleCtx -> ImplUniverse -> MethodReturnRequest -> MethodReturnResolution -> Unit
+contextIsWritten : ModuleCtx -> ScopeId -> Bool
 cslotKey : CSlot -> String
 cslotVecKey : (CSlot, List Mono) -> String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
@@ -50,6 +51,8 @@ oblCallVerdict : ImplUniverse -> IfaceRef -> List Mono -> Option Bool
 predicateSlotFromExpanded : Map String PredicateSlot -> (CSlot, List Mono) -> PredicateSlot
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
+refuseUnanswerable : ModuleCtx -> List Scheme -> List UObligation -> Unit
+refuseUnusedGoals : ModuleCtx -> Unit
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
 registerImplRequires : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> List ScopedImplMethod -> Unit
 registerInferredConstraints : ModuleCtx -> List PredAt -> List UObligation -> List ScopedScheme -> Unit
@@ -68,5 +71,6 @@ settleObligationQualifiers : ModuleCtx -> UObligation -> Unit
 settleScopeQualifiers : ModuleCtx -> Int -> Int -> Unit
 statedElsewhere : ModuleCtx -> ScopeId -> List (IfaceRef, List Mono) -> Option String
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
+unanswerable : ModuleCtx -> Map Int Unit -> UObligation -> Option (Unit -> Unit)
 withKnownSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot
 writtenPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot

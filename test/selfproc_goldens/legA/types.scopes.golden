@@ -2,6 +2,7 @@ binderAt : ScopeId -> Int -> EvidenceBinderId
 binderScope : EvidenceBinderId -> ScopeId
 captureScopeCursor : ScopeCursor -> ScopeId
 closeScopeCursor : ScopeStore -> ScopeCursor -> ScopeCursor
+enclosingBinding : ScopeStore -> ScopeId -> Option String
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity
 freshScope : ScopeStore -> Option ScopeId -> Int -> String -> ScopeOwner -> ScopeId
 freshScopeStore : Unit -> ScopeStore

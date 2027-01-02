@@ -7,7 +7,9 @@
    where the cost is linear and four times where it is quadratic. A walk that
    allocates nothing and scans no list of names is in neither. -}
 
-import driver.diagnostics.{Diag, analyze}
+import driver.diagnostics.{Diag, analyzeFrom}
+import driver.stdlib_exports.{noStdlibExports}
+import frontend.parser.{parseLocated}
 import support.opcount.{opSnap, setOpCounting}
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectOk
@@ -35,7 +37,7 @@ shapes = [
     shName = "interfaces of one name",
     shHead = "",
     shDeclaration = i _ => "interface P a where\n  m\{i} : a -> Int\n",
-    shReports = 1,
+    shReports = 799,
   },
   Shape {
     shName = "interfaces each over the one before",
@@ -59,6 +61,12 @@ shapes = [
     shHead = "idd x = x\n",
     shDeclaration = i _ => "export r\{i} = idd (x => x + 1)\n",
     shReports = 0,
+  },
+  Shape {
+    shName = "effects no signature allows",
+    shHead = "",
+    shDeclaration = i _ => "u\{i} : Unit -> Unit\nu\{i} _ = println \"\{i}\"\n",
+    shReports = 800,
   },
 ]
 
@@ -97,7 +105,9 @@ test "a check of many alike declarations costs in proportion to them" = match (
   readFile "stdlib/core.mdk",
 )
   (Ok runtime, Ok core) =>
+    -- With its places, as the verbs parse a file: without them all is on one line.
+    let check source =
+      analyzeFrom noStdlibExports "" runtime core (parseLocated source)
     setOpCounting True
-    expectEach
-      (map (s => (s.shName, growsLinearly (analyze runtime core) s)) shapes)
+    expectEach (map (s => (s.shName, growsLinearly check s)) shapes)
   (runtime, core) => expectAll [expectOk runtime, expectOk core]

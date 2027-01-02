@@ -58,7 +58,7 @@ import types.tc_state.{currentScopeStore, wPush}
 import types.tc_goal_preds.{dispatchMonosOf}
 import types.tc_mono.{
   locSpanKey, argMentions, funArity, isMonoScheme, nthFunDomain, litLocList,
-  rootIdOf, stripArrows, stripTyConstraints, substMono, tconBuiltin,
+  rootIdOf, schemeIds, stripArrows, stripTyConstraints, substMono, tconBuiltin,
   tconUnresolved, tyVarNames
 }
 import types.tc_scope.{
@@ -1595,14 +1595,27 @@ instantiateVarTrackedDeclared : TcEnv ->
   Option CDeclared ->
   MethodTrackedInstantiation
 instantiateVarTrackedDeclared env x id s None =
+  noteLocalUse env.teDyn.dcModule s
   instantiateLegacyVarTracked env.teDyn.dcModule x id s
 instantiateVarTrackedDeclared env x _ s (Some declared) =
+  noteLocalUse env.teDyn.dcModule s
   let inst = instantiateValueTracked env.teDyn.dcModule x s
   recordDeclaredBindingCall
     env.teDyn.dcModule
     (declaredRowsAt env.teDyn.dcModule.mcGraph inst declared)
     inst.mtiSubstitution.misTypeSubst
   inst
+
+-- A use of the binding of scheme [s] poses its goals again, so they are judged there.
+noteLocalUse : ModuleCtx -> Scheme -> Unit
+noteLocalUse mctx s =
+  let held = mctx.mcCells.unusedLocalGoalsRef
+  if isNonEmptyL held.value then
+    let ids = schemeIds s
+    held :=
+      filterList
+        (g => not (anyList (i => IdMap.has i g.ugQuantified) ids))
+        held.value
 
 -- Error-path B4: if [x] is a registered interface method, record this occurrence's
 -- (post-instantiation) mono so checkImplObligations can verify a matching impl

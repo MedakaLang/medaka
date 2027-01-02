@@ -10,7 +10,7 @@ import test.{
   expectNotEqual, expectOk, expectSatisfies, expectTextContainsAll, fail,
   expectTrue, expectFalse
 }
-import string.{contains, endsWith, startsWith, unlines}
+import string.{contains, endsWith, replaceAll, startsWith, unlines}
 import support.path.{baseOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
@@ -28,11 +28,15 @@ import tools.mcp_reply.{ReplyStyle(..), toolResult}
 import tools.refindex_order.{enumerateWithin}
 import tools.repo_listing.{Base(..)}
 
--- `util` is the one beside the entry, and `shared` uses it in a way that is wrong for
--- each, with another message.
+-- `shared` uses `util` in a way that is wrong, and two programs import it.  The file
+-- called `util` beside each program is another module.
 files : List (String, String)
 files = [
   ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("util.mdk", """
+    export u : Bool
+    u = True
+    """),
   ("a/util.mdk", """
     export u : String
     u = ""
@@ -97,7 +101,7 @@ textOf result = match elements "content" result
 messageOf : Json -> String
 messageOf d = optionOr "?" (andThen (get "message" d) asString)
 
-test "a file's diagnostics under several programs are all given, each once" =
+test "a file's diagnostics under several programs are given once" =
   let result = withTempDir "medaka-check-" (dir =>
     if all isOk (map (writeIn dir) files) then
       let a = messages ["\{dir}/a/main.mdk"]
@@ -106,8 +110,8 @@ test "a file's diagnostics under several programs are all given, each once" =
       let twice = messages ["\{dir}/a/main.mdk", "\{dir}/a/../a/main.mdk"]
       [
         ("one error each", expectEqual (1, 1) (length a, length b)),
-        ("not the same", expectNotEqual a b),
-        ("both", expectEqual (sort (a ++ b)) both),
+        ("the same", expectEqual a b),
+        ("both", expectEqual a both),
         ("one file in two spellings", expectEqual a twice),
       ]
     else
@@ -1380,7 +1384,6 @@ test "a path that is gone names the dot-directory files that import through it, 
 -- A link is read from its own directory, so each link reads its own sibling.
 linkedPrograms : List (String, String)
 linkedPrograms = [
-  ("medaka.toml", package "job"),
   ("shared/t.mdk", usesShout "helper"),
   ("shared/helper.mdk", shoutOf "String"),
   (".a/helper.mdk", shoutOf "String"),
@@ -1405,13 +1408,12 @@ test "two links to one file in two dot directories are two programs that read a 
     (dir => isOk (writeIn dir (".b/helper.mdk", shoutOf "Int")))
     (readersAre [".b/t.mdk"])
 
-test "two links to one file in two dot directories are two importers of a path that is gone" =
+test "of two links to one file in two dot directories, the one beside a path that is gone imports it" =
   afterEdit
     linkedPrograms
     linkedTwice
     (dir => unlinked dir ".b/helper.mdk")
-    (dir found =>
-      expectEqual ["\{dir}/.a/t.mdk", "\{dir}/.b/t.mdk"] found.cdReaders)
+    (dir found => expectEqual ["\{dir}/.b/t.mdk"] found.cdReaders)
 
 test "a link the walk met and the changed file it leads to are one checked file" =
   afterEdit
@@ -1730,9 +1732,17 @@ test "the dependents are checked in one load, and a program whose `main` gives a
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
 
+-- No import can write the directory of either program, so each needs a check of its own.
+unspelledPrograms : List (String, String)
+unspelledPrograms =
+  map
+    ((path, text) =>
+      (replaceAll "b/" "b-1/" (replaceAll "a/" "a-1/" path), text))
+    files
+
 test "a call out of time makes the checks its file needs, counts the others, and goes on later" =
   let result = withTempDir "medaka-check-" (dir =>
-    if all isOk (map (writeIn dir) files) then
+    if all isOk (map (writeIn dir) unspelledPrograms) then
       let session = newSession ()
       let ask more =
         checkedIn
@@ -1772,7 +1782,7 @@ test "a call out of time makes the checks its file needs, counts the others, and
               "the file",
               expectTrue
                 (contains
-                  "NOT checked (that takes 1 more check of a program; this call made 1 and started no other after 0 s, and the same call goes on from here while no file changes): \{dir}/b/main.mdk"
+                  "NOT checked (that takes 1 more check of a program; this call made 1 and started no other after 0 s, and the same call goes on from here while no file changes): \{dir}/b-1/main.mdk"
                   (textOf short)),
             ),
           ],
@@ -1798,7 +1808,7 @@ test "a call out of time makes the checks its file needs, counts the others, and
           "a bound on files says what would lift it",
           expectTrue
             (contains
-              "NOT checked (that takes 1 more check of a program; this call made 1, and a larger `limit` makes more): \{dir}/b/main.mdk"
+              "NOT checked (that takes 1 more check of a program; this call made 1, and a larger `limit` makes more): \{dir}/b-1/main.mdk"
               (textOf bound)),
         ),
       ]

@@ -15,7 +15,6 @@ defaultLiveNumRoots : ModuleCtx -> List Mono -> List UObligation -> Unit
 fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
-goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
 groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Unit
 groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit

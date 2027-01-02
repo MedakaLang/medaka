@@ -449,9 +449,9 @@ test "graph: a comment after a dependency line is not part of its path" =
 test "graph: a dependency's own imports resolve in its own package" =
   acceptedEverywhere "pctl/app/main.mdk" "alpha util over gamma-1\napp util"
 
--- `src/util.mdk` is reached as `util` and as `src.util`, one module; its
--- `import helper` reads the project root's `helper.mdk` whichever is first.
-test "graph: a module's imports mean the same whichever spelling reaches it first" = expectAll
+-- The entry and `src/other.mdk` both import `src/util.mdk`; its `import helper`
+-- reads the project root's `helper.mdk`, not the one beside it, whichever is first.
+test "graph: a module's imports mean the same whichever module reaches it first" = expectAll
   [
     acceptedEverywhere "porder/proj/src/main_ab.mdk" "root-helper\nroot-helper",
     acceptedEverywhere "porder/proj/src/main_ba.mdk" "root-helper\nroot-helper",
@@ -459,7 +459,7 @@ test "graph: a module's imports mean the same whichever spelling reaches it firs
 
 -- As `porder`, with a `src/helper.mdk` that lacks `h`: the order must not
 -- decide whether `util.mdk` is accepted.
-test "graph: which spelling reaches a module first does not decide its verdict" = expectAll
+test "graph: which module reaches a module first does not decide its verdict" = expectAll
   [
     acceptedEverywhere
       "porderverdict/proj/src/main_ab.mdk"
@@ -3397,6 +3397,22 @@ version = "0.1.0"
     dir => do
       _ <- keyApp dir "s" "s = \"\{medakaRoot ()}/stdlib\"\n"
       Ok (),
+  ),
+  (
+    "itself",
+    dir => putFiles "\{dir}/app" [
+      (
+        "medaka.toml",
+        """
+[package]
+name = "json5"
+
+[dependencies]
+json5 = "."
+""",
+      ),
+      ("main.mdk", "main = println 1\n"),
+    ],
   ),
   ("git", dir => docKeyGit "j" "json5" dir (docNamed "json5")),
   ("git-not-a-key", dir => docKeyGit "j" "my-lib" dir (docNamed "my-lib")),
@@ -7099,8 +7115,8 @@ test "doors: an entry linked into a nested package is read in that package" =
 test "doors: an entry linked into a sibling project is read in that project" =
   acceptedAt (doorEntry "e2/app/run.mdk") "OTHER-helper"
 
--- e3: a directory link into another package; the entry's directory root reads
--- the link's helper.
+-- e3: a directory link into another package; the project root the import starts
+-- at is that package's.
 test "doors: an entry behind a directory link into another package is read in that package" =
   acceptedAt (doorEntry "e3/app/d/main.mdk") "OTHER-helper"
 

@@ -1811,6 +1811,46 @@ test "a snapshot is another once a link leads elsewhere, in the place a link of 
       isOk (removeFile "\{dir}/shared/h.mdk")
         && isOk (createSymlink "../other/h.mdk" "\{dir}/shared/h.mdk"))
 
+test "an import in a project is the module at its root, in a program and in a module" =
+  inProject
+    [
+      ("medaka.toml", manifestOf "roots" []),
+      ("util.mdk", """
+      export n : Int
+      n = 1
+      """),
+      ("sub/util.mdk", """
+      export n : Int
+      n = 2
+      """),
+      ("sub/prog.mdk", """
+      import util.{n}
+
+      main = println n
+      """),
+      ("sub/part.mdk", """
+      import util.{n}
+
+      export m : Int
+      m = n
+      """),
+    ]
+    (dir =>
+      let snap = openSnapshot (newSession ()) (library ()) "\{dir}/sub/prog.mdk"
+      let usersOf name = match named snap name
+        [s] =>
+          sort (map (shown snap) (references snap False (OfSymbol s)).rfSites)
+        other => ["\{intToString (length other)} symbols"]
+      [
+        (
+          "the root's",
+          expectEqual
+            ["part.mdk: m = ^n", "prog.mdk: main = println ^n"]
+            (usersOf "util.n"),
+        ),
+        ("the one beside them", expectEqual [] (usersOf "sub.util.n")),
+      ])
+
 test "the library below a project's directory is the library" =
   inProject
     [
