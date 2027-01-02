@@ -20,6 +20,8 @@ interface Sizeish a
 
 Anything with a size.
 
+Implemented by: `Array`, [`Widget`](gamma.md#widget)
+
 ## Instances
 
 ### `Sizeish Widget`

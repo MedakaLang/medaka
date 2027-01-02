@@ -60,6 +60,9 @@ The child inherits nothing it is not given. Its environment is exactly the
 program, the null device, or with `Inherit` this program's own stream,
 which is what `spawnOptions` starts from. No other open file reaches it.
 
+[Child processes](../advanced/concurrency-3-processes.md) explains how to
+talk to a running program and how to stop it.
+
 ## Spawn options
 
 ### `PipeChoice`
@@ -85,7 +88,7 @@ the order the child writes them. It is refused with `InvalidSpawn` for
 
 Instances: `Eq`, `Debug`
 
-[Source of `PipeChoice`](../../stdlib/process.mdk#L71)
+[Source of `PipeChoice`](../../stdlib/process.mdk#L74)
 
 ### `GroupChoice`
 
@@ -108,7 +111,7 @@ covered.
 
 Instances: `Eq`, `Debug`
 
-[Source of `GroupChoice`](../../stdlib/process.mdk#L88)
+[Source of `GroupChoice`](../../stdlib/process.mdk#L91)
 
 ### `ProcessSignal`
 
@@ -123,7 +126,7 @@ and `Kill` ends it without asking.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ProcessSignal`](../../stdlib/process.mdk#L92)
+[Source of `ProcessSignal`](../../stdlib/process.mdk#L95)
 
 ### `WorkDir`
 
@@ -148,7 +151,7 @@ moved into that same path in between is the one entered. A `WorkDir` from
 
 Instances: `Eq`, `Debug`
 
-[Source of `WorkDir`](../../stdlib/process.mdk#L111)
+[Source of `WorkDir`](../../stdlib/process.mdk#L114)
 
 ### `rootDir`
 
@@ -165,7 +168,7 @@ The root directory, which every child can start in.
 "/"
 ```
 
-[Source of `rootDir`](../../stdlib/process.mdk#L117)
+[Source of `rootDir`](../../stdlib/process.mdk#L120)
 
 ### `ownDir`
 
@@ -186,7 +189,7 @@ byte that is not valid UTF-8 reads as U+FFFD.
 The value equals another answer of `ownDir` for the same path, and no
 `rootDir` or answer of `workDirAt`, which are paths.
 
-[Source of `ownDir`](../../stdlib/process.mdk#L131)
+[Source of `ownDir`](../../stdlib/process.mdk#L134)
 
 ### `workDirAt`
 
@@ -220,7 +223,7 @@ main =
   ePutStr result.err
 ```
 
-[Source of `workDirAt`](../../stdlib/process.mdk#L159)
+[Source of `workDirAt`](../../stdlib/process.mdk#L162)
 
 ### `workDirPath`
 
@@ -237,7 +240,7 @@ The path of a `WorkDir`.
 "/"
 ```
 
-[Source of `workDirPath`](../../stdlib/process.mdk#L187)
+[Source of `workDirPath`](../../stdlib/process.mdk#L190)
 
 ### `SpawnOptions`
 
@@ -269,7 +272,7 @@ starting a child applies the same rules.
 
 Instances: `Eq`, `Debug`
 
-[Source of `SpawnOptions`](../../stdlib/process.mdk#L216)
+[Source of `SpawnOptions`](../../stdlib/process.mdk#L219)
 
 ### `spawnOptions`
 
@@ -293,7 +296,7 @@ True
 []
 ```
 
-[Source of `spawnOptions`](../../stdlib/process.mdk#L237)
+[Source of `spawnOptions`](../../stdlib/process.mdk#L240)
 
 ## Results
 
@@ -325,7 +328,7 @@ name the operation on a running child.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ProcessOperation`](../../stdlib/process.mdk#L259)
+[Source of `ProcessOperation`](../../stdlib/process.mdk#L262)
 
 ### `ProcessError`
 
@@ -376,7 +379,7 @@ pending.
 
 Instances: `Eq`, `Debug`, [`Display`](#display-processerror)
 
-[Source of `ProcessError`](../../stdlib/process.mdk#L299)
+[Source of `ProcessError`](../../stdlib/process.mdk#L302)
 
 ### `OutputStream`
 
@@ -390,7 +393,7 @@ The two streams a child writes: its standard output and standard error.
 
 Instances: `Eq`, `Debug`
 
-[Source of `OutputStream`](../../stdlib/process.mdk#L315)
+[Source of `OutputStream`](../../stdlib/process.mdk#L318)
 
 ### `ExitStatus`
 
@@ -405,7 +408,7 @@ number of the signal that killed it and whether it left a core dump.
 
 Instances: `Eq`, `Debug`
 
-[Source of `ExitStatus`](../../stdlib/process.mdk#L319)
+[Source of `ExitStatus`](../../stdlib/process.mdk#L322)
 
 ### `StartError`
 
@@ -426,7 +429,7 @@ that may still exist. Keep the ticket and pass it to `retryStart`,
 
 Instances: `Debug`, [`Display`](#display-starterror-ticket)
 
-[Source of `StartError`](../../stdlib/process.mdk#L330)
+[Source of `StartError`](../../stdlib/process.mdk#L333)
 
 ### `LaunchProgress`
 
@@ -448,7 +451,7 @@ and `LaunchAborted` are final, and leave nothing to clean up.
 
 Instances: `Debug`
 
-[Source of `LaunchProgress`](../../stdlib/process.mdk#L339)
+[Source of `LaunchProgress`](../../stdlib/process.mdk#L342)
 
 ### `launchPaths`
 
@@ -471,7 +474,7 @@ came from `checkStart`, which does not hold the options.
 "could not start the program: entering its working directory failed: /: no such file or directory"
 ```
 
-[Source of `launchPaths`](../../stdlib/process.mdk#L526)
+[Source of `launchPaths`](../../stdlib/process.mdk#L529)
 
 ## Starting a process
 
@@ -493,7 +496,7 @@ The ticket stays the caller's to settle until one of them reports
 and an unsettled ticket holds its place in it, so a caller that stops
 asking eventually sees `SubmissionQueueFull`.
 
-[Source of `submit`](../../stdlib/process.mdk#L555)
+[Source of `submit`](../../stdlib/process.mdk#L558)
 
 ### `start`
 
@@ -531,7 +534,7 @@ main =
       exit 1
 ```
 
-[Source of `start`](../../stdlib/process.mdk#L598)
+[Source of `start`](../../stdlib/process.mdk#L601)
 
 ### `retryStart`
 
@@ -548,7 +551,7 @@ does.
 On a ticket whose launch was aborted the result is
 `StartRejected LaunchCancelled`.
 
-[Source of `retryStart`](../../stdlib/process.mdk#L635)
+[Source of `retryStart`](../../stdlib/process.mdk#L638)
 
 ### `checkStart`
 
@@ -564,7 +567,7 @@ Where the launch behind `ticket` stands, without waiting.
 `Err` reports a failure of the check itself. The launch is unchanged and
 the caller still holds the ticket.
 
-[Source of `checkStart`](../../stdlib/process.mdk#L644)
+[Source of `checkStart`](../../stdlib/process.mdk#L647)
 
 ### `abortStart`
 
@@ -582,7 +585,7 @@ The result is `LaunchPending` until the child has been collected, so ask
 again until it reports `LaunchAborted`. A launch that has already handed
 over its process cannot be aborted, and is an `Err`.
 
-[Source of `abortStart`](../../stdlib/process.mdk#L655)
+[Source of `abortStart`](../../stdlib/process.mdk#L658)
 
 ## A running process
 
@@ -615,7 +618,7 @@ waitFor child = match pollExit child
     waitFor child
 ```
 
-[Source of `pollExit`](../../stdlib/process.mdk#L686)
+[Source of `pollExit`](../../stdlib/process.mdk#L689)
 
 ### `closeStdin`
 
@@ -631,7 +634,7 @@ of input.
 
 Closing it again is not an error.
 
-[Source of `closeStdin`](../../stdlib/process.mdk#L696)
+[Source of `closeStdin`](../../stdlib/process.mdk#L699)
 
 ### `signal`
 
@@ -666,7 +669,7 @@ stop child = match signal child Terminate
       Err e => Err e
 ```
 
-[Source of `signal`](../../stdlib/process.mdk#L723)
+[Source of `signal`](../../stdlib/process.mdk#L726)
 
 ### `dispose`
 
@@ -683,7 +686,7 @@ Releases a process that has exited, closing its remaining pipes.
 is unchanged. Disposing twice is not an error. After it, every other
 operation on the handle answers `ProcessClosed`.
 
-[Source of `dispose`](../../stdlib/process.mdk#L732)
+[Source of `dispose`](../../stdlib/process.mdk#L735)
 
 ## Pipes
 
@@ -698,7 +701,7 @@ Types: [`OutputStream`](#outputstream)
 The stream number `streamFd` takes for an output stream: `1` for
 `ChildStdout` and `2` for `ChildStderr`.
 
-[Source of `outputStreamCode`](../../stdlib/process.mdk#L740)
+[Source of `outputStreamCode`](../../stdlib/process.mdk#L743)
 
 ### `tryRead`
 
@@ -738,7 +741,7 @@ readAll child pieces = match tryRead child ChildStdout 65536
       readAll child (piece :: pieces)
 ```
 
-[Source of `tryRead`](../../stdlib/process.mdk#L773)
+[Source of `tryRead`](../../stdlib/process.mdk#L776)
 
 ### `tryWrite`
 
@@ -778,7 +781,7 @@ sendInput child input offset
       sendInput child input offset
 ```
 
-[Source of `tryWrite`](../../stdlib/process.mdk#L811)
+[Source of `tryWrite`](../../stdlib/process.mdk#L814)
 
 ### `streamFd`
 
@@ -796,7 +799,7 @@ and `async.waitWrite`.
 standard error. The number is only for waiting: reads and writes go
 through `tryRead` and `tryWrite`.
 
-[Source of `streamFd`](../../stdlib/process.mdk#L828)
+[Source of `streamFd`](../../stdlib/process.mdk#L831)
 
 ### `exitFd`
 
@@ -813,7 +816,7 @@ The descriptor that reads as ready once the child has exited, for
 The number is only for waiting: `pollExit` collects the exit, and after
 that there is no descriptor and the answer is an `Err`.
 
-[Source of `exitFd`](../../stdlib/process.mdk#L843)
+[Source of `exitFd`](../../stdlib/process.mdk#L846)
 
 ### `pid`
 
@@ -830,7 +833,7 @@ The answer is `Ok` while the child's exit has not been collected. Once
 `pollExit` has returned the exit, or `dispose` has run, it is an `Err`,
 because the number may by then name another process.
 
-[Source of `pid`](../../stdlib/process.mdk#L852)
+[Source of `pid`](../../stdlib/process.mdk#L855)
 
 ## Running to the end
 
@@ -870,7 +873,7 @@ its first byte of output.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunOptions`](../../stdlib/process.mdk#L882)
+[Source of `RunOptions`](../../stdlib/process.mdk#L885)
 
 ### `runOptions`
 
@@ -896,7 +899,7 @@ None
 []
 ```
 
-[Source of `runOptions`](../../stdlib/process.mdk#L905)
+[Source of `runOptions`](../../stdlib/process.mdk#L908)
 
 ### `inheritOptions`
 
@@ -925,7 +928,7 @@ plainOutput () = { inheritOptions () |
 }
 ```
 
-[Source of `inheritOptions`](../../stdlib/process.mdk#L935)
+[Source of `inheritOptions`](../../stdlib/process.mdk#L938)
 
 ### `RunEnd`
 
@@ -947,7 +950,7 @@ exited as the request arrived.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunEnd`](../../stdlib/process.mdk#L948)
+[Source of `RunEnd`](../../stdlib/process.mdk#L951)
 
 ### `RunResult`
 
@@ -965,7 +968,7 @@ two hold what was written before the child's group was ended, and after an
 
 Instances: `Eq`, `Debug`
 
-[Source of `RunResult`](../../stdlib/process.mdk#L958)
+[Source of `RunResult`](../../stdlib/process.mdk#L961)
 
 ### `runBytes`
 
@@ -1001,7 +1004,7 @@ main =
       exit 1
 ```
 
-[Source of `runBytes`](../../stdlib/process.mdk#L1415)
+[Source of `runBytes`](../../stdlib/process.mdk#L1418)
 
 ### `runStreaming`
 
@@ -1047,7 +1050,7 @@ main =
   println (debug end)
 ```
 
-[Source of `runStreaming`](../../stdlib/process.mdk#L1462)
+[Source of `runStreaming`](../../stdlib/process.mdk#L1465)
 
 ### `run`
 
@@ -1109,7 +1112,7 @@ main =
       exit 1
 ```
 
-[Source of `run`](../../stdlib/process.mdk#L1520)
+[Source of `run`](../../stdlib/process.mdk#L1523)
 
 ### `runAttached`
 
@@ -1151,7 +1154,7 @@ main =
       exit 1
 ```
 
-[Source of `runAttached`](../../stdlib/process.mdk#L1563)
+[Source of `runAttached`](../../stdlib/process.mdk#L1566)
 
 ## Instances
 
@@ -1173,7 +1176,7 @@ one, its reason.
 "another operation on this process is in progress"
 ```
 
-[Source of `Display ProcessError`](../../stdlib/process.mdk#L364)
+[Source of `Display ProcessError`](../../stdlib/process.mdk#L367)
 
 ### `Display (StartError ticket)`
 
@@ -1194,5 +1197,5 @@ settled yet.
 "the launch was cancelled; a child may still exist until the launch is settled with retryStart, checkStart or abortStart"
 ```
 
-[Source of `Display (StartError ticket)`](../../stdlib/process.mdk#L388)
+[Source of `Display (StartError ticket)`](../../stdlib/process.mdk#L391)
 

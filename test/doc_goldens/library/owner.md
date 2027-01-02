@@ -9,6 +9,8 @@ interface Countish a
 
 Anything with a count.
 
+Implemented by: `Gadget`
+
 ## `mkGadget`
 
 ```

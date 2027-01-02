@@ -41,7 +41,10 @@
    modules do input and output on top of this one, and `async.deadline`,
    `async.cancel_token`, `async.channel` and `async.task` hold deadlines,
    tokens that ask a task to stop, channels between tasks, and waits for a
-   spawned task. -}
+   spawned task.
+
+   [Concurrency I: Tasks](../advanced/concurrency-1-tasks.md) introduces these
+   operations one at a time. -}
 
 -- async.mdk — Medaka's cooperative-concurrency layer: the `Async` type, its
 -- deferred instances, and the scheduler that drives them.

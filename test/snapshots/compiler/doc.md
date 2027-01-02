@@ -1,5 +1,5 @@
 # META
-source_lines=2418
+source_lines=2481
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -79,17 +79,19 @@ import driver.loader.{loadProgramFilesLocatedE}
 import driver.source_read.{readSource}
 import driver.module_trust.{stdlibHolds}
 import tools.doc_groups.{
-  ModuleGroup(..), importNotes, membersShown, moduleGroups, ungroupedTitle
+  ModuleGroup(..), importNotes, isSupport, membersShown, moduleGroups,
+  ungroupedTitle
 }
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import frontend.import_qualifier.{moduleQualifier}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
-import list.{findMap, last, lookup, partition, unique, zip}
+import list.{findMap, last, lookup, partition, take, unique, zip}
 import map as M
 import set as S
 import string.{
-  countWhere, split, stripSuffix, toLowerAscii, trimAscii, trimRight
+  countWhere, split, stripPrefix, stripSuffix, toLowerAscii, trimAscii,
+  trimRight
 }
 import string as Str
 import regex.{
@@ -107,8 +109,9 @@ docHelpText = stringConcat [
   "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
   "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
   "Library mode (--out DIR) writes one Markdown page per module, an\n",
-  "index.md linking them, and an inventory.json (every name with its\n",
-  "kind, signature, documentation and page) into DIR.\n", "\n",
+  "index.md linking them (the standard library's names are on all-names.md),\n",
+  "and an inventory.json (every name with its kind, signature,\n",
+  "documentation and page) into DIR.\n", "\n",
   "  --out DIR   output directory; enables library mode\n"
 ]
 
@@ -1393,8 +1396,10 @@ renderEntry underSection links tbl entries (e@(DocEntry name sig head doc kind _
   let rendered = renderDocProse doc
   let docBlock = if rendered == "" then "" else "\n" ++ rendered ++ "\n"
   let types = typesLine links.typeAt name sig
+  let implemented =
+    if inventoryKind e == InvInterface then links.implementedBy name else ""
   let source = sourceLine name (links.sourceOf e)
-  "\{header}\{sigBlock}\{types}\{docBlock}\{instances}\{source}\n"
+  "\{header}\{sigBlock}\{types}\{docBlock}\{instances}\{implemented}\{source}\n"
 
 -- ── links out of an entry ────────────────────────────────────────────────
 -- What an entry links to: the heading of a type or an interface its signature
@@ -1402,6 +1407,7 @@ renderEntry underSection links tbl entries (e@(DocEntry name sig head doc kind _
 data Links = Links {
   typeAt : String -> Option String,
   sourceOf : DocEntry -> Option String,
+  implementedBy : String -> String,
 }
 
 -- A page alone links to its own types, and does not know where its source is.
@@ -1409,6 +1415,7 @@ ownLinks : String -> List DocEntry -> Links
 ownLinks moduleName entries = Links {
   typeAt = typeTargets moduleName entries M.empty,
   sourceOf = _ => None,
+  implementedBy = _ => "",
 }
 
 -- What a page links each type to: its own heading for it, else what [elsewhere]
@@ -1446,9 +1453,10 @@ entryName (DocEntry name _ _ _ _ _) = name
 -- one, is named without a link.
 libraryLinks : M.Map String String ->
   M.Map (String, Int) String ->
+  M.Map String (List String) ->
   ModuleDoc ->
   Links
-libraryLinks types homes (ModuleDoc kind moduleName _ entries _) =
+libraryLinks types homes implementors (ModuleDoc kind moduleName _ entries _) =
   let sourceOf (e@(DocEntry name _ _ _ _ line)) =
     if kind == ProjectPage then
       None
@@ -1459,7 +1467,43 @@ libraryLinks types homes (ModuleDoc kind moduleName _ entries _) =
   Links {
     typeAt = typeTargets moduleName entries types,
     sourceOf = sourceOf,
+    implementedBy =
+      iface => implementedLine types (M.getOr [] iface implementors),
   }
+
+-- The types of the library that implement each interface, from the modules a
+-- program is expected to import.
+libraryImplementors : List ModuleDoc -> M.Map String (List String)
+libraryImplementors mds = mds |> filter (md => not (isSupport (mdName md))) |> flatMap implementations |> M.groupOn fst |> M.mapWithKey (_ found => sortUnique (map snd found))
+  where
+    implementations (ModuleDoc _ _ _ entries _) =
+      map
+        (e => (instanceIface (entryName e), implementorName e))
+        (filter isListedImpl entries)
+
+-- The type of an impl as a reader writes it: the head constructor, and `(a, b)`
+-- for a tuple.
+implementorName : DocEntry -> String
+implementorName e =
+  let key = instanceKey e
+  match stripPrefix "__tuple" key
+    Some rest =>
+      let digits = optionOr rest (stripSuffix "__" rest)
+      let arity = optionOr 2 (stringToInt digits)
+      "(\{joinWith ", " (take arity ["a", "b", "c", "d", "e", "f", "g"])})"
+    None => key
+
+sortUnique : List String -> List String
+sortUnique names = toList (S.fromList names)
+
+-- `Implemented by: `Int`, [`Option`](core.md#option)`
+implementedLine : M.Map String String -> List String -> String
+implementedLine _ [] = ""
+implementedLine types names =
+  let linked n = match M.get n types
+    Some target => "[`\{n}`](\{target})"
+    None => "`\{n}`"
+  "\nImplemented by: \{joinWith ", " (map linked names)}\n"
 
 -- From `docs/stdlib/`, where the library's pages are committed.  The line is the
 -- one the pages were generated from, and the committed pages have to match a
@@ -1755,9 +1799,15 @@ renderLibrary written =
   let mds = rebucketLibraryImpls written
   let types = libraryTypes mds
   let homes = implHomes written
-  let page =
-    md => ("\{mdName md}.md", renderPageWith (libraryLinks types homes md) md)
+  let implementors = libraryImplementors written
+  let page md =
+    let links = libraryLinks types homes implementors md
+    ("\{mdName md}.md", renderPageWith links md)
+  let names = match indexGroups mds
+    [] => []
+    _ => [("\{namesPage}.md", renderNames mds)]
   map page mds
+    ++ names
     ++ [("index.md", renderIndex mds), ("inventory.json", renderInventory mds)]
 
 -- ── which page an impl is on ────────────────────────────────────────────────
@@ -2172,25 +2222,38 @@ foreignNames held row =
     _ => [row.name]
   unique (map fst (filter ((_, answer) => elem answer own) held))
 
--- Index page: the standard library's modules by purpose, when there are any, then
--- one heading per module (linked to its page) with the module's one-line summary
--- and a link to every function and type on the page, each
--- followed by its type or its declaration.  An interface's methods follow it, one
--- row each.
--- Instances are not listed: a reader looks a type up, not `Eq Int`.
+-- Index page: the standard library's modules by purpose.  Its names are on a page
+-- of their own, so that a reader, or a fetch that stops at a size limit, gets all
+-- of the index.  A library with no groups has its names on the index itself.
 renderIndex : List ModuleDoc -> String
 renderIndex mds = match indexGroups mds
   [] => stringConcat ("# Library Index\n\n" :: map (renderIndexModule 2) mds)
   groups =>
     stringConcat
       (["# Library Index\n\n", indexLead, "## Modules by purpose\n\n"]
-        ++ map renderIndexGroup groups
-        ++ ["## Names by module\n\n"]
-        ++ map (renderIndexModule 3) mds)
+        ++ map renderIndexGroup groups)
+
+-- The page of names.  A hyphen is in no module's name, so it takes no module's
+-- page.
+namesPage : String
+namesPage = "all-names"
+
+-- One heading per module (linked to its page) with the module's one-line summary
+-- and a link to every function and type on the page, each followed by its type
+-- or its declaration.  An interface's methods follow it, one row each.
+-- Instances are not listed: a reader looks a type up, not `Eq Int`.
+renderNames : List ModuleDoc -> String
+renderNames mds =
+  stringConcat
+    (["# Names by Module\n\n", namesLead] ++ map (renderIndexModule 2) mds)
+
+namesLead : String
+namesLead =
+  "Each name in the library, with its type or its declaration, under the module that has it. The [library index](index.md) lists the modules by purpose.\n\n"
 
 indexLead : String
 indexLead =
-  "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
+  "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i).\n\n## Names by module\n\nEvery name in the library, with its type, is on [a page of its own](all-names.md).\n\n"
 
 -- The groups of `moduleGroups` with the modules of [mds] that are in each.  A
 -- module of the standard library that is in none is in a group of its own.
@@ -2438,19 +2501,19 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
 (DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibHolds" false))))
-(DUse false (UseGroup ("tools" "doc_groups") ((mem "ModuleGroup" true) (mem "importNotes" false) (mem "membersShown" false) (mem "moduleGroups" false) (mem "ungroupedTitle" false))))
+(DUse false (UseGroup ("tools" "doc_groups") ((mem "ModuleGroup" true) (mem "importNotes" false) (mem "isSupport" false) (mem "membersShown" false) (mem "moduleGroups" false) (mem "ungroupedTitle" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "take" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "stripSuffix" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
+(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false "findMatch") (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them (the standard library's names are on all-names.md),\n")) (ELit (LString "and an inventory.json (every name with its kind, signature,\n")) (ELit (LString "documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
@@ -2774,10 +2837,10 @@ loadFailureText filename roots =
 (DFunDef false "instanceKey" ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EApp (EVar "instanceHead") (EVar "name")))
 (DTypeSig false "renderEntry" (TyFun (TyCon "Bool") (TyFun (TyCon "Links") (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyCon "DocEntry") (TyCon "String")))))))
 (DFunDef false "renderEntry" (PWild PWild PWild PWild (PCon "DocEntry" (PVar "title") PWild PWild PWild (PCon "KSection") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "## ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString "\n\n"))))
-(DFunDef false "renderEntry" ((PVar "underSection") (PVar "links") (PVar "tbl") (PVar "entries") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") (PVar "kind") PWild))) (EBlock (DoLet false false (PVar "level") (EIf (EVar "underSection") (ELit (LString "### ")) (ELit (LString "## ")))) (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "level"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`\n\n")))) (DoLet false false (PVar "headLine") (EIf (EBinOp "==" (EVar "head") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString "\n")) (EVar "head")))) (DoLet false false (PVar "sigBlock") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "sig"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headLine"))) (ELit (LString "\n```\n")))) (DoLet false false (PVar "instances") (EMatch (EVar "kind") (arm (PCon "KTypeDecl") () (EApp (EApp (EVar "instanceLine") (EVar "tbl")) (EApp (EApp (EVar "instancesOf") (EVar "name")) (EVar "entries")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "rendered") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "docBlock") (EIf (EBinOp "==" (EVar "rendered") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EVar "rendered")) (ELit (LString "\n"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "typesLine") (EFieldAccess (EVar "links") "typeAt")) (EVar "name")) (EVar "sig"))) (DoLet false false (PVar "source") (EApp (EApp (EVar "sourceLine") (EVar "name")) (EApp (EFieldAccess (EVar "links") "sourceOf") (EVar "e")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sigBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "types"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "docBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "instances"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "\n"))))))
-(DData Private "Links" () ((variant "Links" (ConNamed (field "typeAt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "sourceOf" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
+(DFunDef false "renderEntry" ((PVar "underSection") (PVar "links") (PVar "tbl") (PVar "entries") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") (PVar "kind") PWild))) (EBlock (DoLet false false (PVar "level") (EIf (EVar "underSection") (ELit (LString "### ")) (ELit (LString "## ")))) (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "level"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`\n\n")))) (DoLet false false (PVar "headLine") (EIf (EBinOp "==" (EVar "head") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString "\n")) (EVar "head")))) (DoLet false false (PVar "sigBlock") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "sig"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headLine"))) (ELit (LString "\n```\n")))) (DoLet false false (PVar "instances") (EMatch (EVar "kind") (arm (PCon "KTypeDecl") () (EApp (EApp (EVar "instanceLine") (EVar "tbl")) (EApp (EApp (EVar "instancesOf") (EVar "name")) (EVar "entries")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "rendered") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "docBlock") (EIf (EBinOp "==" (EVar "rendered") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EVar "rendered")) (ELit (LString "\n"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "typesLine") (EFieldAccess (EVar "links") "typeAt")) (EVar "name")) (EVar "sig"))) (DoLet false false (PVar "implemented") (EIf (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvInterface")) (EApp (EFieldAccess (EVar "links") "implementedBy") (EVar "name")) (ELit (LString "")))) (DoLet false false (PVar "source") (EApp (EApp (EVar "sourceLine") (EVar "name")) (EApp (EFieldAccess (EVar "links") "sourceOf") (EVar "e")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sigBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "types"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "docBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "instances"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "implemented"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "\n"))))))
+(DData Private "Links" () ((variant "Links" (ConNamed (field "typeAt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "sourceOf" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String")))) (field "implementedBy" (TyFun (TyCon "String") (TyCon "String")))))) ())
 (DTypeSig false "ownLinks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "Links"))))
-(DFunDef false "ownLinks" ((PVar "moduleName") (PVar "entries")) (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "M.empty"))) (fa "sourceOf" (ELam (PWild) (EVar "None"))))))
+(DFunDef false "ownLinks" ((PVar "moduleName") (PVar "entries")) (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "M.empty"))) (fa "sourceOf" (ELam (PWild) (EVar "None"))) (fa "implementedBy" (ELam (PWild) (ELit (LString "")))))))
 (DTypeSig false "typeTargets" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "typeTargets" ((PVar "moduleName") (PVar "entries") (PVar "elsewhere")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "a")) (EBinOp "++" (ELit (LString "#")) (EVar "a")))) (EApp (EApp (EVar "typeAnchors") (EVar "moduleName")) (EVar "entries")))) (DoLet false false (PVar "all") (EApp (EApp (EVar "M.delete") (EApp (EVar "moduleQualifier") (EVar "moduleName"))) (EApp (EApp (EVar "M.union") (EVar "own")) (EVar "elsewhere")))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "all"))))))
 (DTypeSig false "typeAnchors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")))))
@@ -2786,8 +2849,17 @@ loadFailureText filename roots =
 (DFunDef false "isTypeEntry" ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvType")) (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvInterface")))))
 (DTypeSig false "entryName" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryName" ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EVar "name"))
-(DTypeSig false "libraryLinks" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String")) (TyFun (TyCon "ModuleDoc") (TyCon "Links")))))
-(DFunDef false "libraryLinks" ((PVar "types") (PVar "homes") (PCon "ModuleDoc" (PVar "kind") (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false true (PVar "sourceOf") (ELam ((PAs "e" (PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line")))) (EIf (EBinOp "==" (EVar "kind") (EVar "ProjectPage")) (EVar "None") (EBlock (DoLet false false (PVar "home") (EIf (EApp (EVar "isImpl") (EVar "e")) (EApp (EApp (EApp (EVar "M.getOr") (EVar "moduleName")) (ETuple (EVar "name") (EVar "line"))) (EVar "homes")) (EVar "moduleName"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "sourceHref") (EVar "home")) (EVar "line")))))))) (DoExpr (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "types"))) (fa "sourceOf" (EVar "sourceOf")))))))
+(DTypeSig false "libraryLinks" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "ModuleDoc") (TyCon "Links"))))))
+(DFunDef false "libraryLinks" ((PVar "types") (PVar "homes") (PVar "implementors") (PCon "ModuleDoc" (PVar "kind") (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false true (PVar "sourceOf") (ELam ((PAs "e" (PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line")))) (EIf (EBinOp "==" (EVar "kind") (EVar "ProjectPage")) (EVar "None") (EBlock (DoLet false false (PVar "home") (EIf (EApp (EVar "isImpl") (EVar "e")) (EApp (EApp (EApp (EVar "M.getOr") (EVar "moduleName")) (ETuple (EVar "name") (EVar "line"))) (EVar "homes")) (EVar "moduleName"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "sourceHref") (EVar "home")) (EVar "line")))))))) (DoExpr (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "types"))) (fa "sourceOf" (EVar "sourceOf")) (fa "implementedBy" (ELam ((PVar "iface")) (EApp (EApp (EVar "implementedLine") (EVar "types")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "iface")) (EVar "implementors"))))))))))
+(DTypeSig false "libraryImplementors" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "libraryImplementors" ((PVar "mds")) (ELetGroup ((lgb "implementations" (clause ((PCon "ModuleDoc" PWild PWild PWild (PVar "entries") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "instanceIface") (EApp (EVar "entryName") (EVar "e"))) (EApp (EVar "implementorName") (EVar "e"))))) (EApp (EApp (EVar "filter") (EVar "isListedImpl")) (EVar "entries")))))) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "mds") (EApp (EVar "filter") (ELam ((PVar "md")) (EApp (EVar "not") (EApp (EVar "isSupport") (EApp (EVar "mdName") (EVar "md"))))))) (EApp (EVar "flatMap") (EVar "implementations"))) (EApp (EVar "M.groupOn") (EVar "fst"))) (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "found")) (EApp (EVar "sortUnique") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "found"))))))))
+(DTypeSig false "implementorName" (TyFun (TyCon "DocEntry") (TyCon "String")))
+(DFunDef false "implementorName" ((PVar "e")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "instanceKey") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "__tuple"))) (EVar "key")) (arm (PCon "Some" (PVar "rest")) () (EBlock (DoLet false false (PVar "digits") (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "__"))) (EVar "rest")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "optionOr") (ELit (LInt 2))) (EApp (EVar "stringToInt") (EVar "digits")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "arity")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")) (ELit (LString "d")) (ELit (LString "e")) (ELit (LString "f")) (ELit (LString "g"))))))) (ELit (LString ")")))))) (arm (PCon "None") () (EVar "key"))))))
+(DTypeSig false "sortUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "sortUnique" ((PVar "names")) (EApp (EVar "toList") (EApp (EVar "S.fromList") (EVar "names"))))
+(DTypeSig false "implementedLine" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "implementedLine" (PWild (PList)) (ELit (LString "")))
+(DFunDef false "implementedLine" ((PVar "types") (PVar "names")) (EBlock (DoLet false true (PVar "linked") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "types")) (arm (PCon "Some" (PVar "target")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "\nImplemented by: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "linked")) (EVar "names"))))) (ELit (LString "\n"))))))
 (DTypeSig false "sourceHref" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "sourceHref" ((PVar "moduleName") (PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "../../stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "Str.replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "moduleName")))) (ELit (LString ".mdk#L"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))
 (DTypeSig false "libraryTypes" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String"))))
@@ -2857,7 +2929,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderPageWith" (TyFun (TyCon "Links") (TyFun (TyCon "ModuleDoc") (TyCon "String"))))
 (DFunDef false "renderPageWith" ((PVar "links") (PCon "ModuleDoc" (PVar "kind") (PVar "name") (PVar "header") (PVar "entries") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "renderMarkdown") (EVar "links")) (EVar "kind")) (EVar "name")) (EVar "header")) (EVar "entries")))
 (DTypeSig true "renderLibrary" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "renderLibrary" ((PVar "written")) (EBlock (DoLet false false (PVar "mds") (EApp (EVar "rebucketLibraryImpls") (EVar "written"))) (DoLet false false (PVar "types") (EApp (EVar "libraryTypes") (EVar "mds"))) (DoLet false false (PVar "homes") (EApp (EVar "implHomes") (EVar "written"))) (DoLet false false (PVar "page") (ELam ((PVar "md")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "mdName") (EVar "md")))) (ELit (LString ".md"))) (EApp (EApp (EVar "renderPageWith") (EApp (EApp (EApp (EVar "libraryLinks") (EVar "types")) (EVar "homes")) (EVar "md"))) (EVar "md"))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (EVar "page")) (EVar "mds")) (EListLit (ETuple (ELit (LString "index.md")) (EApp (EVar "renderIndex") (EVar "mds"))) (ETuple (ELit (LString "inventory.json")) (EApp (EVar "renderInventory") (EVar "mds"))))))))
+(DFunDef false "renderLibrary" ((PVar "written")) (EBlock (DoLet false false (PVar "mds") (EApp (EVar "rebucketLibraryImpls") (EVar "written"))) (DoLet false false (PVar "types") (EApp (EVar "libraryTypes") (EVar "mds"))) (DoLet false false (PVar "homes") (EApp (EVar "implHomes") (EVar "written"))) (DoLet false false (PVar "implementors") (EApp (EVar "libraryImplementors") (EVar "written"))) (DoLet false true (PVar "page") (ELam ((PVar "md")) (EBlock (DoLet false false (PVar "links") (EApp (EApp (EApp (EApp (EVar "libraryLinks") (EVar "types")) (EVar "homes")) (EVar "implementors")) (EVar "md"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "mdName") (EVar "md")))) (ELit (LString ".md"))) (EApp (EApp (EVar "renderPageWith") (EVar "links")) (EVar "md"))))))) (DoLet false false (PVar "names") (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EListLit)) (arm PWild () (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "namesPage"))) (ELit (LString ".md"))) (EApp (EVar "renderNames") (EVar "mds"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "page")) (EVar "mds")) (EVar "names")) (EListLit (ETuple (ELit (LString "index.md")) (EApp (EVar "renderIndex") (EVar "mds"))) (ETuple (ELit (LString "inventory.json")) (EApp (EVar "renderInventory") (EVar "mds"))))))))
 (DTypeSig false "rebucketLibraryImpls" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyCon "ModuleDoc"))))
 (DFunDef false "rebucketLibraryImpls" ((PVar "mds")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EVar "flatMap") (EVar "typeOwnersOf")) (EVar "mds"))) (DoLet false false (PVar "mentions") (EApp (EApp (EVar "map") (EVar "moduleMentionIndex")) (EVar "mds"))) (DoLet false false (PVar "moved") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "movedFrom") (EVar "owners")) (EVar "mentions"))) (EVar "mds"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "rebucketOne") (EVar "owners")) (EVar "mentions")) (EVar "moved"))) (EVar "mds")))))
 (DTypeSig false "typeOwnersOf" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -2960,9 +3032,15 @@ loadFailureText filename roots =
 (DTypeSig false "foreignNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "InventoryRow") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "foreignNames" ((PVar "held") (PVar "row")) (EBlock (DoLet false false (PVar "own") (EMatch (EFieldAccess (EVar "row") "kind") (arm (PCon "InvInstance") () (EListLit)) (arm (PCon "InvType") () (EBinOp "::" (EFieldAccess (EVar "row") "name") (EApp (EVar "constructorNames") (EFieldAccess (EVar "row") "signature")))) (arm PWild () (EListLit (EFieldAccess (EVar "row") "name"))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "answer"))) (EApp (EApp (EVar "elem") (EVar "answer")) (EVar "own")))) (EVar "held")))))))
 (DTypeSig false "renderIndex" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
-(DFunDef false "renderIndex" ((PVar "mds")) (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EVar "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds"))))) (arm (PVar "groups") () (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Library Index\n\n")) (EVar "indexLead") (ELit (LString "## Modules by purpose\n\n"))) (EApp (EApp (EVar "map") (EVar "renderIndexGroup")) (EVar "groups"))) (EListLit (ELit (LString "## Names by module\n\n")))) (EApp (EApp (EVar "map") (EApp (EVar "renderIndexModule") (ELit (LInt 3)))) (EVar "mds")))))))
+(DFunDef false "renderIndex" ((PVar "mds")) (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EVar "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds"))))) (arm (PVar "groups") () (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "# Library Index\n\n")) (EVar "indexLead") (ELit (LString "## Modules by purpose\n\n"))) (EApp (EApp (EVar "map") (EVar "renderIndexGroup")) (EVar "groups")))))))
+(DTypeSig false "namesPage" (TyCon "String"))
+(DFunDef false "namesPage" () (ELit (LString "all-names")))
+(DTypeSig false "renderNames" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
+(DFunDef false "renderNames" ((PVar "mds")) (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "# Names by Module\n\n")) (EVar "namesLead")) (EApp (EApp (EVar "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds")))))
+(DTypeSig false "namesLead" (TyCon "String"))
+(DFunDef false "namesLead" () (ELit (LString "Each name in the library, with its type or its declaration, under the module that has it. The [library index](index.md) lists the modules by purpose.\n\n")))
 (DTypeSig false "indexLead" (TyCon "String"))
-(DFunDef false "indexLead" () (ELit (LString "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n")))
+(DFunDef false "indexLead" () (ELit (LString "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i).\n\n## Names by module\n\nEvery name in the library, with its type, is on [a page of its own](all-names.md).\n\n")))
 (DTypeSig false "indexGroups" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "ModuleDoc"))))))
 (DFunDef false "indexGroups" ((PVar "mds")) (EBlock (DoLet false false (PVar "library") (EApp (EApp (EVar "filter") (EVar "isLibraryModule")) (EVar "mds"))) (DoLet false false (PVar "byName") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "md")) (ETuple (EApp (EVar "mdName") (EVar "md")) (EVar "md")))) (EVar "library")))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "map") (ELam ((PVar "g")) (ETuple (EFieldAccess (EVar "g") "title") (EFieldAccess (EVar "g") "note") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "m") PWild)) (EApp (EApp (EVar "M.get") (EVar "m")) (EVar "byName")))) (EFieldAccess (EVar "g") "modules"))))) (EVar "moduleGroups"))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "md")) (EApp (EVar "isNone") (EApp (EVar "membersShown") (EApp (EVar "mdName") (EVar "md")))))) (EVar "library"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PTuple PWild PWild (PVar "members"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "members"))))) (EBinOp "++" (EVar "grouped") (EListLit (ETuple (EVar "ungroupedTitle") (ELit (LString "")) (EVar "others"))))))))
 (DTypeSig false "isLibraryModule" (TyFun (TyCon "ModuleDoc") (TyCon "Bool")))
@@ -3030,19 +3108,19 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
 (DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibHolds" false))))
-(DUse false (UseGroup ("tools" "doc_groups") ((mem "ModuleGroup" true) (mem "importNotes" false) (mem "membersShown" false) (mem "moduleGroups" false) (mem "ungroupedTitle" false))))
+(DUse false (UseGroup ("tools" "doc_groups") ((mem "ModuleGroup" true) (mem "importNotes" false) (mem "isSupport" false) (mem "membersShown" false) (mem "moduleGroups" false) (mem "ungroupedTitle" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "take" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "stripSuffix" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
+(DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false "findMatch") (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them (the standard library's names are on all-names.md),\n")) (ELit (LString "and an inventory.json (every name with its kind, signature,\n")) (ELit (LString "documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
@@ -3366,10 +3444,10 @@ loadFailureText filename roots =
 (DFunDef false "instanceKey" ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EApp (EVar "instanceHead") (EVar "name")))
 (DTypeSig false "renderEntry" (TyFun (TyCon "Bool") (TyFun (TyCon "Links") (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyCon "DocEntry") (TyCon "String")))))))
 (DFunDef false "renderEntry" (PWild PWild PWild PWild (PCon "DocEntry" (PVar "title") PWild PWild PWild (PCon "KSection") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "## ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString "\n\n"))))
-(DFunDef false "renderEntry" ((PVar "underSection") (PVar "links") (PVar "tbl") (PVar "entries") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") (PVar "kind") PWild))) (EBlock (DoLet false false (PVar "level") (EIf (EVar "underSection") (ELit (LString "### ")) (ELit (LString "## ")))) (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "level"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`\n\n")))) (DoLet false false (PVar "headLine") (EIf (EBinOp "==" (EVar "head") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString "\n")) (EVar "head")))) (DoLet false false (PVar "sigBlock") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "sig"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headLine"))) (ELit (LString "\n```\n")))) (DoLet false false (PVar "instances") (EMatch (EVar "kind") (arm (PCon "KTypeDecl") () (EApp (EApp (EVar "instanceLine") (EVar "tbl")) (EApp (EApp (EVar "instancesOf") (EVar "name")) (EVar "entries")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "rendered") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "docBlock") (EIf (EBinOp "==" (EVar "rendered") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EVar "rendered")) (ELit (LString "\n"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "typesLine") (EFieldAccess (EVar "links") "typeAt")) (EVar "name")) (EVar "sig"))) (DoLet false false (PVar "source") (EApp (EApp (EVar "sourceLine") (EVar "name")) (EApp (EFieldAccess (EVar "links") "sourceOf") (EVar "e")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sigBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "types"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "docBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "instances"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "\n"))))))
-(DData Private "Links" () ((variant "Links" (ConNamed (field "typeAt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "sourceOf" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
+(DFunDef false "renderEntry" ((PVar "underSection") (PVar "links") (PVar "tbl") (PVar "entries") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") (PVar "kind") PWild))) (EBlock (DoLet false false (PVar "level") (EIf (EVar "underSection") (ELit (LString "### ")) (ELit (LString "## ")))) (DoLet false false (PVar "header") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "level"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`\n\n")))) (DoLet false false (PVar "headLine") (EIf (EBinOp "==" (EVar "head") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString "\n")) (EVar "head")))) (DoLet false false (PVar "sigBlock") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "```\n")) (EApp (EVar "$core.display") (EVar "sig"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headLine"))) (ELit (LString "\n```\n")))) (DoLet false false (PVar "instances") (EMatch (EVar "kind") (arm (PCon "KTypeDecl") () (EApp (EApp (EVar "instanceLine") (EVar "tbl")) (EApp (EApp (EVar "instancesOf") (EVar "name")) (EVar "entries")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "rendered") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "docBlock") (EIf (EBinOp "==" (EVar "rendered") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EVar "rendered")) (ELit (LString "\n"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "typesLine") (EFieldAccess (EVar "links") "typeAt")) (EVar "name")) (EVar "sig"))) (DoLet false false (PVar "implemented") (EIf (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvInterface")) (EApp (EFieldAccess (EVar "links") "implementedBy") (EVar "name")) (ELit (LString "")))) (DoLet false false (PVar "source") (EApp (EApp (EVar "sourceLine") (EVar "name")) (EApp (EFieldAccess (EVar "links") "sourceOf") (EVar "e")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sigBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "types"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "docBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "instances"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "implemented"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "\n"))))))
+(DData Private "Links" () ((variant "Links" (ConNamed (field "typeAt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "sourceOf" (TyFun (TyCon "DocEntry") (TyApp (TyCon "Option") (TyCon "String")))) (field "implementedBy" (TyFun (TyCon "String") (TyCon "String")))))) ())
 (DTypeSig false "ownLinks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "Links"))))
-(DFunDef false "ownLinks" ((PVar "moduleName") (PVar "entries")) (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "M.empty"))) (fa "sourceOf" (ELam (PWild) (EVar "None"))))))
+(DFunDef false "ownLinks" ((PVar "moduleName") (PVar "entries")) (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "M.empty"))) (fa "sourceOf" (ELam (PWild) (EVar "None"))) (fa "implementedBy" (ELam (PWild) (ELit (LString "")))))))
 (DTypeSig false "typeTargets" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "typeTargets" ((PVar "moduleName") (PVar "entries") (PVar "elsewhere")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "a")) (EBinOp "++" (ELit (LString "#")) (EVar "a")))) (EApp (EApp (EVar "typeAnchors") (EVar "moduleName")) (EVar "entries")))) (DoLet false false (PVar "all") (EApp (EApp (EVar "M.delete") (EApp (EVar "moduleQualifier") (EVar "moduleName"))) (EApp (EApp (EVar "M.union") (EVar "own")) (EVar "elsewhere")))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "M.get") (EVar "name")) (EDictApp "all"))))))
 (DTypeSig false "typeAnchors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")))))
@@ -3378,8 +3456,17 @@ loadFailureText filename roots =
 (DFunDef false "isTypeEntry" ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvType")) (EBinOp "==" (EApp (EVar "inventoryKind") (EVar "e")) (EVar "InvInterface")))))
 (DTypeSig false "entryName" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryName" ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EVar "name"))
-(DTypeSig false "libraryLinks" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String")) (TyFun (TyCon "ModuleDoc") (TyCon "Links")))))
-(DFunDef false "libraryLinks" ((PVar "types") (PVar "homes") (PCon "ModuleDoc" (PVar "kind") (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false true (PVar "sourceOf") (ELam ((PAs "e" (PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line")))) (EIf (EBinOp "==" (EVar "kind") (EVar "ProjectPage")) (EVar "None") (EBlock (DoLet false false (PVar "home") (EIf (EApp (EVar "isImpl") (EVar "e")) (EApp (EApp (EApp (EVar "M.getOr") (EVar "moduleName")) (ETuple (EVar "name") (EVar "line"))) (EVar "homes")) (EVar "moduleName"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "sourceHref") (EVar "home")) (EVar "line")))))))) (DoExpr (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "types"))) (fa "sourceOf" (EVar "sourceOf")))))))
+(DTypeSig false "libraryLinks" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "ModuleDoc") (TyCon "Links"))))))
+(DFunDef false "libraryLinks" ((PVar "types") (PVar "homes") (PVar "implementors") (PCon "ModuleDoc" (PVar "kind") (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false true (PVar "sourceOf") (ELam ((PAs "e" (PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line")))) (EIf (EBinOp "==" (EVar "kind") (EVar "ProjectPage")) (EVar "None") (EBlock (DoLet false false (PVar "home") (EIf (EApp (EVar "isImpl") (EVar "e")) (EApp (EApp (EApp (EVar "M.getOr") (EVar "moduleName")) (ETuple (EVar "name") (EVar "line"))) (EVar "homes")) (EVar "moduleName"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "sourceHref") (EVar "home")) (EVar "line")))))))) (DoExpr (ERecordCreate "Links" ((fa "typeAt" (EApp (EApp (EApp (EVar "typeTargets") (EVar "moduleName")) (EVar "entries")) (EVar "types"))) (fa "sourceOf" (EVar "sourceOf")) (fa "implementedBy" (ELam ((PVar "iface")) (EApp (EApp (EVar "implementedLine") (EVar "types")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "iface")) (EVar "implementors"))))))))))
+(DTypeSig false "libraryImplementors" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "libraryImplementors" ((PVar "mds")) (ELetGroup ((lgb "implementations" (clause ((PCon "ModuleDoc" PWild PWild PWild (PVar "entries") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "instanceIface") (EApp (EVar "entryName") (EVar "e"))) (EApp (EVar "implementorName") (EVar "e"))))) (EApp (EApp (EMethodRef "filter") (EVar "isListedImpl")) (EVar "entries")))))) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "mds") (EApp (EMethodRef "filter") (ELam ((PVar "md")) (EApp (EVar "not") (EApp (EVar "isSupport") (EApp (EVar "mdName") (EVar "md"))))))) (EApp (EDictApp "flatMap") (EVar "implementations"))) (EApp (EVar "M.groupOn") (EVar "fst"))) (EApp (EVar "M.mapWithKey") (ELam (PWild (PVar "found")) (EApp (EVar "sortUnique") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "found"))))))))
+(DTypeSig false "implementorName" (TyFun (TyCon "DocEntry") (TyCon "String")))
+(DFunDef false "implementorName" ((PVar "e")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "instanceKey") (EVar "e"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "__tuple"))) (EVar "key")) (arm (PCon "Some" (PVar "rest")) () (EBlock (DoLet false false (PVar "digits") (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "__"))) (EVar "rest")))) (DoLet false false (PVar "arity") (EApp (EApp (EVar "optionOr") (ELit (LInt 2))) (EApp (EVar "stringToInt") (EVar "digits")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "arity")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")) (ELit (LString "d")) (ELit (LString "e")) (ELit (LString "f")) (ELit (LString "g"))))))) (ELit (LString ")")))))) (arm (PCon "None") () (EVar "key"))))))
+(DTypeSig false "sortUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "sortUnique" ((PVar "names")) (EApp (EMethodRef "toList") (EApp (EVar "S.fromList") (EVar "names"))))
+(DTypeSig false "implementedLine" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "implementedLine" (PWild (PList)) (ELit (LString "")))
+(DFunDef false "implementedLine" ((PVar "types") (PVar "names")) (EBlock (DoLet false true (PVar "linked") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "types")) (arm (PCon "Some" (PVar "target")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "\nImplemented by: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "linked")) (EVar "names"))))) (ELit (LString "\n"))))))
 (DTypeSig false "sourceHref" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "sourceHref" ((PVar "moduleName") (PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "../../stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "Str.replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "moduleName")))) (ELit (LString ".mdk#L"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))
 (DTypeSig false "libraryTypes" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "String"))))
@@ -3449,7 +3536,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderPageWith" (TyFun (TyCon "Links") (TyFun (TyCon "ModuleDoc") (TyCon "String"))))
 (DFunDef false "renderPageWith" ((PVar "links") (PCon "ModuleDoc" (PVar "kind") (PVar "name") (PVar "header") (PVar "entries") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "renderMarkdown") (EVar "links")) (EVar "kind")) (EVar "name")) (EVar "header")) (EVar "entries")))
 (DTypeSig true "renderLibrary" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "renderLibrary" ((PVar "written")) (EBlock (DoLet false false (PVar "mds") (EApp (EVar "rebucketLibraryImpls") (EVar "written"))) (DoLet false false (PVar "types") (EApp (EVar "libraryTypes") (EVar "mds"))) (DoLet false false (PVar "homes") (EApp (EVar "implHomes") (EVar "written"))) (DoLet false false (PVar "page") (ELam ((PVar "md")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "mdName") (EVar "md")))) (ELit (LString ".md"))) (EApp (EApp (EVar "renderPageWith") (EApp (EApp (EApp (EVar "libraryLinks") (EVar "types")) (EVar "homes")) (EVar "md"))) (EVar "md"))))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "page")) (EVar "mds")) (EListLit (ETuple (ELit (LString "index.md")) (EApp (EVar "renderIndex") (EVar "mds"))) (ETuple (ELit (LString "inventory.json")) (EApp (EVar "renderInventory") (EVar "mds"))))))))
+(DFunDef false "renderLibrary" ((PVar "written")) (EBlock (DoLet false false (PVar "mds") (EApp (EVar "rebucketLibraryImpls") (EVar "written"))) (DoLet false false (PVar "types") (EApp (EVar "libraryTypes") (EVar "mds"))) (DoLet false false (PVar "homes") (EApp (EVar "implHomes") (EVar "written"))) (DoLet false false (PVar "implementors") (EApp (EVar "libraryImplementors") (EVar "written"))) (DoLet false true (PVar "page") (ELam ((PVar "md")) (EBlock (DoLet false false (PVar "links") (EApp (EApp (EApp (EApp (EVar "libraryLinks") (EVar "types")) (EVar "homes")) (EVar "implementors")) (EVar "md"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "mdName") (EVar "md")))) (ELit (LString ".md"))) (EApp (EApp (EVar "renderPageWith") (EVar "links")) (EVar "md"))))))) (DoLet false false (PVar "names") (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EListLit)) (arm PWild () (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "namesPage"))) (ELit (LString ".md"))) (EApp (EVar "renderNames") (EVar "mds"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "page")) (EVar "mds")) (EVar "names")) (EListLit (ETuple (ELit (LString "index.md")) (EApp (EVar "renderIndex") (EVar "mds"))) (ETuple (ELit (LString "inventory.json")) (EApp (EVar "renderInventory") (EVar "mds"))))))))
 (DTypeSig false "rebucketLibraryImpls" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyCon "ModuleDoc"))))
 (DFunDef false "rebucketLibraryImpls" ((PVar "mds")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EDictApp "flatMap") (EVar "typeOwnersOf")) (EVar "mds"))) (DoLet false false (PVar "mentions") (EApp (EApp (EMethodRef "map") (EVar "moduleMentionIndex")) (EVar "mds"))) (DoLet false false (PVar "moved") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "movedFrom") (EVar "owners")) (EVar "mentions"))) (EVar "mds"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "rebucketOne") (EVar "owners")) (EVar "mentions")) (EVar "moved"))) (EVar "mds")))))
 (DTypeSig false "typeOwnersOf" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -3552,9 +3639,15 @@ loadFailureText filename roots =
 (DTypeSig false "foreignNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "InventoryRow") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "foreignNames" ((PVar "held") (PVar "row")) (EBlock (DoLet false false (PVar "own") (EMatch (EFieldAccess (EVar "row") "kind") (arm (PCon "InvInstance") () (EListLit)) (arm (PCon "InvType") () (EBinOp "::" (EFieldAccess (EVar "row") "name") (EApp (EVar "constructorNames") (EFieldAccess (EVar "row") "signature")))) (arm PWild () (EListLit (EFieldAccess (EVar "row") "name"))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "answer"))) (EApp (EApp (EDictApp "elem") (EVar "answer")) (EVar "own")))) (EVar "held")))))))
 (DTypeSig false "renderIndex" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
-(DFunDef false "renderIndex" ((PVar "mds")) (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds"))))) (arm (PVar "groups") () (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "# Library Index\n\n")) (EVar "indexLead") (ELit (LString "## Modules by purpose\n\n"))) (EApp (EApp (EMethodRef "map") (EVar "renderIndexGroup")) (EVar "groups"))) (EListLit (ELit (LString "## Names by module\n\n")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderIndexModule") (ELit (LInt 3)))) (EVar "mds")))))))
+(DFunDef false "renderIndex" ((PVar "mds")) (EMatch (EApp (EVar "indexGroups") (EVar "mds")) (arm (PList) () (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds"))))) (arm (PVar "groups") () (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "# Library Index\n\n")) (EVar "indexLead") (ELit (LString "## Modules by purpose\n\n"))) (EApp (EApp (EMethodRef "map") (EVar "renderIndexGroup")) (EVar "groups")))))))
+(DTypeSig false "namesPage" (TyCon "String"))
+(DFunDef false "namesPage" () (ELit (LString "all-names")))
+(DTypeSig false "renderNames" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
+(DFunDef false "renderNames" ((PVar "mds")) (EApp (EVar "stringConcat") (EBinOp "++" (EListLit (ELit (LString "# Names by Module\n\n")) (EVar "namesLead")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renderIndexModule") (ELit (LInt 2)))) (EVar "mds")))))
+(DTypeSig false "namesLead" (TyCon "String"))
+(DFunDef false "namesLead" () (ELit (LString "Each name in the library, with its type or its declaration, under the module that has it. The [library index](index.md) lists the modules by purpose.\n\n")))
 (DTypeSig false "indexLead" (TyCon "String"))
-(DFunDef false "indexLead" () (ELit (LString "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n")))
+(DFunDef false "indexLead" () (ELit (LString "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i).\n\n## Names by module\n\nEvery name in the library, with its type, is on [a page of its own](all-names.md).\n\n")))
 (DTypeSig false "indexGroups" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "ModuleDoc"))))))
 (DFunDef false "indexGroups" ((PVar "mds")) (EBlock (DoLet false false (PVar "library") (EApp (EApp (EMethodRef "filter") (EVar "isLibraryModule")) (EVar "mds"))) (DoLet false false (PVar "byName") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "md")) (ETuple (EApp (EVar "mdName") (EVar "md")) (EVar "md")))) (EVar "library")))) (DoLet false false (PVar "grouped") (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (ETuple (EFieldAccess (EVar "g") "title") (EFieldAccess (EVar "g") "note") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "m") PWild)) (EApp (EApp (EVar "M.get") (EVar "m")) (EVar "byName")))) (EFieldAccess (EVar "g") "modules"))))) (EVar "moduleGroups"))) (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "md")) (EApp (EVar "isNone") (EApp (EVar "membersShown") (EApp (EVar "mdName") (EVar "md")))))) (EVar "library"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild PWild (PVar "members"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "members"))))) (EBinOp "++" (EVar "grouped") (EListLit (ETuple (EVar "ungroupedTitle") (ELit (LString "")) (EVar "others"))))))))
 (DTypeSig false "isLibraryModule" (TyFun (TyCon "ModuleDoc") (TyCon "Bool")))

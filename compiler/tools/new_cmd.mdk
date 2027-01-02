@@ -93,6 +93,9 @@ agentsTemplate name =
   medaka docs remove duplicates      # a search
   ```
 
+  `medaka docs <CODE>` explains the code in brackets at the end of an error.
+  `medaka mcp` runs an MCP server that checks and tests code.
+
   ## What trips people up
 
   - Arguments follow the function with spaces: `max 3 4`. `max(3, 4)` passes one

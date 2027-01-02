@@ -1,5 +1,5 @@
 # META
-source_lines=1814
+source_lines=1818
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, copying, listing, searching and
@@ -44,7 +44,11 @@ stages=DESUGAR,MARK
    `medaka run`, `medaka repl`, `medaka test` and a built program use the real
    filesystem. `medaka test --engines eval` and `medaka repl --engine eval` have
    no file access and reject a program that needs it; [ENGINES](ENGINES.md) has
-   the details for every engine. -}
+   the details for every engine.
+
+   For the `<FileRead path>` in these signatures, see
+   [effect rows](../guide/07-effects-and-io.md#the-effect-row) and
+   [parameters and authority](../advanced/effects-4-authority.md). -}
 
 import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
 import core.{Result(..)}

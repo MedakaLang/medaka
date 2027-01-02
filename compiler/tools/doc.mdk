@@ -75,17 +75,19 @@ import driver.loader.{loadProgramFilesLocatedE}
 import driver.source_read.{readSource}
 import driver.module_trust.{stdlibHolds}
 import tools.doc_groups.{
-  ModuleGroup(..), importNotes, membersShown, moduleGroups, ungroupedTitle
+  ModuleGroup(..), importNotes, isSupport, membersShown, moduleGroups,
+  ungroupedTitle
 }
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import frontend.import_qualifier.{moduleQualifier}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
-import list.{findMap, last, lookup, partition, unique, zip}
+import list.{findMap, last, lookup, partition, take, unique, zip}
 import map as M
 import set as S
 import string.{
-  countWhere, split, stripSuffix, toLowerAscii, trimAscii, trimRight
+  countWhere, split, stripPrefix, stripSuffix, toLowerAscii, trimAscii,
+  trimRight
 }
 import string as Str
 import regex.{
@@ -103,8 +105,9 @@ docHelpText = stringConcat [
   "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
   "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
   "Library mode (--out DIR) writes one Markdown page per module, an\n",
-  "index.md linking them, and an inventory.json (every name with its\n",
-  "kind, signature, documentation and page) into DIR.\n", "\n",
+  "index.md linking them (the standard library's names are on all-names.md),\n",
+  "and an inventory.json (every name with its kind, signature,\n",
+  "documentation and page) into DIR.\n", "\n",
   "  --out DIR   output directory; enables library mode\n"
 ]
 
@@ -1389,8 +1392,10 @@ renderEntry underSection links tbl entries (e@(DocEntry name sig head doc kind _
   let rendered = renderDocProse doc
   let docBlock = if rendered == "" then "" else "\n" ++ rendered ++ "\n"
   let types = typesLine links.typeAt name sig
+  let implemented =
+    if inventoryKind e == InvInterface then links.implementedBy name else ""
   let source = sourceLine name (links.sourceOf e)
-  "\{header}\{sigBlock}\{types}\{docBlock}\{instances}\{source}\n"
+  "\{header}\{sigBlock}\{types}\{docBlock}\{instances}\{implemented}\{source}\n"
 
 -- ── links out of an entry ────────────────────────────────────────────────
 -- What an entry links to: the heading of a type or an interface its signature
@@ -1398,6 +1403,7 @@ renderEntry underSection links tbl entries (e@(DocEntry name sig head doc kind _
 data Links = Links {
   typeAt : String -> Option String,
   sourceOf : DocEntry -> Option String,
+  implementedBy : String -> String,
 }
 
 -- A page alone links to its own types, and does not know where its source is.
@@ -1405,6 +1411,7 @@ ownLinks : String -> List DocEntry -> Links
 ownLinks moduleName entries = Links {
   typeAt = typeTargets moduleName entries M.empty,
   sourceOf = _ => None,
+  implementedBy = _ => "",
 }
 
 -- What a page links each type to: its own heading for it, else what [elsewhere]
@@ -1442,9 +1449,10 @@ entryName (DocEntry name _ _ _ _ _) = name
 -- one, is named without a link.
 libraryLinks : M.Map String String ->
   M.Map (String, Int) String ->
+  M.Map String (List String) ->
   ModuleDoc ->
   Links
-libraryLinks types homes (ModuleDoc kind moduleName _ entries _) =
+libraryLinks types homes implementors (ModuleDoc kind moduleName _ entries _) =
   let sourceOf (e@(DocEntry name _ _ _ _ line)) =
     if kind == ProjectPage then
       None
@@ -1455,7 +1463,43 @@ libraryLinks types homes (ModuleDoc kind moduleName _ entries _) =
   Links {
     typeAt = typeTargets moduleName entries types,
     sourceOf = sourceOf,
+    implementedBy =
+      iface => implementedLine types (M.getOr [] iface implementors),
   }
+
+-- The types of the library that implement each interface, from the modules a
+-- program is expected to import.
+libraryImplementors : List ModuleDoc -> M.Map String (List String)
+libraryImplementors mds = mds |> filter (md => not (isSupport (mdName md))) |> flatMap implementations |> M.groupOn fst |> M.mapWithKey (_ found => sortUnique (map snd found))
+  where
+    implementations (ModuleDoc _ _ _ entries _) =
+      map
+        (e => (instanceIface (entryName e), implementorName e))
+        (filter isListedImpl entries)
+
+-- The type of an impl as a reader writes it: the head constructor, and `(a, b)`
+-- for a tuple.
+implementorName : DocEntry -> String
+implementorName e =
+  let key = instanceKey e
+  match stripPrefix "__tuple" key
+    Some rest =>
+      let digits = optionOr rest (stripSuffix "__" rest)
+      let arity = optionOr 2 (stringToInt digits)
+      "(\{joinWith ", " (take arity ["a", "b", "c", "d", "e", "f", "g"])})"
+    None => key
+
+sortUnique : List String -> List String
+sortUnique names = toList (S.fromList names)
+
+-- `Implemented by: `Int`, [`Option`](core.md#option)`
+implementedLine : M.Map String String -> List String -> String
+implementedLine _ [] = ""
+implementedLine types names =
+  let linked n = match M.get n types
+    Some target => "[`\{n}`](\{target})"
+    None => "`\{n}`"
+  "\nImplemented by: \{joinWith ", " (map linked names)}\n"
 
 -- From `docs/stdlib/`, where the library's pages are committed.  The line is the
 -- one the pages were generated from, and the committed pages have to match a
@@ -1751,9 +1795,15 @@ renderLibrary written =
   let mds = rebucketLibraryImpls written
   let types = libraryTypes mds
   let homes = implHomes written
-  let page =
-    md => ("\{mdName md}.md", renderPageWith (libraryLinks types homes md) md)
+  let implementors = libraryImplementors written
+  let page md =
+    let links = libraryLinks types homes implementors md
+    ("\{mdName md}.md", renderPageWith links md)
+  let names = match indexGroups mds
+    [] => []
+    _ => [("\{namesPage}.md", renderNames mds)]
   map page mds
+    ++ names
     ++ [("index.md", renderIndex mds), ("inventory.json", renderInventory mds)]
 
 -- ── which page an impl is on ────────────────────────────────────────────────
@@ -2168,25 +2218,38 @@ foreignNames held row =
     _ => [row.name]
   unique (map fst (filter ((_, answer) => elem answer own) held))
 
--- Index page: the standard library's modules by purpose, when there are any, then
--- one heading per module (linked to its page) with the module's one-line summary
--- and a link to every function and type on the page, each
--- followed by its type or its declaration.  An interface's methods follow it, one
--- row each.
--- Instances are not listed: a reader looks a type up, not `Eq Int`.
+-- Index page: the standard library's modules by purpose.  Its names are on a page
+-- of their own, so that a reader, or a fetch that stops at a size limit, gets all
+-- of the index.  A library with no groups has its names on the index itself.
 renderIndex : List ModuleDoc -> String
 renderIndex mds = match indexGroups mds
   [] => stringConcat ("# Library Index\n\n" :: map (renderIndexModule 2) mds)
   groups =>
     stringConcat
       (["# Library Index\n\n", indexLead, "## Modules by purpose\n\n"]
-        ++ map renderIndexGroup groups
-        ++ ["## Names by module\n\n"]
-        ++ map (renderIndexModule 3) mds)
+        ++ map renderIndexGroup groups)
+
+-- The page of names.  A hyphen is in no module's name, so it takes no module's
+-- page.
+namesPage : String
+namesPage = "all-names"
+
+-- One heading per module (linked to its page) with the module's one-line summary
+-- and a link to every function and type on the page, each followed by its type
+-- or its declaration.  An interface's methods follow it, one row each.
+-- Instances are not listed: a reader looks a type up, not `Eq Int`.
+renderNames : List ModuleDoc -> String
+renderNames mds =
+  stringConcat
+    (["# Names by Module\n\n", namesLead] ++ map (renderIndexModule 2) mds)
+
+namesLead : String
+namesLead =
+  "Each name in the library, with its type or its declaration, under the module that has it. The [library index](index.md) lists the modules by purpose.\n\n"
 
 indexLead : String
 indexLead =
-  "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i). Every name in the library is listed below, with its type, under [its module](#names-by-module).\n\n"
+  "Each module has a page, which also shows how to import it. To find a function by the job it does, start from the guide's [table of common tasks](../guide/06-working-with-data.md#how-do-i).\n\n## Names by module\n\nEvery name in the library, with its type, is on [a page of its own](all-names.md).\n\n"
 
 -- The groups of `moduleGroups` with the modules of [mds] that are in each.  A
 -- module of the standard library that is in none is in a group of its own.

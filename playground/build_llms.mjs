@@ -16,16 +16,23 @@ export function llmsText(site) {
   const first = [
     ['guide/one-page', 'Medaka in one page', 'the syntax and library names for a first program'],
     ['reference/syntax', 'Syntax', 'every construct, with an example'],
-    ['stdlib/index', 'Library index', 'every module, and the type of every name'],
+    ['stdlib/index', 'Library index', 'every module, by what it is for; one module\'s page is `stdlib/<module>.md`'],
+    ['stdlib/all-names', 'Library names', 'every name with its type; large, so prefer a module\'s page'],
+    ['reference/errors', 'Error messages', 'what each code at the end of a message means'],
+    ['reference/lint-rules', 'Lint rules', 'what `medaka lint` reports'],
   ].filter(([page]) => page !== 'guide/one-page' || has(page));
   for (const [page] of first) if (!has(page)) throw new Error(`${page}.md is not in the site`);
   const chapters = [...readFileSync(join(site, 'guide/index.md'), 'utf8').matchAll(/^[-*] (\[[^\]]+\]\((\S+)\))/gm)]
     .filter(([, , url]) => !url.endsWith('/guide/one-page.md')).map(([, link]) => `- ${link}`);
   if (chapters.length === 0) throw new Error('guide/index.md lists no chapters');
+  const advanced = [...readFileSync(join(site, 'advanced/index.md'), 'utf8').matchAll(/^[-*] (\[[^\]]+\]\(\S+\))/gm)]
+    .map(([, link]) => `- ${link}`);
+  if (advanced.length === 0) throw new Error('advanced/index.md lists no pages');
   return '# Medaka\n\n'
     + '> Medaka is a strict functional language with type inference, higher-kinded type classes (called interfaces) and row-polymorphic effects, which track I/O and have no handlers. It is experimental (0.1.0 preview).\n\n'
     + `## Reference\n\n${first.map(([page, title, what]) => `- [${title}](${SITE_URL}/${page}.md): ${what}`).join('\n')}\n\n`
-    + `## Guide\n\n${chapters.join('\n')}\n`;
+    + `## Guide\n\n${chapters.join('\n')}\n\n`
+    + `## Advanced\n\n${advanced.join('\n')}\n`;
 }
 
 if (process.argv[1]?.endsWith('build_llms.mjs')) {

@@ -541,26 +541,42 @@ test "an entry links the line that declares it, in the module it is written in" 
     expectNone (indexOf "Source of" (renderModulePage collidingPage)),
   ]
 
-test "the index lists the library's modules by group, then every name" =
+test "the index lists the modules by group, and their names are on a page of their own" =
   let index = libraryFile "index.md"
+  let names = libraryFile "all-names.md"
   let at text = optionOr (0 - 1) (indexOf text index)
   expectAll
     [
       expectTextContainsAll
         [
+          "[a page of its own](all-names.md)",
           "### Files and directories\n\n* [`fs`](fs.md): Files and directories.\n\n",
           "### Other modules\n\n* [`stray`](stray.md): Strays.\n\n",
-          "### [`json`](json.md)\n\nJSON.\n\n- [`Json`](json.md#json-1): `data Json = JArray (Array Json) | JNull`\n",
         ]
         index,
+      expectTextContainsAll
+        [
+          "# Names by Module\n\n",
+          "## [`core`](core.md)\n\n",
+          "## [`json`](json.md)\n\nJSON.\n\n- [`Json`](json.md#json-1): `data Json = JArray (Array Json) | JNull`\n",
+        ]
+        names,
       expectTrue
-        (at "## Modules by purpose" < at "### Always in scope"
-          && at "### Files and directories" < at "### Data formats"
-          && at "### Other modules" < at "## Names by module"
-          && at "## Names by module" < at "### [`core`]"),
-      -- A project's modules are in no group.
+        (at "## Names by module" < at "## Modules by purpose"
+          && at "## Modules by purpose" < at "### Always in scope"
+          && at "### Files and directories" < at "### Data formats"),
+      expectNone (indexOf "- [`" index),
+      -- A project's modules are in no group, and keep their names on the index.
       expectNone (indexOf "## Modules" (renderIndex [collidingPage])),
     ]
+
+test "an interface lists the types of the library that implement it" = expectAll
+  [
+    expectTextContainsAll
+      ["## `Walk`\n\n", "\nImplemented by: [`Json`](json.md#json-1)\n"]
+      (libraryFile "core.md"),
+    expectNone (indexOf "Implemented by" (renderModulePage collidingPage)),
+  ]
 
 -- The type of the one signature `src` declares, as a page prints it.
 signatureText : String -> String
