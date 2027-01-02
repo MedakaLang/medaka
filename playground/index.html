@@ -189,6 +189,10 @@
     }
     #problems button:hover { text-decoration-color: currentColor; }
     #problems p { font: 0.82rem/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .code-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+    #problems .code-link {
+      display: inline-block; min-height: 24px; color: var(--muted); font: 0.82rem/1.5 var(--ui);
+    }
 
     /* ---------- unified console ---------- */
     #console-pane {
@@ -288,14 +292,14 @@
       <ul class="intro-links">
         <li><a href="/guide/install">Install Medaka</a></li>
         <li><a href="/guide/">Read the guide</a></li>
-        <li><a href="/advanced/effects-1-rows">How effects work</a></li>
+        <li><a href="/guide/07-effects-and-io">How effects work</a></li>
         <li><a href="/guide/one-page">Medaka in one page</a></li>
       </ul>
     </section>
 
     <div class="b-toolbar">
       <label for="example-select">Example</label>
-      <select id="example-select">
+      <select id="example-select" autocomplete="off">
         <option value="effects">effects</option>
         <option value="hello">hello</option>
         <option value="shapes">shapes</option>

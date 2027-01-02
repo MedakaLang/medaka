@@ -137,8 +137,11 @@ async function main() {
         await page.evaluate(() => window.__mdkView.state.doc.toString()) === expectedSource);
       await page.click('#share-btn');
       await page.waitForFunction(() => location.hash.startsWith('#code='));
+      const link = page.url();
       await setSource(page, 'main = println "unsaved edit"\n');
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      // A reload brings the edit back; following the link again shows the link's.
+      await page.goto('about:blank');
+      await page.goto(link, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.cm-editor .cm-content');
       check(`${id}-share`, `${id}: permalink restores the complete source`,
         await page.evaluate(() => window.__mdkView.state.doc.toString()) === expectedSource);
