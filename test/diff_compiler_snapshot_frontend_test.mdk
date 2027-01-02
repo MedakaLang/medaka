@@ -71,11 +71,13 @@ import compiler_cli_test_support.{
   between, boundedInTree, summarizeSweep, sweepUnits, staleMarker, staleNote
 }
 import fs.{fixtureFiles, isDir}
-import list.{somes, sort}
+import list.{filterMap, head, somes, sort}
 import path.{dirname}
 import string.{
   contains,
+  drop,
   endsWith,
+  indexOf,
   join,
   lines,
   split,
@@ -86,7 +88,7 @@ import string.{
   words,
 }
 import int
-import test.{Expectation, expectAll, fail, pass}
+import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
 import test_process.{medakaBin, medakaRoot}
 
 -- # The table
@@ -571,6 +573,43 @@ rowText f = "\{f.sub} \{f.stages} \{f.spec}"
 
 ownRows : List String
 ownRows = map rowText families
+
+-- The corpus file or directory each row names, and the families the write tool
+-- blesses it in, read off the calls it makes: its `medaka` is `echo`.
+blessOwners : List (String, List String)
+blessOwners = [
+  ("stdlib/async/scope.mdk", ["stdlib_async"]),
+  ("stdlib/crypto/hmac.mdk", ["stdlib_crypto"]),
+  ("stdlib/list.mdk", ["stdlib"]),
+  ("stdlib/core.mdk", ["stdlib", "prelude"]),
+  ("compiler/ir/core_ir.mdk", ["compiler"]),
+  ("stdlib/async", ["stdlib_async"]),
+  ("compiler/ir", ["compiler"]),
+]
+
+blessedIn : String -> <Exec, IO> Result String (Int, List String)
+blessedIn path =
+  map
+    ((code, out, _) => (code, filterMap familyOfCall (lines out)))
+    (runCommand "env" [
+      "MEDAKA=/bin/echo",
+      "sh",
+      "\{medakaRoot ()}/test/snapshot_bless.sh",
+      "--bless",
+      "\{medakaRoot ()}/\{path}",
+    ])
+
+-- The family of a `snapshot --bless … --out <root>/test/snapshots/<family> …` line.
+familyOfCall : String -> Option String
+familyOfCall call = do
+  i <- indexOf "/test/snapshots/" call
+  head (words (drop (i + stringLength "/test/snapshots/") call))
+
+test "the write tool blesses a file in the families whose corpus holds it, and exits 0" =
+  expectEach
+    (map
+      ((path, want) => (path, expectEqual (Ok (0, want)) (blessedIn path)))
+      blessOwners)
 
 test "the write tool's family table is this file's" = match toolRows ()
   Err e => fail e

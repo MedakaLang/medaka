@@ -649,8 +649,7 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
         -- the gate refuses it before any drive; an oracle probe drives it anyway.
         -- Either way the drive is handed resolve's value.
         (None, _) =>
-          -- The test supervisor owns file notices. Its probe forces strict
-          -- emitter provenance even when the user allows source fallback.
+          -- The test supervisor owns file notices.
           let parser = parserFor (_ => ())
           -- The program of [from] with the entry text of [ask], to [run], the
           -- modules [ask] names read as their heads as a drive of the whole

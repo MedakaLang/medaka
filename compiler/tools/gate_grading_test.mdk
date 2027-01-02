@@ -175,7 +175,7 @@ test "one row" = match runVerb "medaka" ["check", "row.mdk"]
 test "a stdlib import neither hides the gate's own ungraded spawn" =
   expectEqual
     [
-      "fixture_gate: test/fixture_gate_test.mdk:4: `test \"one row\"` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine",
+      "fixture_gate: test/fixture_gate_test.mdk:4: `test \"one row\"` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine, or by comparing the code where it is bound: with `Ok (code, out, _)`, write `expectEqual 0 code`, `expectEqual (0, want) (code, out)`, `code == 0` or `\\{code}` in a compared text, or match `Ok (0, out, _) =>`. A caller or callee one step away counts; one further off does not",
     ]
     (violations [("io", Elsewhere), ("test", Elsewhere)] gateSpawnsItselfSrc)
 
@@ -467,12 +467,20 @@ test "an exit code compared under any name grades its spawn" =
     "  Ok (rc, out, _) => if rc /= 0 then fail out else pass",
     "  Ok (x, _, _) => if 0 == x then pass else fail \"no\"",
     "  Ok (st, out, _) => expectEqual \"0\" \"\\{st}\"",
+    "  Ok (rc, out, _) => expectEqual (0, \"x\") (rc, out)",
+    "  Ok (rc, out, _) => expectEqual (\"a, (b\", 1) (out, rc)",
+    "  Ok (rc, out, _) =>\n    expectEqual\n      (0, [1, 2])\n      (rc, lengths out)",
   ]
   let ungraded = [
     "  Ok (rc, out, _) => expectEqual \"\" out",
     "  Ok (rc, out, _) => if out == \"\" then fail out else pass",
     "  Ok (rc, src, _) => expectEqual 0 (length src)",
     "  Ok (_, out, _) => expectEqual 0 out",
+    "  Ok (rc, out, _) => expectEqual (rc, \"x\") (rc, out)",
+    "  Ok (rc, out, _) => expectEqual (0, rc) (length out, rc)",
+    "  Ok (rc, out, _) => expectEqual (want, \"x\") (rc, out)",
+    "  Ok (rc, out, _) => expectEqual (0, \"x\") (f rc, out)",
+    "  Ok (rc, out, _) => expectEqual (0, \"x\") (0, out)",
   ]
   let sites =
     body =>

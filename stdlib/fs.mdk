@@ -758,7 +758,7 @@ copyTree src dst =
       dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) from
       files <- walkFiles from
       () <- makeDirAll dst
-      copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
+      copyEntries "\{from}/" dst (dirs ++ files)
 
 -- Whether `path` is named in its parent directory. `fileExists` follows
 -- links, so it misses a dangling one.
@@ -792,8 +792,8 @@ rejoined root walked =
   else
     walked
 
--- Copies the entries under the source into `dst`, where `prefix` is the
--- `src/` every entry starts with, and an entry that ends in `/` is a
+-- Copies the entries under the source into `dst`, where `prefix` is the walk's
+-- root and a `/`, which every entry starts with, and an entry that ends in `/` is a
 -- directory. The directories come first, so each exists by the time its
 -- files are copied. An explicit `match` chain keeps each pass as deep as one
 -- entry, as in `walkDirSorted`.

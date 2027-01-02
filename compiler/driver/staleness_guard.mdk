@@ -5,7 +5,7 @@ import driver.cli_diagnostics.{dieMsg}
 import tools.run_args.{runFlagGiven}
 import driver.install_root.{installedRoot}
 import support.util.{envOr}
-import support.path.{joinPath}
+import support.path.{dirOf, joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import string.{trimAscii}
 import args.{parse, flag}
@@ -92,8 +92,8 @@ checkSourceStaleness _ ("test" :: "--group-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
-    "warning: this ./medaka was built from compiler source that differs from "
-      ++ compilerDir
+    "warning: this ./medaka was built from compiler or stdlib source that differs from "
+      ++ dirOf compilerDir
       ++ "; rebuild with `make medaka`"
   if envOr "MEDAKA_STRICT" "" /= "" then
     dieMsg msg

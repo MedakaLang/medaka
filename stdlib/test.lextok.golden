@@ -1254,6 +1254,61 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "searchedShown"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "searchedShown"
+EQUAL
+INT 1000
+NEWLINE
+IDENT "searched"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "searched"
+IDENT "text"
+EQUAL
+INDENT
+LET
+IDENT "extra"
+EQUAL
+IDENT "stringLength"
+IDENT "text"
+MINUS
+IDENT "searchedShown"
+NEWLINE
+IF
+IDENT "extra"
+LEQ
+INT 0
+THEN
+INDENT
+IDENT "debug"
+IDENT "text"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+INTERP_OPEN ""
+IDENT "debug"
+LPAREN
+IDENT "stringSlice"
+INT 0
+IDENT "searchedShown"
+IDENT "text"
+RPAREN
+INTERP_MID " ["
+IDENT "intToString"
+IDENT "extra"
+INTERP_END " later characters omitted]"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "missingTextNeedles"
 COLON
 UPPER "List"
@@ -1322,18 +1377,41 @@ IDENT "missing"
 CONS
 UNDERSCORE
 FAT_ARROW
-INDENT
-UPPER "Fail"
-INTERP_OPEN "expected text containing "
-IDENT "debug"
+IDENT "notContained"
 IDENT "missing"
-INTERP_END ""
 IDENT "expected"
 IDENT "actual"
 NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "notContained"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Expectation"
+NEWLINE
+IDENT "notContained"
+IDENT "missing"
+IDENT "expected"
+IDENT "actual"
+EQUAL
+INDENT
+UPPER "Fail"
+INTERP_OPEN "expected text containing "
+IDENT "debug"
+IDENT "missing"
+INTERP_MID " but got "
+IDENT "searched"
+IDENT "actual"
+INTERP_END ""
+IDENT "expected"
+IDENT "actual"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1408,7 +1486,12 @@ DEDENT
 ELSE
 INDENT
 UPPER "Fail"
-STRING "expected one line containing every required string"
+INTERP_OPEN "expected one line containing every string of "
+IDENT "expected"
+INTERP_MID " but got "
+IDENT "searched"
+IDENT "actual"
+INTERP_END ""
 IDENT "expected"
 IDENT "actual"
 NEWLINE
@@ -1459,6 +1542,9 @@ UPPER "Fail"
 INTERP_OPEN "expected text starting with "
 IDENT "debug"
 IDENT "prefix"
+INTERP_MID " but got "
+IDENT "searched"
+IDENT "actual"
 INTERP_END ""
 IDENT "expected"
 IDENT "actual"
@@ -1481,16 +1567,10 @@ IDENT "missing"
 CONS
 UNDERSCORE
 FAT_ARROW
-INDENT
-UPPER "Fail"
-INTERP_OPEN "expected text containing "
-IDENT "debug"
+IDENT "notContained"
 IDENT "missing"
-INTERP_END ""
 IDENT "expected"
 IDENT "actual"
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE

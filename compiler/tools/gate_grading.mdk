@@ -7,7 +7,7 @@ import driver.import_spelling.{moduleFileOf}
 import driver.project_manifest.{readDeps}
 import array.{sliceClamped}
 import int.{parse as parseInt}
-import list.{reverse}
+import list.{reverse, zip}
 import tools.gate_registry.{
   Gate,
 }
@@ -29,6 +29,7 @@ import string.{
   contains as strContains,
   fromChars,
   split as strSplit,
+  trim,
   words,
 }
 import char.{isAlphaAscii, isDigit, isLowerAscii}
@@ -176,19 +177,74 @@ afterIntLiteral cs n i0 = go i0
 {- | Does `text` take a spawn's result apart under some name for the exit code,
    and compare or interpolate that name? The binding is the first component of
    the tuple in `Ok (rc, ...) =>`, `f (Ok (rc, ...)) =` or `(rc, ...) <-`; the
-   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc` or `rc}` inside an
-   interpolation. Binding the name alone, or passing it on, grades nothing.
+   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc`, `rc}` inside an
+   interpolation, or `expectEqual (<int>, …) (rc, …)` with the two in the same
+   place. Binding the name alone, or passing it on, grades nothing.
 
    > gradesExitName "  Ok (rc, out, _) => expectEqual 0 rc"
    True
    > gradesExitName "  (st, _, _) <- run ()\n  if st /= 0 then fail out else pass"
    True
    > gradesExitName "  Ok (rc, out, err) => Ok (rc, out, err)"
+   False
+   > gradesExitName "  Ok (rc, out, _) => expectEqual (\"x\", 0) (out, rc)"
+   True
+   > gradesExitName "  Ok (rc, out, _) => expectEqual (rc, \"x\") (rc, out)"
    False -}
 gradesExitName : String -> Bool
 gradesExitName text =
   let cs = stringToChars text
-  anyList (comparesName cs) (exitNames cs)
+  let inTuples = namesComparedInTuples cs
+  anyList
+    (name => contains name inTuples || comparesName cs name)
+    (exitNames cs)
+
+-- What `expectEqual (…, <int>, …) (…, x, …)` compares with an integer literal:
+-- the text of each such `x`.
+namesComparedInTuples : Array Char -> List String
+namesComparedInTuples cs = go 0
+  where
+    n = arrayLength cs
+    verb = "expectEqual"
+    go i
+      | i >= n = []
+      | arrayGetUnsafe i cs == '"' = go (skipStrLit cs n (i + 1))
+      | arrayGetUnsafe i cs == 'e' && textAt cs i (stringLength verb) == verb =
+        let after = i + stringLength verb
+        literalPartners cs n (skipLayout cs n after) ++ go after
+      | otherwise = go (i + 1)
+
+-- The components of the tuple after the one at [i] that stand where that one
+-- holds an integer literal.
+literalPartners : Array Char -> Int -> Int -> List String
+literalPartners cs n i
+  | charAtOr cs n i /= '(' = []
+  | otherwise =
+    let close = closeParen cs n (i + 1) 0
+    let j = skipLayout cs n close
+    if charAtOr cs n j /= '(' then
+      []
+    else
+      zip
+          (tupleParts cs (i + 1) (close - 1))
+          (tupleParts cs (j + 1) (closeParen cs n (j + 1) 0 - 1))
+        |> filterList ((expected, _) => isSome (parseInt expected))
+        |> map snd
+
+-- The text between [from] and [stop] cut at the commas no bracket or string
+-- holds, each part trimmed.
+tupleParts : Array Char -> Int -> Int -> List String
+tupleParts cs from stop = go from from 0
+  where
+    part start i = trim (textAt cs start (i - start))
+    go start i depth
+      | i >= stop = [part start stop]
+      | otherwise = match arrayGetUnsafe i cs
+        '"' => go start (skipStrLit cs stop (i + 1)) depth
+        '(' | '[' | '{' => go start (i + 1) (depth + 1)
+        ')' | ']' | '}' => go start (i + 1) (depth - 1)
+        ',' if depth == 0 => part start i :: go (i + 1) (i + 1) 0
+        _ => go start (i + 1) depth
 
 -- Each lowercase name a tuple pattern of [cs] gives its first component, once.
 exitNames : Array Char -> List String
@@ -566,7 +622,7 @@ namesOther a b = match b.callName
 
 siteError : String -> GateChunk -> String
 siteError name c =
-  "\{name}: \{c.file}:\{intToString c.line}: `\{c.name}` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"
+  "\{name}: \{c.file}:\{intToString c.line}: `\{c.name}` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine, or by comparing the code where it is bound: with `Ok (code, out, _)`, write `expectEqual 0 code`, `expectEqual (0, want) (code, out)`, `code == 0` or `\\{code}` in a compared text, or match `Ok (0, out, _) =>`. A caller or callee one step away counts; one further off does not"
 
 -- ── following a gate module's helper imports ────────────────────────────────
 

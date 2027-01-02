@@ -151,6 +151,8 @@ family_files() {
 }
 
 # True when the absolute path $2 is inside (or is) the corpus named by spec $1.
+# A `dir:` corpus is one directory's own files, so a file in a subdirectory
+# belongs to the family of that subdirectory and to no other.
 # A DIRECTORY argument matches a family whose corpus lies under it, which is
 # what makes `--bless compiler/frontend` and `--bless stdlib` work.
 #
@@ -169,7 +171,12 @@ spec_owns() {
   esac
   case "$2" in
     "$_root") return 0 ;;
-    "$_root"/*) return 0 ;;
+    "$_root"/*)
+      case "$1" in
+        dir:*) case "${2#"$_root"/}" in */*) return 1 ;; esac
+               [ ! -d "$2" ]; return ;;
+      esac
+      return 0 ;;
   esac
   case "$1" in
     file:*) [ "$2" = "$(dirname "$_root")" ] && return 0 ;;
