@@ -1155,7 +1155,15 @@ value through: a parenthesis, an annotation, an interpolated part, another
 append, a `let` or a `where` of the same body, a block, and each branch of an
 `if` or a `match`. Anything else (a parameter, a function's result, a field, a
 name bound outside the body) is a part of unknown text between the texts it
-does see. A name is read through the binding that is in scope where it is
+does see. A lambda given to a parameter whose function type returns a
+`String @q` has its body judged at that result. A local function with no written
+type is inferred before its use, so its result is a plain `String`: in
+`map under found` with `under name = root ++ "/" ++ name` bound in a `where`, the
+elements are the whole domain, and the lambda `name => root ++ "/" ++ name`
+written there is within `root`. A written type on a local function annotates its
+value, and the calls the function makes to itself share the one instance of that
+type, so a named parameter `r` of it is one authority for all of them; the same
+function at the top level has a signature, and each call there has its own. A name is read through the binding that is in scope where it is
 written: `let up = up ++ "/q"` reads the definition of `up` that it hides, and
 an arm that only names its scrutinee reads the scrutinee. A parameter, and a
 `let` whose definition shows no text (`let d = rootOf n`), is read by its

@@ -73,7 +73,7 @@ import char.{isLowerAscii}
 import string as S
 import string.{split, splitOnce, trimLeft}
 import support.diag_codes.{DiagCode(..)}
-import types.publish.{TcDiag(..), Behind(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), RowLeak, tcCode}
 import support.util.{
   anyList,
   contains,
@@ -94,7 +94,8 @@ import support.util.{
 }
 import types.effect_rows.{
   atomsAsWritten, originPhrase, originPhraseIn, Atom(..), atomAuth, atomKey,
-  atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
+  atomLabel, atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), entriesText,
+  renderAtoms
 }
 import types.effect_authority.{
   authConsts, authIsTop, authNorm, authvarName, Authority(..)
@@ -181,7 +182,29 @@ closedJoinMismatchMsg : String -> String -> String
 closedJoinMismatchMsg open closed =
   "effect rows \{open} and \{closed} cannot be made equal: \{closed} is closed, so it has no room for the effect variable of \{open}; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F \{open} B)`"
 
--- ERROR-QUALITY.md: deliberately NOT `effectLeakMsg`'s wording.  "Effectful value used
+-- What a refusal of a value as built outside a root says to do, after what it finds.
+export
+pastRootHelp : String -> String
+pastRootHelp advice = "\{advice}; or widen the declared row to the label bare"
+
+-- Of a local function whose result is built from a root the caller chooses.
+export
+unreadResultNote : String -> String -> String
+unreadResultNote f root =
+  "what the local function `\{f}` returns is not read, so it keeps no bound; write it as a lambda where it is used, or as a top-level function that takes `\{root}` and returns a `String @\{root}`"
+
+-- Of a local function with a root of its own, [r], that calls itself at another.
+export
+selfCallNote : String -> String -> String
+selfCallNote f r =
+  "`\{f}` is a local function that calls itself with another `\{r}`, and the calls a local function makes to itself share one; write `\{f}` as a top-level function with the same signature"
+
+export
+rowLeakMsg : RowLeak -> String
+rowLeakMsg leak =
+  "performs <\{entriesText leak.rlPerformed}> where only <\{entriesText leak.rlAllowed}> is allowed\{leak.rlWhy}"
+
+-- ERROR-QUALITY.md: deliberately NOT `rowLeakMsg`'s wording.  "Effectful value used
 -- where <> is allowed, but it performs <Stdout>" is the ARROW message and reads as a lie
 -- here — nothing is being performed at the point of mismatch; two types simply differ.
 -- Symmetric phrasing because `unify` has no expected/actual role.
@@ -617,7 +640,7 @@ starSpelling n (Some l) =
   "`\{n}` pattern-ranging, `(\{n} : String @\{l}*)` or `(\{n} : Authority \{l}*)`"
 starSpelling n None = "`\{n}` pattern-ranging, `@L*` or `Authority L*`"
 
--- ERROR-QUALITY.md: a distinct surface from BOTH `effectLeakMsg` (nothing is
+-- ERROR-QUALITY.md: a distinct surface from BOTH `rowLeakMsg` (nothing is
 -- being performed here) and `indexRowMismatchMsg` (that one is about a row
 -- WRITTEN as a type argument; this one is about an ordinary function type that
 -- happens to SIT in one, and its remedy is different — write the same row, or
@@ -2651,6 +2674,7 @@ msgAtKey : String -> Option Loc -> String
 msgAtKey msg at = "\{msg}\t@@\t\{locKey at}"
 
 -- Diagnostic text with every renamed local binder (`f$m$d$3$lb`) shown as written.
+export
 writtenNames : String -> String
 writtenNames text = match splitOnChar '$' text
   [only] => only

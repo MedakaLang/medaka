@@ -182,11 +182,11 @@ diagNode (TcDiag code severity loc message help fix behind) =
       ]
       ++ placesNodes behind)
 
--- The other places of a folded report.  The types of a clash are for the fold of the
--- module's own check, which is over, so they are not kept.
+-- The other places of a folded report.  What a report was made from is read by the
+-- module's own check, which is over, so it is not kept.
 placesNodes : Behind -> List SExp
 placesNodes (TcAlsoAt clause others) = [SAtom clause, listSExp diagNode others]
-placesNodes (TcClash _) = []
+placesNodes (TcClash _ | TcRowLeak _ | TcRowsDiffer _ _ | TcPastRoots _) = []
 placesNodes TcAlone = []
 
 -- The carried block's line: none for no diagnostics.

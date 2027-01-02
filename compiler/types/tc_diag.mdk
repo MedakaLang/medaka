@@ -239,6 +239,21 @@ pushTypeErrorHelp mctx code msg help =
     mctx
     (TcDiag code 1 mctx.mcLoc msg (helpText help) None TcAlone)
 
+-- `pushTypeErrorHelp` at [loc], or at the enclosing construct where there is none, for a
+-- report that keeps what it was made from ([behind]).
+export
+pushTypeErrorBehind : ModuleCtx ->
+  DiagCode ->
+  Option Loc ->
+  String ->
+  String ->
+  Behind ->
+  Unit
+pushTypeErrorBehind mctx code loc msg help behind =
+  recordOncePerBinding
+    mctx
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) None behind)
+
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  `None` falls back to the enclosing construct's span.
 export
