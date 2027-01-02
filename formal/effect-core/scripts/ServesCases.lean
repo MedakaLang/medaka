@@ -24,6 +24,9 @@ import EffectCore.Variance
 import EffectCore.Surface
 open EffectCore EffectCore.Surface
 
+/-- The cases are of the text order. -/
+instance : Order := ⟨false⟩
+
 /-- `D0 a = MkD0 a`, `D1 a = MkD1 (a -> Unit)`, `D2 a = MkD2 (a -> a)`, `D3 a = MkD3 Unit`:
     a data type that gives its parameter out, one that takes it in, one that does both,
     and one that holds nothing of it. -/

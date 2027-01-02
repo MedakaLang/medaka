@@ -683,44 +683,5 @@ def dotFirst (t : Str) : Bool := (pieces t).head? == some ['.']
     follows lengthens: not empty, `.` or `..`. -/
 def endsInName (d : Str) : Bool := (split d).2 != [] && (split d).2 != ['.'] && (split d).2 != dots
 
-/-- A text spelled under `d`, followed by any text, is spelled under the directory
-    that holds `d`. -/
-theorem led_lengthened {d x : Str} (hd : endsInName d = true) (h : led d x = true) (y : Str) :
-    led (split d).1 (x ++ y) = true := by
-  simp only [endsInName, Bool.and_eq_true, bne_iff_ne, ne_eq] at hd
-  obtain ⟨⟨h1, h2⟩, h3⟩ := hd
-  have hne : d ≠ [] := by
-    intro e
-    subst e
-    exact h1 (by simp [split])
-  obtain ⟨hx, ha, rest, hr⟩ := led_iff.mp h
-  have habs : dirAbs (split d).1 = dirAbs d := by
-    rw [dirAbs_of_ne_nil hne]
-    exact (led_iff.mp (led_split hne (List.prefix_refl d))).2.1.symm
-  have hcd : comps d = comps (split d).1 ++ [(split d).2] := by
-    have := comps_split d []
-    rw [List.append_nil, List.append_nil] at this
-    rw [this]
-    simp [comps, pieces_noSlash (split_noSlash d), h1, h2]
-  have hstay : stays 0 [(split d).2] = true := by simp [stays, h3]
-  rw [hcd, lex_append hstay, List.append_assoc] at hr
-  have hpre : lex (dirAbs d) (comps (split d).1) <+: lex (dirAbs d) (comps x).dropLast := by
-    rw [lex_dropLast, hr]
-    rw [List.dropLast_append_of_ne_nil (by simp)]
-    exact List.prefix_append _ _
-  obtain ⟨more, hm⟩ := comps_dropLast_prefix x y
-  have hpre2 := hpre.trans (lex_prefix (dirAbs d) (comps x).dropLast more)
-  rw [hm] at hpre2
-  obtain ⟨tail, ht⟩ := hpre2
-  exact led_iff.mpr ⟨by simp [hx], by rw [isAbs_append hx, ha, habs], tail, by rw [habs]; exact ht.symm⟩
-
-/-- A text spelled under the root or under the working directory stays there
-    whatever follows it. -/
-theorem led_open {d x : Str} (hd : comps d = []) (h : led d x = true) (y : Str) :
-    led d (x ++ y) = true := by
-  obtain ⟨hx, ha, _⟩ := led_iff.mp h
-  have hl : lex (dirAbs d) [] = [] := by cases dirAbs d <;> rfl
-  exact led_iff.mpr ⟨by simp [hx], by rw [isAbs_append hx]; exact ha, _, by rw [hd, hl]; rfl⟩
-
 end Path
 end EffectCore

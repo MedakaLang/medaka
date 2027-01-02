@@ -19,7 +19,9 @@ def showATm : ATm → String
   | .lit a => "{" ++ ", ".intercalate (a.map fun
       | .exact t => "\"" ++ String.ofList t ++ "\""
       | .pre t => "\"" ++ String.ofList t ++ "*\""
-      | .dir t => "\"" ++ String.ofList t ++ "/*\"") ++ "}"
+      | .dir t => "\"" ++ String.ofList t ++ "/*\""
+      | .stem d t => "\"" ++ String.ofList d ++ "/" ++ String.ofList t ++ "*\""
+      | .file t => "\"" ++ String.ofList t ++ "\"") ++ "}"
   | .var k => "κ" ++ toString k
   | .join a b => showATm a ++ " ⊔ " ++ showATm b
 
@@ -120,6 +122,21 @@ def pick (t : String) : FunDef :=
     throw (IO.userError "a text both parameters admit is refused")
   if checkProg [pick "a"] then
     throw (IO.userError "a text one parameter alone admits is accepted")
+
+-- An `if` between two functions that take callbacks of different effects takes a
+-- callback within both their rows, which here is one with no effect.
+--   pickCb : (Unit -> <e0> Unit) -> Unit
+--   pickCb f = (if "" == "" then takesE else takesLoud) cb
+def pickCb (r : Row) : FunDef :=
+  { bounds := [], param := .arr .unit ⟨ATm.bot, false, [0]⟩ .unit, row := ⟨ATm.bot, true, [0]⟩, res := .unit,
+    body := .app (.ite (.lit []) (.lam (.arr .unit ⟨ATm.bot, false, [0]⟩ .unit) (.app (.var 0) .unit))
+        (.lam (.arr .unit out .unit) (.app (.var 0) .unit)))
+      (.lam .unit (if r.out then .print (.lit []) else .unit)) }
+#eval show IO Unit from do
+  unless checkProg [pickCb Row.empty] do
+    throw (IO.userError "a callback within the rows of both parameters is refused")
+  if checkProg [pickCb out] then
+    throw (IO.userError "a callback within the row of one parameter alone is accepted")
 
 #print axioms program_sound_closed
 

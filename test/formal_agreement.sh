@@ -16,7 +16,9 @@
 #     unless the model refuses only inside local functions nothing uses that
 #     name a method (the generator marks the case `:unused`): the compiler
 #     settles the instance of a method named there at a use of the local
-#     function, and no run enters it;
+#     function, and no run enters it; or the model accepts it once a text that
+#     goes through a generic function or a lambda is one not seen (`:unseen`,
+#     which is listed for a reader and fails past 1 case in 500);
 #   * a case went wrong in the tool itself: a run of the model got stuck, a
 #     driver ran otherwise on the terms the checker was given than on the
 #     bodies printed, the run that cuts long texts and stops at a limit
@@ -27,7 +29,8 @@
 #     diagnostic (a crash looks like that);
 #   * the run could not have found a hole: more than 1 case in 200 is refused
 #     with a diagnostic outside the effect rules (a code other than
-#     T-AUTHORITY, T-AUTHORITY-INDEX-MISMATCH and T-EFFECT-*), the compiler
+#     T-AUTHORITY, T-AUTHORITY-INDEX-MISMATCH, T-FILE-BOUND-VALUE and
+#     T-EFFECT-*), the compiler
 #     accepts fewer than half of the cases the model accepts, fewer than 1
 #     case in 10 has a run that leaves its row by a read or fewer than 1 in
 #     50 by a print, fewer than 1 in 4 has a changed signature, fewer than 1
@@ -40,8 +43,12 @@
 #     at a row in a type argument of a data type, or in more than 1 case in
 #     100 the model
 #     accepts every function and refuses a driver (a driver that does not
-#     keep what the signatures say looks like that). (These are judged from
-#     200 cases up.)
+#     keep what the signatures say looks like that). One case in two is of
+#     the path order (`FileRead`, with `d/*`, `d/st*` and exact paths, in place
+#     of a label of the text order), and of those fewer than 1 in 5 is accepted
+#     by both, fewer than 1 in 10 has a run that leaves its row by a read, or
+#     fewer than 1 in 3 writes a stem or an exact path in a signature. (These are
+#     judged from 200 cases up.)
 #   * the compiler or the runtime answers otherwise than the model for a path
 #     (the last part of the script): for shapes of pattern and lead, and
 #     every name over `a`, `.` and `/` up to a length, the compiler is
@@ -54,8 +61,8 @@
 #   * the compiler answers otherwise than the model for an append it does not
 #     see whole (the part after the paths): scripts/UnseenCases.lean writes
 #     a text before, between and after a name nothing is known of and a
-#     directory typed at a pattern, and says whether `ATm.cat` of the parts
-#     is within the pattern of the signature.
+#     value typed at a directory, a stem or an exact path, and says whether
+#     `ATm.cat` of the parts is within the pattern of the signature.
 #   * the compiler answers otherwise than the model for an instance at
 #     `String` and a goal at `String @Store "a/*"` (the part before the
 #     paths): scripts/ServesCases.lean writes an interface, an impl and a use
@@ -218,7 +225,7 @@ while [ "$i" -lt "$k" ]; do
 done | awk -F '\t' '{
   n = split($9, c, ","); kind = "own"
   for (i = 1; i <= n; i++)
-    if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] != "T-AUTHORITY-INDEX-MISMATCH" && c[i] !~ /^T-EFFECT-/) kind = "other"
+    if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] != "T-FILE-BOUND-VALUE" && c[i] != "T-AUTHORITY-INDEX-MISMATCH" && c[i] !~ /^T-EFFECT-/) kind = "other"
   print $0 "\t" kind
 }' > "$WORK/joined.tsv"
 total="$(grep -c . "$WORK/joined.tsv" || true)"
@@ -250,7 +257,8 @@ esc_print="$(count '$6 ~ /\/print/')"
 narrowed="$(count '$4 != "-"')"
 arg_changed="$(count '$4 ~ /\.arg$/')"
 holes="$(count '$5 == "escapes" && $8 == "accept"')"
-suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/')"
+suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:(unused|unseen)$/')"
+unseen="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/')"
 unused="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unused$/')"
 coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
 other="$(count '$10 == "other"')"
@@ -282,8 +290,15 @@ data_apart="$(ucount '$5 > 0 && $8 > 0')"
 # invariant, and the model lets it vary as the field does.
 coarse_data="$(awk -F '\t' 'NR == FNR { if ($5 > 0) d[$1] = 1; next } $2 == "accept" && $8 == "refuse" && $10 == "own" && d[$1] { n++ } END { print n + 0 }' "$WORK/units.tsv" "$WORK/joined.tsv")"
 impl_first="$(count '$2 == "refuse" && $3 ~ /^i/')"
+# The same counts over the cases of the path order.
+pcount() { awk -F '\t' "NR == FNR { if (\$9 == 1) p[\$1] = 1; next } p[\$1] && $1 { n++ } END { print n + 0 }" "$WORK/units.tsv" "$WORK/joined.tsv"; }
+with_paths="$(ucount '$9 == 1')"
+paths_signed="$(ucount '$9 == 1 && $10 > 0')"
+paths_appended="$(ucount '$9 == 1 && $11 > 0')"
+paths_accept="$(pcount '$2 == "accept" && $8 == "accept"')"
+paths_escape="$(pcount '$6 ~ /\/read/')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a changed signature ($arg_changed at a row in a type argument of a data type); $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $with_data with a data type ($data_used where a function uses one, $data_signed where a signature names one, $data_apart where a driver takes a result of one apart and uses what it held); $with_paths of the path order ($paths_signed with a stem or an exact path in a signature, $paths_appended where a function appends to a parameter typed at a path pattern, $paths_accept accepted by both, $paths_escape with a run that leaves its row by a read); $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
 echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $impl_first the model refuses an impl first; in $driver_first it refuses a driver and no function)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure; $coarse_data of them have a data type)"
@@ -297,6 +312,14 @@ fi
 echo "  compiler accepts, a run leaves the row  $holes"
 echo "  compiler accepts, model refuses         $suspects"
 echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
+echo "  compiler accepts, model refuses by a text the compiler takes as unseen  $unseen  (reported, and to be read: a fault of the compiler can look the same)"
+if [ "$unseen" -gt 0 ]; then
+  awk -F '\t' '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/ { print "           " $1 " " $3 }' "$WORK/joined.tsv"
+fi
+if [ $((unseen * 500)) -gt "$COUNT" ] && [ "$unseen" -gt 1 ]; then
+  echo "formal_agreement: FAIL: in $unseen of $COUNT cases the compiler accepts what the model refuses unless a text is taken as unseen (more than 1 in 500): more than the difference in reading makes."
+  fail=1
+fi
 
 fail=0
 if [ "$holes" -gt 0 ]; then
@@ -306,7 +329,7 @@ if [ "$holes" -gt 0 ]; then
 fi
 if [ "$suspects" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $suspects case(s) the model refuses. Each is a hole on a path no run took, or a place where the model is coarser than the compiler."
-  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/'
+  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:(unused|unseen)$/'
   fail=1
 fi
 if [ "$unsound_model" -gt 0 ]; then
@@ -352,6 +375,10 @@ if [ "$COUNT" -ge 200 ]; then
   fi
   if [ $((data_used * 4)) -lt "$COUNT" ] || [ $((data_signed * 5)) -lt "$COUNT" ]; then
     echo "formal_agreement: FAIL: of $COUNT cases, $with_data have a data type, in $data_used a function uses one (fewer than 1 in 4 fails) and in $data_signed a signature names one (fewer than 1 in 5 fails): the generator no longer makes them, so the run says nothing of the rules for data types."
+    fail=1
+  fi
+  if [ $((with_paths * 3)) -lt "$COUNT" ] || [ $((paths_signed * 3)) -lt "$with_paths" ] || [ $((paths_appended * 20)) -lt "$with_paths" ] || [ $((paths_accept * 5)) -lt "$with_paths" ] || [ $((paths_escape * 10)) -lt "$with_paths" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $with_paths are of the path order (fewer than 1 in 3 fails); of those $paths_signed write a stem or an exact path in a signature (fewer than 1 in 3 fails), in $paths_appended a function appends to a parameter typed at a path pattern (fewer than 1 in 20 fails), $paths_accept are accepted by both (fewer than 1 in 5 fails) and $paths_escape have a run that leaves its row by a read (fewer than 1 in 10 fails): the run says little of the rules for paths."
     fail=1
   fi
   if [ $((with_iface * 4)) -lt "$COUNT" ] || [ $((with_context * 20)) -lt "$COUNT" ] || [ $((context_used * 25)) -lt "$COUNT" ]; then
@@ -593,6 +620,12 @@ echo "appends: $un_all paths the checker does not see whole against ATm.cat, $un
 if [ "$un_loose" -gt 0 ] || [ "$un_strict" -gt 0 ]; then
   echo "formal_agreement: FAIL: appends: the compiler accepts $un_loose path(s) the model takes to be outside the pattern and refuses $un_strict it takes to be within. The first (compiler, model, shape, pattern, text):"
   awk -F "$TAB" '$1 != $2' "$UN/both" | head -5
+  fail=1
+fi
+# Each large shape on its own too: a shape one side of which is empty says nothing.
+un_thin="$(awk -F "$TAB" '{ n[$3]++; y[$3] += $2 } END { for (k in n) if (n[k] >= 300 && (y[k] < 50 || n[k] - y[k] < 50)) printf "%s (%d of %d); ", k, y[k], n[k] }' "$UN/both")"
+if [ -n "$un_thin" ]; then
+  echo "formal_agreement: FAIL: appends: fewer than 50 paths on one side of a shape of 300 or more (within, all): $un_thin"
   fail=1
 fi
 if [ "$un_yes" -lt 1000 ] || [ $((un_all - un_yes)) -lt 1000 ]; then

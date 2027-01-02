@@ -17,7 +17,9 @@ def showAuth (a : Auth) : String :=
   "{" ++ ", ".intercalate (a.map fun
     | .exact t => String.ofList t
     | .pre t => String.ofList t ++ "*"
-    | .dir t => String.ofList t ++ "/*") ++ "}"
+    | .dir t => String.ofList t ++ "/*"
+    | .stem d t => String.ofList d ++ "/" ++ String.ofList t ++ "*"
+    | .file t => String.ofList t) ++ "}"
 
 def showEv : Ev → String
   | .read p fs => "read " ++ String.ofList p ++ " under " ++ toString (fs.map showAuth)

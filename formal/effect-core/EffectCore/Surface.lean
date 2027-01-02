@@ -1,8 +1,9 @@
 /-
   Effect Core.  A core program written as Medaka source.
 
-  `FileRead` of the model is a user label of the `Prefix` domain, `Store`, so that a
-  pattern is a text here as it is there; the model's `read` is the function `load`
+  `FileRead` of the model is a user label of the `Prefix` domain, `Store`, in a program
+  of the text order, so that a pattern is a text here as it is there, and is `FileRead`
+  in one of the path order (`Order`); the model's `read` is the function `load`
   and its `print` is `say`.  A function of the model with an authority variable is
   one whose parameter is a binder, `(x0 : String)`, or a data type at its authority
   parameter, where the variable is written `p0`; its row variable is `e0`.
@@ -19,27 +20,39 @@ import EffectCore.Data
 namespace EffectCore.Surface
 open EffectCore
 
+/-- Which order the patterns of a program are of: texts, or paths. -/
+class Order where
+  paths : Bool
+
 def quote (t : Str) : String := "\"" ++ String.ofList t ++ "\""
 
 /-- The members no other member covers, each once. -/
-def prune (a : Auth) : Auth :=
-  let d := a.eraseDups
-  d.filter fun p => !d.any fun q => q != p && q.covers p
+def prune (a : Auth) : Auth := a.norm
+
+/-- A directory's path with a stem in it, as a pattern writes them. -/
+def stemS (d st : Str) : String := quote (d ++ ['/'] ++ st ++ ['*'])
 
 /-- What follows the label for one pattern: nothing for the whole domain. -/
 def patS : Pat → String
   | .exact t => " " ++ quote t
   | .pre [] => ""
   | .pre t => " " ++ quote (t ++ ['*'])
-  | .dir d => " " ++ quote (d ++ ['/', '*'])
+  | .dir d => " " ++ stemS d []
+  | .stem d st => " " ++ stemS d st
+  | .file t => " " ++ quote t
+
+variable [o : Order]
+
+/-- The label of the model's reads. -/
+def label : String := if o.paths then "FileRead" else "Store"
 
 /-- The name of the authority variable where a type is written: a function's is its
     binder `x0`, a data type's its parameter `p0`. -/
 def avar (inData : Bool) : String := if inData then "p0" else "x0"
 
 def atoms (inData : Bool) (r : Row) : List String :=
-  (prune r.fr.lits).map (fun p => "Store" ++ patS p) ++
-    (if r.fr.vars.isEmpty then [] else ["Store " ++ avar inData]) ++
+  (prune r.fr.lits).map (fun p => label ++ patS p) ++
+    (if r.fr.vars.isEmpty then [] else [label ++ " " ++ avar inData]) ++
     (if r.out then ["Stdout"] else [])
 
 /-- A row with the space that follows it, or nothing for the empty row. -/
@@ -65,14 +78,16 @@ def authArgS (inData : Bool) (q : ATm) : String :=
     | [.pre []] => "*"
     | [.exact t] => quote t
     | [.pre t] => quote (t ++ ['*'])
-    | [.dir d] => quote (d ++ ['/', '*'])
+    | [.dir d] => stemS d []
+    | [.stem d st] => stemS d st
+    | [.file t] => quote t
     | _ => "?"
 
 def strS (inData : Bool) (q : ATm) : String :=
   if !q.vars.isEmpty then (if inData && q.lits.isEmpty then "String @p0" else "String @?")
   else match prune q.lits with
     | [.pre []] => "String"
-    | [p] => "String @Store" ++ patS p
+    | [p] => "String @" ++ label ++ patS p
     | _ => "String @?"
 
 mutual
@@ -111,7 +126,7 @@ def sigS (name : String) (fd : FunDef) : String :=
   | .str (.var 0), [b] =>
     let p := match prune b with
       | [.pre []] => "(x0 : String)"
-      | [p] => "(x0 : String @Store" ++ patS p ++ ")"
+      | [p] => "(x0 : String @" ++ label ++ patS p ++ ")"
       | _ => "(x0 : String @?)"
     name ++ " : " ++ p ++ " -> " ++ rowS false fd.row ++ tyS false fd.res
   | t, _ => name ++ " : " ++ tyV true true t ++ " -> " ++ rowS true fd.row ++ tyV true false fd.res
@@ -206,8 +221,8 @@ def bodyS (N : Names) (ind d : Nat) (name : String) (body : Tm) : String :=
   else head ++ " " ++ rhs N ind d body
 
 def prelude : String :=
-  "effect Store Prefix\n\n" ++
-  "load : (path : String) -> <Store path> String\nload _ = \"\"\n\n" ++
+  (if o.paths then "" else "effect Store Prefix\n\n") ++
+  "load : (path : String) -> <" ++ label ++ " path> String\nload _ = \"\"\n\n" ++
   "say : String -> <Stdout> Unit\nsay _ = ()\n"
 
 /-- What a program declares. -/
@@ -226,7 +241,7 @@ inductive Decl where
 /-- A data type, and the function that takes a value of it apart. -/
 def dataS (d : Nat) (dd : DataDef) : String :=
   let D := "D" ++ toString d
-  let ps := (if dd.auths = 0 then "" else " (p0 : Authority Store)") ++
+  let ps := (if dd.auths = 0 then "" else " (p0 : Authority " ++ label ++ ")") ++
     (if dd.rows = 0 then "" else " (e0 : Effect)") ++
     String.join ((List.range dd.types).map fun k => " a" ++ toString k)
   "data " ++ D ++ ps ++ " = Mk" ++ D ++ " " ++ argS true dd.field ++ "\n\n" ++

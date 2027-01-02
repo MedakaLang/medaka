@@ -20,16 +20,29 @@ def Ty.subP (B : List Auth) : Bool → Ty → Ty → Bool
 
 def Ty.sub (B : List Auth) (t1 t2 : Ty) : Bool := Ty.subP B true t1 t2
 
+/-- What two rows both allow, as far as their patterns say. -/
+def Row.inter (r s : Row) : Row :=
+  ⟨ATm.inter r.fr s.fr, r.out && s.out, r.tail.filter (s.tail.contains ·)⟩
+
+/-- A type near two types of one shape: above both for `true` and below both for
+    `false`, where the authorities and the rows in them have one that is. -/
+def Ty.near : Bool → Ty → Ty → Ty
+  | true, .str q1, .str q2 => .str (.join q1 q2)
+  | false, .str q1, .str q2 => .str (ATm.inter q1 q2)
+  | up, .arr a1 r1 b1, .arr a2 r2 b2 =>
+    .arr (Ty.near (!up) a1 a2) (if up then r1.join r2 else Row.inter r1 r2) (Ty.near up b1 b2)
+  | _, t, _ => t
+
 /-- A type within both of two parameter types: the narrower, when one is within the
-    other; of two texts that do not compare, the text of the patterns both write
-    (`ATm.inter`). -/
+    other; else what both write (`Ty.near`), where that is within the two.  Two
+    callbacks of different effects are both given one that does what both may. -/
 def Ty.meet (B : List Auth) (a1 a2 : Ty) : Option Ty :=
   if a1 = a2 then some a1
   else if Ty.sub B a1 a2 then some a1
   else if Ty.sub B a2 a1 then some a2
-  else match a1, a2 with
-    | .str q1, .str q2 => some (.str (ATm.inter q1 q2))
-    | _, _ => none
+  else if Ty.sub B (Ty.near false a1 a2) a1 && Ty.sub B (Ty.near false a1 a2) a2 then
+    some (Ty.near false a1 a2)
+  else none
 
 /-- A type both branches of an `if` have.  Of two function types it takes the
     narrower parameter. -/
