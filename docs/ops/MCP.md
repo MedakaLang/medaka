@@ -512,12 +512,12 @@ dependency names it or a link leads into it, and an entry whose name begins with
   | Member | What may be missing |
   |--------|---------------------|
   | `limitReached` | rows past the `limit` of the call |
-  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
+  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse: the first few, and how many |
   | `fileLimitReached` | files past the number one call reads |
   | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
   | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines. Given only where a check could not decide them (below) |
   | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
-  | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
+  | `otherProjects`, `otherProjectsCount` | uses and `impl`s in projects below this one that depend on it: those nearest the top, and how many |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
 - **An answer that lacks no use says so**: `No other use is in the project's code.`
@@ -550,6 +550,10 @@ dependency names it or a link leads into it, and an entry whose name begins with
   method it calls (`==` and `/=` of `eq`), at the operator's token. It does not look in
   dependencies or the standard library, nor in a project elsewhere on the disk that
   depends on this one.
+- **A search that stays in the project says what the library has** (`heldInLibrary`, and a
+  line that starts `The library declares`): how many exported names match, when the call
+  gave no `scope`. `exported: true` leaves out the declarations no other module can
+  import.
 - A search page has a `nextCursor` while there is more; pass it as `cursor` with
   the same other arguments.
 - **A nested project is not searched** (`otherProjects` in `incomplete` names it; for
@@ -789,6 +793,13 @@ one-time workspace trust. The server's command is `scripts/medaka-mcp-wrapper.sh
 which starts the installed agent service when there is one and otherwise
 `./medaka mcp`. Codex and opencode are configured with the same wrapper.
 
+The supervisor's `main` says what it may do, and on Linux the kernel holds it to that,
+with the compilers, emitters and tests it starts
+([Effects IX](../advanced/effects-9-kernel-backstop.md)). It may read, write and start
+any file and make a symbolic link, and it may not use the network. So a test that
+opens a socket is refused under `medaka_test` and `medaka_test_job` and passes under
+`./medaka test <file>` in a shell.
+
 ### Installing the agent service
 
 It runs on Linux. On macOS the installer packs and tries it, reports that it
@@ -952,8 +963,8 @@ few milliseconds. At most three sets of documents are kept, so the supervisor gr
 
 #### Running tests in the background
 
-`medaka_test` holds its checkout's compiler until the tests are done, and leaves
-`test` blocks out. `medaka_test_job` runs `medaka test` on files as a process of its
+`medaka_test` holds its checkout's compiler until the tests are done.
+`medaka_test_job` runs `medaka test` on files as a process of its
 own: doctests, `prop`s and `test` blocks. Checks and navigation of the same checkout go
 on being answered.
 
