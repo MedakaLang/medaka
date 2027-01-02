@@ -278,6 +278,10 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
    absolute path into `file` (PATH_MAX bytes): 1 when there is one, else 0
    with errno ENOENT or EACCES. */
 int mdk_program_file(const char *name, char *file);
+/* Whether a start of `file` that failed with EACCES was refused by the kernel
+   profile this process has taken, and not by the system for a reason of its
+   own; then `why` says so, naming the file and the policy. */
+int mdk_start_refused(const char *file, char *why, size_t size);
 
 struct mdk_args_scope {
   long long arguments;

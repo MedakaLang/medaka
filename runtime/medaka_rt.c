@@ -276,6 +276,7 @@ MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -6720,6 +6721,7 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  *   N                some Net grant
  *   L                FileLink granted
  *   F                FFI performed (a built program's profile alone; no rule)
+ *   P<f>             the policy's file, for what is said of a refusal; no rule
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
  * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
@@ -6873,6 +6875,30 @@ static uint64_t mdk_confine_handled;
 static const char *mdk_confine_profile;
 static char mdk_confine_failure[256];
 
+/* The files and directories the profile gives the right to execute, by device
+ * and inode as the kernel holds them, and the policy it was made from, NULL
+ * where a built program's own row was.  They say after the fact whether the
+ * profile refused a start: the kernel answers EACCES for that as for
+ * any other reason.  `lost` says the list is not whole. */
+static struct {
+  struct { dev_t dev; ino_t ino; } *at;
+  size_t count, room;
+  int lost;
+  char *policy;
+} mdk_confine_starts;
+
+static void mdk_confine_start_ruled(const struct stat *st) {
+  if (mdk_confine_starts.count == mdk_confine_starts.room) {
+    size_t room = mdk_confine_starts.room ? 2 * mdk_confine_starts.room : 16;
+    void *wider = realloc(mdk_confine_starts.at, room * sizeof *mdk_confine_starts.at);
+    if (!wider) { mdk_confine_starts.lost = 1; return; }
+    mdk_confine_starts.at = wider;
+    mdk_confine_starts.room = room;
+  }
+  mdk_confine_starts.at[mdk_confine_starts.count].dev = st->st_dev;
+  mdk_confine_starts.at[mdk_confine_starts.count++].ino = st->st_ino;
+}
+
 static const char *mdk_confine_failed(const char *what) {
   snprintf(mdk_confine_failure, sizeof mdk_confine_failure, "%s: %s", what, strerror(errno));
   return mdk_confine_failure;
@@ -6930,8 +6956,11 @@ static int mdk_confine_rule(const char *path, uint64_t rights) {
 /* The same rule for the file or directory open as `fd`. */
 static int mdk_confine_rule_held(int fd, uint64_t rights) {
   struct stat st;
-  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
+  int seen = fstat(fd, &st) == 0;
+  if (seen && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
   rights &= mdk_confine_handled;
+  if (seen && (rights & MDK_LL_EXECUTE)) mdk_confine_start_ruled(&st);
+  else if (rights & MDK_LL_EXECUTE) mdk_confine_starts.lost = 1;
   struct mdk_ll_path_beneath rule = {.allowed_access = rights, .parent_fd = fd};
   if (!rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0) return 1;
   /* What the path led to is no file of a file system: a pipe or a socket, as
@@ -7726,6 +7755,7 @@ static const char *mdk_confine_install(const char *profile, int temp) {
       case 'r': added = mdk_confine_element(element, MDK_LL_READ, 'r'); break;
       case 'w': added = mdk_confine_element(element, write, 'w'); break;
       case 'x': added = mdk_confine_program(element); break;
+      case 'P': mdk_confine_starts.policy = strdup(element); break;
       default: break;
       }
     }
@@ -7779,6 +7809,54 @@ static const char *mdk_confine_install(const char *profile, int temp) {
   return deep ? "deep" : "";
 }
 
+/* Whether the system would start the file `path`, canonical, but for the
+ * profile, which has no rule on it or on a directory above it. */
+static int mdk_confine_start_unruled(const char *path) {
+  char at[PATH_MAX];
+  struct stat st;
+  struct statvfs on;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || faccessat(AT_FDCWD, path, X_OK, AT_EACCESS) != 0
+      || statvfs(path, &on) != 0 || (on.f_flag & ST_NOEXEC)) return 0;
+  strcpy(at, path);
+  for (;;) {
+    if (stat(at, &st) != 0) return 0;
+    for (size_t i = 0; i < mdk_confine_starts.count; i++)
+      if (mdk_confine_starts.at[i].dev == st.st_dev && mdk_confine_starts.at[i].ino == st.st_ino)
+        return 0;
+    if (!strcmp(at, "/")) return 1;
+    mdk_confine_holder(at);
+  }
+}
+
+/* Whether a start of `file` that failed with EACCES was refused by this
+ * process's profile, and what to say of it, into `why`.  The profile refuses
+ * the file itself or the interpreter its first line names; where both are
+ * ruled, or the system has a reason of its own, the answer is 0.  It may be asked
+ * between fork and exec. */
+int mdk_start_refused(const char *file, char *why, size_t size) {
+  char path[PATH_MAX], named[PATH_MAX], head[256];
+  if (!mdk_confined || mdk_confine_starts.lost || !realpath(file, path)) return 0;
+  int interpreter = 0;
+  if (!mdk_confine_start_unruled(path)) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t got = fd < 0 ? -1 : read(fd, head, sizeof head - 1);
+    if (fd >= 0) close(fd);
+    if (got < 3 || head[0] != '#' || head[1] != '!') return 0;
+    head[got] = '\0';
+    char *name = head + 2 + strspn(head + 2, " \t");
+    name[strcspn(name, " \t\n")] = '\0';
+    if (name[0] != '/' || !realpath(name, named) || !mdk_confine_start_unruled(named)) return 0;
+    interpreter = 1;
+  }
+  const char *policy = mdk_confine_starts.policy;
+  snprintf(why, size, "the kernel profile of %s%s%s does not let %s%s%s%s be started; "
+                      "see `medaka docs effects-9-kernel-backstop`",
+           policy ? "`" : "", policy ? policy : "this program's own row", policy ? "`" : "",
+           interpreter ? named : path, interpreter ? ", the interpreter of " : "",
+           interpreter ? path : "", interpreter ? "," : "");
+  return 1;
+}
+
 const char *medakaConfineRun(const char *profile) {
   if (mdk_confined) return "a profile already holds this run";
   return mdk_confine_install(profile, 1);
@@ -7791,6 +7869,10 @@ static int mdk_scratch_file(const char *name) {
   return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
 }
 #else
+int mdk_start_refused(const char *file, char *why, size_t size) {
+  (void)file; (void)why; (void)size;
+  return 0;
+}
 const char *medakaConfineTemp(void) { return ""; }
 const char *medakaConfineRun(const char *profile) {
   (void)profile;
@@ -11409,8 +11491,14 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     signal(SIGPIPE, SIG_DFL);
     if (run) execv(run, argv);
     else errno = unfound;
-    const char *msg = strerror(errno);
+    int failure = errno;
+    char why[2 * PATH_MAX + 512];
+    const char *msg = strerror(failure);
     write(STDERR_FILENO, msg, strlen(msg));
+    if (run && failure == EACCES && mdk_start_refused(run, why, sizeof why)) {
+      write(STDERR_FILENO, ": ", 2);
+      write(STDERR_FILENO, why, strlen(why));
+    }
     _exit(127);
   }
   if (c->out_path[0]) close(out_fd); else c->out_fd = out_fd;

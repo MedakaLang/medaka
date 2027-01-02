@@ -722,6 +722,87 @@ expectBuilt laidOut name flags set printed = match boundedVerb "uname" ["-s"]
           (inTree dir "env" (set ++ ["\{dir}/program"])))
   _ => pass
 
+-- The tree of `profiled.mdk`: a script whose interpreter is outside the grants
+-- and a file nobody may execute.
+profiledTree : String -> <Exec, FileWrite, FileLink> Result String Unit
+profiledTree dir = do
+  layOut dir
+  match boundedVerb "cp" ["/bin/sh", "\{dir}/other/interpreter"]
+    Ok (0, _, _) => Ok ()
+    _ => Err "could not copy /bin/sh"
+  writeFileMode
+    "\{dir}/bin/ruled"
+    493
+    "#!\{dir}/other/interpreter\necho bin/ruled\n"
+  writeFileMode "\{dir}/bin/plain" 420 "#!/bin/sh\n"
+
+-- What it prints, the tree's directory written `DIR`, where a refusal is by the
+-- profile of [holder].
+profiled : String -> String
+profiled holder =
+  let refusal =
+    what =>
+      "ermission denied: the kernel profile of \{holder} does not let \{what} be started; see `medaka docs effects-9-kernel-backstop`"
+  let interpreter = "DIR/other/interpreter, the interpreter of DIR/bin/ruled,"
+  let failed = "could not start the program: running it failed:"
+  unlines [
+    "before: bin/tool",
+    "no right to execute: exit 127: Permission denied",
+    "its interpreter: exit 127: P\{refusal interpreter}",
+    "its interpreter, by run: \{failed} ruled: p\{refusal interpreter}",
+    "put in the place of a program: done",
+    "that program: exit 127: P\{refusal "DIR/bin/tool"}",
+    "that program, by run: \{failed} tool: p\{refusal "DIR/bin/tool"}",
+  ]
+
+test "a start the kernel's profile refuses is reported as the profile's refusal, and no other is" =
+  let seen =
+    (dir, command, asked) =>
+      map
+        ((code, out) => (code, replaceAll dir "DIR" out))
+        (inTree dir command asked)
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => expectEach [
+      (
+        "built",
+        withScratchDir (dir =>
+          let ready = do
+            profiledTree dir
+            build "profiled" "\{dir}/program"
+          match ready
+            Err e => fail e
+            Ok _ =>
+              expectEqual
+                (Ok (0, profiled "this program's own row"))
+                (seen (dir, "\{dir}/program", []))),
+      ),
+      (
+        "under a policy",
+        withScratchDir (dir =>
+          let ready = do
+            profiledTree dir
+            writeFile
+              "\{dir}/policy.toml"
+              (policyOf [
+                "Clock = true",
+                "Exec = [\"tool\", \"ruled\", \"plain\"]",
+                "FileRead = \"bin/*\"",
+                "FileWrite = \"bin/*\"",
+              ])
+          match ready
+            Err e => fail e
+            Ok _ =>
+              expectEqual
+                (Ok (0, profiled "`policy.toml`"))
+                (seen (
+                  dir,
+                  medakaBin (),
+                  ["run", "--policy", "policy.toml", fixture "profiled"],
+                ))),
+      ),
+    ]
+    _ => pass
+
 test "a built program is held by the kernel to the row of its main, and so is what it starts" =
   let held = reached "EACCES" "EACCES" "did not run"
   let free = reached "done" "done" "done"

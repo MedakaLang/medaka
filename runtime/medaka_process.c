@@ -57,6 +57,8 @@ struct MdkProcess {
   pid_t pid;
   /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
   pid_t pgid;
+  /* The file the child was to execute, for what is said when it may not. */
+  char *image;
   /* The address of owner_mark: no block this file did not allocate holds it. */
   const void *mark;
 #ifdef MDK_PROCESS_TESTING
@@ -662,6 +664,10 @@ static void adopt_native(MdkProcess *p, NativeLaunch *n) {
   for (int i = 0; i < 3; ++i) { p->streams[i] = n->streams[i]; n->streams[i] = -1; }
   p->pgid = n->pgid;
   p->pid = n->child_tid;
+  const char *image = n->spec.image ? n->spec.image : n->spec.program;
+  p->image = GC_malloc_atomic(strlen(image) + 1);
+  strcpy(p->image, image);
+  mdk_gc_wb_private(p);
   p->state = LAUNCHING;
 #ifdef MDK_PROCESS_TESTING
   p->test_pid = n->test_pid;
@@ -923,6 +929,16 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
       p->failure = pair[0] == 14
         ? (MdkProcessError){4, pair[1], "interpreter missing"}
         : (MdkProcessError){pair[0] == 1 || pair[0] == 3 || pair[0] == 4 || pair[0] == 10 ? pair[0] : 11, pair[1], "child setup"};
+      if (pair[0] == 4 && pair[1] == EACCES) {
+        enum { size = 2 * PATH_MAX + 512 };
+        static const char head[] = "permission denied: ";
+        char *why = GC_malloc_atomic(size);
+        memcpy(why, head, sizeof head);
+        if (mdk_start_refused(p->image, why + sizeof head - 1, size - (sizeof head - 1))) {
+          p->failure.message = why;
+          mdk_gc_wb_private(p);
+        }
+      }
       close_once(&p->error_fd); close_streams(p); p->state = FAILING;
     } else if (!n) {
       close_once(&p->error_fd);
