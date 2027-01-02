@@ -81,8 +81,9 @@ import tools.mcp_check.{checkChangedText}
 export
 checkHelpText : String
 checkHelpText = stringConcat [
-  "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
-  "  medaka check [--json | --types | --quiet] [--allow-internal] <file.mdk>\n",
+  "medaka check — Type-check files without running them\n", "\n", "Usage:\n",
+  "  medaka check [--types | --quiet] [--allow-internal] <file.mdk | dir>...\n",
+  "  medaka check --json [--allow-internal] <file.mdk>\n",
   "  medaka check --changed [--since <rev>]\n", "\n",
   "  --json            emit the {\"files\":[...]} structured-diagnostics\n",
   "                    envelope instead of human text\n",
@@ -105,6 +106,9 @@ checkHelpText = stringConcat [
   "  --since <rev>     with --changed: the commit to compare with (default:\n",
   "                    HEAD, or the empty tree in a repository that has no\n",
   "                    commit yet)\n", "\n",
+  "Several files and directories are checked in one process, which is much\n",
+  "faster than a call for each, with a verdict line for each file; the exit is\n",
+  "1 when any has an error.\n", "\n",
   "A check of one file keeps what it found of each module that checked clean,\n",
   "and the next check does not check that module again while its text and what\n",
   "it reads of its imports are unchanged. The store is check/ under\n",
