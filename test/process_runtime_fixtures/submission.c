@@ -142,6 +142,19 @@ static long long held_child(Gate *g) {
   CHECK(mdk_process_test_permits()==1 && mdk_process_test_roots()==1);
   gate_close(&publication);mdk_process_test_child_hold(-1,-1);return p;
 }
+/* The id the program is told is the child's own, for a launch that is then ended. */
+static void told_id(long long p) {
+  long long r=mdk_process_pid(p);CHECK(field(r,0)==MDK_TAG_OK);
+  CHECK((field(r,1)>>1)==mdk_process_test_pid(p));finish(p);empty();
+}
+static void child_ids(void) {
+  int baseline=fds();
+  long long borrowed=ticket("/bin/true");CHECK(kind(drain(borrowed,0))==1);told_id(borrowed);
+  /* A held child is a copying one: its launching thread runs on while it waits. */
+  Gate g;long long copied=held_child(&g);gate_release(&g);
+  CHECK(kind(drain(copied,0))==1);told_id(copied);
+  gate_close(&g);CHECK(fds()==baseline);puts("borrowed and copying children are named by their own ids passed");
+}
 static void before_exec(void) {
   int baseline=fds();Gate g;long long p=held_child(&g);pending_work(p);
   mdk_process_test_faults(EPERM,EIO,0);
@@ -338,8 +351,9 @@ static void kernel_denial(int signal) {
   CHECK(kind(drain(denial.ticket,1))==3);empty();gate_close(&g);CHECK(fds()==baseline);
   printf("real kernel %s denial retains ownership until unrestricted cleanup passed\n",signal?"signal":"wait");
 }
-/* clone3 as a container's default filter answers it, for every thread made from
-   here on: the controls below then run on children made by clone. */
+/* clone3 as a container's default filter answers it: the controls below then run on
+   children made by clone. The worker that makes them started before this program did, so
+   the filter is set for every thread there is. */
 static void without_clone3(void) {
   struct sock_filter insns[]={
     BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,nr)),
@@ -347,7 +361,8 @@ static void without_clone3(void) {
     BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|ENOSYS),
     BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ALLOW)};
   struct sock_fprog filter={sizeof(insns)/sizeof(insns[0]),insns};
-  CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0 && prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&filter)==0);
+  CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0);
+  CHECK(syscall(SYS_seccomp,SECCOMP_SET_MODE_FILTER,SECCOMP_FILTER_FLAG_TSYNC,&filter)==0);
   CHECK(syscall(SYS_clone3,NULL,0)==-1 && errno==ENOSYS);
 }
 int mdk_program_main(int argc,char **argv) {
@@ -364,7 +379,7 @@ int mdk_program_main(int argc,char **argv) {
   else if (argc>1 && !strcmp(argv[1],"signal")) kernel_denial(1);
   else if (argc>1 && !strcmp(argv[1],"wait")) kernel_denial(0);
   else {
-    pipe_failure_slots();bounds();repeated_resources();before_creation();creation_race();before_exec();borrowed_before_exec();overflow();wait_denial();lost_wait();trylocks();roots_and_env();synchronous_retry();
+    pipe_failure_slots();bounds();repeated_resources();before_creation();creation_race();child_ids();before_exec();borrowed_before_exec();overflow();wait_denial();lost_wait();trylocks();roots_and_env();synchronous_retry();
   }
   CHECK(checks>10);printf("submission controls: %d passed\n",checks);return 0;
 }

@@ -323,7 +323,8 @@ typedef struct {
   MdkSpawnSpec spec;
   _Atomic int *stop;
   int pidfd, error_fd, streams[3], created, cancelled;
-  /* Written by the kernel, and only for a clone that made a child: see `stop_unpublished`. */
+  /* Written only when a child was made: see `stop_unpublished`. The kernel writes it,
+     except for a copying child of clone: the thread that made that one does, after the call. */
   pid_t child_tid;
   pid_t pgid;
   MdkProcessError failure;
