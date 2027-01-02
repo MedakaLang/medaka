@@ -1194,3 +1194,32 @@ test "a name with a column asks about the place of that name nearest the column"
         ("a column nearer the second", expectEqual [second] (at (Some 13))),
         ("a column past the line's end", expectEqual [second] (at (Some 90))),
       ])
+
+test "a name the line does not have is answered with the errors the program has" = withScratchDir
+  (dir => match writeAll dir
+    Err e => fail e
+    Ok _ =>
+      let at file token col = ask dir file 1 token col
+      expectEach [
+        (
+          "a name in a program with errors",
+          match at "rejected.mdk" (Some "nothere") None
+            Err e => fail e
+            Ok (said, doc) => expectAll [
+              expectEqual "no_such_position" (text "answer" doc),
+              expectTextContainsAll
+                ["has no token `nothere`", "the program has 3 errors"]
+                said,
+            ],
+        ),
+        (
+          "and in one with none",
+          match at "shapes.mdk" (Some "nothere") None
+            Err e => fail e
+            Ok (said, _) =>
+              expectSatisfies
+                "says nothing of errors"
+                (not << contains "error")
+                said,
+        ),
+      ])

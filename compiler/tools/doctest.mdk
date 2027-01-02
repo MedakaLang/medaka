@@ -22,7 +22,7 @@
 -- compiler/frontend/lexer.mdk (`collectComments`), the run drivers (single/multi) from
 -- compiler/tools/test_cmd.mdk.
 
-import list.{zipWith}
+import list.{findMap, zipWith}
 import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{
   Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified
@@ -666,8 +666,8 @@ exampleLines ex =
   let first = exampleLine ex
   [first..=first + listLen (splitNl (exampleInput ex)) - 1]
 
--- An example whose doctest line carries a message in [lineErrors] fails with
--- that message instead of running: its binding is dropped from the decls every
+-- An example with a message in [lineErrors] for one of its lines fails with the
+-- first instead of running: its binding is dropped from the decls every
 -- engine elaborates, and it is reported from its synth result.  An example
 -- that already failed to parse keeps its parse error.
 export
@@ -679,9 +679,11 @@ withLineErrors _ [] _ = []
 withLineErrors _ _ [] = []
 withLineErrors lineErrors (ex :: rest) (sr :: srRest) =
   let here = match sr
-    Ok _ => match omLookup (intToString (exampleLine ex)) lineErrors
-      Some msg => Err msg
-      None => sr
+    Ok _ =>
+      let messageAt line = omLookup (intToString line) lineErrors
+      match findMap messageAt (exampleLines ex)
+        Some msg => Err msg
+        None => sr
     Err _ => sr
   here :: withLineErrors lineErrors rest srRest
 
