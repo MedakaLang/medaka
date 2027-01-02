@@ -18,7 +18,7 @@ import tools.fmt.{formattedParseFault}
 import tools.lsp_message.{fieldStr}
 import tools.mcp_changed.{
   Budget, Change, budgetOf, changeOf, changedSince, checkWithDependents,
-  elsewhereLines, hasTime, inProject, manifestsByPlace, nothingChanged, placeOf
+  unlookedLines, hasTime, inProject, manifestsByPlace, nothingChanged, placeOf
 }
 import tools.mcp_format.{fmtFiles}
 import tools.mcp_lint.{runLintTool}
@@ -152,7 +152,7 @@ runWithin session toolchain args budget = match (
       Ok change if nothingChanged change =>
         let nothing =
           "Nothing to check: no .mdk file under the working directory and no medaka.toml of its projects differs from \{since}, and none is untracked. Pass `paths` to check files all the same."
-        succeeded (match elsewhereLines change.chElsewhere
+        succeeded (match unlookedLines change
           [] => PlainText nothing
           lines =>
             Worded
@@ -185,7 +185,7 @@ runWithin session toolchain args budget = match (
                 [
                   "Changed: \{joinWith ", " (take mostChangedNamed changed)}\{andMore (length changed - mostChangedNamed)}",
                 ])
-              ++ elsewhereLines change.chElsewhere)
+              ++ unlookedLines change)
             change)
   (Some path, None, None) => checkAsked session toolchain budget args [path]
   (None, Some _, None) => match pathsArg args

@@ -1,5 +1,5 @@
--- compiler/tools/repo_listing.mdk — what git holds under a directory, whichever repository
--- holds it.
+-- compiler/tools/repo_listing.mdk — what git holds under a directory and what of it
+-- differs from a commit, whichever repository holds it.
 --
 -- One rule says which repositories are asked: the one the directory is in, and each one
 -- that stands below it, which another records as its own and which is checked out, or
@@ -7,36 +7,55 @@
 -- git names a repository inside another as one entry and lists nothing of it, so a
 -- question put to the outer one alone is not answered for the files of the inner.  Every
 -- search of the change check for files, manifests or links reads one `Listing`.
+--
+-- Every `git` command of the change check is started by `gitRun`, which fixes what of a
+-- user's or a repository's configuration, and of the environment, changes an answer.
+-- Whether an inner repository differs is never read from the outer one's answer, since
+-- git takes that from settings of the repositories between them.
 
+import hash_map as H
 import list.{partition}
-import string.{any as anyChar, contains, split, splitOnce, stripSuffix, trim}
+import string.{
+  any as anyChar, contains, split, splitOnce, stripPrefix, stripSuffix, trim
+}
 import support.util.{gitAsksOnly}
 
--- The paths are named from the directory asked about.  [lsRepos] are the repositories
--- with the paths each holds under the directory, tracked or neither tracked nor ignored,
--- without the repositories inside it; the first is the one the directory is in.
--- [lsOthers] are the paths that one does not track, a nested repository among them.
--- [lsLinks] are the paths a repository tracks as links, and [lsAbsent] the submodules
--- that are not checked out.
-public export data Listing = Listing {
-  lsRepos : List (String, List String),
-  lsOthers : List String,
-  lsLinks : List String,
-  lsSubmodules : List String,
-  lsAbsent : List String,
+-- A repository with the paths it holds under the directory asked about.  [rpPaths] are
+-- those it tracks, without the repositories inside it, and those of [rpOthers] that are
+-- none.  [rpOthers] are the paths it neither tracks nor ignores, a nested repository
+-- among them, and [rpSubmodules] the repositories it records as its own.
+public export data Repo = Repo {
+  rpAt : String,
+  rpPaths : List String,
+  rpOthers : List String,
+  rpSubmodules : List String,
 }
 
--- An entry of `git ls-files --stage --others`: the mode and the path of one that is
--- tracked, or the path of one that is not.
-data Entry = Tracked String String | Other String
+-- The paths are named from the directory asked about.  [lsRepos] are the repositories,
+-- the one the directory is in first and each before those inside it.  [lsLinks] are the
+-- paths a repository tracks as links, [lsAbsent] the submodules that are not checked
+-- out, and [lsUncompared] the paths that are there and that git is told not to compare
+-- with what it holds (`--assume-unchanged`, `--skip-worktree`, `core.ignoreStat`).
+public export data Listing = Listing {
+  lsRepos : List Repo,
+  lsLinks : List String,
+  lsAbsent : List String,
+  lsUncompared : List String,
+}
 
-entryOf : String -> Entry
-entryOf entry = match splitOnce "\t" entry
-  Some (about, path) => match split " " about
-    [mode, hash, _] if stringLength mode == 6 && stringLength hash >= 40 =>
-      Tracked mode path
-    _ => Other entry
-  None => Other entry
+-- An entry of `git ls-files -v --stage --others`: the tag, the mode and the path of one
+-- that is tracked, or the path of one that is not.
+data Entry = Tracked String String String | Other String
+
+entryOf : String -> Option Entry
+entryOf entry = do
+  (tag, rest) <- splitOnce " " entry
+  if tag == "?" then
+    Some (Other rest)
+  else do
+    (about, path) <- splitOnce "\t" rest
+    (mode, _) <- splitOnce " " about
+    Some (Tracked tag mode path)
 
 -- The mode of a link in git's index, and of a submodule.
 export
@@ -50,20 +69,20 @@ gitlinkMode = "160000"
 export
 listingOf : String -> <IO> Result String Listing
 listingOf dir = do
-  entries <- gitNames dir [
-    "ls-files", "--stage", "--others", "--exclude-standard", "-z"
+  names <- gitNames dir [
+    "ls-files", "-v", "--stage", "--others", "--exclude-standard", "-z"
   ]
   let at = namedFrom dir
   let (tracked, others) =
     partition
       (entry => match entry
-        Tracked _ _ => True
+        Tracked _ _ _ => True
         Other _ => False)
-      (map entryOf entries)
+      (filterMap entryOf names)
   let ofMode wanted =
     filterMap
       (entry => match entry
-        Tracked mode path if mode == wanted => Some (at path)
+        Tracked _ mode path if mode == wanted => Some (at path)
         _ => None)
       tracked
   let submodules = ofMode gitlinkMode
@@ -74,32 +93,81 @@ listingOf dir = do
         Other path => map at (stripSuffix "/" path)
         _ => None)
       others
-  let names =
+  let paths =
     filterMap
       (entry => match entry
-        Tracked mode path if mode /= gitlinkMode => Some (at path)
+        Tracked _ mode path if mode /= gitlinkMode => Some (at path)
         Other path if isNone (stripSuffix "/" path) => Some (at path)
         _ => None)
       (tracked ++ others)
+  let uncompared =
+    filterMap
+      (entry => match entry
+        Tracked tag _ path if tag == "S" || anyChar isAsciiLower tag =>
+          Some (at path)
+        _ => None)
+      tracked
   let (here, absent) = partition isRepository submodules
   inner <- traverse listingOf (here ++ filter isRepository nested)
-  Ok Listing {
-    lsRepos = (dir, names) :: flatMap (l => l.lsRepos) inner,
-    lsOthers =
+  let repo = Repo {
+    rpAt = dir,
+    rpPaths = paths,
+    rpOthers =
       filterMap
         (entry => match entry
           Other path => Some (at (optionOr path (stripSuffix "/" path)))
           _ => None)
         others,
-    lsLinks = ofMode linkMode ++ flatMap (l => l.lsLinks) inner,
-    lsSubmodules = submodules ++ flatMap (l => l.lsSubmodules) inner,
-    lsAbsent = absent ++ flatMap (l => l.lsAbsent) inner,
+    rpSubmodules = submodules,
   }
+  Ok Listing {
+    lsRepos = repo :: flatMap (l => l.lsRepos) inner,
+    lsLinks = ofMode linkMode ++ flatMap (l => l.lsLinks) inner,
+    lsAbsent = absent ++ flatMap (l => l.lsAbsent) inner,
+    lsUncompared =
+      filter pathEntryExists uncompared ++ flatMap (l => l.lsUncompared) inner,
+  }
+
+isAsciiLower : Char -> Bool
+isAsciiLower c = c >= 'a' && c <= 'z'
+
+-- [listing], of the directory [above], as the listing of [dir]: the paths under
+-- the directory [here] of it, each named from [dir], which is [here] as the caller writes it.
+export
+listingBelow : String -> String -> String -> Listing -> Listing
+listingBelow above here dir listing =
+  if here == above && dir == above then
+    listing
+  else
+    let below = filterMap (nameBelow here dir)
+    let repoBelow repo = { repo |
+      rpAt = optionOr dir (nameBelow here dir repo.rpAt),
+      rpPaths = below repo.rpPaths,
+      rpOthers = below repo.rpOthers,
+      rpSubmodules = below repo.rpSubmodules,
+    }
+    Listing {
+      lsRepos =
+        map
+          repoBelow
+          (filter
+            (repo => repo.rpAt == above || isUnder here repo.rpAt)
+            listing.lsRepos),
+      lsLinks = below listing.lsLinks,
+      lsAbsent = below listing.lsAbsent,
+      lsUncompared = below listing.lsUncompared,
+    }
+
+-- The absolute path [path] as a path from [dir], which is the directory [here], or
+-- None when it is not under it.
+export
+nameBelow : String -> String -> String -> Option String
+nameBelow here dir path = map (namedFrom dir) (stripPrefix "\{here}/" path)
 
 -- Every path of [listing], of all its repositories.
 export
 listedPaths : Listing -> List String
-listedPaths listing = flatMap snd listing.lsRepos
+listedPaths listing = flatMap (repo => repo.rpPaths) listing.lsRepos
 
 -- The manifests git ignores by their own name, in every repository of
 -- [listing].  A directory git ignores is listed as itself and not entered, so
@@ -108,18 +176,129 @@ export
 ignoredManifests : Listing -> <IO> Result String (List String)
 ignoredManifests listing = map (flatMap identity) (traverse ignoredIn listing.lsRepos)
   where
-    ignoredIn (repo, _) =
+    ignoredIn repo =
       map
-        (map (namedFrom repo))
-        (gitNames repo [
+        (map (namedFrom repo.rpAt))
+        (gitNames repo.rpAt [
           "ls-files", "--others", "--ignored", "--exclude-standard",
           "--directory", "-z", "--", "medaka.toml", "*/medaka.toml"
         ])
+
+-- ── what differs ────────────────────────────────────────────────────────────
+
+-- A path that differs from a commit, or that no commit holds, and the mode the commit
+-- holds it with, if it does.
+public export data Difference = Difference {
+  diPath : String,
+  diWas : Option String,
+}
+
+-- The paths of the repository at [repo] that differ from its commit [commit], now and
+-- not in the index.  A path that was renamed is two, its old name and its new.  A
+-- submodule differs when another commit of it is checked out, and what is edited in it
+-- is left to the questions put to it.
+differencesIn : String -> String -> <IO> Result String (List Difference)
+differencesIn repo commit = map pairs (gitNames repo ["diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--no-ext-diff", "--no-color", "--ignore-submodules=dirty", commit, "--"])
+  where
+    pairs (about :: path :: rest) =
+      Difference { diPath = namedFrom repo path, diWas = modeBefore about }
+        :: pairs rest
+    pairs _ = []
+
+-- The mode a commit holds a path with, from the line `git diff --raw` prints of it.  A
+-- path of a merge left open is written with no mode, and a commit holds it.
+modeBefore : String -> Option String
+modeBefore about = match split " " about
+  [_, _, _, _, "U"] => Some ""
+  was :: _ if was /= ":000000" => stripPrefix ":" was
+  _ => None
+
+-- What differs from the commit [commit] in the repository [listing] is of, asked from
+-- its top directory: the paths it says differ, those it does not track, and each
+-- submodule in which, or in a repository inside which, something does.
+export
+differencesFrom : String -> Listing -> <IO> Result String (List Difference)
+differencesFrom commit listing = match listing.lsRepos
+  [] => Ok []
+  home :: inner => do
+    said <- differencesIn home.rpAt commit
+    let others =
+      map (path => Difference { diPath = path, diWas = None }) home.rpOthers
+    let listed = H.fromList (map (d => (d.diPath, ())) said)
+    edited <- traverse
+      (submodule =>
+        if isSome (H.get submodule listed) then
+          Ok None
+        else do
+          differs <- anyEdited
+            (filter (repo => isUnder submodule repo.rpAt) inner)
+          if differs then
+            Ok
+              (Some Difference { diPath = submodule, diWas = Some gitlinkMode })
+          else
+            Ok None)
+      home.rpSubmodules
+    Ok (said ++ filterMap identity edited ++ others)
+
+-- Whether something in one of [repos] differs from the commit that is checked out in
+-- it, the submodules of each being among them.
+anyEdited : List Repo -> <IO> Result String Bool
+anyEdited [] = Ok False
+anyEdited (repo :: rest) =
+  if not (isEmpty repo.rpOthers) then
+    Ok True
+  else do
+    found <- differencesIn repo.rpAt "HEAD"
+    if isEmpty found then anyEdited rest else Ok True
+
+-- The commit that [since] names in the repository of the directory [dir].  git reads a
+-- range as two commits to compare with each other, which says nothing of the files as
+-- they are.
+export
+commitNamed : String -> String -> <IO> Result String String
+commitNamed dir since =
+  if startsDash since || trim since == "" then
+    Err "`since` names a commit, such as `HEAD` or `origin/main`"
+  else match gitLine dir ["rev-parse", "--verify", since]
+    Some named if isNone (stripPrefix "^" named) =>
+      optionOr
+        (Err "`\{since}` names no commit")
+        (map
+          Ok
+          (gitLine dir [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "\{named}^{commit}",
+          ]))
+    _ => Err (notOneCommit since)
+
+startsDash : String -> Bool
+startsDash since = isSome (stripPrefix "-" since)
+
+notOneCommit : String -> String
+notOneCommit since = match (splitOnce "..." since, splitOnce ".." since)
+  (Some (from, to), _) =>
+    "`\{since}` is a range, and `since` is one commit: for what differs from where the two parted, give the commit that `git merge-base \{orHead from} \{orHead to}` prints"
+  (None, Some (from, _)) =>
+    "`\{since}` is a range, and `since` is one commit: give `\{orHead from}`"
+  _ => "`\{since}` names no commit of the repository"
+
+orHead : String -> String
+orHead "" = "HEAD"
+orHead named = named
+
+-- ── paths ───────────────────────────────────────────────────────────────────
 
 -- [name], a path from [dir], as a path from where [dir] is named from.
 export
 namedFrom : String -> String -> String
 namedFrom dir name = if dir == "." then name else "\{dir}/\{name}"
+
+-- Whether [path] is, or is under, the directory [above].
+export
+isUnder : String -> String -> Bool
+isUnder above path = path == above || isSome (stripPrefix "\{above}/" path)
 
 export
 isDirectory : String -> <IO> Bool
@@ -134,9 +313,7 @@ isLink path = isSymlink path == Ok True
 export
 isRepository : String -> <IO> Bool
 isRepository path =
-  isDirectory path
-    && not (isLink path)
-    && (fileExists "\{path}/.git" || isDirectory "\{path}/.git")
+  isDirectory path && not (isLink path) && pathEntryExists "\{path}/.git"
 
 -- ── asking git ──────────────────────────────────────────────────────────────
 
@@ -144,7 +321,7 @@ isRepository path =
 export
 gitNames : String -> List String -> <IO> Result String (List String)
 gitNames dir args = match gitRun dir args
-  Ok (0, out, _) => Ok (namesIn out)
+  Ok (0, out, _) => Ok (filter (/= "") (split "\0" out))
   Ok (_, _, err) if contains "ot a git repository" err => Err notInRepository
   Ok (_, _, err) =>
     Err "git could not say which files changed (\{firstLine err})"
@@ -154,6 +331,17 @@ gitNames dir args = match gitRun dir args
 export
 notInRepository : String
 notInRepository = "the working directory is not in a git repository"
+
+-- The top directory of the repository the directory [dir] is in, as the system
+-- resolves it.
+export
+topOf : String -> <IO> Result String String
+topOf dir = match gitNames dir ["rev-parse", "--show-toplevel"]
+  Ok (said :: _) =>
+    let top = withoutNewline said
+    Ok (resultOr top (canonicalizePath top))
+  Ok [] => Err notInRepository
+  Err why => Err why
 
 -- Those of the absolute paths [paths], each in the repository at [repo] and in
 -- none inside it, that git ignores, and those it cannot say that of.  git prints
@@ -174,37 +362,76 @@ ignoredAmong repo paths =
   printed ++ filter isAloneIgnored respelled
 
 ignoredBy : String -> List String -> <IO> Result String String
-ignoredBy repo paths =
-  let asked = ["-c", "core.quotePath=false", "check-ignore", "--"] ++ paths
-  match gitRun repo asked
-    Ok (0, out, _) => Ok out
-    Ok (1, _, _) => Ok ""
-    Ok (_, _, err) =>
-      Err "git could not say which files it ignores (\{firstLine err})"
-    Err why => Err "git could not be run (\{why})"
+ignoredBy repo paths = match gitRun repo (["check-ignore", "--"] ++ paths)
+  Ok (0, out, _) => Ok out
+  Ok (1, _, _) => Ok ""
+  Ok (_, _, err) =>
+    Err "git could not say which files it ignores (\{firstLine err})"
+  Err why => Err "git could not be run (\{why})"
 
 isRespelled : String -> Bool
 isRespelled = anyChar (c => c == '"' || c == '\\' || c < ' ' || c == '\u{7f}')
 
--- What `git rev-parse` prints for [what] in [dir].
+-- The line git prints for [args] in [dir], or None when it fails.
 export
-gitSays : String -> String -> <IO> Option String
-gitSays dir what = match gitRun dir ["rev-parse", what]
-  Ok (0, said, _) => Some (trim said)
+gitLine : String -> List String -> <IO> Option String
+gitLine dir args = match gitRun dir args
+  Ok (0, said, _) => Some (withoutNewline said)
   _ => None
+
+-- The name of a directory can end in a space, which is part of it.
+withoutNewline : String -> String
+withoutNewline said = optionOr said (stripSuffix "\n" said)
 
 gitRun : String -> List String -> <IO> Result String (Int, String, String)
 gitRun dir args =
-  runCommand "git" (gitAsksOnly ++ asWritten ++ ["-C", dir] ++ args)
+  runCommand
+    "env"
+    (plainEnvironment
+      ++ ["git", "--no-replace-objects"]
+      ++ gitAsksOnly
+      ++ asWritten
+      ++ ["-C", dir]
+      ++ args)
 
-namesIn : String -> List String
-namesIn out = filter (/= "") (split "\0" out)
+-- The variables that name another repository than the directory's own, as a hook is
+-- given, or that change what a path given to git matches, are unset.  The messages are
+-- git's own words, and a question takes no lock.
+plainEnvironment : List String
+plainEnvironment =
+  flatMap
+      (name => ["-u", name])
+      [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+      ]
+    ++ ["LC_ALL=C", "GIT_OPTIONAL_LOCKS=0"]
 
--- A user's settings that change which names git prints, set as the calls
--- here read them: `diff.relative` leaves out the paths outside the directory
--- git is run in, and names the others from it.
+-- The settings that change which paths `diff`, `ls-files`, `check-ignore`, `ls-tree` and
+-- `rev-parse` print, how they are written, or whether git answers at all, and that no
+-- option of the command sets.  `diff.relative` leaves out the paths outside the
+-- directory git is run in, `diff.orderFile` can name a file that is not there, and the
+-- last three decide when git compares the texts.
 asWritten : List String
-asWritten = ["-c", "diff.relative=false"]
+asWritten =
+  flatMap
+    (setting => ["-c", setting])
+    [
+      "diff.relative=false",
+      "diff.orderFile=/dev/null",
+      "core.quotePath=false",
+      "diff.autoRefreshIndex=true",
+      "core.checkStat=default",
+      "core.trustctime=true",
+    ]
 
 firstLine : String -> String
 firstLine text = match split "\n" (trim text)

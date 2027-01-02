@@ -20,7 +20,7 @@
 
 import array.{get as arrayAt}
 import driver.search_roots.{DerivedProject(..), deriveProject, projectDirOf}
-import driver.module_mint.{canonicalPathId}
+import driver.module_mint.{canonicalPathIds}
 import driver.import_edges.{importSpellings, rekeyImports}
 import driver.import_spelling.{moduleFileOf}
 import driver.project_manifest.{readDeps}
@@ -585,7 +585,8 @@ gatherFiles buffers stdlibDir root =
       (root :: map (p => p.pkRoot) deps ++ [stdlibDir])
   let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
   let project = onDisk ++ unsaved
-  let nested = allNested whole isDependency (reverse !others)
+  let nested =
+    allNested whole isDependency (canonicalOrSelf root) (reverse !others)
   Files {
     flRows = project ++ read,
     flSecond = reverse !second,
@@ -602,22 +603,33 @@ gatherFiles buffers stdlibDir root =
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
   }
 
--- The projects [dirs] and those below them.
-allNested : Ref Bool -> (String -> <IO> Bool) -> List String -> <IO> List String
-allNested whole isDependency = go
-  where
-    go dirs = flatMap below dirs
-    below dir =
-      let found = Ref []
-      let closed sub =
-        if manifestThere sub then
-          if not (isDependency sub) then found := sub :: !found
-          True
-        else
-          False
-      let (_, complete) = enumerateWithin walkLimit closed dir
-      if not complete then whole := False
-      dir :: go (reverse !found)
+-- The projects [dirs] and those below them, each once: a link can lead to one that is
+-- met already, or back to the project at the real path [own].
+allNested : Ref Bool ->
+  (String -> <IO> Bool) ->
+  String ->
+  List String ->
+  <IO> List String
+allNested whole isDependency own dirs =
+  let met = hmNew ()
+  hmSet own () met
+  let isNew dir =
+    let real = canonicalOrSelf dir
+    let new = isNone (hmGet real met)
+    hmSet real () met
+    new
+  let below dir =
+    let found = Ref []
+    let closed sub =
+      if manifestThere sub then
+        if not (isDependency sub) then found := sub :: !found
+        True
+      else
+        False
+    let (_, complete) = enumerateWithin walkLimit closed dir
+    if not complete then whole := False
+    dir :: flatMap below (filter isNew (reverse !found))
+  flatMap below (filter isNew dirs)
 
 dependsOn : String -> String -> <IO> Bool
 dependsOn root dir =
@@ -715,8 +727,8 @@ buildSnapshot stdlibDir root id files kept =
   let byReal = hmNew ()
   let packages = hmNew ()
   let sites = hmNew ()
-  let ids =
-    map (f => (canonicalPathId files.flDeps roots f.gaPath, f)) files.flRows
+  let idOf = canonicalPathIds files.flDeps roots
+  let ids = map (f => (idOf f.gaPath, f)) files.flRows
   each
     ((mid, f) =>
       hmSet f.gaReal f.gaPath byReal
