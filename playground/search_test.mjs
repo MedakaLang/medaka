@@ -17,8 +17,8 @@ import { llmsText } from './build_llms.mjs';
 import { buildIndex } from './build_search_index.mjs';
 import { fillTemplate } from './render_docs.mjs';
 import { ANSWERS } from './search_answers.mjs';
-import { prepare, rank, stem, wordsOf } from './search_rank.mjs';
-import { countText, describe, pageTitle } from './search.js';
+import { matchShape, parseType, prepare, rank, stem, wordsOf } from './search_rank.mjs';
+import { countText, describe, pageTitle, statusParts } from './search.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const site = resolve(process.argv[2] ?? '');
@@ -59,6 +59,24 @@ const QUERIES = [
   ['dict', 'guide/06-working-with-data#map-and-set'], ['f-string', 'reference/syntax#string-interpolation'], ['let mut', 'guide/02-expressions#mutable-state-goes-in-a-ref'],
   ['toUpperCase', 'string.toUpper'], ['to string', 'core.display'], ['nub', 'list.unique'], ['len', 'core.length'], ['remove duplicates', 'list.unique'],
   ['environment variable', 'runtime.environment'], ['random number', 'stdlib/random'],
+  // tasks, in words of other languages
+  ['group by', 'map.groupOn'], ['groupby', 'map.groupOn'], ['group_by', 'map.groupOn'], ['group list by key', 'map.groupOn'],
+  ['Data.List.groupBy', 'list.groupBy'], ['dict get default', 'map.getOr'], ['split string on commas', 'string.split'],
+  ['str.strip', 'string.trim'], ['read file line by line', 'file.foldLines'], ['file not found', 'fs.readFile'],
+  ['subprocess', 'process.run'], ['run command capture output', 'process.run'], ['exec', 'process.run'],
+  ['print to stderr', 'runtime.ePutStrLn'], ['standard error', 'runtime.ePutStrLn'], ['has element', 'core.elem'],
+  // operators Medaka does not have
+  ['?', 'guide/from-rust#errors-match-and-numbers'], ['>>=', 'core.andThen'], ['what is <-', 'reference/syntax#do-notation-do-keyword-required'],
+  // types
+  ['(a -> b) -> List a -> List b', 'core.map'], ['a -> List a -> Bool', 'core.elem'], ['String -> List String', 'string.lines'],
+  ['Int -> List a -> Option a', 'list.get'], ['List a -> Int -> Option a', 'list.get'], ['Option a -> a -> a', 'core.optionOr'],
+  ['a -> Option a -> a', 'core.optionOr'], ['(a -> Bool) -> List a -> List a', 'core.filter'], ['k -> Map k v -> Option v', 'map.get'],
+  ['(a -> k) -> List a -> Map k (List a)', 'map.groupOn'], ['String -> <FileRead> String', 'fs.readFile | runtime.readFile'],
+  // the text of a message
+  ['unbound variable', 'reference/errors#r-unbound'], ['unbound variable `printn`', 'reference/errors#r-unbound'],
+  ['type mismatch', 'reference/errors#t-type-mismatch'], ['no impl of Num for String', 'reference/errors#t-no-impl'],
+  ['performs <Stdout> where only <> is allowed', 'reference/errors#t-effect-leak'],
+  ['module `list` has no export `nope`', 'reference/errors#r-private-name'],
   // pages that other changes add
   ['install', 'guide/install', 'guide/install'], ['python', 'guide/from-python', 'guide/from-python'],
   ['R-UNBOUND', 'reference/errors#r-unbound', 'reference/errors'], ['r-unbound', 'reference/errors#r-unbound', 'reference/errors'],
@@ -88,6 +106,25 @@ check(again === JSON.stringify(rank(index, 'read file').results.map((e) => e.hre
 check(['files', 'boxes', 'classes', 'queries', 'class', 'status'].map(stem).join() === 'file,box,class,query,class,status', 'words: plurals fold, and -ss and -us stay');
 check(wordsOf('readFile hash_map').join() === 'readfile,read,file,hashmap,hash,map', 'words: a name is found whole and by its parts');
 note('ranking: the better-known module first, a stable order, a limit that leaves the count alone');
+
+// ── types and near words ────────────────────────────────────────────────────
+const top = (query) => rank(index, query, 3).results.map((e) => `${e.module}.${e.name}`);
+check(['string.lines', 'string.words'].every((n) => top('String -> List String').includes(n)),
+  `types: String -> List String finds lines and words (${top('String -> List String').join(' ')})`);
+check(parseType('a ->') === null && parseType('-> b') === null && parseType('->') === null, 'types: half a type is not a type');
+const shape = (q, s) => matchShape(parseType(q), parseType(s));
+check(shape('a -> List a -> Bool', 'Eq a, Foldable t => a -> t a -> Bool') !== null
+  && shape('List a -> b', 'List Int -> b') === null && shape('Int -> Int', 'String -> Int') === null,
+  'types: a container in the query takes `t a`, and a variable takes no particular type');
+for (const [word, near] of [['splt', 'split'], ['gruopBy', 'groupBy'], ['fliter', 'filter'], ['lenght', 'length'], ['replcae', 'replace'], ['intersperce', 'intersperse']]) {
+  const { total, suggestions } = rank(index, word);
+  check(total === 0 && suggestions[0] === near, `near: "${word}" suggests ${suggestions.join(', ') || 'nothing'}, not ${near}`);
+}
+check(rank(index, 'qqqq').suggestions.length === 0 && rank(index, 'unique').suggestions.length === 0, 'near: no suggestion for nonsense or a name that exists');
+const parts = statusParts('splt', 0, ['split', 'splat']);
+check(parts.map((p) => p.text ?? p).join('') === 'Nothing found for “splt”. Did you mean split or splat?' && parts[1].href === '/search?q=split',
+  'near: the status message names each near word, as a link');
+note('types match by shape, and a misspelled word is answered with near ones');
 
 // ── nothing is missing ──────────────────────────────────────────────────────
 // The names of the inventory that the index does not have, or has at a wrong address.
