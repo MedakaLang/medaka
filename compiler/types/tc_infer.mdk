@@ -56,9 +56,8 @@ import types.tc_groups.{
   GoalMarks(..), goalMarks, checkAnnotTooGeneral, checkLetGroupCycles,
   checkRecBindNonFunction, checkRecursiveValue, exprLoc, generalizeGroup,
   isNonexpansive, letBindGeneralizes, letGroupComponents, localIsValue,
-  refuseOpenedContext, inferredContext, liveGoalsSince
+  refuseOpenedContext, inferredContext
 }
-import types.tc_solve_check.{refuseUnanswerable}
 import types.tc_slot_variance.{monoHasNonCovariantSlot}
 import types.tc_boundary_goals.{
   NumBoundaryDisposition(..), DeclaringBinder(..), WrittenContext(..)
