@@ -4120,3 +4120,54 @@ test "a medaka with no emitter beside it builds a program" =
             expectEqual 0 code,
             expectEqual (Ok (0, "12345\n", "")) (runVerb "\{dir}/main" []),
           ])))
+
+-- A project of a target that does not grant `FileRead`, with a test that reads a file.
+edgeProject : List (String, String)
+edgeProject = [
+  (
+    "medaka.toml",
+    "[package]\nname = \"edge\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
+  ),
+  ("kept.txt", "kept"),
+  (
+    "reads_test.mdk",
+    """
+    import test.{expectOk}
+
+    test "reads" = expectOk (readFile "medaka.toml")
+    """,
+  ),
+  ("other_test.mdk", dirPassingSrc),
+]
+
+test "a run in a project with a target profile says once that no test is held to it" =
+  let notes err =
+    filter
+      (contains
+        "`wasmgc/edge` judges what `main` performs; no test is held to it")
+      (lines err)
+  let noted args = withFixtures
+    edgeProject
+    (dir => withSpawn
+      (runVerb
+        "sh"
+        ([
+            "-c",
+            "cd \"$1\" && shift && exec \"$@\"",
+            "sh",
+            dir,
+            medakaBin (),
+            "test",
+          ]
+          ++ args))
+      ((code, out, err) => expectAll [
+        expectEqual 0 code,
+        expectEqual (if elem "--quiet" args then 0 else 1) (length (notes err)),
+        expectFalse (contains "wasmgc/edge" out),
+      ]))
+  expectEach [
+    ("one file", noted ["reads_test.mdk"]),
+    ("a directory of two", noted ["."]),
+    ("quiet", noted ["--quiet", "."]),
+    ("quiet, one file", noted ["--quiet", "reads_test.mdk"]),
+  ]
