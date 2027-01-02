@@ -776,6 +776,18 @@ exportedIntHelp n mid =
   let bare = optionOr n (last (split "." n))
   "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
 
+-- The help for a call of [callee] whose function argument and the value beside it are in
+-- each other's place, [functionFirst] where the function belongs first.
+export
+swappedArgumentsHelp : Option String -> Bool -> String
+swappedArgumentsHelp callee functionFirst =
+  let order =
+    if functionFirst then
+      "the function before the value"
+    else
+      "the value before the function"
+  "\{option "this call" (n => "`\{n}`") callee} takes \{order}: these two arguments are in each other's place"
+
 -- The help for a clash at a use of the local [n], which keeps one type because
 -- evaluating its right-hand side performs.
 export

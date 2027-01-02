@@ -16,13 +16,17 @@ import types.tc_diag.{
   recordOncePerBindingAs, recordTypeError, typeScopeHere
 }
 import types.tc_state.{dynAtIfSome, wAll}
-import types.tc_mono.{monoIsApp, sameRootId, spineHead, tyvarId}
+import types.tc_mono.{
+  clashes, headTyconNameMono, monoIsApp, peelQual, sameRootId, spineArgs,
+  spineHead, tyvarId
+}
 import types.tc_env.{declTopFnNames}
 import types.tc_held.{JoinContext(..)}
 import types.tc_vars.{poisonMismatchVars}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast_walk.{firstExprLoc}
-import types.repr.{Mono(..), normalize, ppMono}
+import types.repr.{Mono(..), normalize, ppMono, tupleTagArity}
+import list.{indexed, zip}
 import frontend.ast.{
   Decl(..), Loc(..), UsePath(..), useMemberLocal, useMemberOrigin
 }
@@ -199,7 +203,39 @@ argumentNote dyn a b = match dyn.dcArgument
       None
     else
       Some (argumentPartText dyn.dcCallee takes)
+  Some (ReturnedValue declared given) => returnedNote dyn a b declared given
   None => None
+
+-- The mismatch is inside a tuple returned where another is expected: which component it
+-- is in, and the tuple expected.
+returnedNote : DynCtx -> Mono -> Mono -> Mono -> Mono -> Option String
+returnedNote dyn a b expected given =
+  let (wanted, tuple) = returnedTypes expected given
+  if isTuple wanted && isTuple tuple then
+    let pair = (ppMono a, ppMono b)
+    let isPair (x, y) =
+      let there = (ppMono x, ppMono y)
+      there == pair || there == (snd pair, fst pair)
+    let whole = fst (mismatchSides (typeScopeHere dyn.dcModule) wanted tuple)
+    zip (spineArgs wanted) (spineArgs tuple)
+      |> indexed
+      |> find ((_, (x, y)) => any isPair (clashes x y))
+      |> map ((i, _) => componentText (i + 1) whole)
+  else
+    None
+
+-- What the two types return under the arrows they share.
+returnedTypes : Mono -> Mono -> (Mono, Mono)
+returnedTypes a b = match (peelQual a, peelQual b)
+  (TFun _ _ x, TFun _ _ y) => returnedTypes x y
+  types => types
+
+isTuple : Mono -> Bool
+isTuple t = option False (isSome << tupleTagArity) (headTyconNameMono t)
+
+componentText : Int -> String -> String
+componentText i expected =
+  "this is component \{intToString i} of the tuple, where `\{expected}` is expected"
 
 -- Desugar's own references start with `$`, which no surface name can.
 generatedHead : Option String -> Bool

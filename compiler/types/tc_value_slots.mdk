@@ -8,22 +8,27 @@
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
 import types.tc_effects.{argumentAuthority}
-import types.tc_unify.{unifyIn}
-import types.tc_types.{ArgumentRead(..), TcEnv(..), ModuleCtx}
+import types.tc_unify.{joinDyn, unifyIn}
+import types.tc_joins.{joinValueTypes}
+import types.tc_held.{JoinContext(..)}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_types.{ArgumentRead(..), DynCtx(..), TcEnv(..), ModuleCtx}
 import types.tc_diag.{erredDuring}
 import types.tc_infer_records.{fieldTypeOf}
 import types.tc_grants.{recordValueFileBound}
 import types.tc_unify_into.{
-  unknownAtSlot, OperandOrder(..), unifyIntoOrd, wantSlotAuthority
+  unknownAtSlot, OperandOrder(..), unifyInto, unifyIntoOrd, wantSlotAuthority
 }
 import types.tc_groups.{exprLoc}
-import types.tc_state.{envAtIfSome}
+import types.tc_state.{dynAtIfSome, envAtIfSome}
 import types.tc_mono.{
   headTyconNameMono, monoHasQualifier, spineHeadsClash, tyvarId,
-  monoHasArrowInSlot, atSlots, slotFor
+  monoHasArrowInSlot, atSlots, slotFor, typesClash
 }
 import types.tc_vars.{freshVar}
-import frontend.ast.{Expr(..)}
+import frontend.ast.{Expr(..), Loc(..)}
+import support.util.{isEmptyL}
+import list.{partition}
 import types.repr.{Mono(..), normalize}
 import types.effect_authority.{
   authDomainTop,
@@ -142,12 +147,6 @@ parameterSlot dom built expected = match (normalize dom, built)
   (TVar cell, Some res) => slotFor (tyvarId cell) res expected
   _ => None
 
-export
-isArrow : Mono -> Bool
-isArrow t = match normalize t
-  TFun _ _ _ => True
-  _ => False
-
 -- the function's first parameter type (the lambda's expected type), or a fresh
 -- var when `ft` is not yet a concrete arrow (then nothing is pushed; the trailing
 -- `unify ft (TFun xt …)` reconciles).
@@ -208,6 +207,52 @@ checkedInto env e expected actual =
       argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
       expected
     _ => actual
+
+-- `checkedInto` for the value a signed clause returns.  One that cannot be of the type
+-- declared is reported as it stands, before the clauses' values are joined and the join
+-- meets the signature, where any of them could be blamed for it.
+export
+returnedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+returnedInto env e expected actual
+  | isNone env.teDyn.dcDo && typesClash expected actual =
+    refuseReturned (dynAtIfSome (valueSpanLoc e) env.teDyn) expected actual
+    expected
+  | otherwise = checkedInto env e expected actual
+
+-- `joinValueTypes` for the alternatives of an expression whose value flows into a place of
+-- type [declared], where that is known.  An alternative that cannot be of that type is
+-- reported as it stands, and the others are joined without it.  Alternatives that are all
+-- of one other type are joined, and the place refuses that type once.  Inside a do-chain
+-- the chain's own report stands for every alternative.
+export
+joinDeclared : DynCtx ->
+  JoinContext ->
+  Option Mono ->
+  List (Option Loc, Mono) ->
+  Mono
+joinDeclared dyn context (Some expected) values
+  | isNone dyn.dcDo && not (ofAnotherType expected (map snd values)) =
+    let (apart, rest) =
+      partition ((_, value) => typesClash expected value) values
+    each
+      ((loc, value) =>
+        refuseReturned (joinDyn dyn context loc expected value) expected value)
+      apart
+    if isEmptyL rest then expected else joinValueTypes dyn context rest
+joinDeclared dyn context _ values = joinValueTypes dyn context values
+
+ofAnotherType : Mono -> List Mono -> Bool
+ofAnotherType _ [] = False
+ofAnotherType expected (value :: values) =
+  typesClash expected value && not (any (typesClash value) values)
+
+refuseReturned : DynCtx -> Mono -> Mono -> Unit
+refuseReturned dyn expected actual =
+  unifyInto
+    { dyn | dcArgument = Some (ReturnedValue expected actual) }
+    True
+    expected
+    actual
 
 -- Each of [members] is used at [elem], the type a container's members or a branch's
 -- values are joined at (EFFECTS-SEMANTICS §2.3).
