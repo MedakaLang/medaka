@@ -1609,7 +1609,21 @@ def seeded (seed : Nat) : Rng :=
 /-- The case of a seed, and its source. -/
 def build (seed : Nat) (bounded : Bool := true) : Case × String :=
   let (c, _) := (genCase bounded (dataCount seed)).run (seeded seed)
-  (c, Surface.programS c.surface c.decls)
+  (c, Surface.programS c.surface c.decls ++ Surface.drivesS (c.names.drop c.n))
+
+/-- A text as a field of the runtime's log writes it. -/
+def logged (p : Str) : String :=
+  String.join (p.map fun ch => if ch == '\\' then "\\x5c" else String.singleton ch)
+
+/-- The lines the runtime's log has for a run of `drives`, by the model's runs of the
+    drivers; none where a run was cut or stopped, or the case is not elaborated. -/
+def logOf (c : Case) : Option String := do
+  let P ← c.elab
+  let runs := (List.range P.length).drop c.n |>.map fun i => (run P 100000 [.unit] P[i]!.body).run {}
+  if runs.any fun r => r.2.cut || r.2.long then none else
+  return String.join ((runs.flatMap (·.1.2)).map fun ev => match ev with
+    | .read p => if o.paths then "call\treadFile\t=" ++ logged p ++ "\n" else ""
+    | .print => "call\tflushStdout\n")
 
 /-- The order of the case of a seed: paths in one case in two. -/
 @[reducible] def orderOf (seed : Nat) : Surface.Order := ⟨seed % 2 == 1⟩

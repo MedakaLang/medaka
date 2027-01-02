@@ -58,6 +58,9 @@
 #     the model (formal/effect-core/scripts/PathCases.lean) says of the
 #     same text what its checker says, and whether the frames it puts in
 #     force hold the read in that working directory.
+#   * an engine that runs the accepted cases asks the runtime for other reads or
+#     writes than the model's runs of them, or the engines differ (the part
+#     after the cases);
 #   * the compiler answers otherwise than the model for an append it does not
 #     see whole (the part after the paths): scripts/UnseenCases.lean writes
 #     a text before, between and after a name nothing is known of and a
@@ -82,10 +85,12 @@
 #         FORMAL_AGREEMENT_COUNT   cases to judge (default 2000)
 #         FORMAL_AGREEMENT_FIRST   first seed (default 1000); a case is p<seed>
 #         FORMAL_AGREEMENT_JOBS    compiler runs in flight (default 4)
+#         FORMAL_AGREEMENT_RUN_CASES  the accepted cases an engine runs, at most
+#                                  (default 1000)
 #         FORMAL_AGREEMENT_PATH_LENGTH  the longest name of the path part
 #                                  (default 7: 3,280 names a shape)
 #         FORMAL_AGREEMENT_KEEP    a directory to leave the cases in; its
-#                                  subdirectories s0, s1, ... are replaced
+#                                  subdirectories s0, r0, ... are replaced
 #         MEDAKA                   the compiler (default ./medaka)
 # Exit:   0 no failing case; 1 otherwise, or there is no `lake` or no compiler.
 
@@ -396,6 +401,111 @@ if [ "$COUNT" -ge 200 ]; then
     fail=1
   fi
 fi
+# What an engine asks the runtime for (formal/effect-core/README.md, "What a
+# program's run asks for"). A case exports `drives`, which applies its drivers in
+# turn, and the generator writes beside it the lines the runtime's log would have
+# for the model's runs of them. The cases the compiler accepts, up to $RUN_CASES in
+# all, are imported by one program for each stream, which marks each case with a
+# read of its name and runs on the bytecode machine, the tree evaluator and as a
+# built binary, in a directory that has the directories the texts name and no file.
+RUN_CASES="${FORMAL_AGREEMENT_RUN_CASES:-1000}"
+requests() {
+  r="$WORK/r$1"
+  rm -rf "$r"
+  mkdir -p "$r/src" "$r/up/up/up/up/up/up/cwd"
+  cwd="$r/up/up/up/up/up/up/cwd"
+  mkdir "$cwd/cfg" "$cwd/data" "$cwd/etc" "$cwd/a" "$cwd/b"
+  awk -F "$TAB" '$8 == "accept" { print $1 }' "$WORK/s$1/joined.tsv" | while IFS= read -r p; do
+    [ -f "$WORK/s$1/$p.log" ] && echo "$p"
+  done | head -n "$2" > "$r/cases"
+  : > "$r/want"
+  : > "$r/src/imports"
+  : > "$r/src/body"
+  while IFS= read -r p; do
+    cp "$WORK/s$1/$p.mdk" "$r/src/"
+    echo "import $p as P${p#p}" >> "$r/src/imports"
+    printf '  let _ = readFile "case %s"\n  let _ = P%s.drives ()\n' "$p" "${p#p}" >> "$r/src/body"
+    printf 'call\treadFile\t=case %s\n' "$p" >> "$r/want"
+    cat "$WORK/s$1/$p.log" >> "$r/want"
+  done < "$r/cases"
+  { cat "$r/src/imports"; printf '\nmain =\n'; cat "$r/src/body"; echo "  ()"; } > "$r/src/main.mdk"
+  for engine in vm eval built; do
+    case "$engine" in
+      built)
+        (cd "$cwd" && run_t 600 "$MEDAKA_BIN" build "$r/src/main.mdk" -o "$r/main.bin") > "$r/$engine.err" 2>&1 &&
+          (cd "$cwd" && MEDAKA_PERFORMED_LOG="$r/$engine.log" run_t 300 "$r/main.bin") >> "$r/$engine.err" 2>&1 ;;
+      *)
+        (cd "$cwd" && MEDAKA_NO_RUN_CACHE=1 MEDAKA_PERFORMED_LOG="$r/$engine.log" run_t 600 "$MEDAKA_BIN" run --engine="$engine" "$r/src/main.mdk") > "$r/$engine.err" 2>&1 ;;
+    esac || echo "$engine" >> "$r/stopped"
+    [ -f "$r/$engine.log" ] || : > "$r/$engine.log"
+    # The lines outside `begin` and `end` are the compiler's own calls.
+    awk -F "$TAB" -v on="$([ "$engine" = built ] && echo 1 || echo 0)" '
+      $1 == "begin" { on = 1; next }
+      $1 == "end" { on = 0; next }
+      on && ($1 == "refused" || $2 == "readFile" || $2 == "readFileBytes" || $2 == "flushStdout")' \
+      "$r/$engine.log" > "$r/$engine.run"
+  done
+  # Asked: each call of `load` and `say`, by case and then sorted, since the model
+  # applies a function to its first argument before it evaluates the second and an
+  # engine evaluates the arguments of a call first. Made: each read but the ones with
+  # `refused` after them. Held: what the authority in force refused, which `load`
+  # asks for a second time.
+  by_case() { awk -F "$TAB" -v OFS="$TAB" '$3 ~ /^=case / { c = substr($3, 7) } { print c, $0 }' | LC_ALL=C sort; }
+  by_case < "$r/want" > "$r/model.asked"
+  for engine in vm built; do
+    grep -v "^refused\|readFileBytes" "$r/$engine.run" | by_case > "$r/$engine.asked"
+  done
+  for engine in vm eval built; do
+    awk -F "$TAB" '
+      $1 == "refused" { held = ""; next }
+      { if (held != "") print held; held = "" }
+      $2 == "readFile" { held = $0 }
+      END { if (held != "") print held }' "$r/$engine.run" > "$r/$engine.made"
+  done
+  grep "readFileBytes" "$r/built.run" > "$r/held"
+  : > "$r/done"
+}
+i=0
+while [ "$i" -lt "$k" ]; do
+  requests "$i" $(( (RUN_CASES + k - 1) / k )) &
+  i=$((i + 1))
+done
+wait
+run_cases=0; run_asked=0; run_held=0
+i=0
+while [ "$i" -lt "$k" ]; do
+  r="$WORK/r$i"
+  if [ ! -f "$r/done" ] || [ -f "$r/stopped" ]; then
+    echo "formal_agreement: FAIL: requests, stream $i: the program of its cases did not build or did not run to its end ($(tr '\n' ' ' < "$r/stopped" 2>/dev/null))."
+    tail -n 5 "$r"/*.err
+    fail=1
+  fi
+  for pair in "model.asked vm.asked" "model.asked built.asked" "built.run vm.run" "built.made eval.made"; do
+    left="${pair% *}"; right="${pair#* }"
+    if ! cmp -s "$r/$left" "$r/$right"; then
+      echo "formal_agreement: FAIL: requests, stream $i: \`$left\` and \`$right\` differ (asked: what the model's runs ask for, and every call an engine made, by case; run: an engine's calls in order; made: the reads it carried out). The first lines that do:"
+      diff "$r/$left" "$r/$right" | head -6
+      fail=1
+    fi
+  done
+  # The theorem seen_granted (Frames/Refusal.lean): a path that is not empty and holds no `..` is refused by
+  # no frame in a program that checks.
+  if awk -F "$TAB" '$3 != "=" && $3 !~ /\.\./' "$r/held" | grep . > "$r/wrongly"; then
+    echo "formal_agreement: FAIL: requests, stream $i: the runtime refused a path with no \`..\` in a program the compiler accepts:"
+    head -5 "$r/wrongly"
+    fail=1
+  fi
+  run_cases=$((run_cases + $(wc -l < "$r/cases")))
+  run_asked=$((run_asked + $(wc -l < "$r/want") - $(wc -l < "$r/cases")))
+  run_held=$((run_held + $(wc -l < "$r/held")))
+  i=$((i + 1))
+done
+echo "requests: $run_asked reads and writes asked for by $run_cases accepted cases on each engine against the model's runs; $run_held reads refused by the authority in force"
+if [ "$COUNT" -ge 200 ] && { [ $((run_cases * 5)) -lt "$COUNT" ] && [ "$run_cases" -lt $((RUN_CASES / 2)) ] || [ "$run_asked" -lt "$run_cases" ]; }; then
+  echo "formal_agreement: FAIL: requests: too few cases or requests to show anything."
+  fail=1
+fi
+
 # The goals an instance serves (formal/effect-core/README.md, "The goals an
 # instance serves"). Each file holds a share of the cases; the compiler
 # refuses a case with T-AUTHORITY at the line the model's table gives for it.

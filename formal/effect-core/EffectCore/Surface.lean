@@ -221,10 +221,22 @@ def bodyS (N : Names) (ind d : Nat) (name : String) (body : Tm) : String :=
   if needsBlock body then head ++ "\n" ++ "\n".intercalate (block N (ind + 2) d body)
   else head ++ " " ++ rhs N ind d body
 
+/-- The two functions that ask for something.  Of a program run by an engine in an empty
+    directory `load` is the empty text, as the model's `read` is, whether the file is missing
+    or the read is refused, and where it is refused asks for its bytes too, which the
+    log then shows; `say` asks for the write of nothing, which the runtime's log
+    (`MEDAKA_PERFORMED_LOG`) has a line for on each engine.  A label of the text order is the
+    program's own, and no runtime is asked for it. -/
 def prelude : String :=
   (if o.paths then "" else "effect Store Prefix\n\n") ++
-  "load : (path : String) -> <" ++ label ++ " path> String\nload _ = \"\"\n\n" ++
-  "say : String -> <Stdout> Unit\nsay _ = ()\n"
+  "load : (path : String) -> <" ++ label ++ " path> String\n" ++
+  (if o.paths then "load path = match readFile path\n  Ok text => text\n  Err e =>\n    let _ = if stringSlice 0 12 e == \"ENOTCAPABLE:\" then readFileBytes path else Err \"\"\n    \"\"\n\n" else "load _ = \"\"\n\n") ++
+  "say : String -> <Stdout> Unit\nsay _ = flushStdout ()\n"
+
+/-- What an engine runs: each of the drivers `ds`, in order. -/
+def drivesS (ds : List String) : String :=
+  "\nexport\ndrives : Unit -> <" ++ label ++ ", Stdout> Unit\ndrives _ =\n" ++
+  String.join (ds.map fun d => "  let _ = " ++ d ++ " ()\n") ++ "  ()\n"
 
 /-- What a program declares. -/
 inductive Decl where

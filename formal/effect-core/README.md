@@ -361,8 +361,9 @@ Not in the model yet:
   such a pattern have the directory there and read a lead that spells the pattern's
   directory, where the two agree.
 - Where a generated program's requests lead. The model's judge of a run holds a request to
-  the spelling its row names, as the checker does, and the runs are the model's: no
-  generated program is run by an engine.
+  the spelling its row names, as the checker does. An engine runs the programs too ("What a
+  program's run asks for"), and which of the reads it refuses is counted and not foretold:
+  the language with frames has no interfaces and no data types.
 
 ## The hole corpus
 
@@ -539,6 +540,30 @@ A seed gives the same case only on the same generator: a change to the model's r
 
 `effectgen <first seed> <count> <dir> plain` writes cases with no pattern after `@` in a
 signature, for a compiler older than that syntax; the script does not drive those.
+
+### What a program's run asks for
+
+The rows are about what a program asks its runtime for, and the model's runs are only the
+model's. So the cases the compiler accepts, up to 1,000 of a run, are run by the engines
+too. A case ends in a function `drives` that applies its drivers in turn. Each stream of the
+script imports its cases in one program and runs it on the bytecode machine, on the tree
+evaluator and as a built binary with `MEDAKA_PERFORMED_LOG` set, so that the runtime writes
+a line for each call it is asked for and one for each it refuses. The program runs in a
+directory with no file, where a read is the empty text, as the model's is. The script
+fails where
+
+- a program asks for other reads or other writes than the model's runs of its drivers (on
+  the bytecode machine and built; the tree evaluator keeps its writes to the end and makes
+  no call it refuses, so it has neither in its log);
+- the bytecode machine and the built binary differ in a call, in a refusal or in the order;
+- the tree evaluator carries out other reads than they do;
+- the runtime refuses by its authority a path that is not empty and has no `..`, which
+  `Frames.seen_granted` rules out for the language with frames.
+
+The first compares each program's requests without their order. Of `f a b`, where `f` is
+defined with one parameter and returns a function, an engine evaluates `a` and `b` and then
+calls `f`, and the model runs `f a` before it evaluates `b`. The requests are the same. A case
+of the text order asks only for writes, since its label is the program's own.
 
 ## History
 

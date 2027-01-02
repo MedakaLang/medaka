@@ -608,7 +608,14 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - One of the 21,000 and 17 of the 180,000 are refused for a reason outside the
      effect rules: a lambda that is never applied uses `++` on its parameter, which Medaka
      reads at any `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
-   - Not yet built: the check of what a run asked for, and the same comparison on each engine.
+   - The check of what a run asked for is built, and with it the comparison on each engine.
+     The programs the compiler accepts are run on all three with the runtime's log of
+     calls on (`MEDAKA_PERFORMED_LOG`, which was there already). Of
+     10,000 programs (seeds 20000000 to 20009999) that is 3,907, which ask for 25,383 reads
+     and writes; the authority in force refuses 44, each a path with a `..`. The calls are the model's, program by program, but for their order, where the
+     model applies a function to its first argument before it evaluates the second. What is
+     not built: a model of the refusals in these programs, which needs interfaces and data
+     types in the language with frames.
 4. **Stage 4, a decision point.** Measure re-checking on one module and bring the number.
 
 At every stage, where a rule of the spec cannot be proved, that is a finding: a spec fix when

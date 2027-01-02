@@ -1,6 +1,7 @@
 /-
   Writes generated cases: `effectgen <first seed> <count> <directory> [plain]`.
-  One `p<seed>.mdk` per case, `cases.tsv` with the model's verdict on each, and
+  One `p<seed>.mdk` per case, with a `p<seed>.log` of what the model's runs of its drivers
+  ask for (none where a run was cut or stopped), `cases.tsv` with the model's verdict on each, and
   `units.tsv` with what each case is made of.
   `plain` leaves out the parameters that write a pattern after `@`.
 -/
@@ -20,6 +21,8 @@ def main (args : List String) : IO UInt32 := do
       -- The source before the case is judged, and a line as soon as it is, so a
       -- run that is stopped shows which case it was on and leaves it to read.
       IO.FS.writeFile (System.FilePath.mk dir / s!"p{first + i}.mdk") src
+      if let some log := Gen.logOf c then
+        IO.FS.writeFile (System.FilePath.mk dir / s!"p{first + i}.log") log
       table.putStrLn (Gen.lineOf (first + i) c)
       units.putStrLn (c.units (first + i))
       table.flush
