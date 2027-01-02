@@ -415,6 +415,8 @@ checkedGuardWarnings resErrs oracleDecls checked =
 
 -- The spelling of the constructor occurrence [e] rejects.
 rejectedCtorSpelling : ResError -> List String
+rejectedCtorSpelling (Within _ e) = rejectedCtorSpelling e
+rejectedCtorSpelling (TypeAsValue n _ _) = [n]
 rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]

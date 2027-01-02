@@ -5,7 +5,8 @@
 import string as S
 import char as Char
 import support.foreign_names.{
-  foreignValueAliases, haskellValueAliases, libraryRenames
+  aliasTargets, callElsewhere, foreignTypeAliases, foreignValueAliases,
+  haskellValueAliases, libraryRenames
 }
 import frontend.ast.{
   Ident(..), Ns(..), identModule, Loc(..), qualifiedLocal, Decl(..)
@@ -32,7 +33,8 @@ import frontend.resolve_env.{
   lookupValue, moduleBindsValue, hasValue, hasType, hasCtor, localBinding
 }
 import frontend.resolve_error.{
-  AmbigDecl(..), CtorPlace(..), ResError(..), homeKey
+  AmbigDecl(..), CtorPlace(..), ErrorContext(..), ModuleMember(..),
+  ResError(..), homeKey, resErrorDidYouMean, resErrorLoc
 }
 import frontend.resolve_error_text.{dottedBare, foreignKeywordNotes}
 import frontend.resolve_suggest.{
@@ -107,6 +109,7 @@ unknownCtorErrors env n cur = match ctorHomes env n
     member => [TypeAsQualifier q member True cur]
   [] => match withheldCtorOf env n
     Some (t, m) => [AbstractCtorImport n t m cur]
+    None if hasType env n => [TypeAsValue n True cur]
     None => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
 
@@ -263,12 +266,27 @@ missingMember env scope exp n alias bare cur =
   if contains bare (exp.unexportedNames ()) then
     UnexportedName bare exp.modId cur
   else
-    UnboundQualifiedMember
-      n
+    withCallElsewhere
       exp.modId
       bare
-      cur
-      (memberSuggestion env scope exp alias bare)
+      (UnboundQualifiedMember
+        n
+        exp.modId
+        bare
+        cur
+        (memberSuggestion env scope exp alias bare))
+
+-- [err], the refusal of [written] in the module [mid], with how it is called where
+-- another module holds it.  A name that [err] already suggests is one that `mid`
+-- exports, and stands.
+export
+withCallElsewhere : String -> String -> ResError -> ResError
+withCallElsewhere mid written err = match (
+  resErrorDidYouMean err,
+  callElsewhere mid written,
+)
+  (None, Some call) => Within (CalledElsewhere call) err
+  _ => err
 
 -- What to write for `alias.bare`, a name the module `exp` does not export.  The
 -- module's own name for what another language calls [bare] comes first, under
@@ -314,13 +332,122 @@ unexportedBareErrors cur env scope n = match renamedIn env n
   Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
   None =>
     if isImportedModuleName env n then
-      [UnboundVariableIsModule n cur]
+      [UnboundVariableIsModule n NoMember cur]
     else if isSome (lookupAssoc n foreignKeywordNotes) then
       [UnboundVariable n cur None]
     else match (ownersOf n env.fieldOwnersIdx, withheldCtorOf env n)
       ((owner, "") :: _, _) => [UnboundVariableIsField n owner cur]
       (_, Some (t, m)) => [AbstractCtorImport n t m cur]
-      _ => [UnboundVariable n cur (suggestName env scope n)]
+      _ if hasType env n => [TypeAsValue n False cur]
+      _ => [nearName cur env scope n]
+
+-- The error for [n], a name that nothing known of accounts for, with the nearest name.
+-- A name spelled as a module's or a container's and its member (arrayGet) means
+-- that member, unless the file itself binds a near name.
+nearName : Option Loc -> Env -> Scope -> String -> ResError
+nearName cur env scope n = match suggestName env scope n
+  Some own if localBinding env scope own =>
+    Within NearOwnName (UnboundVariable n cur (Some own))
+  near =>
+    let joined = match findMap (importedMember env n) env.importedModuleValues
+      Some found => Some found
+      None => containerMember env scope n
+    UnboundVariable n cur (orElse joined near)
+
+-- `A.get` for arrayGet, where the file imports `array` under the qualifier `A`.
+importedMember : Env -> String -> (String, List String) -> Option String
+importedMember env n (mid, vals) = match joinedMember mid n
+  Some member if contains member vals =>
+    Some (qualifiedLocal (qualifierHere env mid) member)
+  _ => None
+
+-- `get` for the module `array` and the name arrayGet.
+joinedMember : String -> String -> Option String
+joinedMember mid n = memberAfter (lowerFirst (moduleQualifier mid)) n
+
+-- The qualifier of the imported module [mid]: the alias the file gave it, if any.
+qualifierHere : Env -> String -> String
+qualifierHere env mid =
+  optionOrElse
+    (_ => moduleQualifier mid)
+    (map fst (find (row => snd row == mid) env.aliasModules))
+
+-- `length` for listLength: the prelude's function over a container of its own.
+containerMember : Env -> Scope -> String -> Option String
+containerMember env scope n =
+  findMap
+    (t => andThen (memberAfter t n) (scopedMember env scope))
+    ["list", "option", "result", "array"]
+
+-- [member], when it is in scope and not as a name the file binds.
+scopedMember : Env -> Scope -> String -> Option String
+scopedMember env scope member =
+  if lookupValue env scope member && not (localBinding env scope member) then
+    Some member
+  else
+    None
+
+-- [err], an error of the name before `.member`, with what the member says of it: a
+-- module written as a value, another language's name for one, or a qualifier that no
+-- import binds, which is no occurrence of a type or constructor of its name.
+export
+receiverError : Env -> Scope -> String -> ResError -> ResError
+receiverError env _ member (UnboundVariableIsModule n _ l) =
+  let named =
+    andThen (env.exportsOf n) (exp => memberOf (qualifierHere env n) exp member)
+  match named
+    Some name => UnboundVariableIsModule n (QualifiedMember name) l
+    None => match scopedMember env emptyScope member
+      Some name => UnboundVariableIsModule n (ScopedMember name) l
+      None => UnboundVariableIsModule n NoMember l
+receiverError env scope member (TypeAsValue n False l) =
+  unboundReceiver env scope member n l None
+receiverError env scope member (UnboundVariable n l s | Within NearOwnName (UnboundVariable n l s)) =
+  unboundReceiver env scope member n l s
+receiverError env scope member (err@(AbstractCtorImport _ _ _ _ | AbstractCtorUnbound _ _ _ | TypeOnlyCtor _ _ _ _ | CtorTypeNotImported _ _ _ | NewtypeCtorUnbound _ _)) =
+  Within (Receiver member (scopedMember env scope member)) err
+receiverError _ _ _ err = err
+
+unboundReceiver : Env ->
+  Scope ->
+  String ->
+  String ->
+  Option Loc ->
+  Option String ->
+  ResError
+unboundReceiver env scope member n l near = match foreignQualifier env n member
+  Some name => UnboundVariable (qualifiedLocal n member) l (Some name)
+  None =>
+    Within
+      (Receiver member (scopedMember env scope member))
+      (UnboundVariable n l near)
+
+-- `String.replaceAll` for `Str.replace`, where the file imports `string`.
+foreignQualifier : Env -> String -> String -> Option String
+foreignQualifier env n member = do
+  t <- lookupAssoc n foreignTypeAliases
+  findMap
+    (row =>
+      if moduleQualifier (fst row) == t then
+        andThen (env.exportsOf (fst row)) (exp =>
+          memberOf (qualifierHere env (fst row)) exp member)
+      else
+        None)
+    env.importedModuleValues
+
+-- [member] under the qualifier [q] of the module [exp], or the module's own name for
+-- what another language calls so.
+memberOf : String -> ModuleExports -> String -> Option String
+memberOf q exp member =
+  map (qualifiedLocal q) (exportFor exp.modId exp.expValues member)
+
+-- The name among [exported], values of the module [mid], that [member] means.
+exportFor : String -> List String -> String -> Option String
+exportFor mid exported member =
+  if contains member exported then
+    Some member
+  else
+    aliasAmong mid exported member
 
 -- The driver's post-pass over a module's resolve errors: an
 -- `UnboundVariable` or an `UnknownType` whose name a module of `exports`
@@ -335,10 +462,18 @@ unexportedBareErrors cur env scope n = match renamedIn env n
 -- import, and is left as it is.
 export
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
-withStdlibExports [] errs = errs
 withStdlibExports exports errs = map (hintFromExports exports) errs
 
 hintFromExports : List (String, List String) -> ResError -> ResError
+hintFromExports exports (Within (Receiver member scoped) err) =
+  receiverHint exports member scoped err
+hintFromExports exports (Within NearOwnName (UnboundVariable n l s)) =
+  match hintFromExports exports (UnboundVariable n l None)
+    UnboundVariable _ _ _ => UnboundVariable n l s
+    UnboundVariableRenamed _ sug _ _ if S.contains "." sug =>
+      UnboundVariable n l s
+    hinted => hinted
+hintFromExports _ (Within NearOwnName err) = err
 hintFromExports exports (UnboundVariable n l s)
   | spellingNs n
     == NsCtor = match filter (m => moduleQualifier m == n) (map fst exports)
@@ -348,9 +483,20 @@ hintFromExports exports (UnboundVariable n l s)
     UnboundVariableIsUnimportedModule
       n
       (sortUniqS (flatMap (matchesExport n) exports))
+      NoMember
       l
   | otherwise = match sortUniqS (flatMap (matchesExport n) exports)
-    [] => renamedHint exports n l s
+    [] => match renamedHint exports n l
+      Some hinted => hinted
+      None if any (S.contains ".") s => UnboundVariable n l s
+      None => match filterMap (memberHome n) exports
+        [] => UnboundVariable n l s
+        (mid, member) :: _ =>
+          UnboundVariableRenamed
+            n
+            (qualifiedLocal (moduleQualifier mid) member)
+            [mid]
+            l
     mods => UnboundVariableExported n mods l
 hintFromExports exports (UnboundVariableExported n imported l) =
   let others = sortUniqS (flatMap (matchesExport n) exports)
@@ -386,7 +532,93 @@ hintFromExports exports (InternalExternAccess n cls l) =
   match publicTwin exports n
     Some (mid, member) => InternalExternWrapped n mid member l
     None => InternalExternAccess n cls l
-hintFromExports _ e = e
+hintFromExports exports e = match withheldType e
+  Some (t, m) if any (row => fst row == m && contains t (snd row)) exports =>
+    Within InLibrary e
+  _ => e
+
+-- The type and the module of an error that says the module exports the type abstractly.
+withheldType : ResError -> Option (String, String)
+withheldType (AbstractCtorUnbound n m _) = Some (dottedBare n, m)
+withheldType (AbstractCtorImport _ t m _) = Some (t, m)
+withheldType (AbstractFieldUse _ t m _) = Some (t, m)
+withheldType (NoExportedConstructors t m _ (Some (d, DeclAbstractData)))
+  | d == m = Some (t, m)
+withheldType _ = None
+
+-- The module [row] is of and its member, where [n] is the two joined (arrayGet).
+memberHome : String -> (String, List String) -> Option (String, String)
+memberHome n (mid, vals) = match joinedMember mid n
+  Some member if contains member vals => Some (mid, member)
+  _ => None
+
+-- [err], the error of a name before `.member`, read as a name for a module of
+-- [exports]; [scoped] is the member when it is in scope.
+receiverHint : List (String, List String) ->
+  String ->
+  Option String ->
+  ResError ->
+  ResError
+receiverHint exports member scoped (err@(UnboundVariable n l _)) =
+  match hintFromExports exports err
+    UnboundVariable _ _ _ =>
+      let hint = do
+        t <- lookupAssoc n foreignTypeAliases
+        findMap (foreignQualifierHint n l member t) exports
+      optionOr err hint
+    UnboundVariableIsUnimportedModule _ ms _ at =>
+      let exported =
+        andThen (lookupAssoc n exports) (vals => exportFor n vals member)
+      let found = match (exported, scoped)
+        (Some name, _) =>
+          QualifiedMember (qualifiedLocal (moduleQualifier n) name)
+        (None, Some name) => ScopedMember name
+        _ => NoMember
+      UnboundVariableIsUnimportedModule n ms found at
+    hinted => hinted
+receiverHint exports member _ err =
+  let qualifying q =
+    exports
+      |> filter ((mid, vals) =>
+        moduleQualifier mid == q && contains member vals)
+      |> map fst
+  let hint = do
+    q <- resErrorReceiver err
+    match qualifying q
+      [] => None
+      mods =>
+        let unbound = UnboundVariable q (resErrorLoc err) None
+        Some (UnboundQualifier q (sortUniqS mods) unbound)
+  optionOrElse (_ => hintFromExports exports err) hint
+
+-- The name a constructor error reports, when it stood before a `.member`.
+resErrorReceiver : ResError -> Option String
+resErrorReceiver (AbstractCtorImport n _ _ _) = Some n
+resErrorReceiver (AbstractCtorUnbound n _ _) = Some n
+resErrorReceiver (TypeOnlyCtor n _ _ _) = Some n
+resErrorReceiver (CtorTypeNotImported n _ _) = Some n
+resErrorReceiver (NewtypeCtorUnbound n _) = Some n
+resErrorReceiver _ = None
+
+-- `String.replaceAll` of `string` for `Str.replace`, and the qualifier alone where the
+-- module has no such member.
+foreignQualifierHint : String ->
+  Option Loc ->
+  String ->
+  String ->
+  (String, List String) ->
+  Option ResError
+foreignQualifierHint n l member t (mid, vals)
+  | moduleQualifier mid /= t = None
+  | otherwise = match exportFor mid vals member
+    Some name =>
+      Some
+        (UnboundVariableRenamed
+          (qualifiedLocal n member)
+          (qualifiedLocal t name)
+          [mid]
+          l)
+    None => Some (UnboundVariableRenamed n t [mid] l)
 
 -- `Q.name` as its qualifier and its name.
 qualifiedParts : String -> Option (String, String)
@@ -399,15 +631,13 @@ qualifiedParts n = match splitOnChar '.' n
 renamedHint : List (String, List String) ->
   String ->
   Option Loc ->
-  Option String ->
-  ResError
-renamedHint exports n l s = match lookupAssoc n libraryRenames
-  None => UnboundVariable n l s
-  Some (sug, homes) =>
-    let exporters = sortUniqS (flatMap (matchesExport sug) exports)
-    match filter (m => contains m homes) exporters
-      [] => UnboundVariable n l s
-      mods => UnboundVariableRenamed n sug mods l
+  Option ResError
+renamedHint exports n l = do
+  (sug, homes) <- lookupAssoc n libraryRenames
+  let exporters = sortUniqS (flatMap (matchesExport sug) exports)
+  match filter (m => contains m homes) exporters
+    [] => None
+    mods => Some (UnboundVariableRenamed n sug mods l)
 
 -- The library's spelling of `n` and the imported modules that export it.
 renamedIn : Env -> String -> Option (String, List String)
@@ -430,8 +660,14 @@ hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
   [_] => match lookupAssoc n libraryRenames
     Some (sug, _) => [n, sug]
-    None => [n]
+    None => n :: (if startsUpper n then [] else memberGuesses n)
   _ => []
+hintableName (Within (Receiver member _) err) =
+  let receivers = match err
+    UnboundVariable n _ _ => [n] ++ toList (lookupAssoc n foreignTypeAliases)
+    _ => toList (resErrorReceiver err) ++ hintableName err
+  receivers ++ [member] ++ aliasTargets member
+hintableName (Within NearOwnName err) = hintableName err
 hintableName (UnboundVariableExported n _ _) = [n]
 hintableName (UnknownType n _ _) = match qualifiedParts n
   Some (q, member) => [q, member]
@@ -439,7 +675,7 @@ hintableName (UnknownType n _ _) = match qualifiedParts n
 hintableName (UnknownTypeExported n _ _) = [n]
 hintableName (InternalExternAccess n _ _) = memberGuesses n
 hintableName (PrivateNameAccess n _ _ None) = [n]
-hintableName _ = []
+hintableName e = toList (map fst (withheldType e))
 
 -- The value names a module's own declarations export: the direct half of
 -- `buildExports`' `expValues`, read from the parsed decls alone, with no `Env`.

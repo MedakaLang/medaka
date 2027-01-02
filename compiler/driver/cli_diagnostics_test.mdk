@@ -4522,3 +4522,354 @@ test "an argument in the place of another is one mismatch, not one for each read
         """,
       ),
     ]
+
+-- ── a hint that is followed ───────────────────────────────────────────────
+
+-- The headlines and helps of `check` on [src], without the file's name.
+saysWithHelp : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+saysWithHelp src expected =
+  lines ["error: ", "  help: "] [("main.mdk", src)] expected
+
+-- [src] is a program some hint tells its reader to write.
+followed : String -> <Exec, IO, FileRead, FileWrite> Expectation
+followed src = headlines [("main.mdk", src)] []
+
+test "a module written as a value is answered with the member's spelling" = expectEach
+  [
+    (
+      "imported",
+      saysWithHelp
+        """
+        import list
+        import string as S
+
+        a = list.length [1]
+        b = list.sort [2, 1]
+        c = string.toUpper "x"
+        d = list.nosuch 1
+        """
+        [
+          "error: main.mdk:4:4: unbound variable `list`: `list` is an imported module, not a value; write `length`",
+          "error: main.mdk:5:4: unbound variable `list`: `list` is an imported module, not a value; write `List.sort`",
+          "error: main.mdk:6:4: unbound variable `string`: `string` is an imported module, not a value; write `S.toUpper`",
+          "error: main.mdk:7:4: unbound variable `list`: `list` is an imported module, not a value; a name of it is written `List.name`, or bound by `import list.{name}`",
+        ],
+    ),
+    (
+      "not imported",
+      saysWithHelp """
+        a = list.length [1]
+        b = list.sort [2, 1]
+        """ [
+        "error: main.mdk:1:4: unbound variable `list`: `list` is a module, not a value, and does not define `length`; write `length` alone",
+        "error: main.mdk:2:4: unbound variable `list`: `list` is a module this file does not import; write `import list` and `List.sort`, or `import list.{sort}` to bind the name alone",
+      ],
+    ),
+    (
+      "the file's own `length` is not offered for the module's",
+      saysWithHelp
+        """
+        import list
+
+        length : Int -> Int
+        length n = n
+
+        a = list.length [1]
+        """
+        [
+          "error: main.mdk:6:4: unbound variable `list`: `list` is an imported module, not a value; a name of it is written `List.name`, or bound by `import list.{name}`",
+        ],
+    ),
+    (
+      "followed",
+      followed
+        """
+        import list
+        import string as S
+
+        main = println (debug (length [1], List.sort [2, 1], S.toUpper "x"))
+        """,
+    ),
+  ]
+
+test "a type written as a value is said to be a type" = expectEach [
+  (
+    "in an expression and in a pattern",
+    saysWithHelp
+      """
+      data Colour = Red | Blue
+
+      a n = Unit
+      b = Colour
+      c x = match x
+        Unit => 1
+      """
+      [
+        "error: main.mdk:3:6: unbound variable `Unit`: `Unit` is a type, not a value; its value is written `()`",
+        "error: main.mdk:4:4: unbound variable `Colour`: `Colour` is a type, not a value",
+        "error: main.mdk:6:2: unknown constructor `Unit`: `Unit` is a type, not a value; its value is written `()`",
+      ],
+  ),
+  (
+    "before a member it is a qualifier",
+    saysWithHelp "a = Int.parse \"3\"\n" [
+      "error: main.mdk:1:4: unbound variable `Int`",
+      "  help: add `import int`, which binds the qualifier `Int`",
+    ],
+  ),
+  (
+    "a constructor of `Rep` and an internal primitive are no candidates",
+    saysWithHelp "a = RUni\n" ["error: main.mdk:1:4: unbound variable `RUni`"],
+  ),
+]
+
+test "a module's name joined to its member is answered with the qualified name" = expectEach
+  [
+    (
+      "no import",
+      saysWithHelp
+        """
+        a = arrayGet 0 [|1|]
+        b = listReverse [1]
+        c = listLength [1]
+        """
+        [
+          "error: main.mdk:1:4: unbound variable `arrayGet`",
+          "  help: did you mean `Array.get`? add `import array`",
+          "error: main.mdk:2:4: unbound variable `listReverse`",
+          "  help: did you mean `List.reverse`? add `import list`",
+          "error: main.mdk:3:4: unbound variable `listLength`",
+          "  help: did you mean `length`?",
+        ],
+    ),
+    (
+      "under an alias",
+      saysWithHelp """
+import array as A
+
+a = arrayGet 0 [|1|]
+""" [
+        "error: main.mdk:3:4: unbound variable `arrayGet`",
+        "  help: did you mean `A.get`?",
+      ],
+    ),
+    (
+      "a near name of the file's own comes first",
+      saysWithHelp
+        """
+        arrayGett : Int -> Int
+        arrayGett n = n
+
+        a = arrayGet 1
+        """
+        [
+          "error: main.mdk:4:4: unbound variable `arrayGet`",
+          "  help: did you mean `arrayGett`?",
+        ],
+    ),
+    (
+      "followed",
+      followed
+        """
+        import array as A
+        import list
+
+        main = println (debug (A.get 0 [|1|], List.reverse [1], length [1]))
+        """,
+    ),
+  ]
+
+test "a member that another module holds is answered with a call" = expectEach [
+  (
+    "imported by name",
+    saysWithHelp
+      """
+      import async.{spawn}
+      import fs.{readDir}
+      import json.{getField}
+      import process.{options}
+      import string.{joinWith, parseFloat, replace, toInt}
+      """
+      [
+        "error: main.mdk:1:14: module `async` has no export `spawn`",
+        "  help: `Scope.spawn owner task` of `import async.scope` starts a task in the scope `owner`, which `scope (owner => …)` opens",
+        "error: main.mdk:2:11: module `fs` has no export `readDir`",
+        "  help: did you mean `listDir`?",
+        "error: main.mdk:3:13: module `json` has no export `getField`",
+        "  help: did you mean `get`?",
+        "error: main.mdk:4:16: module `process` has no export `options`",
+        "  help: did you mean `spawnOptions`?",
+        "error: main.mdk:5:15: module `string` has no export `joinWith`",
+        "  help: did you mean `join`?",
+        "error: main.mdk:5:25: module `string` has no export `parseFloat`",
+        "  help: `Float.parse s` of `import float` reads a `Float` from a `String`",
+        "error: main.mdk:5:37: module `string` has no export `replace`",
+        "  help: did you mean `replaceAll`? `replaceFirst` replaces the first occurrence alone",
+        "error: main.mdk:5:46: module `string` has no export `toInt`",
+        "  help: `Int.parse s` of `import int` reads an `Int` from a `String`",
+      ],
+  ),
+  (
+    "under a qualifier, and unqualified",
+    saysWithHelp
+      """
+      import string
+
+      a = String.toInt "1"
+      b = String.replace "a" "b" "c"
+      c = optionToList (Some 1)
+      d = maybeToList (Some 1)
+      """
+      [
+        "error: main.mdk:3:4: unbound variable `String.toInt`: module `string` has no export `toInt`",
+        "  help: `Int.parse s` of `import int` reads an `Int` from a `String`",
+        "error: main.mdk:4:4: unbound variable `String.replace`: module `string` has no export `replace`",
+        "  help: did you mean `String.replaceAll`? `replaceFirst` replaces the first occurrence alone",
+        "error: main.mdk:5:4: unbound variable `optionToList`",
+        "  help: did you mean `toList`?",
+        "error: main.mdk:6:4: unbound variable `maybeToList`",
+        "  help: did you mean `toList`? (Haskell's `maybeToList` is `toList` in Medaka)",
+      ],
+  ),
+  (
+    "another language's name for the module",
+    saysWithHelp "a = Str.replace \"a\" \"b\" \"c\"\n" [
+      "error: main.mdk:1:4: unbound variable `Str.replace`",
+      "  help: did you mean `String.replaceAll`? add `import string`; `replaceFirst` replaces the first occurrence alone",
+    ],
+  ),
+  (
+    "followed",
+    followed
+      """
+      import float
+      import fs.{listDir}
+      import int
+      import json.{get}
+      import process.{spawnOptions}
+      import string.{join}
+      import string
+
+      parsed = (Int.parse "1", Float.parse "1.5", toList (Some 1))
+
+      replaced =
+        String.replaceAll "a" "b" "c" ++ String.replaceFirst "a" "b" "c"
+
+      field = get "a"
+
+      options = spawnOptions
+
+      main =
+        println (debug parsed ++ replaced ++ join "," ["a"])
+        println (isOk (listDir "."))
+      """,
+  ),
+]
+
+test "`Scope.spawn` without its module is answered with the import" =
+  let program imports =
+    """
+    import async.{Async, liftIO, scope\{imports}
+
+    say : String -> Async <Stdout | e> Unit
+    say s = liftIO (_ => putStrLn s)
+
+    main : Async <Stdout> Unit
+    main = scope (owner => defer
+      Scope.spawn owner (say "a")
+      say "b")
+    """
+  let missing = [
+    "error: main.mdk:8:2: unbound variable `Scope`",
+    "  help: add `import async.scope`, which binds the qualifier `Scope`",
+  ]
+  expectEach [
+    ("the type not imported", saysWithHelp (program "}") missing),
+    ("the type imported", saysWithHelp (program ", Scope}") missing),
+    ("followed", followed (program "}\nimport async.scope")),
+    (
+      "a constructor of the library's type",
+      saysWithHelp """
+import async.{Scope(..)}
+
+a = 1
+""" [
+        "error: main.mdk:1:14: `Scope` exports no constructors from module `async`, which exports it abstractly; remove `(..)`",
+      ],
+    ),
+  ]
+
+test "a `do` block of plain statements is told to be a plain block" = expectEach
+  [
+    (
+      "every statement is plain",
+      saysWithHelp """
+main = do
+  println 1
+  println 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`",
+      ],
+    ),
+    (
+      "a later statement is an `Option`",
+      saysWithHelp """
+main () = do
+  println 1
+  Some 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+      ],
+    ),
+    ("followed", followed """
+main =
+  println 1
+  println 2
+"""),
+  ]
+
+test "`forEach` of a function that returns `Unit` is answered with `each`" = expectEach
+  [
+    (
+      "the prelude's",
+      saysWithHelp "main = forEach println [1, 2]\n" [
+        "error: main.mdk:1:15: type mismatch: a Unit vs Unit",
+        "  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`",
+      ],
+    ),
+    ("followed", followed "main = each println [1, 2]\n"),
+  ]
+
+test "a statement read as an argument inside brackets is told so" =
+  let statements body =
+    """
+    say : String -> Int -> <Stdout> Unit
+    say s n = println (s ++ debug n)
+
+    twice : (Int -> <Stdout> Unit) -> <Stdout> Unit
+    twice f =
+      f 1
+      f 2
+
+    main = twice (n =>\{body}
+    """
+  expectEach [
+    (
+      "on the line of the `=>`",
+      saysWithHelp (statements " say \"a\" n\n  say \"b\" n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+        "  help: `say` on line 10 is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own",
+      ],
+    ),
+    (
+      "one argument too many on a single line",
+      saysWithHelp (statements " say \"a\" n n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+      ],
+    ),
+    ("followed", followed (statements "\n  say \"a\" n\n  say \"b\" n)")),
+  ]

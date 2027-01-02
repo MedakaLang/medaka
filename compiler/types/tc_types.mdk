@@ -679,12 +679,13 @@ public export data TcEnv = TcEnv {
 }
 
 -- A chain lowered from a `do` block: the block's place, whether the block is a `defer`'s,
--- and whether each of the block's two reports was made, so that a later mismatch
+-- the chain itself, and whether each of the block's two reports was made, so that a later mismatch
 -- in the same chain is reported plainly.  The `EDoOrigin` arm mints it, and a nested chain
 -- mints its own.
 public export data DoCtx = DoCtx {
   doLoc : Loc,
   doDeferred : Bool,
+  doChain : Expr,
   doReported : Ref Bool,
   doUnitReported : Ref Bool,  -- whether a `Unit` statement of the block was reported
 }

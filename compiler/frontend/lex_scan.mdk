@@ -7,6 +7,7 @@ import frontend.lex_literal.{
   dedentTripleInterp
 }
 import frontend.lex_number.{readNumber, missingWhole}
+import list.{reverse}
 import support.char.{
   isSp, isTab, isNL, isCR, isQuote, isApos, isBackslash, isBacktick, isSpace,
   isDigit, isLower, isUpper, isAlnum
@@ -481,6 +482,8 @@ scanSingle cursor src pos '.'
   | isBareFraction src pos = fail cursor (missingWhole src pos)
 scanSingle cursor src pos c = match singleOp src pos c
   Some token => emit cursor token pos (pos + 1)
+  None if c == '\\' && isQuote (charAt src (pos + 1)) =>
+    fail cursor (escapedQuote src pos !cursor.cursorFrame)
   None => fail cursor (notAnOperator src pos c)
 
 singleOp : Array Char -> Int -> Char -> Option Token
@@ -534,6 +537,49 @@ afterExpr src pos = pos > 0 && endsExpr (charAt src (pos - 1))
 
 endsExpr : Char -> Bool
 endsExpr c = isAlnum c || c == ')' || c == ']' || c == '"'
+
+escapedQuote : Array Char -> Int -> LexFrame -> LexError
+escapedQuote src pos frame =
+  let problem = match frame
+    CodeFrame => EscapedQuote False None
+    HoleFrame _ _ _ _ => EscapedQuote True (plainQuoted src pos)
+  LexError problem pos (pos + 2)
+
+-- The hole around the `\"` at [pos], as written and with plain quotes, and how far
+-- before [pos] it starts.  None where its ends cannot be told: a string or a line
+-- break before [pos], or text after it that does not read as strings so quoted.
+plainQuoted : Array Char -> Int -> Option (String, String, Int)
+plainQuoted src pos = do
+  start <- holeStart (pos - 1) 0
+  (end, inner) <- unescaped pos 0 False []
+  let old = copyCharRange src start end
+  let new =
+    copyCharRange src start pos
+      ++ stringFromChars (arrayFromList (reverse inner))
+  pure (old, new, pos - start)
+  where
+    holeStart i depth = match charAt src i
+      _ if i <= 0 => None
+      '"' => None
+      '\n' => None
+      '}' => holeStart (i - 1) (depth + 1)
+      '{' if depth > 0 => holeStart (i - 1) (depth - 1)
+      '{' => if charAt src (i - 1) == '\\' then Some (i - 1) else None
+      _ => holeStart (i - 1) depth
+    unescaped i depth inString acc = match charAt src i
+      _ if i >= arrayLength src => None
+      '\n' => None
+      '"' => None
+      '\\' if isQuote (charAt src (i + 1)) =>
+        unescaped (i + 2) depth (not inString) ('"' :: acc)
+      '\\' if not inString || elem (charAt src (i + 1)) ['\\', '{'] => None
+      '{' if not inString => unescaped (i + 1) (depth + 1) inString ('{' :: acc)
+      '}' if not inString =>
+        if depth == 0 then
+          Some (i + 1, '}' :: acc)
+        else
+          unescaped (i + 1) (depth - 1) inString ('}' :: acc)
+      c => unescaped (i + 1) depth inString (c :: acc)
 
 -- What to write in place of a character that begins no token.
 notAnOperator : Array Char -> Int -> Char -> LexError

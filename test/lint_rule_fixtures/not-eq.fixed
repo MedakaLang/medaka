@@ -115,15 +115,12 @@ test "a non-test rule does not reach a test body" = 1 /= 2
 -- expect-next-line rule-not-eq
 notEqDef a = a /= 1
 
--- A `not` the file rebinds is not the prelude's, so the call is reported and
--- the source left alone (#4662): the fix would otherwise change what a local
--- `not` computes.  The binding may be a `where` function or a parameter.
--- expect-next-line rule-not-eq unfixed
+-- NEGATIVE: a `not` the file rebinds is not the prelude's.  The binding may be a
+-- `where` function or a parameter.
 reboundWhere n = not (n == 3)
   where
     not b = b
 
--- expect-next-line rule-not-eq unfixed
 reboundParam not n = not (n == 3)
 
 -- The prelude's `not` in the same file is still rewritten.
@@ -158,11 +155,9 @@ commentOutside a b =
 -- lint-disable-next-line rule-not-eq
 suppressed a b = not (a == b)
 
--- A `not` bound by a local `let` is the file's own, like a `where` one: the
--- finding stays, the source is left alone.
+-- NEGATIVE: a `not` bound by a local `let` is the file's own, like a `where` one.
 reboundLet n =
   let not = id
-  -- expect-next-line rule-not-eq unfixed
   not (n == 3)
 
 -- The nearest binder of the use decides: the `not` here is the prelude's

@@ -61,6 +61,7 @@ haskellValueAliases = [
   ("getLine", "readLine"),
   ("getContents", "readAll"),
   ("getArgs", "args"),
+  ("maybeToList", "toList"),
 ]
 
 -- A prelude value as Python, JavaScript, Rust, Scala, Elm, OCaml or the shell names
@@ -115,6 +116,7 @@ foreignValueAliases = [
   ("withDefault", "optionOr"),
   ("toResult", "okOr"),
   ("fromResult", "toOption"),
+  ("optionToList", "toList"),
   ("true", "True"),
   ("false", "False"),
 ]
@@ -207,7 +209,16 @@ libraryRenames = [
   ("int_of_string", ("parse", ["int"])),
   ("parseFloat", ("parse", ["float"])),
   ("float_of_string", ("parse", ["float"])),
+  ("replace", ("replaceAll", ["string"])),
+  ("joinWith", ("join", ["string"])),
   ("listDirectory", ("listDir", ["fs"])),
+  ("readDir", ("listDir", ["fs"])),
+  ("readdir", ("listDir", ["fs"])),
+  ("listdir", ("listDir", ["fs"])),
+  ("options", ("spawnOptions", ["process"])),
+  ("defaultOptions", ("spawnOptions", ["process"])),
+  ("defaultSpawnOptions", ("spawnOptions", ["process"])),
+  ("getField", ("get", ["json"])),
   ("hd", ("head", ["list"])),
   ("tl", ("tail", ["list"])),
   ("rev", ("reverse", ["list"])),
@@ -344,9 +355,56 @@ memberAliases = [
   ("isabs", "isAbsolute"),
   ("parent", "dirname"),
   ("name", "basename"),
+  ("replace", "replaceAll"),
   ("replace", "replaceFirst"),
   ("mustCompile", "compileOrPanic"),
 ]
+
+-- A name written against one module for what another module does, possibly under
+-- another name: (the module written, the name written) and how it is called here.  A
+-- same-named export elsewhere may be another function, or take other arguments, so
+-- the answer shows a call.
+memberCalls : List ((String, String), String)
+memberCalls = [
+  (("string", "toInt"), parseIntCall),
+  (("string", "parseInt"), parseIntCall),
+  (("string", "toFloat"), parseFloatCall),
+  (("string", "parseFloat"), parseFloatCall),
+  (
+    ("async", "spawn"),
+    "`Scope.spawn owner task` of `import async.scope` starts a task in the scope `owner`, which `scope (owner => …)` opens",
+  ),
+]
+
+parseIntCall : String
+parseIntCall = "`Int.parse s` of `import int` reads an `Int` from a `String`"
+
+parseFloatCall : String
+parseFloatCall =
+  "`Float.parse s` of `import float` reads a `Float` from a `String`"
+
+{- | How what the name [written] means in module [mid] is called, when another
+   module holds it. -}
+export
+callElsewhere : String -> String -> Option String
+callElsewhere mid written =
+  map snd (find (row => fst row == (mid, written)) memberCalls)
+
+-- What a name written has that the one suggested for it may not say: (the name
+-- written, the one suggested) and the note.
+suggestionNotes : List ((String, String), String)
+suggestionNotes = [
+  (
+    ("replace", "replaceAll"),
+    "`replaceFirst` replaces the first occurrence alone",
+  ),
+]
+
+{- | The note on suggesting [sug] for [written]. -}
+export
+suggestionNote : String -> String -> Option String
+suggestionNote written sug =
+  map snd (find (row => fst row == (written, sug)) suggestionNotes)
 
 {- | Another language's name for an export of module `mid`, each with the name
    the module would export: the rows that answer a name written against that
@@ -360,6 +418,16 @@ exportAliases mid =
     ++ haskellTypeAliases
     ++ memberAliases
     ++ renamesMeantIn mid
+
+{- | The names some module may export for what [written] means in `exportAliases`. -}
+export
+aliasTargets : String -> List String
+aliasTargets written =
+  haskellValueAliases
+      ++ memberAliases
+      ++ map ((name, (sug, _)) => (name, sug)) libraryRenames
+    |> filter (row => fst row == written)
+    |> map snd
 
 {- | The rows whose right-hand name is the prelude's. -}
 export

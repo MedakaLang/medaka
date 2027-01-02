@@ -5,7 +5,7 @@ error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2
   |
 2 |   let r : Int = forEach (x => println x) [1]
   |                         ^
-  help: `a Unit` is a value whose type implements `Thenable`, and `Unit` is not
+  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`
 error: test/error_quality_fixtures/typecheck/thenable_value_into_plain_let.mdk:2:16: type mismatch: a Unit vs Int [T-TYPE-MISMATCH]
   |
 2 |   let r : Int = forEach (x => println x) [1]

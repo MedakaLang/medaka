@@ -6,9 +6,10 @@
 -- Closure rule: this module may not import `tc_unify` or a module above it.
 
 import types.tc_diag_text.{
-  constrainedApplicationText, deferRequiresMonadMsg, doRequiresMonadMsg,
-  elselessIfHelp, appendsNumber, interpolateHelp, mismatchSides,
-  sameSpellingHint, shapeMismatchHint, functionValueHint, typeMismatchMsg
+  builtinHeadIs, constrainedApplicationText, deferRequiresMonadMsg,
+  doRequiresMonadMsg, unitTwinText, elselessIfHelp, appendsNumber,
+  interpolateHelp, mismatchSides, sameSpellingHint, shapeMismatchHint,
+  functionValueHint, typeMismatchMsg
 }
 import types.tc_types.{ArgumentRead(..), DynCtx(..), DoCtx, ModuleCtx}
 import types.tc_diag.{
@@ -76,7 +77,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
     pushMismatchOncePerExpr dyn a b (Some elselessIfHelp) None
   Some JoinAppend if appendsNumber a b =>
     pushMismatchOncePerExpr dyn a b (Some interpolateHelp) None
-  _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
+  _ => match (activeDo dyn, constrainedApplicationHelp dyn a b)
     (None, Some help) => pushMismatchOncePerExpr dyn a b (Some help) None
     _ => typeMismatchReportRest dyn a b
 
@@ -86,12 +87,18 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
 -- applied side is a value of a type implementing them and the other side is
 -- not.  `unify` has no expected/actual role, and the same pair arises with the
 -- applied side on either, so the text names neither side as the position.
-constrainedApplicationHelp : ModuleCtx -> Mono -> Mono -> Option String
-constrainedApplicationHelp mctx a b =
+constrainedApplicationHelp : DynCtx -> Mono -> Mono -> Option String
+constrainedApplicationHelp dyn a b =
+  let mctx = dyn.dcModule
   map
     ((app, plain, ifaces) =>
       let (applied, bare) = mismatchSides (typeScopeHere mctx) app plain
-      constrainedApplicationText applied bare ifaces)
+      let twin =
+        if builtinHeadIs "Unit" plain then
+          andThen dyn.dcCallee unitTwinText
+        else
+          None
+      optionOrElse (_ => constrainedApplicationText applied bare ifaces) twin)
     (orElseOpt (appliedVarIfaces mctx a b) (appliedVarIfaces mctx b a))
 
 appliedVarIfaces : ModuleCtx -> Mono -> Mono -> Option (Mono, Mono, List String)

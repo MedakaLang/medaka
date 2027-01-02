@@ -240,6 +240,7 @@ inDoChain env l e =
   let doCtx = DoCtx {
     doLoc = l,
     doDeferred = doChainIsDeferred e,
+    doChain = e,
     doReported = Ref False,
     doUnitReported = Ref False,
   }

@@ -1,5 +1,7 @@
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import frontend.parse_diagnostic.{diagnosticCode, renderParseDiagnostic}
+import frontend.parse_diagnostic.{
+  diagnosticCode, diagnosticHelp, renderParseDiagnostic
+}
 import frontend.parse_locate.{LexedText(..)}
 import frontend.parse_prescan.{prescanDiagnostic}
 import support.diag_codes.{codeText}
@@ -68,6 +70,89 @@ test "prescan leaves a deref of a deref and a composition alone" =
     (map
       (src => (src, expectNone (hintSummary src)))
       ["main = !!r", "main = a + !!r", "main = [!r, !!r]", "main = f >> g"])
+
+reservedWith : Option (String, String)
+reservedWith = Some (
+  "P-RESERVED-KEYWORD",
+  "`with` is a reserved keyword and cannot name a variable or pattern; rename it to `with_`",
+)
+
+removedRecWith : Option (String, String)
+removedRecWith = Some (
+  "P-PARSE",
+  "`let rec ... with` has been removed; define each binding as its own `let rec`",
+)
+
+test "`with` is the removed group only between two `let rec` bindings" =
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        ("with = 3\n", reservedWith),
+        ("with : Int\n", reservedWith),
+        ("f with = with + 1\n", reservedWith),
+        ("main = println (debug with)\n", reservedWith),
+        ("main = println \"\\{with}\"\n", reservedWith),
+        ("r = P { with = 3 }\n", reservedWith),
+        ("f = match with\n  _ => 1\n", reservedWith),
+        ("main =\n  let rec go with = 1\n  go 2\n", reservedWith),
+        ("main =\n  let rec go n = n\n  go with\n", reservedWith),
+        ("main =\n  let rec go n = n\n  with = 2\n", reservedWith),
+        ("main = let rec go n = g with n in go 2\n", reservedWith),
+        (
+          "main =\n  let rec go n = n with stop = 1 in println (go 2)\n",
+          removedRecWith,
+        ),
+        (
+          "main =\n  let rec go n = n\n  with stop (a, b) = 1\n  go 2\n",
+          removedRecWith,
+        ),
+        (
+          "main =\n  let rec go n =\n    n\n  with stop m = 1\n  go 2\n",
+          removedRecWith,
+        ),
+      ])
+
+test "a `\\\"` where a string begins is told how the string is written" =
+  let inHole =
+    "a string inside `\\{…}` is written with plain quotes, `\"`, not `\\\"`"
+  let summary src =
+    map
+      (d => (
+        codeText (diagnosticCode d),
+        renderParseDiagnostic d,
+        diagnosticHelp d,
+      ))
+      (prescanDiagnostic (lexed src (() => ())))
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual (Some expected) (summary src)))
+      [
+        (
+          r#"main = println "got \{label \"x y\" ++ \"}\"} done"#,
+          ("L-BAD-ESCAPE", inHole, Some r#"write `\{label "x y" ++ "}"}`"#),
+        ),
+        (
+          r#"main = println "got \{label \"x"#,
+          ("L-BAD-ESCAPE", inHole, None),
+        ),
+        (
+          r#"main = println \"x\""#,
+          (
+            "L-BAD-ESCAPE",
+            "a string begins and ends with a plain `\"`; `\\\"` stands for a quote only inside one",
+            None,
+          ),
+        ),
+        (
+          r#"main = map (\x -> x) xs"#,
+          (
+            "L-HS-LAMBDA",
+            "Medaka has no `\\x -> e` lambdas; write `x => e`",
+            None,
+          ),
+        ),
+      ])
 
 test "prescan accepts ordinary record names" =
   expectNone (hintSummary "record = 1")
