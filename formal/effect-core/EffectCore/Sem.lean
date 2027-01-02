@@ -64,7 +64,7 @@ theorem Row.empty_admits (δ : Nat → Auth) (η : Nat → CRow) (ev : Ev) :
     rw [Row.eval_admits_print]
     simp [Row.empty]
 
-theorem Row.le_sound {B : List Auth} {r s : Row} (h : Row.le B r s = true)
+theorem Row.le_sound {B : List Bound} {r s : Row} (h : Row.le B r s = true)
     {δ : Nat → Auth} (hδ : Bounded B δ) (η : Nat → CRow) (ev : Ev)
     (hr : (r.eval δ η).admits ev) : (s.eval δ η).admits ev := by
   simp only [Row.le, Bool.and_eq_true] at h
@@ -113,7 +113,7 @@ def E (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) (ρ : TEnv) (t :
 
 -- Subtyping.
 
-theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem Ty.subP_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) :
     ∀ (t1 t2 : Ty),
       (Ty.subP B true t1 t2 = true → ∀ v, V P δ η ρ t1 v → V P δ η ρ t2 v) ∧
@@ -186,12 +186,12 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     intro t2
     cases t2 <;> simp [Ty.subP, V]
 
-theorem Ty.sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem Ty.sub_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
     (hv : V P δ η ρ t1 v) : V P δ η ρ t2 v :=
   (Ty.subP_sound P hδ η ρ t1 t2).1 h v hv
 
-theorem Ty.meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem Ty.meet_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) {a1 a2 a : Ty} (h : Ty.meet B a1 a2 = some a) :
     (∀ v, V P δ η ρ a v → V P δ η ρ a1 v) ∧ (∀ v, V P δ η ρ a v → V P δ η ρ a2 v) := by
   unfold Ty.meet at h
@@ -215,7 +215,7 @@ theorem Ty.meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
           exact ⟨fun v hv => Ty.sub_sound P hδ η ρ hs.1 v hv, fun v hv => Ty.sub_sound P hδ η ρ hs.2 v hv⟩
         · cases h
 
-theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem Ty.lub_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) (ρ : TEnv) :
     ∀ (t1 t2 t : Ty), Ty.lub B t1 t2 = some t →
       (∀ v, V P δ η ρ t1 v → V P δ η ρ t v) ∧ (∀ v, V P δ η ρ t2 v → V P δ η ρ t v) := by
@@ -371,31 +371,52 @@ theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (σt : List 
   | data d as rs => intro v; simp [Ty.subst, V]
   | tapp f a _ _ => intro v; simp [Ty.subst, V]
 
-theorem boundsOk_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) :
-    ∀ (as : List ATm) (bs : List Auth), boundsOk B as bs = true →
+theorem ATm.eval_holds {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) {r : Range} {a : ATm}
+    (h : a.inRange B r = true) : r.holds (a.eval δ) = true := by
+  simp only [ATm.inRange, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  rcases h with h | ⟨hl, hv⟩
+  · subst h
+    simp [Range.holds, Range.has]
+  induction a with
+  | lit _ => exact hl
+  | var k =>
+    have := List.all_eq_true.mp hv k (by simp [ATm.vars])
+    cases hB : B[k]? with
+    | none => simp [hB] at this
+    | some b =>
+      simp only [hB] at this
+      exact Range.within_holds this (hδ k b hB).2
+  | join a b iha ihb =>
+    simp only [Range.holds, ATm.lits, ATm.vars, List.all_append, Bool.and_eq_true] at hl hv
+    simp only [ATm.eval, Range.holds, List.all_append, Bool.and_eq_true]
+    exact ⟨iha hl.1 hv.1, ihb hl.2 hv.2⟩
+
+theorem boundsOk_sound {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) :
+    ∀ (as : List ATm) (bs : List Bound), boundsOk B as bs = true →
       Bounded bs (fun k => (as.getD k ATm.bot).eval δ) := by
   intro as
   induction as with
   | nil =>
-    intro bs h k b hb t ht
+    intro bs h k b hb
     cases bs with
     | nil => simp at hb
     | cons _ _ => simp [boundsOk] at h
   | cons a as ih =>
-    intro bs h k b hb t ht
+    intro bs h k b hb
     cases bs with
     | nil => simp [boundsOk] at h
     | cons b0 bs =>
       simp only [boundsOk, Bool.and_eq_true] at h
-      obtain ⟨h0, hrest⟩ := h
+      obtain ⟨⟨h0, hr⟩, hrest⟩ := h
       cases k with
       | zero =>
         simp at hb
         subst hb
+        refine ⟨fun t ht => ?_, by simpa using ATm.eval_holds hδ hr⟩
         have := ATm.le_sound h0 hδ t (by simpa using ht)
         simpa [ATm.eval] using this
       | succ k =>
         simp at hb
-        exact ih bs hrest k b hb t (by simpa using ht)
+        simpa using ih bs hrest k b hb
 
 end EffectCore

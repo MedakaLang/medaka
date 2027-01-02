@@ -124,8 +124,9 @@ def tyS (paren : Bool) (t : Ty) : String := tyV false paren t
 def sigS (name : String) (fd : FunDef) : String :=
   match fd.param, fd.bounds with
   | .str (.var 0), [b] =>
-    let p := match prune b with
-      | [.pre []] => "(x0 : String)"
+    let p := match prune b.auth with
+      -- `L*`: the binder ranges over patterns.
+      | [.pre []] => if b.range == .any then "(x0 : String)" else "(x0 : String @" ++ label ++ "*)"
       | [p] => "(x0 : String @" ++ label ++ patS p ++ ")"
       | _ => "(x0 : String @?)"
     name ++ " : " ++ p ++ " -> " ++ rowS false fd.row ++ tyS false fd.res

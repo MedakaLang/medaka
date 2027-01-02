@@ -6,7 +6,7 @@ namespace EffectCore
 
 /-- A text appended to a variable's value keeps the variable's authority
     (the rule behind MedakaLang/medaka#3501). -/
-def catKeep (B : List Auth) : ATm → ATm → ATm
+def catKeep (B : List Bound) : ATm → ATm → ATm
   | .var k, _ => .var k
   | a, b => ATm.cat B a b
 

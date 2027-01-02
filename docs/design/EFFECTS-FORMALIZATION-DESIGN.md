@@ -471,8 +471,8 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      rules for the pattern are proved: the order, the appends, and the closure of
      an exact path to the pattern of everything beneath it, a `..` in it kept as
      written, which is the rule decided
-     on 2026-12-30 (of that one, that the pattern holds the path: the model has no
-     pattern-ranging binder to use it at). The three rules these replaced are each
+     on 2026-12-30 (that the pattern holds the path; the binder it is used at came
+     later, below). The three rules these replaced are each
      refuted by a text (`EffectCore/Refuted.lean`). The corpus gains #3636 and #6027
      and has 20 entries; 18 holes wait. A
      pattern-ranging binder, links and a generator that writes path patterns are not
@@ -532,6 +532,20 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      the two. Of the 24,000 with paths both accept 8,767, and 8,360 have such a run. These programs are weak evidence for the rules on
      appends, which the enumeration above tests: about one path program in ten has a
      function that appends to a parameter typed at a path.
+   - A binder over patterns, `(root : String @FileRead*)`, is in, in both orders. A
+     variable is declared with its range beside its bound, a use writes only patterns of
+     the range for it, and a text every pattern of the range keeps may follow its value
+     (`Range.keeps_sound`). Both soundness proofs stand as they were. The solver closes an
+     exact path that reaches such a binder, and what it writes is the checker's to judge.
+     On 48,000 programs from fresh seeds (16000000 to 18015999, 16,000 from each million)
+     both accept 18,551, both refuse 26,929, 16,576 have a run that leaves its row, and
+     the compiler accepts none of those and two the model refuses, each listed as a text
+     not seen and read: no read asks for the text in one, and the run refuses it in the
+     other. 10,172 of the
+     programs have such a binder, and in 3,879 a function uses one. One disagreement came before that run, and
+     changed the solver of the model: an ordinary binder passed to one over patterns is the
+     whole domain. The appends gain the binder's, and three shapes of the run-time
+     comparison pass their lead through one.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
    seeds for a pull request that reaches the compiler or the model (no required check).

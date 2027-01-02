@@ -420,7 +420,7 @@ def idString : Item :=
   .impl { iface := 0, bounds := [], heads := [strT], body := .lit (s "evil.com/x") }
 
 /-- 2: `visitP p = visit (idf p)`, with `visit` used at the authority `at_`. -/
-def visitVia (bounds : List Auth) (param : Ty) (row : Row) (at_ : ATm) : Item :=
+def visitVia (bounds : List Bound) (param : Ty) (row : Row) (at_ : ATm) : Item :=
   .fn { bounds, param, row, res := strT,
         body := .app (.fn 0 [at_] [] []) (.app (.fn 1 [] [] []) (.var 0)) }
 

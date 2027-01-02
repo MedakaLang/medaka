@@ -45,7 +45,7 @@ inductive Tm where
   deriving Repr
 
 structure FunDef where
-  bounds : List Auth
+  bounds : List Bound
   param : Ty
   row : Row
   res : Ty
@@ -149,12 +149,12 @@ def apply (P : List FunDef) (n : Nat) (fs : List Auth) (vf va : Val) : Res × Li
 
 /-- An `own` annotation may be pushed only where the site's row lies within it, and
     only on a call whose row has no variable. -/
-def ownOk (B : List Auth) (own : Option ATm) (r : Row) : Bool :=
+def ownOk (B : List Bound) (own : Option ATm) (r : Row) : Bool :=
   match own with
   | none => true
   | some o => r.tail.isEmpty && ATm.le B r.fr o
 
-inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Row → Prop where
+inductive HasTy (S : List FunDef) (B : List Bound) : List Ty → Tm → Ty → Row → Prop where
   | var {Γ i t} : Γ[i]? = some t → HasTy S B Γ (.var i) t Row.empty
   | unit {Γ} : HasTy S B Γ .unit .unit Row.empty
   | lit {Γ s} : HasTy S B Γ (.lit s) (.str (.lit [.exact s])) Row.empty
@@ -184,7 +184,7 @@ inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Ro
       HasTy S B Γ a (.str q) r →
       HasTy S B Γ (.print a) .unit (r.join ⟨ATm.bot, true, []⟩)
 
-def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × Row)
+def infer (S : List FunDef) (B : List Bound) : List Ty → Tm → Option (Ty × Row)
   | Γ, .var i =>
     match Γ[i]? with
     | some t => some (t, Row.empty)
@@ -251,7 +251,7 @@ def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × R
     | some (.str _, r) => some (.unit, r.join ⟨ATm.bot, true, []⟩)
     | _ => none
 
-theorem infer_sound {S : List FunDef} {B : List Auth} :
+theorem infer_sound {S : List FunDef} {B : List Bound} :
     ∀ {e : Tm} {Γ : List Ty} {t : Ty} {r : Row}, infer S B Γ e = some (t, r) → HasTy S B Γ e t r := by
   intro e
   induction e with

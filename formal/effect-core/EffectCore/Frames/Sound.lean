@@ -64,7 +64,7 @@ def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) : Ty → Val →
   | .data .., _ => False
   | .tapp .., _ => False
 
-theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem subP_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) :
     ∀ (t1 t2 : Ty),
       (Ty.subP B true t1 t2 = true → ∀ v, V P δ η t1 v → V P δ η t2 v) ∧
@@ -131,12 +131,12 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
     intro t2
     cases t2 <;> simp [Ty.subP, V]
 
-theorem sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem sub_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
     (hv : V P δ η t1 v) : V P δ η t2 v :=
   (subP_sound P hδ η t1 t2).1 h v hv
 
-theorem meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem meet_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) {a1 a2 a : Ty} (h : Ty.meet B a1 a2 = some a) :
     (∀ v, V P δ η a v → V P δ η a1 v) ∧ (∀ v, V P δ η a v → V P δ η a2 v) := by
   unfold Ty.meet at h
@@ -160,7 +160,7 @@ theorem meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
           exact ⟨fun v hv => sub_sound P hδ η hs.1 v hv, fun v hv => sub_sound P hδ η hs.2 v hv⟩
         · cases h
 
-theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+theorem lub_sound (P : List FunDef) {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) :
     ∀ (t1 t2 t : Ty), Ty.lub B t1 t2 = some t →
       (∀ v, V P δ η t1 v → V P δ η t v) ∧ (∀ v, V P δ η t2 v → V P δ η t v) := by
@@ -315,7 +315,7 @@ theorem eval_app (P : List FunDef) (n : Nat) (dl : List Auth) (el : List CRow) (
   | stuck => rfl
 
 /-- Every frame a site adds admits each text the site's row admits. -/
-theorem push_den {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {own : Option ATm} {r : Row}
+theorem push_den {B : List Bound} {δ : Nat → Auth} (hδ : Bounded B δ) {own : Option ATm} {r : Row}
     (hown : ownOk B own r = true) (η : Nat → CRow) {F : Auth} {fs : List Auth} {p : Str}
     (hp : (r.eval δ η).admits (.read p)) (hF : F.den p) (hfs : ∀ G, G ∈ fs → G.den p) :
     ∀ G, G ∈ push δ own F fs → G.den p := by
@@ -369,7 +369,7 @@ def SigOK (P S : List FunDef) : Prop :=
       ∀ (dl : List Auth) (el : List CRow), Bounded fd.bounds (val dl) →
         V P (val dl) (valr el) (.arr fd.param fd.row fd.res) (.fclo f dl el)
 
-theorem fundamental {P S : List FunDef} (hS : SigOK P S) {B : List Auth} {Γ : List Ty} {e : Tm}
+theorem fundamental {P S : List FunDef} (hS : SigOK P S) {B : List Bound} {Γ : List Ty} {e : Tm}
     {t : Ty} {r : Row} (h : HasTy S B Γ e t r) :
     ∀ (dl : List Auth) (el : List CRow), Bounded B (val dl) →
       ∀ env, EnvOK P (val dl) (valr el) Γ env →

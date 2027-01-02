@@ -226,6 +226,8 @@ structure St where
       the parameters of lambdas. -/
   inTypes : List Nat := []
   inParams : List Nat := []
+  /-- The unknowns that stand for patterns of a range only. -/
+  ranges : List (Nat × Range) := []
 
 abbrev M := StateM St
 
@@ -235,6 +237,9 @@ def making {α : Type} (m : M α) : M (α × List Nat) := do
   let first := (← get).nA
   let a ← m
   return (a, (List.range ((← get).nA - first)).map (first + ·))
+def newIn (r : Range) : M ATm := do
+  if r ≠ .any then modify fun s => { s with ranges := (s.nA, r) :: s.ranges }
+  newA
 def newR : M Row := modifyGet fun s => (⟨ATm.bot, false, [U + s.nR]⟩, { s with nR := s.nR + 1 })
 def emit (c : C) : M Unit := modify fun s => { s with cs := c :: s.cs }
 
@@ -310,7 +315,7 @@ def gen (S : List FunDef) : List Ty → Tm → M (Tm × Ty × Row)
     match S[g]? with
     | some fd =>
       let sig : Ty := .arr fd.param fd.row fd.res
-      let as' ← fd.bounds.mapM fun _ => newA
+      let as' ← fd.bounds.mapM fun b => newIn b.range
       let rs' ← (List.range (span (rowVars sig))).mapM fun _ => newR
       let (ts', made) ← making ((List.range (span (tvars sig))).mapM fun k => fresh (ts.getD k .unit))
       modify fun s => { s with inTypes := s.inTypes ++ made }
@@ -338,6 +343,7 @@ def normR (r : Row) : Row := ⟨normA r.fr, r.out, r.tail.eraseDups⟩
 structure Sol where
   sa : Array ATm
   sr : Array Row
+  ranges : List (Nat × Range) := []
   deriving DecidableEq
 
 def Sol.atm (s : Sol) : ATm → ATm
@@ -393,37 +399,47 @@ def widen (a : ATm) : ATm :=
 /-- A value of more patterns than this is taken as one that will not settle. -/
 def many : Nat := 16
 
+/-- A term with each of its patterns closed to one of a range (`Range.close`).  A
+    variable of that range stays; any other may stand for an exact text, and is the
+    whole domain. -/
+def closeIn (B : List Bound) (r : Range) (v : ATm) : ATm :=
+  let (kept, open_) := v.vars.partition fun k => (ATm.var k).inRange B r
+  (ATm.lit (v.lits.map r.close ++ open_.flatMap fun _ => Auth.top)).withVars kept
+
 /-- The unknown raised by `v`: to the join, or past it when `wide` or when the join
-    has too many patterns. -/
-def Sol.raiseA (s : Sol) (wide : Bool) (k : Nat) (v : ATm) : Sol :=
+    has too many patterns.  One that stands for patterns is raised by `v` closed. -/
+def Sol.raiseA (B : List Bound) (s : Sol) (wide : Bool) (k : Nat) (v : ATm) : Sol :=
+  let v := match s.ranges.lookup (k - U) with
+    | some r => closeIn B r v
+    | none => v
   { s with sa := s.sa.modify (k - U) fun x =>
       let j := normA (.join x v)
       if wide || j.lits.length > many then widen j else j }
 
 /-- Each bound once: an unknown on the upper side is raised by what the lower side
     is so far.  A bound with no unknown above it is the checker's to judge. -/
-def step (B : List Auth) (cs : List C) (wide : Bool) (s : Sol) : Sol :=
+def step (B : List Bound) (cs : List C) (wide : Bool) (s : Sol) : Sol :=
   cs.foldl (fun s c =>
     match c with
     | .a lo hi =>
       let v := normA (s.atm lo)
       if ATm.le B v (s.atm hi) then s
-      else (hi.vars.filter (· ≥ U)).foldl (fun s k => s.raiseA wide k v) s
+      else (hi.vars.filter (· ≥ U)).foldl (fun s k => s.raiseA B wide k v) s
     | .r lo hi =>
       let v := s.row lo
       if Row.le B v (s.row hi) then s
       else
         match hi.tail.filter (· ≥ U) with
-        | [] => (hi.fr.vars.filter (· ≥ U)).foldl (fun s k => s.raiseA wide k v.fr) s
+        | [] => (hi.fr.vars.filter (· ≥ U)).foldl (fun s k => s.raiseA B wide k v.fr) s
         | ks => ks.foldl (fun s k => { s with sr := s.sr.modify (k - U) fun x =>
             let j := normR (x.join v)
             if wide || j.fr.lits.length > many then { j with fr := widen j.fr } else j }) s
     | .cat x y out =>
       -- `ATm.cat` grows with its sides, so the bounds are raised to a least solution.
       let v := ATm.cat B (normA (s.atm x)) (normA (s.atm y))
-      if ATm.le B v (s.sa.getD out ATm.bot) then s else s.raiseA wide (out + U) v) s
+      if ATm.le B v (s.sa.getD out ATm.bot) then s else s.raiseA B wide (out + U) v) s
 
-def iterate (B : List Auth) (cs : List C) (wide : Bool) : Nat → Sol → Sol
+def iterate (B : List Bound) (cs : List C) (wide : Bool) : Nat → Sol → Sol
   | 0, s => s
   | n + 1, s =>
     let s' := step B cs wide s
@@ -442,7 +458,7 @@ def solveFrom (loose : St → List Nat) (S : List FunDef) (fd : FunDef) : FunDef
   let cs := st.cs.reverse
   let s := iterate fd.bounds cs false 12
     ⟨(Array.range st.nA).map fun k => if (loose st).contains k then ATm.top else ATm.bot,
-     Array.replicate st.nR Row.empty⟩
+     Array.replicate st.nR Row.empty, st.ranges⟩
   let s := iterate fd.bounds cs true 400 s
   { fd with body := s.tm b }
 

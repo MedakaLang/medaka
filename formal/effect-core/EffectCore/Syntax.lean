@@ -35,7 +35,7 @@ def CRow.admits (c : CRow) : Ev → Prop
 def Row.eval (δ : Nat → Auth) (η : Nat → CRow) (r : Row) : CRow :=
   ⟨r.fr.eval δ ++ r.tail.flatMap (fun k => (η k).fr), r.out || r.tail.any (fun k => (η k).out)⟩
 
-def Row.le (B : List Auth) (r s : Row) : Bool :=
+def Row.le (B : List Bound) (r s : Row) : Bool :=
   ATm.le B r.fr s.fr && (!r.out || s.out) && r.tail.all (fun k => s.tail.contains k)
 
 inductive Ty where
@@ -71,7 +71,7 @@ inductive Tm where
 /-- A top-level function `f [κ̄ ≤ bounds] [μ̄] [ᾱ] (x : param) : ⟨row⟩ res = body`.
     Its type variables are the ones its signature names. -/
 structure FunDef where
-  bounds : List Auth
+  bounds : List Bound
   param : Ty
   row : Row
   res : Ty

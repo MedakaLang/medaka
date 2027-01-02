@@ -24,6 +24,10 @@ elab "#standard_axioms " ids:ident+ : command => do
 
 #standard_axioms
   EffectCore.ATm.cat_sound
+  EffectCore.Range.keeps_sound
+  EffectCore.Range.close_has
+  EffectCore.Range.close_sound
+  EffectCore.boundsOk_sound
   EffectCore.infer_sound
   EffectCore.program_sound
   EffectCore.program_sound_closed

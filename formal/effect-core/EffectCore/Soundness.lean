@@ -72,7 +72,7 @@ def SigOK (P S : List FunDef) : Prop :=
     P[f]? = some fd ∧
       ∀ δ η ρ, Bounded fd.bounds δ → V P δ η ρ (.arr fd.param fd.row fd.res) (.fclo f)
 
-theorem fundamental {P S : List FunDef} (hS : SigOK P S) {B : List Auth} {Γ : List Ty} {e : Tm}
+theorem fundamental {P S : List FunDef} (hS : SigOK P S) {B : List Bound} {Γ : List Ty} {e : Tm}
     {t : Ty} {r : Row} (h : HasTy S B Γ e t r) :
     ∀ (δ : Nat → Auth) (η : Nat → CRow) (ρ : TEnv), Bounded B δ →
       ∀ env, EnvOK P δ η ρ Γ env → E P δ η ρ t r env e := by

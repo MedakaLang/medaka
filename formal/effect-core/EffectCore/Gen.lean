@@ -131,7 +131,7 @@ def sh : Ty → Sh
     instances of a data type joined argument by argument.  That is their join only
     where the data type's field is covariant in the argument; elsewhere the
     signature made from it is one more that may lie. -/
-def lubD (B : List Auth) (t u : Ty) : Ty :=
+def lubD (B : List Bound) (t u : Ty) : Ty :=
   match Ty.lub B t u with
   | some v => v
   | none =>
@@ -144,7 +144,7 @@ def lubD (B : List Auth) (t u : Ty) : Ty :=
 
 /-- `infer` with every comparison taken as passed: the type and the row a term
     would have if what it passes where were accepted. -/
-def lax (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × Row)
+def lax (S : List FunDef) (B : List Bound) : List Ty → Tm → Option (Ty × Row)
   | Γ, .var i => (Γ[i]?).map (·, Row.empty)
   | _, .unit => some (.unit, Row.empty)
   | _, .lit t => some (.str (.lit [.exact t]), Row.empty)
@@ -214,7 +214,7 @@ def desIx (shapes : List Shape) (d : Nat) : Option Nat :=
 
 structure Ctx where
   S : List FunDef
-  B : List Auth
+  B : List Bound
   Γ : List Ty
   /-- What each of `S` is. -/
   shapes : List Shape := []
@@ -350,7 +350,7 @@ def heads (c : Ctx) (target : Ty) : List Head :=
     authority variable the authorities that stand where it is written. -/
 structure Binds where
   /-- The bounds of the authority variables in scope, for the join of two types. -/
-  B : List Auth := []
+  B : List Bound := []
   rows : List (Nat × Row) := []
   lo : List (Nat × Ty) := []
   hi : List (Nat × Ty) := []
@@ -408,7 +408,7 @@ def resultAfter : Nat → Ty → Ty
     arguments, and from the type its result is wanted at when there is one.  A
     type variable neither settles takes its type from `dflt`. -/
 def instOf (D : List DataDef) (fd : FunDef) (args : List (Option Ty)) (dflt : List Ty := [])
-    (want : Option Ty := none) (B : List Auth := []) : Inst :=
+    (want : Option Ty := none) (B : List Bound := []) : Inst :=
   let sig : Ty := .arr fd.param fd.row fd.res
   let rec go : Ty → List (Option Ty) → Binds → Binds
     | .arr a _ b, some t :: rest, bs => go b rest (learn D true a t bs)
@@ -420,7 +420,7 @@ def instOf (D : List DataDef) (fd : FunDef) (args : List (Option Ty)) (dflt : Li
     | none => bs
   let as := if fd.bounds.isEmpty then [] else
     match bs.auths with
-    | q :: qs => [qs.foldl ATm.join q]
+    | q :: qs => [Solve.closeIn B ((fd.bounds.head?.map (·.range)).getD .any) (qs.foldl ATm.join q)]
     | [] => [ATm.top]
   { as,
     rs := (List.range (span (rowVars sig))).map fun k => (bs.rows.lookup k).getD Row.empty,
@@ -656,7 +656,7 @@ def plainTy : Ty → Ty
   | .tapp f a => .tapp (plainTy f) (plainTy a)
 
 inductive PK where
-  | str | qual | qualStem | qualFile | bind | bindB | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
+  | str | qual | qualStem | qualFile | bind | bindB | bindP | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
   | gA | gCb | gCbSame | gThunk
   /-- A value of the data type `d` at the function's own variables. -/
   | dSelf (d : Nat)
@@ -667,13 +667,15 @@ inductive PK where
 /-- The pattern of the one text `x`. -/
 def exactly (x : String) : ATm := .lit [ordered (.exact (s x))]
 
-def paramOf (D : List DataDef) : PK → List Auth × Ty
+def paramOf (D : List DataDef) : PK → List Bound × Ty
   | .str => ([], strT)
   | .qual => ([], .str (pat "cfg/"))
   | .qualStem => ([], .str (pat "cfg/a"))
   | .qualFile => ([], .str (exactly "cfg/a"))
   | .bind => ([Auth.top], .str (.var 0))
   | .bindB => ([(pat "cfg/").lits], .str (.var 0))
+  -- A binder over the patterns of the label.
+  | .bindP => ([{ auth := Auth.top, range := if o.paths then .paths else .texts }], .str (.var 0))
   | .unit => ([], .unit)
   | .cbU => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ .unit)
   | .cbS => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ strT)
@@ -696,7 +698,7 @@ def paramOf (D : List DataDef) : PK → List Auth × Ty
       (.data d (List.replicate dd.auths auth) (List.replicate dd.rows row)))
 
 def paramKinds : List (Nat × PK) :=
-  [(4, .str), (2, .qual), (4, .bind), (3, .bindB), (2, .unit), (3, .cbU), (3, .cbS),
+  [(4, .str), (2, .qual), (4, .bind), (3, .bindB), (4, .bindP), (2, .unit), (3, .cbU), (3, .cbS),
    (2, .fnClosed), (1, .cbPure), (1, .cbOut), (1, .fnTop),
    (2, .gA), (2, .gCb), (1, .gCbSame), (1, .gThunk)] ++
   (if o.paths then [(2, .qualStem), (2, .qualFile)] else [])
@@ -972,11 +974,11 @@ def mutateGiven (fd : FunDef) (bounded : Bool) : G (Option (Mut × FunDef)) := d
 /-- A closed argument of a type: a text within its qualifier, a function within
     its row, the constructor of a data type on such a value of its field.  `alt`
     picks the other of two texts, and under `quiet` a function asks for nothing. -/
-partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef) (bounds : List Auth)
+partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef) (bounds : List Bound)
     (alt quiet : Bool) : Ty → Tm
   | .unit => .unit
   | .str q =>
-    match (if q.vars.isEmpty then q.lits else bounds.headD Auth.top) with
+    match (if q.vars.isEmpty then q.lits else ((bounds.head?.map (·.auth)).getD Auth.top)) with
     | [.exact t] => .lit t
     | [.pre []] => .lit (if alt then [] else s "data/q")
     | [.pre t] => .lit (t ++ (if alt then [] else ['q']))
@@ -1240,11 +1242,13 @@ def appendsTo (k : Nat) : Tm → Bool
     builds a value of one or takes one apart, and those of them whose signature
     names one, its drivers that take a result of a data type apart and apply
     or read what it held, whether its patterns are of paths, its functions whose
-    signature writes a stem or an exact path, and its functions that append to a
-    parameter typed at a path pattern. -/
+    signature writes a stem or an exact path, its functions that append to a
+    parameter typed at a path pattern or a binder over patterns, its functions with a binder over
+    patterns, and its functions whose body names one of those. -/
 def Case.units (c : Case) (seed : Nat) : String :=
   let given := (List.range c.n).filter fun i => c.shapes.getD i .fn matches .given _
   let k := 2 * c.datas.length
+  let ranged := (List.range c.P.length).filter fun i => c.P[i]!.bounds.any (·.range != .any)
   let usesData := c.driven.filter fun i =>
     hasData c.P[i]!.param || hasData c.P[i]!.res || (named c.P[i]!.body).any (· < k)
   "\t".intercalate
@@ -1258,10 +1262,12 @@ def Case.units (c : Case) (seed : Nat) : String :=
        hasPath c.P[i]!.param || c.P[i]!.row.fr.lits.any hasPath.named || hasPath c.P[i]!.res).length,
      toString (c.driven.filter fun i =>
        (match c.P[i]!.param with
-        | .str q => q.lits.any (fun p => match p with
+        | .str q => c.P[i]!.bounds.any (·.range != .any) || q.lits.any (fun p => match p with
           | .dir _ | .stem .. | .file _ => true
           | _ => false)
-        | _ => false) && appendsTo 0 c.P[i]!.body).length]
+        | _ => false) && appendsTo 0 c.P[i]!.body).length,
+     toString ranged.length,
+     toString (c.driven.filter fun i => (named c.P[i]!.body).any ranged.contains).length]
 
 /-- How the source names what a term names: a method for the function of an impl. -/
 def Case.surface (c : Case) : Surface.Names :=
@@ -1363,7 +1369,7 @@ def genCase (bounded : Bool) (nd : Nat := 0) : G Case := do
       let di0 ← if datas.isEmpty then pure 0 else below 140
       -- The type argument that writes a pattern after `@` is left out with the others.
       let di := if !bounded && (di0 / 20) % 7 == 1 then di0 + 20 else di0
-      let kinds := (paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual | .qualStem | .qualFile)) ++ dataKinds datas di
+      let kinds := (paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .bindP | .qual | .qualStem | .qualFile)) ++ dataKinds datas di
       let pk ← weighted kinds
       let results := ((resultsFor pk).filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT) ++
         dataResults datas pk

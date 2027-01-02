@@ -3,7 +3,8 @@
 A small model of Medaka's effect rules in Lean 4, with machine-checked proofs. The design is
 `docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1 and the
 first three features of its stage 2 and the start of the fourth: the model covers computed
-paths, the order of a path pattern `d/*`, bounded authority binders, row variables, callbacks,
+paths, the order of a path pattern `d/*`, authority binders with a bound or over patterns, row
+variables, callbacks,
 type variables, interfaces, data types of one constructor
 and one field, and the run-time file bound, and nothing else yet.
 
@@ -250,8 +251,20 @@ What a path pattern holds to the checker, each rule proved for these meanings:
 - Where a pattern is asked, an exact text stands for the pattern of everything beneath
   it, spelled from the text as written, a `..` included (`Pat.close`, `Pat.close_sound`).
   The empty text stands for the whole domain. This is the rule for an exact path at a
-  pattern-ranging binder. The model has no such binder yet, so no rule of its checker
-  uses `Pat.close`: what is proved is that the pattern holds the path.
+  pattern-ranging binder.
+
+A binder `(root : String @FileRead*)` ranges over patterns, and one on a label with the
+text order does too. A variable is declared with a `Bound`, which has its range (`Range`)
+beside the authority it stays within:
+
+- What a use writes for such a variable is patterns only, or variables of the same range
+  (`ATm.inRange`, which `boundsOk` asks). An exact path there is closed first, by the
+  solver (`Solve.closeIn`, `Range.close`), and the checker judges what the solver writes.
+  A variable of no range may stand for an exact path, and is closed to the whole domain.
+- A text appended to its value leaves the variable in the authority where every pattern
+  of the range keeps such a text: in the path order, one that begins with `/` and has no
+  `..` the checker sees; in the text order, one with no `..` (`Range.keeps_sound`).
+  With any other text after it the variable stands for its bound.
 
 What the run does is in `EffectCore/Frames/Refusal.lean`. A request is carried out where
 every frame in force holds its path (`Frames.Ev.granted`). A frame's element holds a path
@@ -284,13 +297,13 @@ model's verdicts on every name over `a`, `.` and `/` up to seven characters, 3,2
 names, read after a lead. Each shape runs in a directory of its own named `a`, so a
 name can climb out of the working directory and come back in.
 
-- The compiler, for 21 shapes of pattern and lead, among them the root, a pattern
+- The compiler, for 24 shapes of pattern and lead, among them the root, a pattern
   that climbs above the working directory and one with a `..` after a named directory:
   a generated file has one function for each name, which reads the lead and the name
   as one literal under the bound, and `medaka check` accepts the function or refuses
   it. The script fails on a text the compiler and `Path.within` answer differently, and
   on a shape where either answer is given to too few texts to show anything.
-- The runtime, for eighteen of the shapes: a program reads the lead, which the checker
+- The runtime, for 21 of the shapes: a program reads the lead, which the checker
   sees, and then the name, which it does not, under the bound, and the runtime refuses
   the read (`NotCapable`) or does not. The model puts two frames in force, what the lead
   begins and the row, and the script fails on a name the two answer differently, on the
@@ -299,10 +312,14 @@ name can climb out of the working directory and come back in.
   absolute text to a relative pattern, since the checker lets no such read through. The
   lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
   is refused and not that the next name is compared. And no frame is an exact path.
+  In three of the shapes the program passes the lead as an exact path to a function with a
+  pattern-ranging binder, which appends `/` and the name.
 - The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
-  116,149 functions. Each reads a text before, between or after a name and a value typed at a
-  directory, a stem or an exact path, under a row that writes one of the three. In 65,952
-  the text is a branch between two, with a text after it or not. The script
+  121,516 functions. Each reads a text before, between or after a name and a value typed at a
+  directory, a stem or an exact path, under a row that writes one of the three, or appends
+  to a pattern-ranging binder under a row that names it, or passes a text or a value to a
+  function with such a binder. In 65,952 the text is a branch between two, with a text
+  after it or not. The script
   fails where the compiler and `ATm.cat` answer differently, and where a shape of 300 cases
   or more has fewer than 50 on either side. Most cases are grouped in the source as the
   model is asked them; 27,018 are grouped to the left in the source and asked grouped to the
@@ -335,7 +352,6 @@ Not in the model yet:
   run refuses such a path where it leads out.
 - What a program does after a refusal. A read of the model gives the empty text whether
   it is carried out or not.
-- A pattern-ranging binder, and so the checker's use of `Pat.close`.
 - The file system. `Path.beneath` is the place where no component is a link. For a
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
@@ -476,7 +492,8 @@ writes a stem or an exact path in a signature or fewer than 1 in 20 of them has 
 that appends to a parameter typed at a path pattern (all read from
 `units.tsv`, which the generator writes beside its verdicts), both accept fewer than 1 in 5
 of those of the path order or fewer than 1 in 10 of them has a run that leaves its row by a
-read, fewer than 1 in 100 a
+read, fewer than 1 in 40 has a function that uses one with a binder over patterns or either
+both accept or both refuse fewer than 1 in 5 of those, fewer than 1 in 100 a
 signature changed at a row in a type argument of a data type, more than 1 in 200 is
 refused for a reason outside the effect rules, the
 compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
