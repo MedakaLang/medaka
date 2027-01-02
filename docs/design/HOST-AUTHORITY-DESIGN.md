@@ -854,6 +854,23 @@ fixed at the call. New beside each: the element's text as written, made
 absolute over the working directory by text alone. No descriptor is kept
 between calls, so a bound has nothing to close, on any way out of it.
 
+**An element is fixed inside the bounds around it.** The canonical path passes
+over the way to it: one that leaves the enclosing bound and comes back has a
+canonical path or none by what stands outside (#6350). So an element of a bound
+entered inside others of its kind is judged by them as a call's path is, its
+text first and then the walk, and one that any of them refuses is fixed to
+nothing (`mdk_fixed_leave`). An exact element is judged twice, by what it leads
+to and as an entry, since the way to a link is not the way through it; a stem is
+judged as a name that it begins. A walk that fails where the system fails too
+(`ENOENT`, `ENOTDIR`, `ELOOP`, `EACCES`) has left nothing, and the element stays
+as it was read. One that fails for a limit of its own (more directories or
+descriptors than it may hold) counts as a refusal, since the system could go on
+from there. An element that is its own canonical path has no link on its way and
+is not walked, so an ordinary element costs nothing more. An element spelt
+through `/proc` or a descriptor's name keeps the canonical path. The element
+and the walk are read one after the other: another process that turns the link
+between the two can still learn what the canonical path tells.
+
 **A call's path is read as the checker reads it.** It is made absolute over the
 working directory by text; `.` and empty names are dropped; a `..` removes the
 name before it only while that name is one of the working directory's own,
@@ -1003,13 +1020,14 @@ whether a file exists, is judged by where the link points:
   not anything is at the new place, and the same for an element that led to
   nothing when it was fixed: what it led to then can be outside the bounds
   around it, and is not told apart either.
-- Not closed: a link whose target goes out of a bound and comes back in
+- A link whose target goes out of a bound and comes back in
   (`../out/d/../../in/x`) leads to a place inside, if `out/d` is there. A
   plain link `in/l` to `../out/d`, with `out/d` itself a link to `../in/kept`,
-  does the same with no `..` after the name outside. A
-  pattern around it refuses the link. But an element fixed while the link was
-  so, or a stream read through it, is admitted or not by whether `out/d` is
-  there, or by where it leads.
+  does the same with no `..` after the name outside. A pattern around it
+  refuses the link. An element entered inside that pattern while the link is so
+  is fixed to nothing (above), and a stream whose name goes through the link is
+  refused by the walk ("What keeps §5's check", below), so neither tells of
+  `out/d` (`link_returns`, `link_returns_stream`).
 - The check by canonical form (§5) admits the same place to a read under a
   bound, so a reader opened at the link once its target is there, and
   `canonicalizePath` of it, are held as the read is.
@@ -1114,10 +1132,18 @@ inside the bound. The two ports call by path, and give `EACCES` there.
   where the link leads, and a refusal says whether a link on it had a
   target, of any name a program path can hold. One wording for every
   refused start would close that; it is not taken here.
-- **An open stream.** Each read and write is judged by §5's check, against
-  the grant and the bounds in force, by its path and by the path the stream
-  had when it was opened. The open is judged by the rule and acts at its
-  place.
+- **An open stream.** The open is judged by the rule and acts at its place.
+  Each read and write is judged against the grant and the bounds in force, by
+  its path and by the path the stream had when it was opened. The stream's path
+  is walked first, and a refusal by the walk is the answer. Then §5's check
+  judges it, so nothing is admitted that §5 refuses. The walk does not replace
+  §5's check because the file is held already: a log renamed while it is read
+  has a name that leads to nothing, for which the walk has no place, and the
+  reading goes on. A path that is its own canonical path has no link on it and
+  is not walked. The walk refuses a stream that §5's check admitted in one case
+  more than the one it is here for: a stream opened under a wider authority by
+  a path whose links leave the bound now in force, or hold an absolute path, and
+  lead back in. An ordinary read of that path is refused too.
 - **A path under `/proc`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or
   `/dev/stderr`**, which is where the process's own descriptors have names,
   and where a link is not an ordinary link.

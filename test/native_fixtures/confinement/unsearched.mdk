@@ -1,0 +1,57 @@
+-- A directory reached through a link, in one that may not be searched any more.
+-- The system's reason is the answer while the path still names the directory
+-- the bound was entered with, and a refusal once it names another. run.sh runs
+-- this as a user that file modes hold.
+import fs.{errCode}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = errCode e
+
+plant : Unit -> <FileWrite, FileLink> List String
+plant () = [
+  said (makeDir "us"),
+  said (makeDir "us/v1"),
+  said (makeDir "us/v1/sub"),
+  said (makeDir "us/v2"),
+  said (makeDir "us/v2/sub"),
+  said (writeFile "us/v1/sub/f" "one"),
+  said (createSymlink "v1" "us/cut"),
+]
+
+asked : Unit -> <FileRead "us/cut/sub"> List String
+asked () = [
+  said (listDir "us/cut/sub"),
+  said (statFile "us/cut/sub"),
+  said (readFile "us/cut/sub"),
+]
+
+exact : Unit ->
+  <FileRead "us/cut/sub", FileWrite "us/*", FileLink> List (List String)
+exact () =
+  let open = asked ()
+  let shut = said (setFileMode "us/v1" 0) :: asked ()
+  let turned =
+    [
+        said (removeFile "us/cut"),
+        said (createSymlink "v2" "us/cut"),
+      ]
+      ++ asked ()
+  [open, shut, turned]
+
+pattern : String -> <FileRead "us/cut/sub/*"> List String
+pattern name = [
+  said (readFile "us/cut/sub/\{name}"),
+  said (listDir "us/cut/sub"),
+]
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  println "planted: \{debug (plant ())}"
+  let _ = map (line => println (debug line)) (exact ())
+  let _ =
+    map
+      (step => println (said step))
+      [removeFile "us/cut", createSymlink "v1" "us/cut"]
+  println "a pattern: \{debug (pattern "f")}"
+  println (said (setFileMode "us/v1" 448))

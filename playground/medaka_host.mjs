@@ -1156,24 +1156,25 @@ function exactPlace(vfs, e, text, entry, reads) {
   // still names the place.
   if (placed.walk === 'FAILED' && !byOwnText && !namesNow(vfs, text, canon, entry)) return STRAYED;
   if (placed.walk !== 'OK') return placed;
-  if (entry && byOwnText) return placed;
-  const there = placed.name === '' ? { kind: 'dir' } : lookUp(vfs, placeText(placed));
-  const present = there.kind !== undefined;
-  // A name that could not be looked at is not known to be absent, and may be a
-  // link: the call, which is made by its name, is not made.
-  if (!present && there.code !== 'ENOENT') return failedWalk(there.code);
-  // What the element led to is no link, so a link at its place was put there since
-  // the element was fixed.
-  if (!entry && present && there.kind === 'link') return STRAYED;
-  if (byOwnText) return placed;
   // The path is the element by another text than the place's own.  That text must
   // still lead there.
   const slash = text.lastIndexOf('/');
   const above = slash === 0 ? '/' : text.slice(0, slash);
   const sameEntry = () => text.slice(slash + 1) === placed.name && leadsTo(vfs, above, placed.dir);
-  if (entry) return sameEntry() ? placed : STRAYED;
+  if (entry) return byOwnText || sameEntry() ? placed : STRAYED;
+  const there = placed.name === '' ? { kind: 'dir' } : lookUp(vfs, placeText(placed));
+  const present = there.kind !== undefined;
+  // A name that could not be looked at is not known to be absent, and may be a
+  // link: the call, which is made by its name, is not made.  The code is the
+  // element's answer only while the path still names the place.
+  if (!present && there.code !== 'ENOENT') {
+    return byOwnText || namesNow(vfs, text, canon, false) ? failedWalk(there.code) : STRAYED;
+  }
+  // What the element led to is no link, so a link at its place was put there since
+  // the element was fixed.
+  if (present && there.kind === 'link') return STRAYED;
+  if (byOwnText) return placed;
   if (present) return leadsTo(vfs, text, placeText(placed)) ? placed : STRAYED;
-  if (there.code !== 'ENOENT') return STRAYED;
   if (sameEntry()) return placed;
   // The text is a link.  It is one with no target only while it still points at the
   // place: a link pointed elsewhere since is not this element's to answer for.
@@ -1321,6 +1322,41 @@ function grantSaid(vfs, grant, cwd, path, text, entry, asDir, reads) {
 // What a bound, as fixed, says (mdk_bound_said); null when it names no place.
 const boundSaid = (vfs, bound, text, entry, asDir, reads) => (bound.fixed.some((f) => f.kind === 0)
   ? null : authoritySaid(vfs, bound.fixed, text, entry, asDir, reads));
+
+// Whether a walk that failed with `code` stopped at a name the system stops at too
+// (mdk_walk_stopped).
+const walkStopped = (code) => ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes(code);
+
+// Whether one of `bounds` refuses the path `text`, or cannot tell (mdk_bounds_refuse).
+const boundsRefuse = (vfs, bounds, text, entry, reads) => bounds.some((b) => {
+  if (b.grant === null) return true;
+  const said = boundSaid(vfs, b, text, entry, false, reads);
+  return said !== null && (said.walk === 'OUTSIDE' || said.walk === 'STRAYED'
+    || (said.walk === 'FAILED' && !walkStopped(said.code)));
+});
+
+// The element `f` of a bound entered inside `bounds`, without the forms read on a way
+// they refuse (mdk_fixed_leave).
+function fixedWithin(vfs, f, bounds, reads) {
+  if (f.kind === 0 || bounds.length === 0 || (f.written !== null && textSpecial(f.written))) return f;
+  const led = f.kind === 2 ? f.followed : f.dir;
+  if (f.written !== null && led === f.written) return f;
+  // A stem is judged as a name it begins: `.` and `..` are none.
+  const stemmed = f.kind === 1 && f.stem !== '';
+  const text = stemmed ? `${f.written}/${f.stem}${/^\.+$/.test(f.stem) ? 'x' : ''}` : f.written;
+  const refuses = (entry) => f.written === null || boundsRefuse(vfs, bounds, text, entry, reads);
+  const leaves = refuses(stemmed);
+  if (f.kind === 1) return leaves ? { ...f, followed: null, named: null, dir: null, pointed: null } : f;
+  // An exact element taken as an entry has a way of its own, its last name not
+  // followed.
+  const entryLeaves = f.named === f.followed ? leaves : f.named !== f.written && refuses(true);
+  return {
+    ...f,
+    followed: leaves ? null : f.followed,
+    pointed: leaves ? null : f.pointed,
+    named: entryLeaves ? null : f.named,
+  };
+}
 
 // The refusal text of a call no grant was pushed for.
 const noGrant = (path) => `${path} is outside the granted authority: no grant was given`;
@@ -1674,7 +1710,12 @@ export function createHost(profile, opts = {}) {
   // A bound names the files its elements name when it is entered, and keeps naming
   // them: a program that may write a name one of its bounds is spelled through could
   // otherwise put a link there and move the bound, as could the host.
-  const enteredForms = (grant) => resolveGrant(host.vfs, grant, true);
+  // It is fixed inside the bounds of its kind in force.
+  const enteredForms = (grant, kind) => {
+    const around = host.bounds.filter((b) => b.active && b.kind === kind).reverse();
+    return resolveGrant(host.vfs, grant, true)
+      .map((f) => fixedWithin(host.vfs, f, around, kind === 0));
+  };
   // `path` judged under `grant` and each active bound of the operation's mode,
   // innermost first (mdk_judge).
   const judgeUnder = (grant, path, entry, write) => judge(host.vfs, path, grant,
@@ -1828,7 +1869,7 @@ export function createHost(profile, opts = {}) {
       const active = grant === null || (grant.length > 0
         && !host.bounds.some((b) => b.active && b.kind === kind && sameGrant(b.grant, grant)));
       if (active || keep) {
-        const fixed = active && grant !== null && kind !== NET_BOUND ? enteredForms(grant) : [];
+        const fixed = active && grant !== null && kind !== NET_BOUND ? enteredForms(grant, kind) : [];
         host.bounds.push({ kind, grant, active, fixed });
       }
       return active ? 1 : 0;
