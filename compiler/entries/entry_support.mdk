@@ -133,6 +133,7 @@ import types.target_profile.{
 }
 import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
+import tools.target_check.{unsuppliedBindings}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts}
 import eval.top_groups.{funNamesOf, dropShadowed}
@@ -1307,7 +1308,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       emitFullGate
         ask.askForeign
         modsWithPath
-        (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
+        (buildWarned kept.ekProfile coreDecls modsWithPath modules out.foDiags)
         out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       -- Every gate above exits on a failure, so only a clean drive reaches the
@@ -1329,7 +1330,12 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           front
           modsWithPath
           runtimeDecls
-          (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
+          (buildWarned
+            kept.ekProfile
+            coreDecls
+            modsWithPath
+            modules
+            out.foDiags)
           out.foReport
           kept.ekProfile
           kept.ekRefusal
@@ -1343,38 +1349,21 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       failWith
         "error: the build's front end did not drive a graph its gate admitted"
 
--- [buckets] with a warning, in the entry's own, for each function
--- `MEDAKA_REGION_FUNCTIONS` names that the program does not have
--- (`driver.region_placement.unknownSites`): a placement older than the
--- program.  The prelude [coreDecls] is a module of the program here, since a
--- census names its functions as it names any other.  The warnings are the
+-- [buckets] with the build's own warnings in the entry's: the region sites the
+-- program does not have, and the foreign functions its loader does not supply
+-- (`unsuppliedBindings`, over [modules], the program desugared).  They are the
 -- build's and not the modules', so they join the buckets the gate prints and
 -- never the ones the check store keeps.
-withRegionSiteWarnings : List Decl ->
+buildWarned : Option TargetProfile ->
+  List Decl ->
   List LoadedDecls ->
+  List (String, List Decl) ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
-withRegionSiteWarnings coreDecls modsWithPath buckets =
-  let asked = regionFunctionsSwitch (getEnv regionFunctionsEnv)
-  let unknown =
-    if isEmpty asked then
-      []
-    else
-      unknownSites
-        asked
-        ((preludeModuleId, coreDecls) :: map idAndDecls modsWithPath)
+buildWarned profile coreDecls modsWithPath modules buckets =
   let warnings =
-    map
-      (name =>
-        Diag
-          SevWarning
-          (Coded WRegionSiteUnknown)
-          "region site `\{name}` names no function of this program, and no region is placed there"
-          None
-          (Some (unknownSiteHelp name))
-          None
-          Alone)
-      unknown
+    regionSiteWarnings coreDecls modsWithPath
+      ++ flatMap (p => unsuppliedBindings p coreDecls modules) (toList profile)
   if isEmpty warnings then
     buckets
   else
@@ -1386,6 +1375,32 @@ withRegionSiteWarnings coreDecls modsWithPath buckets =
         buckets
     else
       buckets ++ [(entry, warnings)]
+
+-- A warning for each function `MEDAKA_REGION_FUNCTIONS` names that the program
+-- does not have (`driver.region_placement.unknownSites`): a placement older than
+-- the program.  The prelude [coreDecls] is a module of the program here, since a
+-- census names its functions as it names any other.
+regionSiteWarnings : List Decl -> List LoadedDecls -> <IO> List Diag
+regionSiteWarnings coreDecls modsWithPath =
+  let asked = regionFunctionsSwitch (getEnv regionFunctionsEnv)
+  let unknown =
+    if isEmpty asked then
+      []
+    else
+      unknownSites
+        asked
+        ((preludeModuleId, coreDecls) :: map idAndDecls modsWithPath)
+  map
+    (name =>
+      Diag
+        SevWarning
+        (Coded WRegionSiteUnknown)
+        "region site `\{name}` names no function of this program, and no region is placed there"
+        None
+        (Some (unknownSiteHelp name))
+        None
+        Alone)
+    unknown
 
 -- The emit of a program the gate admitted, from the elaboration that judged it
 -- (`report`, whose checked trees are run): the driver's wrap is applied to
@@ -1670,7 +1685,7 @@ sitePath (Some base) path =
 -- names of the functions to make region sites: `m.f` as if its source held the
 -- region, `*m.f` as the optimiser left it, `*` for all it left:
 -- `ir.core_region_sites`).  A name that no function has makes no site; a
--- gated build warns of each (`withRegionSiteWarnings`).
+-- gated build warns of each (`regionSiteWarnings`).
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () = passConfigFor []
