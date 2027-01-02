@@ -485,13 +485,18 @@ async function main() {
       check('bare /stdlib/ route serves a directory index (200)', bareStdlib === 200, `status ${bareStdlib}`);
 
       // …and it must be the GENERATED library index, not render_docs.mjs's
-      // synthetic chapter list. The entry links are the discriminator: the
-      // synthetic index has ~28 plain page links and no #anchors at all.
+      // synthetic chapter list, which has no link to the page of every name. The
+      // entry links are on that page.
       const idxStatus = (await page.goto(base + '/stdlib/', { waitUntil: 'domcontentloaded' })).status();
       check('/stdlib/ index page loads (200)', idxStatus === 200, `status ${idxStatus}`);
+      const namesPage = await page.$$eval('article a[href]', (as) =>
+        as.map((a) => a.getAttribute('href')).find((h) => /^all-names(\.html)?$/.test(h)) ?? '');
+      check('/stdlib/ index is the generated reference, with the page of every name', !!namesPage);
+      const namesStatus = (await page.goto(base + '/stdlib/' + namesPage, { waitUntil: 'domcontentloaded' })).status();
+      check('the page of every name loads (200)', namesStatus === 200, `status ${namesStatus}`);
       const entries = await page.$$eval('article a[href*="#"]', (as) =>
         as.map((a) => a.getAttribute('href')).filter((h) => /^[\w.]+#/.test(h)));
-      check(`/stdlib/ index is the generated reference (got ${entries.length} entry links)`,
+      check(`and it has an entry link for each name (got ${entries.length})`,
         entries.length > 100, `${entries.length} entry links`);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/12_stdlib_index.png` });
 
