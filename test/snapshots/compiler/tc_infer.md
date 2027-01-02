@@ -1,5 +1,5 @@
 # META
-source_lines=1837
+source_lines=1836
 stages=DESUGAR,MARK
 # SOURCE
 -- The inference of an expression's type: variables, application, lambda, `let`, `match`,
@@ -60,9 +60,8 @@ import types.tc_groups.{
   GoalMarks(..), goalMarks, checkAnnotTooGeneral, checkLetGroupCycles,
   checkRecBindNonFunction, checkRecursiveValue, exprLoc, generalizeGroup,
   isNonexpansive, letBindGeneralizes, letGroupComponents, localIsValue,
-  refuseOpenedContext, inferredContext, liveGoalsSince
+  refuseOpenedContext, inferredContext
 }
-import types.tc_solve_check.{refuseUnanswerable}
 import types.tc_slot_variance.{monoHasNonCovariantSlot}
 import types.tc_boundary_goals.{
   NumBoundaryDisposition(..), DeclaringBinder(..), WrittenContext(..)
@@ -1860,8 +1859,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_recording") ((mem "performEffect" false) (mem "recordFileValueFlow" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_unify_into") ((mem "OperandOrder" true) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false))))
 (DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" false) (mem "RecordSubst" false) (mem "BuiltinClass" true))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "exprLoc" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false) (mem "liveGoalsSince" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "refuseUnanswerable" false))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "exprLoc" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false))))
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "monoHasNonCovariantSlot" false))))
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "wLive" false) (mem "wMark" false) (mem "wWindow" false))))
@@ -2185,8 +2183,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_recording") ((mem "performEffect" false) (mem "recordFileValueFlow" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_unify_into") ((mem "OperandOrder" true) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false))))
 (DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" false) (mem "RecordSubst" false) (mem "BuiltinClass" true))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "exprLoc" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false) (mem "liveGoalsSince" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "refuseUnanswerable" false))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "exprLoc" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "refuseOpenedContext" false) (mem "inferredContext" false))))
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "monoHasNonCovariantSlot" false))))
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "wLive" false) (mem "wMark" false) (mem "wWindow" false))))

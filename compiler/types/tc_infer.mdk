@@ -1661,7 +1661,6 @@ processLetGroup env binds =
   let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
   let callOblsDelta = liveCallObls mctx marks.gmCalls
   let schemes = groupSchemesOf genv binds
-  refuseUnanswerable mctx (map snd schemes) (liveGoalsSince mctx marks)
   each (p => declareQuantified mctx (snd p)) schemes
   let contextOver = oncePerVars (inferredContext mctx callOblsDelta addedObls)
   each
