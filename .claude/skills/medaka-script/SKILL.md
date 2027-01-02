@@ -163,7 +163,7 @@ when the command needs no options. `exit 2` ends the run with that code, and
 
 ## Finding a function
 
-- [`docs/stdlib/index.md`](../../../docs/stdlib/index.md): every exported name, by
+- [`docs/stdlib/all-names.md`](../../../docs/stdlib/all-names.md): every exported name, by
   module. `fs` (walk, glob, read, write, rename), `regex`, `json` (and `json.decoder`, which reads a document into records), `toml`, `csv`,
   `map`, `set`, `string`, `path`, `process`, `args`, `diff`, `time`.
 - [`docs/guide/11-writing-scripts.md`](../../../docs/guide/11-writing-scripts.md):

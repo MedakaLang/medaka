@@ -90,7 +90,7 @@ program is a `.mdk` file in the scratchpad: `./medaka run <abs path>.mdk`.
 A script that counts, searches or reports is a `.mdk` file in the scratchpad, run with \
 `./medaka run --policy scripts/agent/read.toml <abs path>.mdk`: it reads any file and starts `git`, \
 with no prompt. The stdlib has `fs` (walk, glob), `regex`, `json` with `json.decoder`, `toml`, `csv`, \
-`map`, `process` and `diff`. `docs/stdlib/index.md` lists every name, and \
+`map`, `process` and `diff`. `docs/stdlib/all-names.md` lists every name, and \
 `docs/guide/11-writing-scripts.md` has worked scripts beside the Python they replace.
 
 Python is for what Medaka cannot do: a library with no Medaka counterpart (YAML, pickle, a plot), \

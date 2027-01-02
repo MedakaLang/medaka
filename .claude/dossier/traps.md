@@ -370,5 +370,5 @@ reached for constantly.
 | `compiler/DIAGNOSTIC-CODES-DESIGN.md` | Diagnostic code taxonomy + `Diag` JSON contract |
 | `compiler/PERF-RESULTS.md` / `PERF-SCOPE.md` | Perf log / ranked hot paths (`test/bench.sh`) |
 | `archive/design/STAGE2-DESIGN.md` / `RUNTIME-DESIGN.md` | Backend design: Core IR seam, value rep, GC, per-extern disposition |
-| `docs/stdlib/index.md` | **THE stdlib reference** — generated, name-by-name, per-module signatures/docs/impls for every `stdlib/*.mdk` (`./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk`). Answer "does the stdlib have X" here, not in `STDLIB.md`. |
-| `docs/stdlib/STDLIB.md` / `stdlib/README.md` | Stdlib design rationale, history, and open roadmap (demoted from reference — see `docs/stdlib/index.md`) / conventions for externs |
+| `docs/stdlib/all-names.md` | **THE stdlib reference** — generated, every name with its type, linked to the module page that has its docs and impls; `docs/stdlib/index.md` lists the modules by purpose (`./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk`). Answer "does the stdlib have X" here, not in `STDLIB.md`. |
+| `docs/stdlib/STDLIB.md` / `stdlib/README.md` | Stdlib design rationale, history, and open roadmap (demoted from reference — see `docs/stdlib/all-names.md`) / conventions for externs |
