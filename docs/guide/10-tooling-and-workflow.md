@@ -397,7 +397,12 @@ code.
 ## `build`
 
 `medaka build file.mdk -o prog` compiles a program to a native executable through
-LLVM. A second backend produces WebAssembly, and is what the playground runs on.
+LLVM. The garbage collector and the library code the program uses are inside the
+executable. On Linux it loads only the system's C and math libraries, and a program that
+prints one line is about 220 KB. Build on a system whose glibc is no newer than the one on
+the machine that will run it.
+
+A second backend produces WebAssembly, and is what the playground runs on.
 [Engines and Targets](../advanced/engines-and-targets.md) in Advanced Topics covers
 how the ways of running a program differ, and
 [Testing in Depth](../advanced/testing.md) picks up where the `test` section above

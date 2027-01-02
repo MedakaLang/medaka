@@ -335,6 +335,10 @@ statement throw away a non-`Unit` value silently.
 | split a `List (Result e a)` | [`list.partitionResults`](../stdlib/list.md#partitionresults) |
 | build a `Map` from pairs | [`map.fromList`](../stdlib/map.md#fromlist), or the `Map { k => v }` literal |
 | count occurrences | [`list.tally`](../stdlib/list.md#tally) |
+| group by a key | [`map.groupOn f`](../stdlib/map.md#groupon) |
+| split text into lines | [`string.splitLines`](../stdlib/string.md#splitlines), or [`fs.readLines path`](../stdlib/fs.md#readlines) for a file |
+| line up columns | [`string.padLeft n ' '`](../stdlib/string.md#padleft), [`string.padRight n ' '`](../stdlib/string.md#padright) |
+| read a timestamp | [`time.date_time.parseRfc3339`](../stdlib/time.date_time.md#parserfc3339) |
 
 The [stdlib reference](../stdlib/index.md) lists every module and function. Before
 you hand-roll a parser, look at `json`, `byte_parser`, and `byte_builder` there.

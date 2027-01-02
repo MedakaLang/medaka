@@ -54,6 +54,8 @@ exec node "$SCRIPT_DIR/render_docs.mjs" \
   --og-image "https://medaka-lang.dev/og-card.png" \
   --og-image-alt "Medaka, a practical functional language." \
   --route "docs/spec/SYNTAX.md=../reference/syntax" \
+  --route "docs/reference/errors.md=../reference/errors" \
+  --route "docs/reference/lint-rules.md=../reference/lint-rules" \
   --sibling "advanced=../advanced" \
   --sibling "stdlib=../stdlib" \
   --sibling-exclude "stdlib=STDLIB.md,FP-STDLIB-DESIGN.md,P1-STDLIB-DESIGN.md" \
