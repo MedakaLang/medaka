@@ -133,6 +133,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
 | [`ITERATION-PROTOCOL-DESIGN.md`](design/ITERATION-PROTOCOL-DESIGN.md) | Iteration: one fold interface and one lazy sequence | — |
 | [`LANGUAGE-SURFACE-AUDIT.md`](design/LANGUAGE-SURFACE-AUDIT.md) | LANGUAGE-SURFACE-AUDIT.md | OPEN |
+| [`LOCAL-BINDINGS-DESIGN.md`](design/LOCAL-BINDINGS-DESIGN.md) | Local bindings: one rule for a function wherever it stands | stage 0 |
 | [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PARTIAL |
 | [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Supervisor and worker boundary | — |
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
