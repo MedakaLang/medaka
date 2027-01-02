@@ -22,7 +22,8 @@ import types.effect_authority.{
   authIsPattern, authIsTop, isClosedLevel, scopeLevel, authJoinAll, authNorm,
   authOrder, authRetag, authSplit, authSub, authHolds, authTop, authvarDomain,
   authvarId, authvarIsPattern, authvarLevel, authvarBinder, withoutBound,
-  authvarName, authVars, linkAuthvar, markAuthvarPattern, authElements
+  authvarName, authVars, linkAuthvar, linkRefusedAuthvar, markAuthvarPattern,
+  authElements
 }
 import types.effect_domain.{Param(..)}
 import support.util.{anyList, filterList, isEmptyL, orElseOpt}
@@ -123,9 +124,12 @@ substituteIndex mctx cell term =
         (_ v => if authvarIsPattern v then () else markAuthvarPattern v)
         ()
         (authVars term)
+      substituteIndexLinked mctx linkAuthvar cell term
     else
       pushTypeError mctx TAuthorityPattern (patternIndexMsg term)
-  substituteIndexLinked mctx cell term
+      substituteIndexLinked mctx linkRefusedAuthvar cell term
+  else
+    substituteIndexLinked mctx linkAuthvar cell term
 
 -- The operands of [term] no narrowing brings into the pattern range: a
 -- constant that is not a pattern, and a rigid variable that is not
@@ -140,8 +144,12 @@ indexOutsidePatterns mctx term =
       other => not (authIsPattern other))
     (authElements term)
 
-substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
-substituteIndexLinked mctx cell term =
+substituteIndexLinked : ModuleCtx ->
+  (Ref Authvar -> Authority -> Unit) ->
+  Ref Authvar ->
+  Authority ->
+  Unit
+substituteIndexLinked mctx link cell term =
   let level = authvarLevel cell
   if isClosedLevel level then
     reportClosedVariable mctx (authvarId cell) (authvarName cell)
@@ -151,7 +159,7 @@ substituteIndexLinked mctx cell term =
   else
     mctx.mcCells.indexSubstitutedRef :=
       IdMap.insert (authvarId cell) () mctx.mcCells.indexSubstitutedRef.value
-  linkAuthvar cell term
+  link cell term
 
 export
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
@@ -196,7 +204,11 @@ absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
           False
           (map withoutBound (authvarBinder cell)))
     if anyList isCell members && isNone (indexOrders variable joined) then
-      substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
+      substituteIndexLinked
+        mctx
+        linkAuthvar
+        cell
+        (authJoinAll (AVar rest :: others))
   _ => ()
 
 -- `lower ⊑ upper`, as an obligation of the open inference scope, or decided
@@ -208,6 +220,17 @@ absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
 export
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthority mctx lower upper = wantAuthorityWith mctx False lower upper
+
+-- A type with no bound equated with one qualified by [upper].  [invariant] says the two
+-- are parts of a type in a slot that is not covariant, where a report at the whole says
+-- which part it is about.
+export
+wantPlainWithin : ModuleCtx -> Bool -> Authority -> Unit
+wantPlainWithin mctx invariant upper =
+  let demand = if invariant then PlainPart else Inclusion
+  each
+    ((lower, hi) => wantAuthorityOne mctx None None None demand lower hi)
+    (authSplit (authTop (authDomainTop upper)) upper)
 
 -- [exact]: this obligation is one half of an index equality, so its failure
 -- is reported as an index mismatch, once for both halves.
@@ -277,11 +300,16 @@ wantIndexHalf mctx label covering lower upper =
 -- What an authority obligation asks: that the lower bound lie within the upper,
 -- or one half of an index equality, which an uncovered row atom ([IndexCover])
 -- states in one direction only.
-data AuthorityDemand = Inclusion | IndexMatch | IndexCover
+-- [PlainPart] is an inclusion, of a type with no bound that must be one with the bound.
+data AuthorityDemand = Inclusion | PlainPart | IndexMatch | IndexCover
 
 isIndexHalf : AuthorityDemand -> Bool
-isIndexHalf Inclusion = False
-isIndexHalf _ = True
+isIndexHalf (Inclusion | PlainPart) = False
+isIndexHalf (IndexMatch | IndexCover) = True
+
+isPlainPart : AuthorityDemand -> Bool
+isPlainPart PlainPart = True
+isPlainPart _ = False
 
 isCovering : AuthorityDemand -> Bool
 isCovering IndexCover = True
@@ -307,7 +335,9 @@ wantAuthorityOne mctx label origin reading demand lower upper
       origin
       reading
       (isIndexHalf demand)
-      (obligationSiteHere mctx (isCovering demand))
+      { obligationSiteHere mctx (isCovering demand) |
+        osPlainPart = isPlainPart demand,
+      }
       (authNorm lower)
       (authNorm upper)
   | isNone label && isIndexHalf demand && authHolds lower upper = ()

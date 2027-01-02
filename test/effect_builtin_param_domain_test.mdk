@@ -2167,3 +2167,39 @@ test "a text of no known authority at the pattern `*` is refused with what to wr
     "; `Store \"*\"` holds every text but the empty one, so write `Store` with no parameter for a value of no known authority",
     "star_bound_reject.mdk:23:10: \{whole "empty"}",
   ]
+
+test "a value assigned through an index meets the type the container stores its elements at" =
+  expectCheckAccept (fixture "index_assign_bound_accept.mdk")
+
+test "a value outside the type a container stores its elements at is refused where it is written" = expectAll
+  [
+    expectCheckReject (fixture "index_assign_bound_reject.mdk") [
+      "index_assign_bound_reject.mdk:15:10: `outside` reaches \"etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:20:10: `unknown` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:25:10: performs <FileRead> where only <Stdout> is allowed",
+      "index_assign_bound_reject.mdk:29:21: `inVector` reaches \"etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:33:10: authority index mismatch: \"127.0.0.1\" vs \"localhost\"",
+      "index_assign_bound_reject.mdk:38:10: `climbs` reaches \"cfg/../etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:44:2: `put` needs the whole domain to lie within \"cfg/*\" here",
+    ],
+    expectRefusedWithout "no impl of" (fixture "index_assign_bound_reject.mdk"),
+  ]
+
+test "a callee's own authority is solved from a type stored in place, and its argument is held to it" = expectAll
+  [
+    expectCheckAccept (fixture "row_variable_solved_accept.mdk"),
+    expectCheckReject (fixture "row_variable_solved_reject.mdk") [
+      "row_variable_solved_reject.mdk:9:12: `other` reaches \"etc/x\" where its declared bound admits only \"cfg/a\"",
+      "row_variable_solved_reject.mdk:12:16: `unknown` reaches the whole domain where its declared bound admits only \"cfg/a\"",
+      "row_variable_solved_reject.mdk:15:10: effect row mismatch inside a non-covariant type argument: <FileRead \"cfg/a\"> vs <FileRead>",
+      "row_variable_solved_reject.mdk:18:13: effect row mismatch inside a non-covariant type argument: <FileRead \"cfg/*\"> vs <FileRead \"cfg/a\">",
+      "row_variable_solved_reject.mdk:21:15: `caller` reaches the whole domain where its declared bound admits only \"cfg/a\"",
+    ],
+  ]
+
+test "an index refused as no pattern is refused once" = expectAll [
+  expectCheckReject (fixture "refused_equation_once_reject.mdk") [
+    "refused_equation_once_reject.mdk:13:23: a pattern-ranging `Authority L*` index is equated with \"localhost\", which is not a pattern",
+  ],
+  expectRefusedWithout "localhost*" (fixture "refused_equation_once_reject.mdk"),
+]

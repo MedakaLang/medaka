@@ -98,6 +98,7 @@ inPlaceIndexMutTypes = [
 -- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
 -- desugars to, or the method by its bare name.  A function of the program's own
 -- that is named `setIndex` is neither.
+export
 isSetIndexMethod : Expr -> Bool
 isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
 isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e

@@ -918,6 +918,18 @@ other literal is read entries first, so its goal is closed by the time a
 boundary meets it
 (`test/effect_builtin_param_fixtures/literal_entry_bound_accept.mdk`).
 
+**At an element stored through an index.** `c[k] := v` is `setIndex c k v`, whose
+goal is `IndexMut c k e` with `v : e`. Where the type of `c` holds a qualifier, an
+index or a function (`Array (String @"cfg/*")`), determination runs over that goal
+before `v` is read, as it does at a container literal: no commit binds a variable of
+the container's type, `e` is the call's own, and one candidate gives `e` the type the
+container stores its elements at. `v` then meets that type as an argument meets its
+parameter: a text within the bound or a function that performs less is taken, and a
+text outside it is refused at `v`. Read first, `v` would fix `e` at its own type, a
+plain `String`, which no instance stores in such a container. A container of plain
+elements has nothing to give, and its goal is closed by the time a boundary meets it
+(`test/effect_builtin_param_fixtures/index_assign_bound_accept.mdk`).
+
 **Inside a method body.** An `impl` body, and an interface's default method
 body, is inferred outside every binding group, so its obligations never reach a
 group's close. The body's own close runs the same steps over the obligations
@@ -1686,6 +1698,17 @@ use site** of that binding: `(var)` instantiates `π` at the use's types and dis
 it there. Deferred predicates are part of the binding's **scheme**, so this holds
 across a module boundary exactly as it does within one — see OD6(a).
 
+  A **local** binding keeps no predicate that none of its uses could discharge. Its
+  uses are all in its own block, where the instances and the givens are those in scope
+  at the binding, so a predicate no given could become, and whose shape no instance
+  head has at any types, or has only with an effect row the predicate's own can never be
+  (§3 compares shapes; EFFECTS-SEMANTICS §6.9 holds the rows), is refused where it was
+  posed, whether or not the binding is used. A row that is still open can gain a label
+  and never loses one, which is what makes the second answer final. A predicate that the
+  binding's annotation states, or one around it, is asked of the uses as it is written. A predicate over
+  bare variables is never refused so. A **top-level** binding with no signature keeps
+  such a predicate: a module that imports it can have the instance.
+
 **OD3 — a non-ground predicate with no quantifying binder is ambiguous.** If no
 enclosing binding generalizes `π`'s free variables, `π` has no discharge point at all
 and MUST be rejected as ambiguous, save where OD4 applies.
@@ -1698,17 +1721,6 @@ and MUST be rejected as ambiguous, save where OD4 applies.
   that accepts a goal without binding it.
 
 **OD4 — the impl-channel exemption from OD3 is load-bearing, and is not a mode fork.**
-  A **local** binding keeps no predicate that none of its uses could discharge. Its
-  uses are all in its own block, where the instances and the givens are those in scope
-  at the binding, so a predicate no given could become, and whose shape no instance
-  head has at any types, or has only with an effect row the predicate's own can never be
-  (§3 compares shapes; EFFECTS-SEMANTICS §6.9 holds the rows), is refused where it was
-  posed, whether or not the binding is used. A row that is still open can gain a label
-  and never loses one, which is what makes the second answer final. A predicate that the
-  binding's annotation states, or one around it, is asked of the uses as it is written. A predicate over
-  bare variables is never refused so. A **top-level** binding with no signature keeps
-  such a predicate: a module that imports it can have the instance.
-
 Predicates arising from **interface-method occurrences** are recorded on a separate
 channel from those arising from **instantiating a constrained binding**. On the
 method-occurrence channel a non-ground predicate defers *unconditionally*: OD3 is NOT

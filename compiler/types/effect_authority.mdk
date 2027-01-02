@@ -197,6 +197,14 @@ linkAuthvar cell a =
   let target = if authvarIsPattern cell then patternAbove top own else own
   cell := ALink (authvarId cell) top target (closedNorm target)
 
+-- Links [cell] to a term it was equated with and cannot be: the equation is reported, and
+-- the variable stands for what the program wrote, so that no solution of its own range
+-- is reported after it.
+export
+linkRefusedAuthvar : Ref Authvar -> Authority -> Unit
+linkRefusedAuthvar cell a =
+  cell := ALink (authvarId cell) (authvarDomain cell) a (closedNorm a)
+
 -- The least pattern above [own] in every order a value of it is read in.  A
 -- text with a `..` lies within the pattern it begins as text and not as a
 -- path (`pathReadingUnmet`), so the least pattern that holds it in both is

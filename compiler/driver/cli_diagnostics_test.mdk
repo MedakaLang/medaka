@@ -5452,3 +5452,51 @@ test "a text put beyond a text root is answered with what may be appended" = exp
       main = save "a"
       """,
   ]
+
+test "a part read with no bound, and a function no cell's type allows, are answered with where to write it" = expectEach
+  [
+    advice
+      """
+      import array.{setInPlace}
+
+      type Cfg = String @FileRead "cfg/*"
+
+      store : Array Cfg -> Unit
+      store a = setInPlace 0 "cfg/b" a
+
+      main = store [|"cfg/a"|]
+      """
+      "6:31: `store` has a part read as a plain `String` where the type here bounds it by \"cfg/*\"; what is stored in place has one type, so write the bounded type on the value given for the part, as in `(value : T)` for a part of type `T`"
+      []
+      """
+      import array.{setInPlace}
+
+      type Cfg = String @FileRead "cfg/*"
+
+      store : Array Cfg -> Unit
+      store a = setInPlace 0 ("cfg/b" : Cfg) a
+
+      main = store [|"cfg/a"|]
+      """,
+    advice
+      """
+      go : Unit -> <Stdout> Unit
+      go _ =
+        let c = Ref (s => s ++ "")
+        c := (s => let _ = println s in s)
+
+      main = go ()
+      """
+      "4:29: performs <Stdout> where only <> is allowed"
+      [
+        "`Stdout` comes from `println`; `c` holds functions whose type does not allow it: write `<Stdout>` in that type where `c` is given it",
+      ]
+      """
+      go : Unit -> <Stdout> Unit
+      go _ =
+        let c = Ref ((s => s ++ "") : String -> <Stdout> String)
+        c := (s => let _ = println s in s)
+
+      main = go ()
+      """,
+  ]

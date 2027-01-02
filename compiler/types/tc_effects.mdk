@@ -27,7 +27,9 @@ import types.tc_solve_check.{
   localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
 import types.tc_goals.{ObligationSite}
-import types.tc_authority_report.{reportAuthorityPast, reportIndexFailure}
+import types.tc_authority_report.{
+  reportAuthorityPast, reportIndexFailure, reportPlainPart
+}
 import types.tc_types.{DynCtx, GraphCtx, GroupCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
   pushTypeErrorAt, pushTypeErrorBehind, pushTypeErrorHelp, pushTypeErrorOnceAt
@@ -78,6 +80,7 @@ import types.effect_authority.{
   Authority(..),
   Authvar(..),
   authHasVars,
+  authIsTop,
   authSub,
   authvarId,
   authVars,
@@ -546,6 +549,10 @@ reportSummaryFailure outer group failure =
         ()
       else if failure.esfExact then
         reportIndexFailure mctx failure.esfContext.osCovering mctx.mcLoc lo hi
+      else if failure.esfContext.osPlainPart
+        && authIsTop lo
+        && not (authHasVars hi) then
+        reportPlainPart mctx mctx.mcLoc fn (optionOr hi failure.esfWrittenUpper)
       else
         -- The whole domain is named by what was read as it, where the two orders are
         -- what the report is about.

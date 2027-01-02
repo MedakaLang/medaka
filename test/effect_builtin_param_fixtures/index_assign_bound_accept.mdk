@@ -1,0 +1,51 @@
+-- A value assigned through an index meets the type the container stores.
+import vector.{Vector}
+
+type Cfg = String @FileRead "cfg/*"
+
+type Loud = String -> <Stdout> Unit
+
+quiet : String -> Unit
+quiet _ = ()
+
+literal : Array Cfg -> Unit
+literal a =
+  a[0] := "cfg/b"
+  ()
+
+named : Array Cfg -> String @FileRead "cfg/a" -> Unit
+named a s =
+  a[0] := s
+  ()
+
+stored : Array Loud -> Unit
+stored a =
+  a[0] := quiet
+  ()
+
+lambda : Array Loud -> Unit
+lambda a =
+  a[0] := s => println s
+  ()
+
+inVector : Vector Cfg -> Vector Cfg
+inVector v = v[0] := "cfg/b"
+
+written : Vector Cfg -> Vector Cfg
+written v = setIndex v 0 "cfg/b"
+
+index : Array (Socket "localhost") -> Socket "localhost" -> Unit
+index a s =
+  a[0] := s
+  ()
+
+plain : Array String -> Unit
+plain a =
+  a[0] := "etc/b"
+  ()
+
+inferred x =
+  let a = [|x, x|]
+  a[0] := x
+  ()
+  a
