@@ -43,7 +43,8 @@ import tools.test_decls.{
 }
 import tools.test_doctests.{doctestReport, runChosenOn}
 import tools.test_gate.{
-  TestReportError(..), gateRefusal, loadFailure, renderTestReportError
+  TestReportError(..), gateRefusal, loadFailure, printRefusal, refusalKind,
+  renderTestReportError
 }
 import tools.test_options.{
   Report(..), TestOptions, engineNotReady, enginesReady
@@ -54,9 +55,10 @@ import tools.test_report.{
   cliCountFailedGradedTests, cliCountPassedGradedProps,
   cliCountPassedGradedTests, gradedTestHumanFailureCounts, noTally,
   printGradedPropRows, printGradedTestRows, printPropSummary, printTotalLine,
-  notRunClosing, quietPropRows, reportDoctests, tallyAdd
+  notRunClosing, quietPropRows, reportDoctests, tallyAdd, gradedTestNotRunCount,
+  printUnbuilt, unbuiltProps, unbuiltTestReasons
 }
-import tools.test_seed.{armAbortReport, seedHintUnless}
+import tools.test_seed.{armAbortReport}
 import tools.test_selection.{
   filterExamplesByName, filterMatchedNothing, filterMatchedNothingNotice,
   loadTargetPins, notRunLines, runsLaterPhases, runsTests
@@ -92,7 +94,7 @@ runTest options report runtimeP coreP target roots
     False
   | otherwise = match prepareTarget options.engines (dirOf runtimeP) target
     Err failure =>
-      ePutStrLn (renderTestReportError failure)
+      printRefusal target "not loaded" (renderTestReportError failure)
       False
     Ok _ => runTestUnderProfile options report runtimeP target roots
 
@@ -137,11 +139,11 @@ runTestUnderProfile : TestOptions ->
 runTestUnderProfile options report runtimeP path roots =
   match readPreludeSources (dirOf runtimeP)
     Err e =>
-      ePutStrLn e
+      printRefusal path "no prelude" e
       False
     Ok inputs => match readKeptTarget "test" path
       Err e =>
-        ePutStrLn e
+        printRefusal path "not readable" e
         False
       -- A parse error in the target's own source must print the same located
       -- `file:L:C:` diagnostic `medaka check` prints, not the unlocated panic that
@@ -150,13 +152,16 @@ runTestUnderProfile options report runtimeP path roots =
       -- caller exit nonzero.
       Ok source => match parseTargetResult source
         Err e =>
-          ePutStrLn (entryParseErrorText (dirOf runtimeP) source path roots e)
+          printRefusal
+            path
+            "parse error"
+            (entryParseErrorText (dirOf runtimeP) source path roots e)
           False
         Ok _ =>
           let target = targetUnder roots path source
           match loadTargetPins target
             Err err =>
-              ePutStrLn err
+              printRefusal path "pin error" err
               False
             Ok pins =>
               holdTestPrelude True inputs
@@ -183,9 +188,13 @@ driveAll report run
   | hasUseDecls run.target.decls = driveMulti report run
   | otherwise = match singleFileGate run.prelude run.target
     Err err =>
-      ePutStrLn (gateRefusal run.target err)
+      refuse run err
       False
     Ok held => driveSingle report run held
+
+refuse : TestRun -> TestReportError -> <IO> Unit
+refuse run err =
+  printRefusal run.target.path (refusalKind err) (gateRefusal run.target err)
 
 driveMulti : Report -> TestRun -> <IO> Bool
 driveMulti report run =
@@ -203,7 +212,7 @@ driveMulti report run =
   }
   match gated
     Err err =>
-      ePutStrLn (gateRefusal run.target err)
+      refuse run err
       False
     Ok (prepared, judged) =>
       if filterMatchedNothing run.options.filter run.target then
@@ -274,17 +283,17 @@ laterPhaseRows run trees merged =
   let tests = testDeclsReportPinned run.options run.target run.pins rows
   (gradeProps run.pins props, gradeTests run.pins (testRowsForPins tests))
 
--- Ends a printed report: the total over its phases, the seed line when a test
--- failed, then how many lines read as an example and were not run.  Such a
+-- Ends a printed report: why its programs did not build, when one did not, the total
+-- over its phases, then how many lines read as an example and were not run.  Such a
 -- line compared its result with nothing, so the file did not pass whatever
 -- its tests did, and that is the report's last line.  Returns whether the
 -- file passed.
 closeReport : TestRun -> Bool -> List Tally -> <IO> Bool
 closeReport run ok tallies =
-  printTotalLine run.options.engines run.target.path tallies
-  let tested = seedHintUnless ok
+  let noneRan = printUnbuilt run.target.path tallies
+  if not noneRan then printTotalLine run.options.engines run.target.path tallies
   match notRunLines run.options.filter run.target
-    [] => tested
+    [] => ok
     missed =>
       putStrLn (notRunClosing run.target.path (listLen missed))
       False
@@ -436,8 +445,10 @@ runPropsPinned report run trees rows
         gradeProps
           run.pins
           (propsReportPinned run.options run.target run.pins trees rows)
-      let ok = printGradedPropRows None (quietPropRows report graded)
-      printPropSummary run.target.path graded
+      let unbuilt = toList (unbuiltProps graded)
+      let ok = match unbuilt
+        [] => printPropSection report run.target.path graded
+        _ => False
       (
         ok,
         Tally {
@@ -445,8 +456,16 @@ runPropsPinned report run trees rows
           tallyFailed = cliCountFailedGradedProps graded,
           tallyErrors = 0,
           tallyKnownRed = knownRedCountProps graded,
+          tallyNotRun = if isEmpty unbuilt then 0 else listLen graded,
+          tallyUnbuilt = unbuilt,
         },
       )
+
+printPropSection : Report -> String -> List GradedProp -> <IO> Bool
+printPropSection report target graded =
+  let ok = printGradedPropRows None (quietPropRows report graded)
+  printPropSummary target graded
+  ok
 
 -- ── test phase ──────────────────────────────────────────────────────────────
 -- Runs, and prints, only for a file that declares `test "…"`.  Each body is
@@ -474,6 +493,8 @@ runTestDeclsPinned report run rows
         tallyFailed = cliCountFailedGradedTests graded,
         tallyErrors = snd (gradedTestHumanFailureCounts graded),
         tallyKnownRed = knownRedCountTests graded,
+        tallyNotRun = gradedTestNotRunCount graded,
+        tallyUnbuilt = unbuiltTestReasons graded,
       },
     )
 

@@ -113,6 +113,29 @@ resolveGate roots sources mods written =
         (stdlibExportsReader roots)
         (resolvedErrorsByFile (map idAndPath mods) written)))
 
+-- The last line of the report of a file none of whose tests ran, which says why.  A
+-- walk of a directory knows by it that the file's own process finished.
+export
+notRunLine : String -> String -> String
+notRunLine target why = "\{notRunLead target}\{why})"
+
+export
+notRunLead : String -> String
+notRunLead target = "\{target}: not run ("
+
+-- Prints why [target] was refused before any of its tests ran: [text], then the line
+-- that closes its report.  Both go to standard error.
+export
+printRefusal : String -> String -> String -> <IO> Unit
+printRefusal target why text =
+  ePutStrLn text
+  ePutStrLn (notRunLine target why)
+
+-- What kind of fault a gate's refusal names.
+export
+refusalKind : TestReportError -> String
+refusalKind err = if namesAlone err then "name error" else "type error"
+
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says
 -- which kind of fault refused the file.
 export
@@ -127,9 +150,7 @@ gateRefusal target err =
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText = "\{typecheckGateHead target}\n\{errText}"
 
--- The first line of `typecheckGateFail`, which a directory run reads off a
--- child's stderr to tell a file that failed its typecheck from a dead runner.
-export
+-- The first line of `typecheckGateFail`.
 typecheckGateHead : String -> String
 typecheckGateHead target =
   "type error in \{target}; `medaka test` requires it to `medaka check` first:"
@@ -139,9 +160,7 @@ typecheckGateHead target =
 nameGateFail : String -> String -> String
 nameGateFail target errText = "\{nameGateHead target}\n\{errText}"
 
--- The first line of `nameGateFail`; a directory run reads it as it reads
--- `typecheckGateHead`.
-export
+-- The first line of `nameGateFail`.
 nameGateHead : String -> String
 nameGateHead target =
   "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:"

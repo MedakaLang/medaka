@@ -38,7 +38,9 @@ import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
 import char.{isAlphaAscii, isSpace}
-import string.{contains, padLeft, repeat, replaceAll, toUpper, trimAscii}
+import string.{
+  contains, padLeft, repeat, replaceAll, stripPrefix, toUpper, trimAscii
+}
 import list.{dropWhileEnd, partition, takeWhile, uniqueBy}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -82,6 +84,11 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+  -- why the program that holds it did not build
+  | Unbuilt String
+  -- why it did not run
+  | Unrun String
+  deriving (Eq, Debug)
 
 -- The outcome of one `test` or example, with its name and the line it is on.
 public export data TestRow = TestRow {
@@ -99,6 +106,8 @@ withPrinted _ _ (Pass expected actual) = Pass expected actual
 withPrinted out err (Fail msg expected actual) =
   Fail (printedUnder msg out err) expected actual
 withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
+withPrinted out err (Unrun why) = Unrun (printedUnder why out err)
+withPrinted _ _ (Unbuilt why) = Unbuilt why
 
 -- [msg] with [out] and [err] under it, each stream under its heading.
 export
@@ -148,6 +157,11 @@ export
 runErrors : RunResult -> Int
 runErrors (RunResult _ _ _ e _) = e
 
+-- How many of the errors of [result] are examples that did not run.
+export
+runUnrun : RunResult -> Int
+runUnrun (RunResult _ _ _ _ d) = countResult didNotRun d
+
 export
 runDetails : RunResult -> List (Example, ExResult)
 runDetails (RunResult _ _ _ _ d) = d
@@ -185,8 +199,16 @@ export
 doctestFailSuffix : RunResult -> String
 doctestFailSuffix result
   | runFailed result > 0 || runErrors result > 0 =
-    " (\{intToString (runFailed result)} failed, \{intToString (runErrors result)} errors)"
+    let unrun = runUnrun result
+    " (\{intToString (runFailed result)} failed, \{intToString (runErrors result - unrun)} errors\{notRunPart unrun})"
   | otherwise = ""
+
+-- The part of a summary's suffix that counts what did not run: empty for none,
+-- so that a run in which everything ran reads as it would without it.
+export
+notRunPart : Int -> String
+notRunPart 0 = ""
+notRunPart n = ", \{intToString n} not run"
 
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
@@ -206,6 +228,13 @@ printDoctestOne target ex res =
     Errored msg =>
       putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
       putStrLn ("        " ++ msg)
+    Unbuilt why => printExampleNotRun loc ex why
+    Unrun why => printExampleNotRun loc ex why
+
+printExampleNotRun : String -> Example -> String -> <IO> Unit
+printExampleNotRun loc ex why =
+  putStrLn "  NOT RUN \{loc}: \{exampleLabel ex}"
+  putStrLn ("        " ++ why)
 
 -- Names each comment line that looks like an example and was not run.
 export
@@ -695,7 +724,7 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- judges one example at a time (`judgeExample`) from `renderOneExample`.
 
 export
-buildDetailsFrom : Result String (List (Result String String)) ->
+buildDetailsFrom : Result ExResult (List (Result String String)) ->
   DoctestBatch ->
   RunResult
 buildDetailsFrom renderedResult batch =
@@ -711,21 +740,21 @@ runResultOf details =
   let errors = countResult isErrored details
   RunResult (listLen details) passed failed errors details
 
-detailsGoFrom : Result String (List (Result String String)) ->
+detailsGoFrom : Result ExResult (List (Result String String)) ->
   List (Result String (List Decl)) ->
   List Example ->
   List (Example, ExResult)
--- Whole-file error: every example is Errored with that message, unless its own
+-- Whole-file error: every example has that result, unless its own
 -- synth failed (a parse error, or a name error `withLineErrors` folded in): that
 -- failure is reported at its own location, never as the whole-file failure.
-detailsGoFrom (Err msg) synthResults examples =
-  zipWith (ex sr => (ex, oneResultErr msg sr)) examples synthResults
+detailsGoFrom (Err whole) synthResults examples =
+  zipWith (ex sr => (ex, oneResultErr whole sr)) examples synthResults
 detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
 
-oneResultErr : String -> Result String (List Decl) -> ExResult
+oneResultErr : ExResult -> Result String (List Decl) -> ExResult
 oneResultErr _ (Err synthMsg) = Errored synthMsg
-oneResultErr msg (Ok _) = Errored msg
+oneResultErr whole (Ok _) = whole
 
 -- Successful run: one rendered Result per example, positionally aligned (a
 -- per-example synth failure still wins — it never reaches the rendered
@@ -748,8 +777,37 @@ judgeExample : Result String String ->
   Example ->
   ExResult
 judgeExample _ (Err synthMsg) _ex = Errored synthMsg
-judgeExample (Err msg) (Ok _) _ex = Errored msg
+judgeExample (Err msg) (Ok _) _ex = erroredOr msg
 judgeExample (Ok actual) (Ok _) ex = compareValue ex actual
+
+-- The result that [msg] tells of: that the thing it is about did not run, when
+-- the message opens with the words a `test` says so with, else an error.
+erroredOr : String -> ExResult
+erroredOr msg = match stripPrefix unrunLead msg
+  Some why => Unrun why
+  None => Errored msg
+
+-- What a message opens with when what it is about did not run.
+unrunLead : String
+unrunLead = "not run: "
+
+-- The message of a result that is no verdict, as `--json` carries it: one that did
+-- not run opens with `not run: `.  Empty for a verdict.
+export
+noVerdictText : ExResult -> String
+noVerdictText (Errored msg) = msg
+noVerdictText (Unbuilt why) = unrunLead ++ why
+noVerdictText (Unrun why) = unrunLead ++ why
+noVerdictText _ = ""
+
+-- [result], read as not run when it is a failure whose message says so: a test
+-- that cannot run where it is fails with `not run: ` and the reason.
+export
+unrunWhenSaid : ExResult -> ExResult
+unrunWhenSaid (result@(Fail msg _ _)) = match stripPrefix unrunLead msg
+  Some why => Unrun why
+  None => result
+unrunWhenSaid result = result
 
 -- The doctest arm has no message of its own: the two operands ARE the
 -- report, so `Fail`'s message slot stays empty here and the `test` arm
@@ -781,8 +839,8 @@ exResultJsonFields (Fail msg expected actual) =
       ("actual", JString actual),
     ]
     ++ detail
-exResultJsonFields (Errored msg) =
-  [("status", JString "error"), ("detail", JString msg)]
+exResultJsonFields result =
+  [("status", JString "error"), ("detail", JString (noVerdictText result))]
 
 isPass : ExResult -> Bool
 isPass (Pass _ _) = True
@@ -792,9 +850,17 @@ isFail : ExResult -> Bool
 isFail (Fail _ _ _) = True
 isFail _ = False
 
+-- An example that did not run is counted with the errors, so that no count of
+-- failures leaves it out (`runUnrun` tells how many they are).
 isErrored : ExResult -> Bool
 isErrored (Errored _) = True
-isErrored _ = False
+isErrored result = didNotRun result
+
+export
+didNotRun : ExResult -> Bool
+didNotRun (Unbuilt _) = True
+didNotRun (Unrun _) = True
+didNotRun _ = False
 
 countResult : (ExResult -> Bool) -> List (Example, ExResult) -> Int
 countResult p details = count ((_, r) => p r) details
