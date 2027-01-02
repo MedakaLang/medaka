@@ -1,10 +1,11 @@
 cycleChain : String -> List String -> List String
 fetchedKey : Option String -> List (String, String) -> String -> <IO> Option String
 findImportLoc : String -> List Decl -> Option Loc
-importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
+importNotes : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 importerNotes : String -> <IO> ImportNotes
 importingPackageDir : PackageGraph -> String -> String -> <IO> String
+isReached : ImportTarget -> Bool
 isTestFile : RealPaths -> String -> <IO> Bool
 joinArrow : List String -> String
 missingImport : PackageGraph -> List String -> String -> String -> String -> ImportTarget -> <IO> LoadError
@@ -13,6 +14,7 @@ notImportableMessage : String -> String -> String
 notKeyReason : ForeignReach -> <IO> Option String
 otherRemedy : ForeignReach -> <IO> OtherRemedy
 overriddenLine : PackageGraph -> String -> String -> <IO> Option (String, String, String)
+ownNameImport : String -> String -> String -> String -> <IO> LoadError
 packageImportFault : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> LoadError
 pathFromManifest : String -> DepLine -> <IO> String
 renameStep : ForeignReach -> <IO> Option String

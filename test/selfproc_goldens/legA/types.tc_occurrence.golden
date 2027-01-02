@@ -52,6 +52,7 @@ mkMethodOccObl : IfaceRef -> List String -> Ty -> Mono -> List (String, Mono) ->
 moduleRejected : ModuleCtx -> Bool
 notAnOpSite : EvId -> a
 noteDeclaration : ModuleCtx -> ScopeId -> List (String, Mono) -> Option (List Ty, ImplSource) -> Unit
+noteLocalUse : ModuleCtx -> Scheme -> Unit
 nthMethodMono : Int -> List Mono -> Mono
 numGoalAt : ModuleCtx -> Mono -> ClassPredicate
 omittedParamVars : ModuleCtx -> List String -> Ty -> List (String, Mono)

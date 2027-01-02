@@ -1,10 +1,11 @@
 # META
-source_lines=162
+source_lines=203
 stages=DESUGAR,MARK
 # SOURCE
 -- What to say of an import that names no module: the module it is likely to mean,
 -- what an `import a.b` was read as, and the modules there are.
 
+import support.path.{canonicalOrSelf}
 import frontend.ast.{Decl(..), UsePath(..)}
 import frontend.visibility.{useModId}
 import frontend.resolve_suggest.{nearestAmong}
@@ -21,7 +22,7 @@ import support.util.{
   sortUniqS,
 }
 
-import driver.module_path.{joinSlash}
+import driver.module_path.{fileOfModuleId, isImportSegment, joinSlash}
 
 -- What to add to "unknown module: [mid]" when the import that named it is
 -- `import a.b` and one of [roots] holds a directory `a`: the form reads the
@@ -99,17 +100,57 @@ mdkBaseName hidden name =
   else
     None
 
--- What to say of [written], an import nothing answers, in a file of the project
--- at [projectRoot], `None` for a text of no project: the module it is likely to mean,
--- else, for a dotted name under no directory of the standard library, where that module
--- was looked for.
+-- The import that names, from the directory [root] of a package, what the import
+-- [written] would read beside the importing file in [dir], and the directory on the way
+-- whose name no import can write, if there is one.  [mid] is the module [written] reads:
+-- `a` of an `import a.b` that takes the name `b`.  `None` when [dir] is [root], or
+-- there is no such file.
+export
+spellingFromRoot : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Option (String, Option String)
+spellingFromRoot root dir mid written = do
+  below <- Str.stripPrefix "\{canonicalOrSelf root}/" (canonicalOrSelf dir)
+  let way = Str.split "/" below
+  if any (m => fileExists (fileOfModuleId dir m)) [written, mid] then
+    Some (joinDot (way ++ [written]), find (s => not (isImportSegment s)) way)
+  else
+    None
+
+-- What to say of an import `spellingFromRoot` has an answer for.
+export
+fromRootText : String -> (String, Option String) -> String
+fromRootText _ (spelled, None) =
+  "an import starts at the directory of medaka.toml, not of this file: write `import \{spelled}`"
+fromRootText written (_, Some dir) =
+  "an import starts at the directory of medaka.toml, and no import can write the directory `\{dir}` on the way to the `\{written}` beside this file: rename `\{dir}` to an identifier, or put a medaka.toml beside this file to make its directory a project of its own"
+
+-- What to say of [written], an import of the module [mid] nothing answers, in a file in
+-- the directory [here] of the project at [projectRoot], `None` for a text of no project:
+-- how the project spells the file beside it, else the module it is likely to mean, else,
+-- for a dotted name under no directory of the standard library, where that module was
+-- looked for.
 -- `None` leaves the list of the standard library's modules to say.
 export
 missingModuleHelp : Option String ->
   Option String ->
+  Option String ->
+  String ->
   String ->
   <IO> Option String
-missingModuleHelp projectRoot stdlibDir written =
+missingModuleHelp projectRoot here stdlibDir mid written =
+  let beside = do
+    root <- projectRoot
+    dir <- here
+    spellingFromRoot root dir mid written
+  match beside
+    Some found => Some (fromRootText written found)
+    None => nearModuleHelp projectRoot stdlibDir written
+
+nearModuleHelp : Option String -> Option String -> String -> <IO> Option String
+nearModuleHelp projectRoot stdlibDir written =
   let ids = option [] availableModuleIds stdlibDir
   match nearModule projectRoot ids written
     Some near => Some "did you mean `\{near}`?"
@@ -166,13 +207,14 @@ availableModulesHint stdlibDir = match availableModulesText stdlibDir
   txt => "; " ++ txt
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "UsePath" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "nearestAmong" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "dropEnd" false) (mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "orElseOpt" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "sortUniqS" false))))
-(DUse false (UseGroup ("driver" "module_path") ((mem "joinSlash" false))))
+(DUse false (UseGroup ("driver" "module_path") ((mem "fileOfModuleId" false) (mem "isImportSegment" false) (mem "joinSlash" false))))
 (DTypeSig true "nestedImportNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "nestedImportNote" ((PVar "roots") (PVar "mid") (PVar "decls")) (EMatch (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "decls")) (arm (PCon "Some" (PVar "ns")) ((GBool (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "roots")))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "joinDot") (EVar "ns"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `import ")) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "` reads the module `"))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "`, or else the name `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns"))))) (ELit (LString "` from a module `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`, and there is neither: `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` is a directory of modules")))))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "importWritten" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
@@ -192,8 +234,15 @@ availableModulesHint stdlibDir = match availableModulesText stdlibDir
 (DFunDef false "entryModuleIds" ((PVar "hidden") (PVar "dir") (PVar "prefix") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "mdkBaseName") (EVar "hidden")) (EVar "name")) (arm (PCon "Some" (PVar "base")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString ""))))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "name")) (EListLit) (EApp (EApp (EApp (EVar "moduleIdsUnder") (EVar "hidden")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".")))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "mdkBaseName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "mdkBaseName" ((PVar "hidden") (PVar "name")) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "name")))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 4)))) (EVar "name"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "base")) (EVar "hidden")) (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "base"))) (EVar "None") (EApp (EVar "Some") (EVar "base"))))) (EVar "None")))
-(DTypeSig true "missingModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "missingModuleHelp" ((PVar "projectRoot") (PVar "stdlibDir") (PVar "written")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "availableModuleIds")) (EVar "stdlibDir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "nearModule") (EVar "projectRoot")) (EVar "ids")) (EVar "written")) (arm (PCon "Some" (PVar "near")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "near"))) (ELit (LString "`?"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written")) (arm (PCons (PVar "top") (PCons PWild PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EVar "projectRoot")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "."))))) (EVar "ids")))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this project has no file `")) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))))) (ELit (LString ".mdk`, and no dependency `"))) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "` that holds one"))))) (arm PWild () (EVar "None"))))))))
+(DTypeSig true "spellingFromRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))))
+(DFunDef false "spellingFromRoot" ((PVar "root") (PVar "dir") (PVar "mid") (PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "root")))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (ELam ((PVar "below")) (ELet false (PVar "way") (EApp (EApp (EVar "Str.split") (ELit (LString "/"))) (EVar "below")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "fileExists") (EApp (EApp (EVar "fileOfModuleId") (EVar "dir")) (EVar "m"))))) (EListLit (EVar "written") (EVar "mid"))) (EApp (EVar "Some") (ETuple (EApp (EVar "joinDot") (EBinOp "++" (EVar "way") (EListLit (EVar "written")))) (EApp (EApp (EVar "find") (ELam ((PVar "s")) (EApp (EVar "not") (EApp (EVar "isImportSegment") (EVar "s"))))) (EVar "way")))) (EVar "None"))))))
+(DTypeSig true "fromRootText" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "String"))))
+(DFunDef false "fromRootText" (PWild (PTuple (PVar "spelled") (PCon "None"))) (EBinOp "++" (EBinOp "++" (ELit (LString "an import starts at the directory of medaka.toml, not of this file: write `import ")) (EApp (EVar "$core.display") (EVar "spelled"))) (ELit (LString "`"))))
+(DFunDef false "fromRootText" ((PVar "written") (PTuple PWild (PCon "Some" (PVar "dir")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "an import starts at the directory of medaka.toml, and no import can write the directory `")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` on the way to the `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` beside this file: rename `"))) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` to an identifier, or put a medaka.toml beside this file to make its directory a project of its own"))))
+(DTypeSig true "missingModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DFunDef false "missingModuleHelp" ((PVar "projectRoot") (PVar "here") (PVar "stdlibDir") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "beside") (EApp (EApp (EVar "$core.andThen") (EVar "projectRoot")) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EVar "here")) (ELam ((PVar "dir")) (EApp (EApp (EApp (EApp (EVar "spellingFromRoot") (EVar "root")) (EVar "dir")) (EVar "mid")) (EVar "written"))))))) (DoExpr (EMatch (EVar "beside") (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EApp (EApp (EVar "fromRootText") (EVar "written")) (EVar "found")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "nearModuleHelp") (EVar "projectRoot")) (EVar "stdlibDir")) (EVar "written")))))))
+(DTypeSig false "nearModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "nearModuleHelp" ((PVar "projectRoot") (PVar "stdlibDir") (PVar "written")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "availableModuleIds")) (EVar "stdlibDir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "nearModule") (EVar "projectRoot")) (EVar "ids")) (EVar "written")) (arm (PCon "Some" (PVar "near")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "near"))) (ELit (LString "`?"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written")) (arm (PCons (PVar "top") (PCons PWild PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EVar "projectRoot")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "."))))) (EVar "ids")))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this project has no file `")) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))))) (ELit (LString ".mdk`, and no dependency `"))) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "` that holds one"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig false "nearModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "nearModule" ((PVar "projectRoot") (PVar "ids") (PVar "written")) (EBlock (DoLet false false (PVar "segments") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))) (DoLet false false (PVar "bare") (EApp (EVar "plainName") (EApp (EApp (EVar "optionOr") (EVar "written")) (EApp (EVar "last") (EVar "segments"))))) (DoLet false false (PVar "inside") (EApp (EApp (EVar "dropEnd") (ELit (LInt 1))) (EVar "segments"))) (DoLet false false (PVar "entries") (ELam ((PVar "root")) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EVar "listDir") (EApp (EVar "joinSlash") (EBinOp "::" (EVar "root") (EVar "inside"))))))) (DoLet false false (PVar "beside") (EApp (EApp (EVar "filterMap") (EApp (EVar "mdkBaseName") (EListLit))) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "entries")) (EVar "projectRoot"))))) (DoExpr (EMatch (EApp (EApp (EVar "nearName") (EVar "beside")) (EApp (EApp (EVar "optionOr") (EVar "written")) (EApp (EVar "last") (EVar "segments")))) (arm (PCon "Some" (PVar "base")) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EBinOp "++" (EVar "inside") (EListLit (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "find") (ELam ((PVar "id")) (EBinOp "==" (EApp (EVar "plainName") (EVar "id")) (EVar "bare")))) (EVar "ids"))) (EApp (EApp (EVar "nearestAmong") (EVar "ids")) (EVar "written"))))))))
 (DTypeSig false "nearName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -206,13 +255,14 @@ availableModulesHint stdlibDir = match availableModulesText stdlibDir
 (DFunDef false "availableModulesHint" ((PVar "stdlibDir")) (EMatch (EApp (EVar "availableModulesText") (EVar "stdlibDir")) (arm (PLit (LString "")) () (ELit (LString ""))) (arm (PVar "txt") () (EBinOp "++" (ELit (LString "; ")) (EVar "txt")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "UsePath" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "nearestAmong" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "dropEnd" false) (mem "last" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "orElseOpt" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "sortUniqS" false))))
-(DUse false (UseGroup ("driver" "module_path") ((mem "joinSlash" false))))
+(DUse false (UseGroup ("driver" "module_path") ((mem "fileOfModuleId" false) (mem "isImportSegment" false) (mem "joinSlash" false))))
 (DTypeSig true "nestedImportNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "String"))))))
 (DFunDef false "nestedImportNote" ((PVar "roots") (PVar "mid") (PVar "decls")) (EMatch (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "decls")) (arm (PCon "Some" (PVar "ns")) ((GBool (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "roots")))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "joinDot") (EVar "ns"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `import ")) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "` reads the module `"))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString "`, or else the name `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns"))))) (ELit (LString "` from a module `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "`, and there is neither: `"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` is a directory of modules")))))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "importWritten" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
@@ -232,8 +282,15 @@ availableModulesHint stdlibDir = match availableModulesText stdlibDir
 (DFunDef false "entryModuleIds" ((PVar "hidden") (PVar "dir") (PVar "prefix") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "name") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "mdkBaseName") (EVar "hidden")) (EVar "name")) (arm (PCon "Some" (PVar "base")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString ""))))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "name")) (EListLit) (EApp (EApp (EApp (EVar "moduleIdsUnder") (EVar "hidden")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".")))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "mdkBaseName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "mdkBaseName" ((PVar "hidden") (PVar "name")) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "name")))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 4)))) (EVar "name"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "base")) (EVar "hidden")) (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "base"))) (EVar "None") (EApp (EVar "Some") (EVar "base"))))) (EVar "None")))
-(DTypeSig true "missingModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "missingModuleHelp" ((PVar "projectRoot") (PVar "stdlibDir") (PVar "written")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "availableModuleIds")) (EVar "stdlibDir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "nearModule") (EVar "projectRoot")) (EVar "ids")) (EVar "written")) (arm (PCon "Some" (PVar "near")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "near"))) (ELit (LString "`?"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written")) (arm (PCons (PVar "top") (PCons PWild PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EVar "projectRoot")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "."))))) (EVar "ids")))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this project has no file `")) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))))) (ELit (LString ".mdk`, and no dependency `"))) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "` that holds one"))))) (arm PWild () (EVar "None"))))))))
+(DTypeSig true "spellingFromRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))))
+(DFunDef false "spellingFromRoot" ((PVar "root") (PVar "dir") (PVar "mid") (PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EVar "root")))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (ELam ((PVar "below")) (ELet false (PVar "way") (EApp (EApp (EVar "Str.split") (ELit (LString "/"))) (EVar "below")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "fileExists") (EApp (EApp (EVar "fileOfModuleId") (EVar "dir")) (EVar "m"))))) (EListLit (EVar "written") (EVar "mid"))) (EApp (EVar "Some") (ETuple (EApp (EVar "joinDot") (EBinOp "++" (EVar "way") (EListLit (EVar "written")))) (EApp (EApp (EDictApp "find") (ELam ((PVar "s")) (EApp (EVar "not") (EApp (EVar "isImportSegment") (EVar "s"))))) (EVar "way")))) (EVar "None"))))))
+(DTypeSig true "fromRootText" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "String"))))
+(DFunDef false "fromRootText" (PWild (PTuple (PVar "spelled") (PCon "None"))) (EBinOp "++" (EBinOp "++" (ELit (LString "an import starts at the directory of medaka.toml, not of this file: write `import ")) (EApp (EVar "$core.display") (EVar "spelled"))) (ELit (LString "`"))))
+(DFunDef false "fromRootText" ((PVar "written") (PTuple PWild (PCon "Some" (PVar "dir")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "an import starts at the directory of medaka.toml, and no import can write the directory `")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` on the way to the `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` beside this file: rename `"))) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` to an identifier, or put a medaka.toml beside this file to make its directory a project of its own"))))
+(DTypeSig true "missingModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DFunDef false "missingModuleHelp" ((PVar "projectRoot") (PVar "here") (PVar "stdlibDir") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "beside") (EApp (EApp (EVar "$core.andThen") (EVar "projectRoot")) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EVar "here")) (ELam ((PVar "dir")) (EApp (EApp (EApp (EApp (EVar "spellingFromRoot") (EVar "root")) (EVar "dir")) (EVar "mid")) (EVar "written"))))))) (DoExpr (EMatch (EVar "beside") (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EApp (EApp (EVar "fromRootText") (EVar "written")) (EVar "found")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "nearModuleHelp") (EVar "projectRoot")) (EVar "stdlibDir")) (EVar "written")))))))
+(DTypeSig false "nearModuleHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
+(DFunDef false "nearModuleHelp" ((PVar "projectRoot") (PVar "stdlibDir") (PVar "written")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "availableModuleIds")) (EVar "stdlibDir"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "nearModule") (EVar "projectRoot")) (EVar "ids")) (EVar "written")) (arm (PCon "Some" (PVar "near")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "did you mean `")) (EApp (EVar "$core.display") (EVar "near"))) (ELit (LString "`?"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written")) (arm (PCons (PVar "top") (PCons PWild PWild)) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EVar "projectRoot")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "."))))) (EVar "ids")))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this project has no file `")) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))))) (ELit (LString ".mdk`, and no dependency `"))) (EApp (EVar "$core.display") (EVar "top"))) (ELit (LString "` that holds one"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig false "nearModule" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "nearModule" ((PVar "projectRoot") (PVar "ids") (PVar "written")) (EBlock (DoLet false false (PVar "segments") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "written"))) (DoLet false false (PVar "bare") (EApp (EVar "plainName") (EApp (EApp (EVar "optionOr") (EVar "written")) (EApp (EVar "last") (EVar "segments"))))) (DoLet false false (PVar "inside") (EApp (EApp (EVar "dropEnd") (ELit (LInt 1))) (EVar "segments"))) (DoLet false false (PVar "entries") (ELam ((PVar "root")) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EVar "listDir") (EApp (EVar "joinSlash") (EBinOp "::" (EVar "root") (EVar "inside"))))))) (DoLet false false (PVar "beside") (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "mdkBaseName") (EListLit))) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "entries")) (EVar "projectRoot"))))) (DoExpr (EMatch (EApp (EApp (EVar "nearName") (EVar "beside")) (EApp (EApp (EVar "optionOr") (EVar "written")) (EApp (EVar "last") (EVar "segments")))) (arm (PCon "Some" (PVar "base")) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EBinOp "++" (EVar "inside") (EListLit (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EDictApp "find") (ELam ((PVar "id")) (EBinOp "==" (EApp (EVar "plainName") (EVar "id")) (EVar "bare")))) (EVar "ids"))) (EApp (EApp (EVar "nearestAmong") (EVar "ids")) (EVar "written"))))))))
 (DTypeSig false "nearName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

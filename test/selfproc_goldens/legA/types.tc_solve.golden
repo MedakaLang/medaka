@@ -52,6 +52,7 @@ fillOmittedTemplateArgs : List String -> List (Option Mono) -> List (String, Mon
 givenReachable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> Bool
 givenRulesOut : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> ImplRow -> Bool
 givesTypesOf : ModuleCtx -> List Mono -> List Mono -> List (Int, Mono) -> Bool
+goalAnswerable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalAnsweredBy : GraphCtx -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
 goalDefersOpenWorld : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
@@ -165,6 +166,7 @@ uOblArgs : GraphCtx -> UObligation -> List Mono
 uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
 variableBecame : (Int, Ref Tyvar) -> Option (Int, List Int)
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
+vectorReachable : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Bool
 vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
 walkGoalFollowed : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalJudged : GraphCtx -> ReqWalk -> IfaceRef -> List Mono -> Bool

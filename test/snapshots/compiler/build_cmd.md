@@ -1,5 +1,5 @@
 # META
-source_lines=322
+source_lines=319
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka build`: judges the output path, then runs the native build's steps in order.  The
@@ -197,9 +197,6 @@ runBuildNativeRootsGo run builder =
   let rtC = joinPath root "runtime/medaka_rt.c"
   let compilerDir = joinPath root "compiler"
   let stdlibDir = joinPath root "stdlib"
-  -- Both the entry's own directory, for a sibling import, and its project's root, for a dotted
-  -- one: the project root alone would lose the sibling whenever a `medaka.toml` lies above the
-  -- entry's directory.
   let inputHome = entryDirOf stdlibDir inputAbs
   let inputRoots = targetEntryRoots stdlibDir inputAbs ++ options.boExtraRoots
   let llPath = joinPath tmpDir "program.ll"

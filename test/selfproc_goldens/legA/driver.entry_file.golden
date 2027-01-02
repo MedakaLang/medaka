@@ -5,6 +5,7 @@ entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 fileUnderRoots : List String -> String -> <IO> Option (String, String)
 heldSourceOverride : String -> String -> String -> Option String
+holdsFrom : List String -> List String -> Bool
 readStdinProgram : Unit -> <Stdin> Result String String
 stdinEntry : String
 stdinReadOverride : String -> String -> Option String

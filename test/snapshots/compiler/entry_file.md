@@ -1,5 +1,5 @@
 # META
-source_lines=127
+source_lines=142
 stages=DESUGAR,MARK
 # SOURCE
 -- The entry of a load: the names of the entries that are no file (`stdinEntry`,
@@ -9,7 +9,8 @@ stages=DESUGAR,MARK
 import support.path.{dirOf, baseOf, canonicalOrSelf}
 import driver.package_graph.{entryDirOfRoots}
 import string as Str
-import list.{last}
+import list.{head, last}
+import path as Path
 import support.util.{
   startsWith,
 }
@@ -101,12 +102,26 @@ fileUnderRoots (r :: rs) entry =
     fileUnderRoots rs entry
 
 -- Whether the root `r` holds the entry path `entry` as the user typed it:
--- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
--- relative, which covers `x.mdk` as well as `./x.mdk`.
+-- `entry` is below `r`, or both are relative and `r` is the working directory
+-- or a directory above it that `entry` does not leave, as `..` holds `x.mdk`
+-- and `../y.mdk`, and not `../../z.mdk`.
 export
 entryUnder : String -> String -> Bool
-entryUnder r entry =
-  startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+entryUnder r entry = match Str.stripPrefix "\{r}/" entry
+  Some rest => not (startsWith "../" rest)
+  None =>
+    not (startsWith "/" r)
+      && not (startsWith "/" entry)
+      && holdsFrom
+        (Path.segments (Path.normalize r))
+        (Path.segments (Path.normalize entry))
+
+-- `entryUnder` of two normalized relative paths, as their segments.
+holdsFrom : List String -> List String -> Bool
+holdsFrom ["."] entry = head entry /= Some ".."
+holdsFrom (".." :: up) (".." :: rest) =
+  holdsFrom (if isEmpty up then ["."] else up) rest
+holdsFrom up _ = all (== "..") up
 
 -- The file a load over [roots] (the stdlib root last) reads as the entry
 -- [entry]: the real file, spelled under the directory its package is found
@@ -134,7 +149,8 @@ entryFileFrom home roots entry =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
+(DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false))))
 (DTypeSig true "stdinEntry" (TyCon "String"))
@@ -157,7 +173,11 @@ entryFileFrom home roots entry =
 (DFunDef false "fileUnderRoots" ((PList) PWild) (EVar "None"))
 (DFunDef false "fileUnderRoots" ((PCons (PVar "r") (PVar "rs")) (PVar "entry")) (EBlock (DoLet false false (PVar "under") (EApp (EApp (EVar "entryUnder") (EVar "r")) (EVar "entry"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "entry") (ELit (LString ""))) (EVar "under")) (EBinOp "||" (EBinOp "==" (EVar "entry") (EVar "stdinEntry")) (EApp (EVar "fileExists") (EVar "entry")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "r"))) (EApp (EApp (EVar "fileUnderRoots") (EVar "rs")) (EVar "entry"))))))
 (DTypeSig true "entryUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBinOp "&&" (EBinOp "==" (EVar "r") (ELit (LString "."))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry"))))))
+(DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EMatch (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "../"))) (EVar "rest")))) (arm (PCon "None") () (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "r"))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")))) (EApp (EApp (EVar "holdsFrom") (EApp (EVar "Path.segments") (EApp (EVar "Path.normalize") (EVar "r")))) (EApp (EVar "Path.segments") (EApp (EVar "Path.normalize") (EVar "entry"))))))))
+(DTypeSig false "holdsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "holdsFrom" ((PList (PLit (LString "."))) (PVar "entry")) (EBinOp "/=" (EApp (EVar "head") (EVar "entry")) (EApp (EVar "Some") (ELit (LString "..")))))
+(DFunDef false "holdsFrom" ((PCons (PLit (LString "..")) (PVar "up")) (PCons (PLit (LString "..")) (PVar "rest"))) (EApp (EApp (EVar "holdsFrom") (EIf (EApp (EVar "isEmpty") (EVar "up")) (EListLit (ELit (LString "."))) (EVar "up"))) (EVar "rest")))
+(DFunDef false "holdsFrom" ((PVar "up") PWild) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ".."))))) (EVar "up")))
 (DTypeSig true "entryFileOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EApp (EApp (EApp (EVar "entryFileFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (EVar "roots")) (EVar "entry")))
 (DTypeSig true "entryFileFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
@@ -167,7 +187,8 @@ entryFileFrom home roots entry =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
+(DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Line" false))))
 (DTypeSig true "stdinEntry" (TyCon "String"))
@@ -190,7 +211,11 @@ entryFileFrom home roots entry =
 (DFunDef false "fileUnderRoots" ((PList) PWild) (EVar "None"))
 (DFunDef false "fileUnderRoots" ((PCons (PVar "r") (PVar "rs")) (PVar "entry")) (EBlock (DoLet false false (PVar "under") (EApp (EApp (EVar "entryUnder") (EVar "r")) (EVar "entry"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "entry") (ELit (LString ""))) (EVar "under")) (EBinOp "||" (EBinOp "==" (EVar "entry") (EVar "stdinEntry")) (EApp (EVar "fileExists") (EVar "entry")))) (EApp (EVar "Some") (ETuple (EVar "entry") (EVar "r"))) (EApp (EApp (EVar "fileUnderRoots") (EVar "rs")) (EVar "entry"))))))
 (DTypeSig true "entryUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBinOp "&&" (EBinOp "==" (EVar "r") (ELit (LString "."))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry"))))))
+(DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EMatch (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (arm (PCon "Some" (PVar "rest")) () (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "../"))) (EVar "rest")))) (arm (PCon "None") () (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "r"))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")))) (EApp (EApp (EVar "holdsFrom") (EApp (EVar "Path.segments") (EApp (EVar "Path.normalize") (EVar "r")))) (EApp (EVar "Path.segments") (EApp (EVar "Path.normalize") (EVar "entry"))))))))
+(DTypeSig false "holdsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DFunDef false "holdsFrom" ((PList (PLit (LString "."))) (PVar "entry")) (EBinOp "/=" (EApp (EVar "head") (EVar "entry")) (EApp (EVar "Some") (ELit (LString "..")))))
+(DFunDef false "holdsFrom" ((PCons (PLit (LString "..")) (PVar "up")) (PCons (PLit (LString "..")) (PVar "rest"))) (EApp (EApp (EVar "holdsFrom") (EIf (EApp (EMethodRef "isEmpty") (EVar "up")) (EListLit (ELit (LString "."))) (EVar "up"))) (EVar "rest")))
+(DFunDef false "holdsFrom" ((PVar "up") PWild) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ".."))))) (EVar "up")))
 (DTypeSig true "entryFileOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EApp (EApp (EApp (EVar "entryFileFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (EVar "roots")) (EVar "entry")))
 (DTypeSig true "entryFileFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=150
+source_lines=160
 stages=DESUGAR,MARK
 # SOURCE
 -- Nominal lexical scope storage for one typechecking graph.  Raw ScopeIds are
@@ -119,6 +119,16 @@ visibleOnChain chain binderScope =
 ordinalOnChain : Int -> List Int -> Bool
 ordinalOnChain i chain = anyList (== i) chain
 
+-- The top-level binding whose body holds [sid], None in a body no name refers to.
+export
+enclosingBinding : ScopeStore -> ScopeId -> Option String
+enclosingBinding store sid =
+  let frame = scopeFrame store sid
+  match (frame.sfOwner, frame.sfParent)
+    (BindingOwner name, _) => Some name
+    (_, Some parent) => enclosingBinding store parent
+    (_, None) => None
+
 export
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity
 enclosingDefaultBody store sid =
@@ -175,6 +185,8 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 (DFunDef false "visibleOnChain" ((PVar "chain") (PVar "binderScope")) (EApp (EApp (EVar "ordinalOnChain") (EApp (EVar "scopeOrdinal") (EVar "binderScope"))) (EVar "chain")))
 (DTypeSig false "ordinalOnChain" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "ordinalOnChain" ((PVar "i") (PVar "chain")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "chain")))
+(DTypeSig true "enclosingBinding" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "enclosingBinding" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "frame") "sfOwner") (EFieldAccess (EVar "frame") "sfParent")) (arm (PTuple (PCon "BindingOwner" (PVar "name")) PWild) () (EApp (EVar "Some") (EVar "name"))) (arm (PTuple PWild (PCon "Some" (PVar "parent"))) () (EApp (EApp (EVar "enclosingBinding") (EVar "store")) (EVar "parent"))) (arm (PTuple PWild (PCon "None")) () (EVar "None"))))))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))
@@ -212,6 +224,8 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 (DFunDef false "visibleOnChain" ((PVar "chain") (PVar "binderScope")) (EApp (EApp (EVar "ordinalOnChain") (EApp (EVar "scopeOrdinal") (EVar "binderScope"))) (EVar "chain")))
 (DTypeSig false "ordinalOnChain" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "ordinalOnChain" ((PVar "i") (PVar "chain")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "chain")))
+(DTypeSig true "enclosingBinding" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "enclosingBinding" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (ETuple (EFieldAccess (EVar "frame") "sfOwner") (EFieldAccess (EVar "frame") "sfParent")) (arm (PTuple (PCon "BindingOwner" (PVar "name")) PWild) () (EApp (EVar "Some") (EVar "name"))) (arm (PTuple PWild (PCon "Some" (PVar "parent"))) () (EApp (EApp (EVar "enclosingBinding") (EVar "store")) (EVar "parent"))) (arm (PTuple PWild (PCon "None")) () (EVar "None"))))))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))

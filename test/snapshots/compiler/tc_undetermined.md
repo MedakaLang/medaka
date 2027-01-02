@@ -1,5 +1,5 @@
 # META
-source_lines=378
+source_lines=395
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_undetermined: the verdict on a goal its arguments do not determine: how many instances it
@@ -11,8 +11,8 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `tc_solve_check` or a module above it.
 
 import types.tc_solve.{
-  determinationCandidates, givenRulesOut, fileDeterminedRow, goalWindowOf,
-  uOblArgs
+  determinationCandidates, givenReachable, givenRulesOut, fileDeterminedRow,
+  goalWindowOf, uOblArgs
 }
 import types.tc_diag_text.{ordinalWord}
 import types.tc_goals.{UObligation(..)}
@@ -146,16 +146,33 @@ goalJudgedElsewhere mctx iface args scope =
     || goalGivenAt mctx.mcGraph iface args scope
 
 -- The verdict on an undetermined goal (DICT-SEMANTICS §3, §4.2 OD3).  No unifying
--- instance is `T-NO-IMPL`: no later binding can satisfy it.  Two or more counted
+-- instance is `reportUnreachedGoal`'s.  Two or more counted
 -- candidates with no stable minimum is `T-AMBIGUOUS-INSTANCE`: the goal has no
 -- type to choose its dictionary by.  One candidate, or a stable minimum,
 -- determines the goal, and is its evidence (`noteVerdictRow`).
 export
 reportUndeterminedGoal : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
 reportUndeterminedGoal mctx boundary (goal@(PredAt iface args _)) scope =
-  match goalCandidates mctx boundary.gbRigidIds args (goalRows mctx iface args)
-    [] => reportUndeterminedNoImpl mctx goal
+  let rigidIds = boundary.gbRigidIds
+  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+    [] =>
+      reportUnreachedGoal
+        mctx
+        rigidIds
+        (givenReachable mctx rigidIds iface args scope)
+        goal
     unifying => reportIfMany mctx boundary goal scope unifying
+
+-- The verdict on a goal that no instance unifies with and that nothing left can determine.
+-- It is `T-NO-IMPL`, since no types satisfy it, unless it [couldBeGiven]: a predicate in
+-- scope is one it can become, so what it lacks is the types that would choose it.
+export
+reportUnreachedGoal : ModuleCtx -> OrdMap Unit -> Bool -> PredAt -> Unit
+reportUnreachedGoal mctx rigidIds couldBeGiven (goal@(PredAt iface args loc)) =
+  if couldBeGiven then
+    pushBoundaryAmbiguity mctx rigidIds args loc iface.irName []
+  else
+    reportUndeterminedNoImpl mctx goal
 
 reportIfMany : ModuleCtx ->
   GoalBoundary ->
@@ -382,7 +399,7 @@ undeterminedNoImplMsg gctx iface args =
     "\{head}; no impl of `\{iface}` has that shape, so no type for `_` can satisfy it"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "determinationCandidates" false) (mem "givenRulesOut" false) (mem "fileDeterminedRow" false) (mem "goalWindowOf" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "determinationCandidates" false) (mem "givenReachable" false) (mem "givenRulesOut" false) (mem "fileDeterminedRow" false) (mem "goalWindowOf" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ordinalWord" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "siteFor" false))))
@@ -426,7 +443,9 @@ undeterminedNoImplMsg gctx iface args =
 (DTypeSig false "goalJudgedElsewhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalJudgedElsewhere" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString "Num"))) (EApp (EVar "monoVectorClosed") (EVar "args"))) (EApp (EApp (EVar "any") (EApp (EVar "isPoisoned") (EVar "mctx"))) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "goalGivenAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "reportUndeterminedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalBoundary") (TyFun (TyCon "PredAt") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))
-(DFunDef false "reportUndeterminedGoal" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") PWild)) (PVar "scope")) (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbRigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (arm (PList) () (EApp (EApp (EVar "reportUndeterminedNoImpl") (EVar "mctx")) (EVar "goal"))) (arm (PVar "unifying") () (EApp (EApp (EApp (EApp (EApp (EVar "reportIfMany") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")))))
+(DFunDef false "reportUndeterminedGoal" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") PWild)) (PVar "scope")) (EBlock (DoLet false false (PVar "rigidIds") (EFieldAccess (EVar "boundary") "gbRigidIds")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "reportUnreachedGoal") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EApp (EApp (EApp (EVar "givenReachable") (EVar "mctx")) (EVar "rigidIds")) (EVar "iface")) (EVar "args")) (EVar "scope"))) (EVar "goal"))) (arm (PVar "unifying") () (EApp (EApp (EApp (EApp (EApp (EVar "reportIfMany") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")))))))
+(DTypeSig true "reportUnreachedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "PredAt") (TyCon "Unit"))))))
+(DFunDef false "reportUnreachedGoal" ((PVar "mctx") (PVar "rigidIds") (PVar "couldBeGiven") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") (PVar "loc")))) (EIf (EVar "couldBeGiven") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushBoundaryAmbiguity") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EVar "loc")) (EFieldAccess (EVar "iface") "irName")) (EListLit)) (EApp (EApp (EVar "reportUndeterminedNoImpl") (EVar "mctx")) (EVar "goal"))))
 (DTypeSig false "reportIfMany" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalBoundary") (TyFun (TyCon "PredAt") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyCon "Unit")))))))
 (DFunDef false "reportIfMany" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") (PVar "loc"))) (PVar "scope") (PVar "unifying")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "verdictReach") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")) (arm (PCon "ReachMany") () (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "verdictCandidates") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbWindow")) (EVar "args")) (EVar "unifying")) (EApp (EVar "map") (EBinOp ">>" (EVar "fst") (EVar "ieRowTys")))) (EApp (EApp (EApp (EApp (EApp (EVar "pushBoundaryAmbiguity") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbRigidIds")) (EVar "args")) (EVar "loc")) (EFieldAccess (EVar "iface") "irName")))) (arm (PCon "ReachOne" (PVar "row")) () (EIf (EApp (EApp (EVar "differsInIndex") (EVar "args")) (EVar "row")) (EApp (EApp (EApp (EApp (EVar "reportHeadDiffers") (ERecordUpdate (EApp (EVar "siteFor") (EVar "mctx")) ((fa "sxSite" (EVar "loc"))))) (EVar "iface")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "noteVerdictRow") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "row")))) (arm (PCon "ReachNone") () (ELit LUnit))))
 (DTypeSig false "differsInIndex" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool"))))
@@ -457,7 +476,7 @@ undeterminedNoImplMsg gctx iface args =
 (DFunDef false "undeterminedNoImplMsg" ((PVar "gctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "withHoles") (EVar "gctx")) (ELam (PWild) (EVar "True"))) (EVar "args"))) (DoLet false false (PVar "positions") (EApp (EVar "indexed") (EVar "args"))) (DoLet false false (PVar "fixed") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "monoClosed") (EApp (EVar "snd") (EVar "p"))))) (EVar "positions"))) (DoLet false false (PVar "open") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "monoClosed") (EApp (EVar "snd") (EVar "p")))))) (EVar "positions"))) (DoLet false false (PVar "head") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "shown")))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "fixed")) (EApp (EApp (EVar "allList") (ELam ((PVar "p")) (EApp (EVar "isUnboundTvar") (EApp (EVar "snd") (EVar "p"))))) (EVar "open"))) (EBlock (DoLet false false (PVar "has") (EApp (EApp (EVar "join") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMonosShared") (EListLit (EApp (EVar "snd") (EVar "p")))))) (ELit (LString "` in its "))) (EApp (EVar "$core.display") (EApp (EVar "ordinalWord") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString " position"))))) (EVar "fixed")))) (DoLet false false (PVar "free") (EApp (EApp (EVar "join") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EVar "ordinalWord") (EApp (EVar "fst") (EVar "p"))))) (EVar "open")))) (DoLet false false (PVar "noun") (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "open")) (ELit (LInt 1))) (ELit (LString "position")) (ELit (LString "positions")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "; no impl of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` has "))) (EApp (EVar "$core.display") (EVar "has"))) (ELit (LString ", so no type for the "))) (EApp (EVar "$core.display") (EVar "free"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString " can satisfy it"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "; no impl of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` has that shape, so no type for `_` can satisfy it")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "determinationCandidates" false) (mem "givenRulesOut" false) (mem "fileDeterminedRow" false) (mem "goalWindowOf" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "determinationCandidates" false) (mem "givenReachable" false) (mem "givenRulesOut" false) (mem "fileDeterminedRow" false) (mem "goalWindowOf" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ordinalWord" false))))
 (DUse false (UseGroup ("types" "tc_goals") ((mem "UObligation" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "siteFor" false))))
@@ -501,7 +520,9 @@ undeterminedNoImplMsg gctx iface args =
 (DTypeSig false "goalJudgedElsewhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalJudgedElsewhere" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString "Num"))) (EApp (EVar "monoVectorClosed") (EVar "args"))) (EApp (EApp (EDictApp "any") (EApp (EVar "isPoisoned") (EVar "mctx"))) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "goalGivenAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "reportUndeterminedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalBoundary") (TyFun (TyCon "PredAt") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))
-(DFunDef false "reportUndeterminedGoal" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") PWild)) (PVar "scope")) (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbRigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (arm (PList) () (EApp (EApp (EVar "reportUndeterminedNoImpl") (EVar "mctx")) (EVar "goal"))) (arm (PVar "unifying") () (EApp (EApp (EApp (EApp (EApp (EVar "reportIfMany") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")))))
+(DFunDef false "reportUndeterminedGoal" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") PWild)) (PVar "scope")) (EBlock (DoLet false false (PVar "rigidIds") (EFieldAccess (EVar "boundary") "gbRigidIds")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "reportUnreachedGoal") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EApp (EApp (EApp (EVar "givenReachable") (EVar "mctx")) (EVar "rigidIds")) (EVar "iface")) (EVar "args")) (EVar "scope"))) (EVar "goal"))) (arm (PVar "unifying") () (EApp (EApp (EApp (EApp (EApp (EVar "reportIfMany") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")))))))
+(DTypeSig true "reportUnreachedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "PredAt") (TyCon "Unit"))))))
+(DFunDef false "reportUnreachedGoal" ((PVar "mctx") (PVar "rigidIds") (PVar "couldBeGiven") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") (PVar "loc")))) (EIf (EVar "couldBeGiven") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushBoundaryAmbiguity") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EVar "loc")) (EFieldAccess (EVar "iface") "irName")) (EListLit)) (EApp (EApp (EVar "reportUndeterminedNoImpl") (EVar "mctx")) (EVar "goal"))))
 (DTypeSig false "reportIfMany" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalBoundary") (TyFun (TyCon "PredAt") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyCon "Unit")))))))
 (DFunDef false "reportIfMany" ((PVar "mctx") (PVar "boundary") (PAs "goal" (PCon "PredAt" (PVar "iface") (PVar "args") (PVar "loc"))) (PVar "scope") (PVar "unifying")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "verdictReach") (EVar "mctx")) (EVar "boundary")) (EVar "goal")) (EVar "scope")) (EVar "unifying")) (arm (PCon "ReachMany") () (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "verdictCandidates") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbWindow")) (EVar "args")) (EVar "unifying")) (EApp (EMethodRef "map") (EBinOp ">>" (EVar "fst") (EVar "ieRowTys")))) (EApp (EApp (EApp (EApp (EApp (EVar "pushBoundaryAmbiguity") (EVar "mctx")) (EFieldAccess (EVar "boundary") "gbRigidIds")) (EVar "args")) (EVar "loc")) (EFieldAccess (EVar "iface") "irName")))) (arm (PCon "ReachOne" (PVar "row")) () (EIf (EApp (EApp (EVar "differsInIndex") (EVar "args")) (EVar "row")) (EApp (EApp (EApp (EApp (EVar "reportHeadDiffers") (ERecordUpdate (EApp (EVar "siteFor") (EVar "mctx")) ((fa "sxSite" (EVar "loc"))))) (EVar "iface")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "noteVerdictRow") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "row")))) (arm (PCon "ReachNone") () (ELit LUnit))))
 (DTypeSig false "differsInIndex" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool"))))

@@ -11,6 +11,7 @@ reportMixedGoalAmbiguity : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Uni
 reportRefusedGoal : ModuleCtx -> PredAt -> ScopeId -> Unit
 reportUndeterminedGoal : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
 reportUndeterminedNoImpl : ModuleCtx -> PredAt -> Unit
+reportUnreachedGoal : ModuleCtx -> Map String Unit -> Bool -> PredAt -> Unit
 undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 undeterminedNoImpl : ModuleCtx -> PredAt -> Unit
 undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String

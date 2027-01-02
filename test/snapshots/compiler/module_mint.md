@@ -1,5 +1,5 @@
 # META
-source_lines=394
+source_lines=398
 stages=DESUGAR,MARK
 # SOURCE
 -- Mints the id of a module from its file: the walk (`driver.loader`) follows each
@@ -33,8 +33,10 @@ import frontend.ast.{ModuleHome(..), ModuleId(..), moduleKey}
 import driver.package_graph.{entryDirOf}
 import string as Str
 import list.{last}
+import path as Path
 import support.util.{
   contains,
+  startsWith,
   reverseL,
   joinDot,
   sortUniqS,
@@ -137,16 +139,18 @@ mintImported scope path owningRoot =
 
 -- `mintAt` measured at `path`, the file at `cPath` as spelled below `root`,
 -- with `root` canonicalized: the id of a file whose realpath leaves every root.
+-- A root above the working directory (`..`) holds a path that does not start with
+-- it (`entryUnder`), which is measured from the working directory.
 mintSpelled : MintScope ->
   String ->
   String ->
   String ->
   <IO> Option (ModuleId, String)
-mintSpelled scope cPath root path =
-  mintAt
-    scope
-    cPath
-    "\{realPathIn scope.real root}/\{relUnderRoots [root] path}"
+mintSpelled scope cPath root path = mintAt scope cPath (if underDir root path
+  || startsWith "/" path then
+  "\{realPathIn scope.real root}/\{relUnderRoots [root] path}"
+else
+  Path.normalize "\{realPathIn scope.real "."}/\{path}")
 
 -- The id of the file at the canonical path `cPath`, measured at `at`, which
 -- is `cPath` itself or an import's spelling of it, with the root of its home.
@@ -404,7 +408,8 @@ canonicalPathIds deps roots =
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "joinDot" false) (mem "sortUniqS" false))))
+(DUse false (UseAlias ("path") "Path"))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false) (mem "reverseL" false) (mem "joinDot" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false) (mem "entryDirectory" false) (mem "entryUnder" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "noteLoadedName" false))))
 (DUse false (UseGroup ("driver" "module_path") ((mem "fileOfModuleId" false) (mem "relUnderRoots" false) (mem "segmentsUnder" false) (mem "segmentsBelow" false) (mem "underDir" false))))
@@ -422,7 +427,7 @@ canonicalPathIds deps roots =
 (DTypeSig true "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
 (DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EApp (EVar "mintSpelled") (EVar "scope")) (EVar "cPath")) (EVar "owningRoot")) (EVar "path"))))))))
 (DTypeSig false "mintSpelled" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String")))))))))
-(DFunDef false "mintSpelled" ((PVar "scope") (PVar "cPath") (PVar "root") (PVar "path")) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "root"))) (EVar "path")))) (ELit (LString "")))))
+(DFunDef false "mintSpelled" ((PVar "scope") (PVar "cPath") (PVar "root") (PVar "path")) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EIf (EBinOp "||" (EApp (EApp (EVar "underDir") (EVar "root")) (EVar "path")) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "root"))) (EVar "path")))) (ELit (LString ""))) (EApp (EVar "Path.normalize") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))))))
 (DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
 (DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
 (DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
@@ -484,7 +489,8 @@ canonicalPathIds deps roots =
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "joinDot" false) (mem "sortUniqS" false))))
+(DUse false (UseAlias ("path") "Path"))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "startsWith" false) (mem "reverseL" false) (mem "joinDot" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false) (mem "entryDirectory" false) (mem "entryUnder" false))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "noteLoadedName" false))))
 (DUse false (UseGroup ("driver" "module_path") ((mem "fileOfModuleId" false) (mem "relUnderRoots" false) (mem "segmentsUnder" false) (mem "segmentsBelow" false) (mem "underDir" false))))
@@ -502,7 +508,7 @@ canonicalPathIds deps roots =
 (DTypeSig true "mintImported" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "ModuleId") (TyCon "String")))))))
 (DFunDef false "mintImported" ((PVar "scope") (PVar "path") (PVar "owningRoot")) (EBlock (DoLet false false (PVar "cPath") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EVar "cPath")) (arm (PCon "Some" (PVar "minted")) () (EVar "minted")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (ETuple (EApp (EVar "ModuleFile") (EVar "cPath")) (EVar "owningRoot"))) (EApp (EApp (EApp (EApp (EVar "mintSpelled") (EVar "scope")) (EVar "cPath")) (EVar "owningRoot")) (EVar "path"))))))))
 (DTypeSig false "mintSpelled" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String")))))))))
-(DFunDef false "mintSpelled" ((PVar "scope") (PVar "cPath") (PVar "root") (PVar "path")) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "root"))) (EVar "path")))) (ELit (LString "")))))
+(DFunDef false "mintSpelled" ((PVar "scope") (PVar "cPath") (PVar "root") (PVar "path")) (EApp (EApp (EApp (EVar "mintAt") (EVar "scope")) (EVar "cPath")) (EIf (EBinOp "||" (EApp (EApp (EVar "underDir") (EVar "root")) (EVar "path")) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (EVar "root")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "relUnderRoots") (EListLit (EVar "root"))) (EVar "path")))) (ELit (LString ""))) (EApp (EVar "Path.normalize") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "realPathIn") (EFieldAccess (EVar "scope") "real")) (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "")))))))
 (DTypeSig false "mintAt" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleId") (TyCon "String"))))))))
 (DFunDef false "mintAt" ((PVar "scope") (PVar "cPath") (PVar "at")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "home") (PVar "cRoot"))) (ETuple (EApp (EApp (EApp (EVar "spelledOrFile") (EVar "scope")) (EVar "cPath")) (EApp (EApp (EVar "ModuleAt") (EVar "home")) (EApp (EApp (EVar "segmentsUnder") (EVar "cRoot")) (EVar "at")))) (EVar "cRoot")))) (EApp (EApp (EVar "fileHome") (EVar "scope")) (EVar "at"))))
 (DTypeSig false "fileHome" (TyFun (TyCon "MintScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleHome") (TyCon "String"))))))
