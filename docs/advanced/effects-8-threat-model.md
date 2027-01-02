@@ -155,11 +155,13 @@ gives in full:
   make the file through the link. A call on the link itself (`entryKind`,
   `readLink`, `removeFile`) follows nothing, so it is made. A name that
   simply does not exist inside the bound is `ENOENT`.
-- A permission that names one link exactly (`FileRead "cfg/latest"`) names
-  what the link leads to, wherever that is. When the link leads to no file as
+- A permission spelled through a link (`FileRead "cfg/latest"`, or
+  `FileRead "current/*"` where `current` is a link) names
+  what the link leads to, wherever that is. When the link leads to nothing as
   the bound is entered, a read is at the place the link points at: it finds
   no file until one is made there, and reads that file afterwards. When the
-  link is pointed elsewhere after that, the read is refused. On Linux the
+  link is pointed elsewhere after that, the read is refused, in the same
+  words whether or not anything is at the new place. On Linux the
   kernel has its own rule for a file made after the run starts
   ([chapter IX](effects-9-kernel-backstop.md)).
 - A name on the way that is absent, is no directory, or may not be searched

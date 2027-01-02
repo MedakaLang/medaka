@@ -1,0 +1,31 @@
+-- A reader opened through a link, and read once the link leads out: the
+-- refusal is the same whether or not the place is there.
+import file.{closeReader, openReader, readLine}
+import io_error.{IoError(..)}
+
+point : String -> <FileWrite "ls/in/*", FileLink> Unit
+point target = match removeFile "ls/in/l"
+  _ => match createSymlink target "ls/in/l"
+    _ => ()
+
+after : String -> <FileRead "ls/in/*", FileWrite "ls/in/*", FileLink> String
+after target =
+  point "kept"
+  match openReader "ls/in/l/f"
+    Err e => "open: \{e.message}"
+    Ok reader =>
+      point target
+      let line = match readLine reader
+        Ok _ => "Ok"
+        Err e => "Err \{e.message}"
+      match closeReader reader
+        Ok _ => line
+        Err e => "close: \{e.message}"
+
+main : <FileRead, FileWrite, FileLink, Stdout> Unit
+main =
+  let _ = map makeDir ["ls", "ls/in", "ls/in/kept", "ls/out", "ls/out/there"]
+  let _ = writeFile "ls/in/kept/f" "line\n"
+  println (after "../out/there")
+  println (after "../out/missing")
+  println (after "/proc/999999999/task")
