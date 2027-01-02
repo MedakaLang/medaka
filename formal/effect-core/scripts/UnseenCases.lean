@@ -6,8 +6,17 @@
 
     lead   : "<text>" ++ n                   under each of seven patterns
     tail   : "<lead>" ++ n ++ "<text>"       under two
-    below  : dir ++ "<text>" ++ n            with dir typed at each of six patterns
+    below  : dir ++ ("<text>" ++ n)          with dir typed at each of six patterns
     whole  : dir ++ "<text>"                 the same
+    front  : "<text>" ++ dir                 under each of six
+    past   : ("a/" ++ n ++ "<text>") ++ dir  under `a/*`, and with a name in place of
+             the directory
+    inner  : "<text>" ++ ("<start>" ++ n)    for three starts
+    twice  : dir ++ dir'                     for each pair of patterns
+
+  The compiler reads a run of appends as one and the model reads each append by
+  itself, so a case is grouped in the source as the model is asked it, and says
+  nothing of the same parts grouped otherwise.
 
   `unseen.mdk` has a function to a case, and `unseen.tsv` a line to a case: the line
   of the function's signature, `1` where the model accepts it and `0` where it does
@@ -55,16 +64,46 @@ def belows (n : Nat) : List Case :=
     fun (v, d) => (texts n).flatMap fun t =>
       [{ shape := s!"below {v}/*", under := d, text := t,
          takes := s!"String @FileRead \"{v}/*\" -> String",
-         args := "dir n", body := s!"dir ++ \"{t}\" ++ n",
+         args := "dir n", body := s!"dir ++ (\"{t}\" ++ n)",
          term := ATm.cat [] (dir v) (ATm.cat [] (lit t) ATm.top) },
        { shape := s!"whole {v}/*", under := d, text := t, takes := s!"String @FileRead \"{v}/*\"",
          args := "dir", body := s!"dir ++ \"{t}\"", term := ATm.cat [] (dir v) (lit t) }]
+
+/-- The type of a parameter at the pattern `d/*`. -/
+def at_ (d : String) : String := s!"String @FileRead \"{d}/*\""
+
+def fronts (n : Nat) : List Case :=
+  ["a", ".", "", "..", "a/a", "../a"].flatMap fun d => (texts n).map fun t =>
+    { shape := "front", under := d, text := t, takes := at_ "a", args := "dir",
+      body := s!"\"{t}\" ++ dir", term := ATm.cat [] (lit t) (dir "a") }
+
+def pasts (n : Nat) : List Case :=
+  (texts n).flatMap fun t =>
+    let led := ATm.cat [] (ATm.cat [] (lit "a/") ATm.top) (lit t)
+    [{ shape := "past a directory", under := "a", text := t, takes := s!"{at_ "a"} -> String",
+       args := "dir n", body := s!"(\"a/\" ++ n ++ \"{t}\") ++ dir", term := ATm.cat [] led (dir "a") },
+     { shape := "past a name", under := "a", text := t, takes := "String", args := "n",
+       body := s!"(\"a/\" ++ n) ++ (\"{t}\" ++ n)",
+       term := ATm.cat [] (ATm.cat [] (lit "a/") ATm.top) (ATm.cat [] (lit t) ATm.top) }]
+
+def inners (n : Nat) : List Case :=
+  ["a", ".", "/"].flatMap fun st => (texts n).map fun t =>
+    { shape := s!"inner {st}", under := "a", text := t, takes := "String", args := "n",
+      body := s!"\"{t}\" ++ (\"{st}\" ++ n)",
+      term := ATm.cat [] (lit t) (ATm.cat [] (lit st) ATm.top) }
+
+def twices : List Case :=
+  ["a", ".", "a/a", "", "..", "a/.."].flatMap fun v => ["a", "."].flatMap fun w =>
+    ["a", ".", "", ".."].map fun d =>
+      { shape := "twice", under := d, text := s!"{v}/* then {w}/*", takes := s!"{at_ v} -> {at_ w}",
+        args := "dir other", body := "dir ++ other", term := ATm.cat [] (dir v) (dir w) }
 
 def main (args : List String) : IO Unit := do
   match args with
   | [out, n] =>
     let n := n.toNat!
-    let cases := leads n ++ tails (n - 1) ++ belows (n - 1)
+    let cases := leads n ++ tails (n - 1) ++ belows (n - 1) ++ fronts (n - 1) ++ pasts (n - 1) ++
+      inners (n - 1) ++ twices
     let mut src := #[]
     let mut tsv := #[]
     for (c, i) in cases.zipIdx do

@@ -49,6 +49,25 @@ theorem stemAt_admitsAt {cwd : List Str} {d st t : Str} (h : stemAt cwd d st t =
     exact stays_mono h3.2 (by omega)
   · cases h3
 
+/-- What a pattern with a stem admits names a place whose first name beneath the
+    directory begins with the stem. -/
+theorem stemAt_beneathStem {cwd : List Str} (hc : hasDots cwd = false) {d st t : Str}
+    (h : stemAt cwd d st t = true) : beneathStem cwd d st t := by
+  simp only [stemAt, namesAt, Bool.and_eq_true] at h
+  obtain ⟨⟨_, h2⟩, h3⟩ := h
+  obtain ⟨y, hy⟩ := List.isPrefixOf_iff_prefix.mp h2
+  rw [← hy, List.drop_left] at h3
+  split at h3
+  · rename_i c rest
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h3
+    obtain ⟨⟨hp, hd⟩, hs⟩ := h3
+    refine ⟨c, walk [] rest, ?_, List.isPrefixOf_iff_prefix.mp hp⟩
+    rw [← place_textAt hc, ← place_textAt hc, ← hy, walk_append]
+    simp only [walk, hd, ite_false]
+    simpa using walk_stays (acc := []) (by simpa using hs)
+      (walk [] (textAt cwd (dirAbs d) (comps d)) ++ [c])
+  · cases h3
+
 /-- A text with no `..` that is spelled under a directory is one its pattern admits. -/
 theorem led_noDots_admits {d t : Str} (h : led d t = true) (ht : hasDots (comps t) = false) :
     admits d t = true := by
@@ -135,13 +154,16 @@ def Pat.holds (cwd : List Str) : Pat → Str → Bool
 
 def Auth.holds (cwd : List Str) (a : Auth) (t : Str) : Bool := a.any (fun p => p.holds cwd t)
 
-/-- The place an element leads to: the one an exact path names, or what is at or
-    beneath a pattern's directory.  The whole domain leads anywhere. -/
+/-- The places an element leads to: the one an exact path names, what is at or
+    beneath a pattern's directory, or what is beneath it by a name that begins with the
+    pattern's stem.  The whole domain leads anywhere. -/
 def Pat.leads (cwd : List Str) : Pat → Str → Prop
   | .exact s, t =>
     Path.place cwd (Path.isAbs t) (Path.comps t) = Path.place cwd (Path.isAbs s) (Path.comps s)
   | .dir d, t => Path.beneath cwd d t
-  | .pre s, t => s = [] ∨ Path.beneath cwd (Path.split s).1 t
+  | .pre s, t => s = [] ∨
+      ((Path.split s).2 = [] ∧ Path.beneath cwd (Path.split s).1 t) ∨
+      Path.beneathStem cwd (Path.split s).1 (Path.split s).2 t
 
 def Auth.leads (cwd : List Str) (a : Auth) (t : Str) : Prop := ∃ p, p ∈ a ∧ p.leads cwd t
 
@@ -161,13 +183,48 @@ theorem Pat.holds_leads {cwd : List Str} (hc : Path.hasDots cwd = false) {p : Pa
     · rename_i e
       exact Or.inl e
     · split at h
-      · exact Or.inr (Path.admitsAt_beneath hc h)
-      · exact Or.inr (Path.admitsAt_beneath hc (Path.stemAt_admitsAt h))
+      · rename_i he
+        exact Or.inr (Or.inl ⟨he, Path.admitsAt_beneath hc h⟩)
+      · exact Or.inr (Or.inr (Path.stemAt_beneathStem hc h))
 
 theorem Auth.holds_leads {cwd : List Str} (hc : Path.hasDots cwd = false) {a : Auth} {t : Str}
     (h : a.holds cwd t = true) : a.leads cwd t := by
   obtain ⟨p, hp, hh⟩ := List.any_eq_true.mp h
   exact ⟨p, hp, Pat.holds_leads hc hh⟩
+
+/- What the measurement of the runtime does not reach: a lead always spells its own
+   stem, and no measured frame is an exact path. -/
+example : (Pat.pre "cfg/app".toList).holds ["w".toList] "cfg/app/x".toList = true := by decide
+example : (Pat.pre "cfg/app".toList).holds ["w".toList] "cfg/secret".toList = false := by decide
+example : (Pat.pre "cfg/app".toList).holds ["w".toList] "cfg".toList = false := by decide
+example : (Pat.exact "cfg/app".toList).holds ["w".toList] "./cfg//app/".toList = true := by decide
+example : (Pat.exact "cfg/app".toList).holds ["w".toList] "cfg/app/x".toList = false := by decide
+
+/-- Each kind of element leads somewhere and not everywhere. -/
+example : ¬ (Pat.exact "cfg/app".toList).leads ["w".toList] "cfg/secret".toList := by
+  simp only [Pat.leads]
+  decide
+
+example : ¬ (Pat.dir "cfg".toList).leads ["w".toList] "secret".toList := by
+  rintro ⟨r, h⟩
+  have h' := congrArg (List.take 2) h
+  revert h'
+  rw [show Path.place ["w".toList] (Path.dirAbs "cfg".toList) (Path.comps "cfg".toList) =
+    ["w".toList, "cfg".toList] by decide]
+  simp only [List.cons_append, List.nil_append, List.take]
+  decide
+
+example : ¬ (Pat.pre "cfg/app".toList).leads ["w".toList] "cfg/secret".toList := by
+  rintro (h | ⟨h, _⟩ | ⟨c, r, h, hc⟩)
+  · exact absurd h (by decide)
+  · exact absurd h (by decide)
+  · rw [show Path.place ["w".toList] (Path.isAbs "cfg/secret".toList) (Path.comps "cfg/secret".toList) =
+      ["w".toList, "cfg".toList, "secret".toList] by decide,
+      show Path.place ["w".toList] (Path.dirAbs (Path.split "cfg/app".toList).1)
+        (Path.comps (Path.split "cfg/app".toList).1) = ["w".toList, "cfg".toList] by decide] at h
+    simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at h
+    rw [← h.1] at hc
+    exact absurd hc (by decide)
 
 /-- A pattern whose stem is `.` alone, as in `cfg/.*`.  It is set apart because a text
     within it can be spelled through the directory itself: `cfg/./x`. -/
@@ -205,7 +262,8 @@ def Ev.granted (cwd : List Str) : Ev → Bool
   | .print => true
 
 /-- What is carried out while a callee runs, at any depth, names a place the file
-    elements of the call's row lead to, whatever the callee asks for. -/
+    elements of the call's row lead to, whatever the callee asks for.  (`F` is the frame
+    the call puts in force; `eval` makes it the file elements of the callee's row.) -/
 theorem granted_in_call {cwd : List Str} (hc : Path.hasDots cwd = false) (P : List FunDef) (n : Nat)
     (δ : Nat → Auth) (own : Option ATm) (F : Auth) (fs : List Auth) (vf va : Val) (p : Str)
     (fs' : List Auth) (h : Ev.read p fs' ∈ (apply P n (push δ own F fs) vf va).2)

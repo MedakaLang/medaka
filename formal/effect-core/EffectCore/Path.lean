@@ -442,6 +442,11 @@ theorem admitsAt_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
   rw [← place_textAt hc, ← place_textAt hc, hr, walk_append]
   simpa using walk_stays (acc := []) (by simpa using hs) (walk [] (textAt cwd (dirAbs d) (comps d)))
 
+/-- A text names a place beneath the directory `d` whose first name there begins
+    with `st`, where no component of either is a link. -/
+def beneathStem (cwd : List Str) (d st t : Str) : Prop :=
+  ∃ c r, place cwd (isAbs t) (comps t) = place cwd (dirAbs d) (comps d) ++ c :: r ∧ st <+: c
+
 /-- What a pattern admits names a place at or beneath its directory, whatever
     the working directory is. -/
 theorem admits_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
