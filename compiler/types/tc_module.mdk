@@ -52,7 +52,7 @@ import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
 import types.tc_solve_check.{
   checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
   funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
-  rejectUnsuppliedCalls, setModulePredicateSlots
+  rejectUnsuppliedCalls, setModulePredicateSlots, settleScopeQualifiers
 }
 import types.tc_unify.{unify, unifyIn}
 import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
@@ -1386,8 +1386,8 @@ extendPropParams env ((PropParam x at _ ty) :: rest) =
 --
 -- The end of a module, in order: the types settle; a literal pattern takes its
 -- scrutinee's type; an open numeric variable is defaulted (DICT-SEMANTICS §6.3 D1), and
--- the goals settle at what that fixed; rows and authorities follow the types
--- (EFFECTS-SEMANTICS §6.9); the root closes (`settleRoot`, `closeModuleRows`); what an
+-- the goals settle at what that fixed; rows, authorities and qualifiers follow the
+-- types (EFFECTS-SEMANTICS §6.9); the root closes (`settleRoot`, `closeModuleRows`); what an
 -- exported type still leaves open is closed or refused (`closeExports`).
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleLiveGoals mctx _ =
@@ -1400,6 +1400,9 @@ settleLiveGoals mctx _ =
     (dynFor mctx)
     omEmpty
     (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
+  -- A later group can also have given it an authority the root solves, which its own
+  -- scope had none of to settle.
+  settleScopeQualifiers mctx 0 0
 
 -- The variables the types of the module's closed members leave open (`liveVarIdsOf`).
 liveIdSet : ModuleCtx -> Map Int Unit

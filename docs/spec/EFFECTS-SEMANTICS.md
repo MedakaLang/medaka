@@ -2658,6 +2658,14 @@ instance's head and passed anywhere, so a use of it is at that type or at one
 the dictionary serves. Which instance is selected, and the dictionary that is
 built, are the same whether the goal is qualified or not.
 
+The allowance can reach the goal after the group that posed it has closed: a
+helper over a module-level cell that no use has typed yet leaves its goal to the
+module, and a later group stores a bounded string. So the module settles every
+goal again before its root solves, and the order of the groups and of their
+statements does not count
+(`test/effect_param_fixtures/module_cell_late_bound_accept.mdk`,
+`test/effect_param_fixtures/module_cell_late_bound_reject.mdk`).
+
 Where the instance serves the goal, nothing raises the allowance, and it settles at
 the least solution (§4.1), as at a call of a function that takes the value in. So a
 function with no signature that hashes, compares or shows what it stores gives its

@@ -1,0 +1,21 @@
+-- What comes out of `visited` has no bound, since `visit` stores what `++` gives back.
+import fs.{readFile}
+
+visited = Ref []
+
+visit dir name = visited := (dir ++ name) :: !visited
+
+config : String @FileRead "cfg/*"
+config = "cfg/main.toml"
+
+addConfig _ = visited := config :: !visited
+
+show : String @FileRead "cfg/*" -> <FileRead "cfg/*", Stdout> Unit
+show p = match readFile p
+  Ok s => println s
+  Err _ => println "no"
+
+main =
+  addConfig ()
+  visit "etc/" "passwd"
+  each show !visited

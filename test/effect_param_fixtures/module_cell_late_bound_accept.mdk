@@ -1,0 +1,23 @@
+-- `visit` has no signature and comes before any use that says what `visited` holds.
+-- Its `++` gives a string back, so what it stores is bounded by nothing, whatever the
+-- groups after it store and in whatever order `main` calls them.
+import hash_map.{HashMap}
+
+visited = HashMap.new ()
+
+visit dir name = HashMap.insertInPlace (dir ++ name) 1 visited
+
+config : String @FileRead "cfg/*"
+config = "cfg/main.toml"
+
+noted = Ref []
+
+note dir name = noted := (dir ++ name) :: !noted
+
+noteConfig _ = noted := config :: !noted
+
+main =
+  HashMap.insertInPlace config 1 visited
+  visit "src/" "a.mdk"
+  noteConfig ()
+  println (HashMap.size visited + length !noted)
