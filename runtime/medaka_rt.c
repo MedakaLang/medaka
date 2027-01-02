@@ -15371,12 +15371,12 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
 }
 
 /* Judges the name of an open stream: 0, or the error value.  Its file is held,
- * so nothing is opened by the name, and a name that leads to no file (a log
- * renamed while it is read) ends no stream: such a name, one
- * mdk_text_special names and one the walk admits are judged by the canonical
- * form.  The walk is asked first, since that form passes over a way out of
- * the bound and back.  A path that is its own canonical form has no link and
- * so no such way. */
+ * so nothing is opened by the name, and a name that is not there (a log
+ * renamed while it is read) ends no stream: such a name and one
+ * mdk_text_special names are judged by the canonical form.  The walk is asked
+ * first, since that form passes over a way out of the bound and back, and where
+ * it admits the name that is the answer, as it is for an open.  A path that is
+ * its own canonical form has no link and so no such way. */
 static long long mdk_stream_name_judged(long long path, long long grant, int writing) {
   if (!mdk_file_bounded(grant, writing)) return 0;
   const char *p = (const char *)path + 24;
@@ -15387,7 +15387,10 @@ static long long mdk_stream_name_judged(long long path, long long grant, int wri
         && strcmp(text, canon) == 0)) {
     struct mdk_place place;
     enum mdk_judged how = mdk_judge(path, grant, 0, writing, &place, &refused);
-    if (how == MDK_JUDGED_PLACED) mdk_place_drop(&place);
+    if (how == MDK_JUDGED_PLACED) {
+      mdk_place_drop(&place);
+      return 0;
+    }
     if (how == MDK_JUDGED_FAILED && !mdk_walk_stopped(errno)) {
       mdk_walk_unmade();
       return mdk_file_error(errno);

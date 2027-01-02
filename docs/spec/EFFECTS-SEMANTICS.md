@@ -359,8 +359,9 @@ makes its call on that name in that directory. One that asks what a file is,
 or sets its mode or its time, takes the file at that name with no link
 followed and acts on what it took. A name that changes after the check does
 not move the call. Each read and write of an open stream judges the stream's
-name again. The file is open, so a name that leads to no file ends no stream,
-and one whose way leads out of an authority does, even when it comes back in. §7 ("Check, then use") says where this stops.
+name again. The file is open, so a name that is no longer there ends no stream.
+One whose way leads out of an authority does, even when it comes back in, and so
+does one that has become a link to nothing. §7 ("Check, then use") says where this stops.
 
 **The canonical form** is what an element is taken as, what a program started
 under `Exec` is judged by (below), and what judges a path whose text lies under

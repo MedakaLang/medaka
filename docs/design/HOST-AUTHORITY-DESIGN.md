@@ -868,8 +868,20 @@ descriptors than it may hold) counts as a refusal, since the system could go on
 from there. An element that is its own canonical path has no link on its way and
 is not walked, so an ordinary element costs nothing more. An element spelt
 through `/proc` or a descriptor's name keeps the canonical path. The element
-and the walk are read one after the other: another process that turns the link
-between the two can still learn what the canonical path tells.
+and the walk are read one after the other, and so are the name of an open
+stream and its canonical form: a second process that keeps turning the link
+between a target inside and one that leaves and comes back can still tell what
+the canonical path tells, from a few dozen calls. A program alone cannot.
+
+An element of `Exec` is not fixed this way: it is the canonical path and no
+more, so one spelt through such a link still tells whether the outside place
+exists (#6357).
+
+A stream whose name goes through a link is walked at each read and write, which
+takes descriptors: where none are left the call fails with `EMFILE`, and a
+stream opened by a path with no link on it goes on. Judging by the canonical
+form there would give the answer back to a program that uses up its own
+descriptors.
 
 **A call's path is read as the checker reads it.** It is made absolute over the
 working directory by text; `.` and empty names are dropped; a `..` removes the

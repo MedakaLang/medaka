@@ -13,8 +13,12 @@ When both a function and its callers refuse a path, the error can now list the
 caller's permission where it listed the function's.
 
 The same holds of a link whose target leaves a permitted directory and comes
-back into it, such as `../out/d/../../in`. A permission spelled through such a
+back into it, such as `../out/d/../../in`. A file permission spelled through such a
 link, or an open file whose name goes through one, is refused whether or not
 `out/d` exists. If your program keeps a file open and its name has come to lead
 through such a link, or through a link with an absolute target, reading it under
-a `"dir/*"` permission now fails as `readFile` of that name does.
+a `"dir/*"` permission now fails as `readFile` of that name does. Reading or
+writing an open file whose name goes through a link also needs a free file
+descriptor now, and fails with `EMFILE` when there is none.
+
+An `Exec` permission spelled through such a link still tells the difference.
