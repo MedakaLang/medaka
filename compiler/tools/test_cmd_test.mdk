@@ -1966,7 +1966,7 @@ test "an example writes the qualifier an import derives from the module the load
 -- under it.
 
 staleNeedle : String
-staleNeedle = "built from compiler source that differs from"
+staleNeedle = "built from compiler or stdlib source that differs from"
 
 -- Make `<dir>/root` a stale MEDAKA_ROOT; Err names the step that failed.
 mkStaleRoot : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
@@ -2130,6 +2130,72 @@ test "a --json type-error refusal on a stale binary prints the notice as prose" 
         expectNone (jsonMember "seed" out),
         expectTrue (contains staleNeedle err),
       ]))
+
+-- A root whose `stdlib/list.mdk` was edited after its interface files were
+-- written, with no `compiler/`, so that no binary is stale under it.
+withEditedLibrary : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withEditedLibrary files body = withFixtures files (dir =>
+  let made = do
+    _ <- runVerb "mkdir" ["-p", "\{dir}/root"]
+    _ <- runVerb "cp" ["-r", underRoot "stdlib", "\{dir}/root/stdlib"]
+    _ <- runVerb "sh" [
+      "-c",
+      "ln -s \"$(cd \"$1\" && pwd)\" \"$2\"",
+      "sh",
+      underRoot "runtime",
+      "\{dir}/root/runtime",
+    ]
+    source <- readFile "\{dir}/root/stdlib/list.mdk"
+    writeFile
+      "\{dir}/root/stdlib/list.mdk"
+      "\{source}\n-- | One more.\nexport\naddedHere : Int\naddedHere = 41\n"
+  match made
+    Ok _ => body dir
+    Err e => fail e)
+
+test "a native test of an edited library module is built from its source" =
+  withEditedLibrary
+    [
+      (
+        "edited_test.mdk",
+        """
+import list.{addedHere}
+import test.{expectEqual}
+
+test "the added name" = expectEqual 41 addedHere
+""",
+      ),
+    ]
+    (dir =>
+      let run =
+        strict => underStaleRoot "\{dir}/root" strict [
+          "test",
+          "--native",
+          "\{dir}/edited_test.mdk",
+        ]
+      expectAll
+        [
+          withSpawn
+            (run "")
+            ((code, out, err) =>
+              labelFail
+                (out ++ err)
+                (expectAll
+                  [
+                    expectEqual 0 code,
+                    expectTextContainsAll ["1/1 passed"] out,
+                  ])),
+          -- Asked for by the user, strictness is still a refusal that says what
+          -- was stale.
+          withSpawn (run "1") ((code, out, err) => expectAll [
+            expectNotEqual 0 code,
+            expectTextContainsAll
+              ["stdlib module interfaces stale", "stdlib/list.mdk (source)"]
+              (out ++ err),
+          ]),
+        ])
 
 -- A parse error under `--json` is a report on stdout whose `typeError` is the
 -- located refusal the human arm prints: no seed line, the human arm's exit status.
