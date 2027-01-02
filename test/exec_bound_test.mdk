@@ -156,15 +156,15 @@ bounds = unlines [
   "exact path: bin/tool",
   "in a directory: bin/toolkit",
   "climbs out: \{refused "./bin/../other/outside" "\"./bin/*\""}",
-  "link out: \{refused "./bin/leak" "\"./bin/*\""}",
-  "link with no target: Err ENOTCAPABLE: ./bin/dangling cannot be resolved to a real path, so the granted authority [\"./bin/*\"] cannot admit it",
+  "link out: \{refused "./bin/leak" mainElements}",
+  "link with no target: \{refused "./bin/dangling" mainElements}",
   "link itself, under main's pattern: \{refused "./bin/leak" mainElements}",
-  "link under a narrower bound: \{refused "./bin/leak" "\"./bin/*\""}",
+  "link under a narrower bound: \{refused "./bin/leak" mainElements}",
   "name: bin/solo",
   "path in the working directory: solo",
   "name pattern: bin/tool, bin/toolkit",
-  "name pattern, link out: \{refused "toleak" "\"to*\""}",
-  "name pattern, path: \{refused "to../bin/tool" "\"to*\""}",
+  "name pattern, link out: \{refused "toleak" mainElements}",
+  "name pattern, path: \{refused "to../bin/tool" mainElements}",
   "name pattern, deeper: \{refused "tobin/tools/deep" "\"to*\""}",
   "name pattern, link deeper: \{refused "tolink" "\"to*\""}",
   "started by: sh",
@@ -176,22 +176,21 @@ bounds = unlines [
   "a directory: exit 127: \"\"",
   "a program named with a final dot: exit 127: \"\"",
   "a file that is no program: exit 127: \"\"",
-  "batch refused: \{refused "./bin/leak" "\"./bin/*\""}; \{refused "./bin/leak" "\"./bin/*\""}",
+  "batch refused: \{refused "./bin/leak" mainElements}; \{refused "./bin/leak" mainElements}",
   "batch: bin/tool a; bin/tool b",
-  "planted earlier in PATH: \{refused "solo" "\"solo\""}",
+  "planted earlier in PATH: \{refused "solo" mainElements}",
   "entered afterwards: \{refused "solo" mainElements}",
 ]
 
+-- The elements of `main`'s own row, and of the policy.  A program no bound in force admits is
+-- refused in the name of the outermost, so a refusal does not change with what
+-- stands outside that bound.
 mainElements : String
 mainElements =
   "\"./solo\", \"./bin/*\", \"no-such-*\", \"sh\", \"solo\", \"to*\""
 
 test "a call and the bounds around it admit the real file that would run" =
-  expectRuns
-    "bounds"
-    "\"./bin/*\", \"solo\", \"./solo\", \"to*\", \"no-such-*\", \"sh\""
-    bounds
-    bounds
+  expectRuns "bounds" mainElements bounds bounds
 
 -- The fixture hands each name to `runCommand` through a parameter under the
 -- whole `Exec`, so no bound is in force and the runtime looks the name up.
@@ -239,16 +238,71 @@ test "an exact element admits what a link names, and a policy's directory refuse
     "other/outside\n"
     (refused "./bin/leak" "\"./bin/*\"" ++ "\n")
 
+-- The tree of `returns.mdk`: `bin` with links in it that leave it and come back.
+returnsTree : String -> <FileWrite, FileLink> Result String Unit
+returnsTree dir = do
+  layOut dir
+  makeSymlink "../other/../bin/tool" "\{dir}/bin/back"
+  makeSymlink "../nowhere/../bin/tool" "\{dir}/bin/backabsent"
+  makeSymlink "tools/../tool" "\{dir}/bin/within"
+  makeSymlink "../other/tool" "\{dir}/bin/alternative"
+  makeSymlink "../other/tool" "\{dir}/bin/basealt"
+  makeSymlink "../bin/tool" "\{dir}/other/tool"
+  makeSymlink "bin" "\{dir}/usrbin"
+  makeSymlink "tool" "\{dir}/bin/beside"
+  makeSymlink "../bin/tool" "\{dir}/bin/up"
+
+-- One link whose own text leaves `bin` and comes back is refused whatever is
+-- outside, and in the same words.  A link that leads to another link outside,
+-- as `/usr/bin/awk` to `/etc/alternatives/awk`, is followed.
+returned : String
+returned =
+  let main = "\"basealt\", \"./bin/*\", \"./usrbin/*\""
+  unlines [
+    "out and back, present: \{refused "./bin/back" main}",
+    "out and back, absent: \{refused "./bin/backabsent" main}",
+    "an element through it, present: \{refused "./bin/back" main}",
+    "an element through it, absent: \{refused "./bin/backabsent" main}",
+    "a link the program makes, present: \{refused "./bin/askother" main}",
+    "a link the program makes, absent: \{refused "./bin/asknowhere" main}",
+    "inside, past a directory of bin: bin/tool",
+    "a link outside that leads back: bin/tool",
+    "the same by name: bin/tool",
+    "a directory that is a link: bin/tool",
+    "through both: bin/tool",
+    "a link beside the program: bin/tool",
+    "a .. the link begins with: bin/tool",
+  ]
+
+test "a program link that leaves its bound by its own text and comes back is refused whatever is there" = expectEach
+  [
+    ("built", expectBuilt returnsTree "returns" [] [] returned),
+    (
+      "under a policy",
+      expectHeld
+        returnsTree
+        "returns"
+        (policyOf [
+          "Clock = true",
+          "Exec = [\"basealt\", \"./bin/*\", \"./usrbin/*\"]",
+          "FileWrite = \"bin/*\"",
+          "FileLink = true",
+        ])
+        []
+        returned,
+    ),
+  ]
+
 -- `process.run` takes a name as `runCommand` does: the file `PATH` gives for
 -- it is the one the bound judges and the one that runs.
 test "process.run of a name is judged by the file PATH gives for it" =
-  expectRuns "named" "\"solo\", \"to*\", \"no-such-*\"" named named
+  expectRuns "named" "\"no-such-tool\", \"solo\", \"to*\"" named named
 
 named : String
 named = unlines [
   "name: bin/solo",
   "name pattern: bin/tool",
-  "name pattern, link out: NotCapable: could not start the program: checking the program and options failed: toleak is outside the granted authority [\"to*\"]",
+  "name pattern, link out: NotCapable: could not start the program: checking the program and options failed: toleak is outside the granted authority [\"no-such-tool\", \"solo\", \"to*\"]",
   "missing name: NotFound: could not start the program: running it failed: no-such-tool: no such file or directory",
 ]
 
@@ -365,12 +419,12 @@ reached read others wrote = unlines [
 
 -- What the fixture [name] prints on Linux, run with [flags] under the policy
 -- text [held] in a tree [laidOut] makes.
-expectHeld : (String -> <Exec, Env, FileWrite> Result String Unit) ->
+expectHeld : (String -> <Exec, Env, FileLink, FileWrite> Result String Unit) ->
   String ->
   String ->
   List String ->
   String ->
-  <Exec, Env, FileRead, FileWrite> Expectation
+  <Exec, Env, FileLink, FileRead, FileWrite> Expectation
 expectHeld laidOut name held flags printed = match boundedVerb "uname" ["-s"]
   Ok (0, "Linux\n", _) => withScratchDir (dir =>
     let ready = do
@@ -393,7 +447,7 @@ expectReached : String ->
   String ->
   List String ->
   String ->
-  <Exec, Env, FileRead, FileWrite> Expectation
+  <Exec, Env, FileLink, FileRead, FileWrite> Expectation
 expectReached name exec = expectHeld reachTree name (reachPolicy exec)
 
 test "the kernel holds a started program to the policy" =
@@ -649,12 +703,12 @@ test "a run that can be given no temporary directory does not start" =
 
 -- What the fixture [name] prints on Linux when it is built with [flags] in a
 -- tree [laidOut] makes and started there as `env` with [set] starts it.
-expectBuilt : (String -> <Exec, Env, FileWrite> Result String Unit) ->
+expectBuilt : (String -> <Exec, Env, FileLink, FileWrite> Result String Unit) ->
   String ->
   List String ->
   List String ->
   String ->
-  <Exec, Env, FileRead, FileWrite> Expectation
+  <Exec, Env, FileLink, FileRead, FileWrite> Expectation
 expectBuilt laidOut name flags set printed = match boundedVerb "uname" ["-s"]
   Ok (0, "Linux\n", _) => withScratchDir (dir =>
     let ready = do

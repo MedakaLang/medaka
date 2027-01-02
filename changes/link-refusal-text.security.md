@@ -21,4 +21,7 @@ a `"dir/*"` permission now fails as `readFile` of that name does. Reading or
 writing an open file whose name goes through a link also needs a free file
 descriptor now, and fails with `EMFILE` when there is none.
 
-An `Exec` permission spelled through such a link still tells the difference.
+An `Exec` permission spelled through such a link, or a program started through
+one, is refused in the same way, and a refused start no longer tells whether a
+link had a target. Links to programs as systems have them, such as
+`/usr/bin/awk` to `/etc/alternatives/awk` and back, work as before.

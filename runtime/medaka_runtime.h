@@ -239,12 +239,15 @@ enum mdk_bound_kind {
    link with no target has `pointed`, the canonical form of the place the path
    pointed at, which a read is judged by and which admits no write.
    Any of the texts is absent when it could not be read, and when a bound
-   around this one refuses the way to it (mdk_fixed_leave). */
+   around this one refuses the way to it (mdk_fixed_leave; mdk_program_judged
+   for `Exec`).  `returns` is set on an `Exec` path element whose own links
+   went back by a `..` when it was fixed (mdk_program_way). */
 struct mdk_fixed_element {
   int kind;
   const char *followed, *named;
   const char *written, *dir, *stem;
   const char *pointed;
+  int returns;
 };
 
 struct mdk_file_bound {
