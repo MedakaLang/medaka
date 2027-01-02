@@ -5421,3 +5421,34 @@ test "several elements under one label of a row are written one each, with the r
         Db => ()
       """,
   ]
+
+test "a text put beyond a text root is answered with what may be appended" = expectEach
+  [
+    advice
+      """
+      effect Store Prefix
+
+      put : (k : String) -> <Store k> Unit
+      put _ = ()
+
+      save : (base : String @Store*) -> <Store base> Unit
+      save base = put (base ++ "/../private")
+
+      main = save "a"
+      """
+      "7:16: `save` reaches the whole domain where only base is admitted, a pattern-ranging authority the caller chooses"
+      [
+        "build the value by appending to the named argument a text that holds no `..`, `root ++ suffix`, since a path may be made of it; or widen the declared row to the label bare",
+      ]
+      """
+      effect Store Prefix
+
+      put : (k : String) -> <Store k> Unit
+      put _ = ()
+
+      save : (base : String @Store*) -> <Store base> Unit
+      save base = put (base ++ "/private")
+
+      main = save "a"
+      """,
+  ]

@@ -1183,11 +1183,11 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         0
         ""
         [
-          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink: the authority it gives is the whole label",
+          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` there may lead anywhere: the authority it gives is the whole label",
           "help: write the text without the `..`",
-          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since a last component `.` there is no name that begins with `.`",
           "help: end the text with a `/`",
-          "text_dots_pattern_whole_label.mdk:17:23: in `dotAfterDots`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "text_dots_pattern_whole_label.mdk:17:23: in `dotAfterDots`, no pattern holds this text where a path is compared, since a last component `.` there is no name that begins with `.`",
         ],
     ),
     (
@@ -1211,7 +1211,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     (
       "the refusal's help says where the text is and what to write",
       expectCheckReject (fixture "text_dots_pattern_whole_label_reject.mdk") [
-        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink; if this row comes from there, write the text without the `..`",
+        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` there may lead anywhere; if this row comes from there, write the text without the `..`",
       ],
     ),
     (
@@ -1228,7 +1228,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         (fixture "text_bound_printed_as_written_reject.mdk")
         [
           "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
-          "a `..` after a named directory is not resolved",
+          "the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere",
         ],
     ),
     (
@@ -1352,7 +1352,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckRejectLine (fixture "order_text_index_popped_reject.mdk") [
         "order_text_index_popped_reject.mdk:11:7:",
         "`d` reaches \"a/../x\" where its declared bound admits only \"a/*\"",
-        "a `..` after a named directory is not resolved",
+        "the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere",
       ],
     ),
     (
@@ -2136,3 +2136,34 @@ test "a goal of a local function that a use could answer is left to the uses" =
     [fixture "local_goal_left_to_uses_accept.mdk"]
     0
     "3\n"
+
+-- Why a text bound refuses a text with a `..`.
+textDots : String
+textDots =
+  "; the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere"
+
+test "a `..` in a text bound is refused with the reason, and a row of the label takes it" = expectAll
+  [
+    expectCheckAccept (fixture "text_bound_dots_accept.mdk"),
+    expectCheckReject (fixture "text_bound_dots_reject.mdk") [
+      "text_bound_dots_reject.mdk:8:19: `argument` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:11:11: `result` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:17:9: `residual` needs \"cfg/../etc/pw\" to lie within \"cfg/*\" here, but this use does not satisfy it; pass values whose authorities do\{textDots}",
+      "text_bound_dots_reject.mdk:23:21: `plain` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:29:12: `net` reaches \"https://a.com/../b\" where its declared bound admits only \"https://a.com/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:35:14: `file` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it; a `..` after a named directory is not resolved, because the directory can be a symlink",
+    ],
+  ]
+
+test "a text of no known authority at the pattern `*` is refused with what to write" =
+  let whole name =
+    "`\{name}` reaches the whole domain where its declared bound is \"*\", which holds every text but the empty one; leave the bound out, since a plain `String` is a value of any authority"
+  expectCheckReject (fixture "star_bound_reject.mdk") [
+    "star_bound_reject.mdk:8:10: \{whole "store"}",
+    "star_bound_reject.mdk:11:8: \{whole "net"}",
+    "star_bound_reject.mdk:14:9: \{whole "path"}",
+    "star_bound_reject.mdk:17:12: \{whole "program"}",
+    "star_bound_reject.mdk:20:12: performs <Store> where only <Store \"*\"> is allowed",
+    "; `Store \"*\"` holds every text but the empty one, so write `Store` with no parameter for a value of no known authority",
+    "star_bound_reject.mdk:23:10: \{whole "empty"}",
+  ]
