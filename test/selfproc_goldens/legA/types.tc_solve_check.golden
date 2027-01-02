@@ -50,8 +50,6 @@ oblCallVerdict : ImplUniverse -> IfaceRef -> List Mono -> Option Bool
 predicateSlotFromExpanded : Map String PredicateSlot -> (CSlot, List Mono) -> PredicateSlot
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
-refuseIfUnanswerable : ModuleCtx -> Map Int Unit -> UObligation -> Unit
-refuseUnanswerable : ModuleCtx -> List Scheme -> List UObligation -> Unit
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
 registerImplRequires : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> List ScopedImplMethod -> Unit
 registerInferredConstraints : ModuleCtx -> List PredAt -> List UObligation -> List ScopedScheme -> Unit
