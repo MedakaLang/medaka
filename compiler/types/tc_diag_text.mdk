@@ -103,8 +103,8 @@ import types.effect_authority.{
   authConsts, authIsTop, authNorm, authvarName, Authority(..)
 }
 import types.effect_domain.{
-  Param(..), PathRefusal(..), drender, dsub, isSubTop, pathRefusal, orderKey,
-  retagParam
+  Param(..), PathRefusal(..), drender, dsub, isStarPattern, isSubTop,
+  pathRefusal, orderKey, retagParam
 }
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
@@ -372,7 +372,7 @@ export
 authorityUnheldMsg : String -> PathRefusal -> String
 authorityUnheldMsg fn why =
   let within = if fn == "" then "" else "in `\{fn}`, "
-  "Warning: \{within}no pattern holds this text where a path is compared, since \{pathRefusalText why}: the authority it gives is the whole label"
+  "Warning: \{within}no pattern holds this text where a path is compared, since \{textRefusalText why}: the authority it gives is the whole label"
 
 -- The help of a refusal of a whole label, for a text of that kind at [at] in
 -- the binding [fn].  The refusal may have another cause, and the help says so.
@@ -383,7 +383,7 @@ authorityUnheldCause fn why at =
     Some (Loc _ line _ _ _) => " at line \{line}"
     None => ""
   let passes = if fn == "" then "a text is passed" else "`\{fn}` passes a text"
-  "\{passes}\{place} that no pattern holds where a path is compared, since \{pathRefusalText why}; if this row comes from there, \{authorityUnheldHelp why}"
+  "\{passes}\{place} that no pattern holds where a path is compared, since \{textRefusalText why}; if this row comes from there, \{authorityUnheldHelp why}"
 
 export
 authorityUnheldHelp : PathRefusal -> String
@@ -629,11 +629,12 @@ authorityTermTextIn ctx cnt q =
   if authIsTop q then "the whole domain" else ppAuthority ctx cnt q
 
 -- A residual of [callee]'s inferred scheme that this use does not satisfy:
--- the relation is the callee's, so the bound is not one this binding wrote.
+-- the relation is the callee's, so the bound is not one this binding wrote.  [why] is
+-- what keeps a value out that would read as within it, or nothing.
 export
-residualFailureMsg : String -> String -> String -> String
-residualFailureMsg callee lo hi =
-  "`\{callee}` needs \{lo} to lie within \{hi} here, but this use does not satisfy it; pass values whose authorities do"
+residualFailureMsg : String -> String -> String -> String -> String
+residualFailureMsg callee lo hi why =
+  "`\{callee}` needs \{lo} to lie within \{hi} here, but this use does not satisfy it; pass values whose authorities do\{why}"
 
 -- The same where the element [p] of the lower side compares in another order than
 -- [upper], an element of the bound that renders as [hi]; [label]: the label that reads a
@@ -1178,6 +1179,45 @@ pathRefusalText (FinalDots dots) =
   "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
 pathRefusalText NoSeparator =
   "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it"
+
+-- The same of a text, where a path is compared.  Nothing says the text is a path, so no
+-- directory or link is named.
+textRefusalText : PathRefusal -> String
+textRefusalText ClimbsOut = "a `..` there may lead anywhere"
+textRefusalText (FinalDots dots) =
+  "a last component `\{dots}` there is no name that begins with `\{dots}`"
+textRefusalText NoSeparator = pathRefusalText NoSeparator
+
+-- Why a text bound refuses a value it holds as text (EFFECTS-SEMANTICS §4.1).
+export
+textBoundRefusalText : PathRefusal -> String
+textBoundRefusalText why =
+  "the bound compares text, but a value it holds may be used where a path is taken, and \{textRefusalText why}"
+
+-- The refusal of a container whose parts are bounded where its parts were read with no
+-- bound: a value given for a part is read as a plain `String` before the container is met.
+export
+plainPartMsg : String -> String -> String
+plainPartMsg name hi =
+  "\{refusalSubject name} has a part read as a plain `String` where the type here bounds it by \{hi}; what is stored in place has one type, so write the bounded type on the value given for the part, as in `(value : T)` for a part of type `T`"
+
+-- The refusal of a value of no known authority at the bound `*`, whose place writes
+-- [hi]: an index where [isIndex].
+export
+starBoundMsg : String -> String -> Bool -> String
+starBoundMsg name hi isIndex =
+  let (place, remedy) =
+    if isIndex then
+      (
+        "the value's type has the index",
+        "write the index for the whole domain, `*` with no quotes",
+      )
+    else
+      (
+        "its declared bound is",
+        "leave the bound out, since a plain `String` is a value of any authority",
+      )
+  "\{refusalSubject name} reaches the whole domain where \{place} \{hi}, which holds every text but the empty one; \{remedy}"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
@@ -2324,6 +2364,8 @@ unknownValueClause extras declared =
         not (authIsTop (atomAuth y)) && any (x => atomKey x == atomKey y) whole)
       declared
   match bounded
+    Some y if any isStarPattern (optionOr [] (authConsts (atomAuth y))) =>
+      "; `\{renderAtoms [y]}` holds every text but the empty one, so write `\{atomLabel y}` with no parameter for a value of no known authority"
     Some y =>
       let atom = renderAtoms [y]
       let example =

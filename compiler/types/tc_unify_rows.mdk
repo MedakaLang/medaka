@@ -30,7 +30,7 @@ import types.tc_vars.{
 import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), isClosedLevel, authJoinAll, authNorm, authSub,
-  authvarId, authVars, linkAuthvar, authElements
+  authvarId, authvarLevel, authVars, linkAuthvar, authElements
 }
 import types.effect_rows.{
   atomsAsWritten, Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomAuth,
@@ -642,12 +642,20 @@ reportRowLeak mctx bound escaping help =
 -- spellings, are equal, while `<IO>` and `<Stderr>` are not.  Inside a
 -- non-covariant type argument the mismatch takes
 -- the variance wording, which names that slot and its eta-expansion recovery.
+-- Rows of the same labels that name an authority inference may still solve are equal
+-- where it is the other row's: in `mk : (p : String) -> Ref (Unit -> <FileRead p> a)`
+-- used at `Ref (Unit -> <FileRead "cfg/a"> a)`, `p` is `"cfg/a"`, and the argument is
+-- held to it.
 closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
 closedRowEqCheck dyn l1 l2 = match (
   atomsEscape dyn.dcModule.mcGraph l1 l2,
   atomsEscape dyn.dcModule.mcGraph l2 l1,
 )
   ([], []) => ()
+  _ if isEmptyL (labelsMissing l1 l2)
+    && isEmptyL (labelsMissing l2 l1)
+    && anyList (hasOpenAuthority dyn.dcModule) (l1 ++ l2) =>
+    unifyIndexAtomAuthorities dyn.dcModule l1 l2
   _ =>
     let here = dyn.dcModule.mcCells.currentModuleRef.value
     if dyn.dcNonCovariant then
@@ -657,6 +665,14 @@ closedRowEqCheck dyn l1 l2 = match (
         (paramVarianceMismatchMsg here l1 l2)
     else
       pushTypeError dyn.dcModule TEffectLeak (closedRowMismatchMsg here l1 l2)
+
+-- Whether the authority of [atom] holds a variable that inference may still solve.
+hasOpenAuthority : ModuleCtx -> Atom -> Bool
+hasOpenAuthority mctx atom =
+  anyList
+    (cell =>
+      flexibleAuthvar mctx cell && not (isClosedLevel (authvarLevel cell)))
+    (authVars (atomAuth atom))
 
 rowLeak : ModuleCtx -> List Atom -> List Atom -> RowLeak
 rowLeak mctx bound extras =

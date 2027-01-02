@@ -1,0 +1,21 @@
+-- The argument is held to the authority the stored type gives the callee's.
+type Reader = Unit -> <FileRead "cfg/a"> Result String String
+
+mkR : (p : String) ->
+  (Unit -> <FileRead p> Result String String, Ref (Unit -> <FileRead p> Result String String))
+mkR p = (_ => readFile p, Ref (_ => readFile p))
+
+other : (Reader, Ref Reader)
+other = mkR "etc/x"
+
+unknown : String -> (Reader, Ref Reader)
+unknown s = mkR s
+
+wider : Ref (Unit -> <FileRead> Result String String) -> Ref Reader
+wider r = r
+
+narrower : Ref Reader -> Ref (Unit -> <FileRead "cfg/*"> Result String String)
+narrower r = r
+
+caller : (q : String) -> (Reader, Ref Reader)
+caller q = mkR q

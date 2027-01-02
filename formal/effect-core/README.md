@@ -414,15 +414,11 @@ or a place where the model is coarser than the compiler, which is then a change 
 model. It reports the cases the model accepts and the compiler refuses without failing:
 the compiler's rules are coarser than the model's in places its spec names.
 
-One kind of the second is reported and does not fail: a case the model refuses only
-inside local functions nothing uses that name a method (`Solve.live`; the table of
-verdicts marks the refused function `:unused`). The checker judges such a function like
-any other. The compiler settles the instance a method names inside a local function
-where the function is used, so with no use it accepts there what it refuses once the
-function is used. No run enters such a function, and a case with a run that leaves its
-row fails whatever its mark. The mark is wider than its reason: whatever else the model
-refuses inside such a function is excused with it. An unused local function that names
-no method is not taken out, and a refusal there fails the script.
+The table of verdicts marks the refused function `:unused` where the model refuses a
+case only inside local functions nothing uses that name a method (`Solve.live`). The
+mark is for the reader of a failure and excuses nothing: the compiler refuses a method
+named there at a row no instance has where the method is written, as the model does
+(`docs/spec/DICT-SEMANTICS.md` §4.2, OD2).
 
 It also fails when the run could not have found a hole: when the compiler exits with
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or

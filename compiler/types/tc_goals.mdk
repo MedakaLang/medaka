@@ -17,13 +17,15 @@ import types.solver_contract.{ClassPredicate(..), SolverOutcome(..), Wanted(..)}
 
 -- Where an obligation the scoped solver holds was recorded, for its report:
 -- the location, the body it judges when it is about what a whole body performs
--- (`ModuleCtx.mcJudged`), the binding, and whether an authority obligation is an
--- index row's coverage of an atom rather than one half of an index equality.
+-- (`ModuleCtx.mcJudged`), the binding, whether an authority obligation is an
+-- index row's coverage of an atom rather than one half of an index equality, and whether
+-- it is that of a part of a type with no bound, equated with one that has a bound.
 public export data ObligationSite = ObligationSite {
   osLoc : Option Loc,
   osBody : Option Loc,
   osFn : String,
   osCovering : Bool,
+  osPlainPart : Bool,
 }
 
 -- What recorded a dispatch site, with the fields only that shape has (`PendingEntry`).

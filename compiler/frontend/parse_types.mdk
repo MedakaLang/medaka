@@ -14,7 +14,7 @@ import frontend.ast.{
   kindAuthorityUnstamped, constraintUnresolved
 }
 import frontend.lexer.{Token(..)}
-import support.util.{reverseL}
+import support.util.{escStr, joinWith, reverseL}
 import frontend.parse_names.{
   identNameP, optTrailingCommaTuple, skipNewlines, aliasAdvice, maxNestDepth,
   nestTooDeepMsg, upperNameP, stringLitP, lowerNameP, lowerNameFor,
@@ -237,9 +237,14 @@ effAtomP = defer
   ctx <- contextP
   s <- getPos
   l <- upperNameP
-  p <- effParamP
+  t <- peekP
+  p <- atomParamFor l t
   q <- getPos
   deferPure (effAtomAt l p (locOfSpan ctx s q))
+
+atomParamFor : String -> Token -> Parser EffParamTy
+atomParamFor label TLParen = effJoinedElements label
+atomParamFor _ _ = effParamP
 
 effParamP : Parser EffParamTy
 effParamP = defer
@@ -338,6 +343,49 @@ effSetLiteralP = defer
   elems <- sepBy1 stringLitP (expectTok TComma)
   expectTok TRBrace
   deferPure (EPSet elems)
+
+-- `FileWrite ("a" | "b")`: a row has no join of elements under one label, as a
+-- qualifier has.  Parentheses that hold anything else are left to the row's own end.
+effJoinedElements : String -> Parser EffParamTy
+effJoinedElements label = defer
+  pos <- getPos
+  elements <- parseOrElse joinedElementsP (deferPure [])
+  match elements
+    [] => deferPure EPTop
+    _ => fatalAtP (effJoinedElementsMsg label elements) pos
+
+-- The elements between the parentheses, each as the source writes it.
+joinedElementsP : Parser (List String)
+joinedElementsP = defer
+  expectTok TLParen
+  elements <- sepBy1 joinedElementP joinedSeparatorP
+  expectTok TRParen
+  deferPure elements
+
+joinedElementP : Parser String
+joinedElementP = defer
+  t <- peekP
+  joinedElementFor t
+
+joinedElementFor : Token -> Parser String
+joinedElementFor (TString s) = defer
+  advance
+  deferPure (escStr s)
+joinedElementFor (TIdent n) = defer
+  advance
+  deferPure n
+joinedElementFor _ = failP "expected an element of an effect row's label"
+
+joinedSeparatorP : Parser Unit
+joinedSeparatorP = parseOrElse (expectTok TPipe) (expectTok TComma)
+
+effJoinedElementsMsg : String -> List String -> String
+effJoinedElementsMsg label elements =
+  let atoms = joinWith ", " (map (element => "\{label} \{element}") elements)
+  let remedy = match elements
+    [_] => "write the element without parentheses"
+    _ => "write one element each"
+  "unexpected `(`; \{remedy}: `<\{atoms}>`"
 
 effHoleRetiredMsg : String
 effHoleRetiredMsg =

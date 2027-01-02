@@ -1596,6 +1596,19 @@ test "an annotated lambda parameter without parentheses names the spelling" = ex
     expectEqual "ok" (parseStatus "f = x => (x : Int)\n"),
   ]
 
+test "elements grouped inside a label are written out one each" = expectAll [
+  expectEqual
+    "error: unexpected `(`; write one element each: `<FileWrite \"a\", FileWrite \"b\">`"
+    (parseStatus "f : Unit -> <FileWrite (\"a\" | \"b\")> Unit\nf _ = ()\n"),
+  expectEqual
+    "ok"
+    (parseStatus
+      """
+      f : Unit -> <FileWrite "a", FileWrite "b"> Unit
+      f _ = ()
+      """),
+]
+
 test "row variables joined with a comma name the `|` spelling" = expectAll [
   expectEqual
     "ok"

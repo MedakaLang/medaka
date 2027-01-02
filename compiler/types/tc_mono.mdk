@@ -1684,6 +1684,15 @@ monoHasAuthority m = match normalize m
   TFun a _ b => monoHasAuthority a || monoHasAuthority b
   TVar _ | TCon _ _ | TRigid _ | TEff _ => False
 
+-- Whether a type holds more than a shape: a qualifier, an index or a function, each of
+-- which a value of the shape can differ in.
+export
+holdsIndex : Mono -> Bool
+holdsIndex m = match normalize m
+  TQual _ _ | TAuth _ | TEff _ | TFun _ _ _ => True
+  TApp a b => holdsIndex a || holdsIndex b
+  TVar _ | TCon _ _ | TRigid _ => False
+
 -- What a goal vector's authorities owe the vector its evidence was built at
 -- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
 -- full type, so wherever either side is qualified the other is the same
