@@ -827,7 +827,11 @@ with no compiler built nothing is checked.
   `medaka_check`'s, or `medaka check --changed`.
 - **An edit that follows takes over.** The check under way is stopped, and the next
   one covers the files of both, so a change made in two files is judged once it is
-  whole. A file that changed while it was checked is not reported.
+  whole. A file that changed while it was checked is not reported. An agent hears of its
+  own edits only: a subagent's are kept apart from its session's.
+- **A fixture is checked as its gate builds it.** A file under `test/` that is not a
+  `*_test.mdk` and uses an internal-only primitive is checked with `--allow-internal`.
+  A file outside every checkout is not checked.
 - **It takes what `medaka check <file>` takes**: a tenth of a second for a module of
   the library, 3 s for a leaf of the compiler, 14 s and more than a gigabyte for its
   largest programs. A quarter of the machine's cores run such checks at a time, over
