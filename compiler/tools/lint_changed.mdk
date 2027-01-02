@@ -18,10 +18,10 @@ import driver.parse_failures.{parseFailureDiags}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{ParseError}
 import hash_map.{HashMap, get, insertInPlace, new}
-import list.{partition, sortOn, take, unique}
+import list.{partition, sortOn, unique}
 import string.{split, trim}
 import support.path.{canonicalOrSelf, dirOf}
-import support.util.{contains, gitAsksOnly, joinWith, listLen, splitNl}
+import support.util.{contains, gitAsksOnly, listLen, splitNl}
 import tools.lint.{
   Finding(..), ProjectRule(..), allProjectRules, isFindingError,
   projectRuleSelected
@@ -30,7 +30,7 @@ import tools.lint_baseline.{Overrun(..), baselineKeyOf}
 import tools.lint_cache.{LintEntry(..), storeEntries}
 import tools.lint_cmd.{
   LintRun(..), Overruns(..), entryOfFile, fileDisabledFor, holdsGated,
-  locFileOf, printFindings, projectFindings, ratcheted,
+  locFileOf, namedPaths, printFindings, projectFindings, ratcheted,
   reportBaselineViolations, reportProjectFindings, reportedFindings
 }
 import tools.lint_settings.{
@@ -94,13 +94,7 @@ summaryLine targets added =
   match targets.ctOutside
     [] => linted
     outside =>
-      let more = listLen outside - mostNamed
-      let named = joinWith ", " (take mostNamed outside)
-      let rest = if more > 0 then " and \{intToString more} more" else ""
-      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{named}\{rest}"
-
-mostNamed : Int
-mostNamed = 5
+      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{namedPaths outside}"
 
 -- ── one file ────────────────────────────────────────────────────────────────
 

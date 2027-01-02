@@ -374,7 +374,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 
 | Verb | Unknown flag → | rc | stream | C2 | Usage error rc | C3 |
 |---|---|---|---|---|---|---|
-| `check` | `medaka check: unrecognized flag '--zzz…' (known: --json, --types, --allow-internal, --target, --changed, --since)` | 1 | stderr | ✅ | 1 | ✅ |
+| `check` | `medaka check: unrecognized flag '--zzz…' (known: --json, --types, --quiet, --allow-internal, --target, --changed, --since)` | 1 | stderr | ✅ | 1 | ✅ |
 | `fmt` | `medaka fmt: unrecognized flag '--zzz…' (known: --check, --stdout, --write, -w)` | 1 | stderr | ✅ | 1 | ✅ |
 | `new` | `medaka new: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ **DRAINED by S-5** (was REJECT-VAGUE — `runNewCmd`'s 2+-arg arm now C2-names a leading-dash token before its generic usage line) | 1 | ✅ |
 | `fetch` | `medaka fetch: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (more than one target) | ✅ |
@@ -563,7 +563,10 @@ module with `module`, `source`, `imports`, `prelude`, `compiler`, `format` or `f
 on stderr too, not in the envelope. When the prelude's text moved, core's own line
 (`prelude interface stale: ...`) comes first. `MEDAKA_NO_INTERFACE=1` turns every module's file off
 with core's, silently. `MEDAKA_STRICT` (any non-empty value) stops the verb on the stale line with
-exit 1, as it does for core's. A section other than the one the join selects is not read on this
+exit 1, as it does for core's. Files that another compiler wrote are all stale for that one
+reason, so of the lines on stderr that say `(compiler)` a process prints only the first, and none
+after the warning that the binary is older than its sources; `MEDAKA_STRICT` and the JSON channels
+are as they were. A section other than the one the join selects is not read on this
 path, so only `interface show` verifies it. The VM run takes the full drive when the package
 does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only lowering
 cannot handle a program after a served drive, the run retries with the full drive.
@@ -584,13 +587,16 @@ field for a human-text scheme dump, so composing the two was a bigger design dec
 this residual warranted — instead the no-op is now EXPLICIT: `medaka check --json --types
 ok.mdk` writes `medaka check: --types has no effect under --json; the envelope carries no scheme dump
 field)` to stderr before the (byte-identical) JSON envelope on stdout, and `checkHelpText`
-documents it under `--types`.
+documents it under `--types`. `check --quiet`, which prints the diagnostics and the verdict and no
+scheme, is refused beside `--json` and beside `--types` (exit 1): each asks for another output.
 
 ### 5d. `--help` (C4) — probe `medaka <verb> --help`
 
 **Every one of the twenty-one verbs answers `--help` on stdout with exit 0.** This column is
 fully conforming and is the CLI's best-behaved dimension. `dispatchSub` covers sixteen verbs
 centrally; `build`, `new`, `repl`, `lsp`, `mcp` special-case it internally (#1348).
+A verb with subcommands answers `medaka <verb> <subcommand> --help` the same way, with the
+verb's text: `gate`, `interface` and `codemod <name>`.
 
 ### 5e. Help/parse-arm agreement — derived
 

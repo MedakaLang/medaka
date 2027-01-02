@@ -534,6 +534,53 @@ test "lint of a project whose dependency directory is missing prints the fault a
       ),
     ])
 
+test "a project with a fault does not keep the other files of a run from being linted" = withScratchDir
+  (dir => match stageFault dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let run flags =
+        lintIn
+          dir
+          (["--only=rule-missing-signature"]
+            ++ flags
+            ++ ["fault/main.mdk", "ok/main.mdk"])
+      let notLinted =
+        "not linted, since the packages of the project are not valid (fault/medaka.toml): fault/main.mdk"
+      match writeFile "\{dir}/ok/main.mdk" "double x = x + x\n"
+        Err e => fail "could not write the file: \{e}"
+        Ok _ => expectEach [
+          (
+            "the text report",
+            graded
+              1
+              (out =>
+                contains missingDep out
+                  && contains notLinted out
+                  && contains "ok/main.mdk:1:0: [rule-missing-signature]" out)
+              (run []),
+          ),
+          (
+            "the document has the manifest's fault and the other file's finding",
+            graded
+              1
+              (out =>
+                contains "\"file\":\"fault/medaka.toml\"" out
+                  && contains "\"code\":\"rule-missing-signature\"" out
+                  && not (contains "\"file\":\"fault/main.mdk\"" out)
+                  && contains notLinted out)
+              (run ["--json"]),
+          ),
+          (
+            "a baseline of the run is refused",
+            graded
+              1
+              (out =>
+                contains missingDep out
+                  && not (contains "medaka lint: wrote" out))
+              (run ["--write-baseline=base.tsv"]),
+          ),
+        ])
+
 stageUnfetched : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 stageUnfetched dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/g1"]

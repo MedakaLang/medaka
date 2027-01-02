@@ -917,13 +917,43 @@ projectRootsOf sdir paths = unique (map (projectRootOfPath sdir) paths)
 -- `medaka check` words them: one `packageFaultsOf` call per project root, asked
 -- of the first path under it, and one diagnostic per faulty project, attributed
 -- to the manifest its fault cites.  A project whose packages are invalid has no
--- index to build and no file to lint, and one faulty project refuses the whole
--- run.
+-- index to build and no file to lint, so an index over its paths is refused; a run
+-- over several projects leaves that one out first (`splitByPackages`).
 packageFaultsIn : String -> List String -> <IO> List StdlibIndexError
-packageFaultsIn sdir paths =
-  let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
+packageFaultsIn sdir paths = map snd (rootFaults sdir (rootsOfPaths sdir paths))
+
+-- The paths to lint, and for each project whose packages are invalid its fault with
+-- the paths it keeps from being linted.
+public export data PackageSplit = PackageSplit {
+  lintable : List String,
+  refused : List (StdlibIndexError, List String),
+}
+
+export
+splitByPackages : List String -> <IO> PackageSplit
+splitByPackages paths =
+  let sdir = lintStdlibDir ()
+  let byRoot = rootsOfPaths sdir paths
+  let faults = rootFaults sdir byRoot
+  let under root = map snd (filter ((r, _) => r == root) byRoot)
+  PackageSplit {
+    lintable =
+      byRoot
+        |> filter ((root, _) => all ((faulty, _) => faulty /= root) faults)
+        |> map snd,
+    refused = map ((root, fault) => (fault, under root)) faults,
+  }
+
+-- Each path after the root of its project.
+rootsOfPaths : String -> List String -> <IO> List (String, String)
+rootsOfPaths sdir = map (p => (projectRootOfPath sdir p, p))
+
+rootFaults : String ->
+  List (String, String) ->
+  <IO> List (String, StdlibIndexError)
+rootFaults sdir byRoot =
   flatMap
-    (rp => packageFaultOf sdir (snd rp))
+    ((root, path) => map (fault => (root, fault)) (packageFaultOf sdir path))
     (uniqueBy (a b => fst a == fst b) byRoot)
 
 packageFaultOf : String -> String -> <IO> List StdlibIndexError

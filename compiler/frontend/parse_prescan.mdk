@@ -196,6 +196,9 @@ refusal text (form, i) = match form
   RecordHead => Some (i, GenericParse recordRemovedMsg)
   BoundKeyword => map (word => (i, ReservedKeyword word)) (contextualKeyword t)
   FunctionWord => Some (i, GenericParse (functionMsg text.toks i))
+  -- No block ends inside a bracket, so in one that is never closed the `let` has
+  -- what follows the missing bracket around it, and that bracket is the mistake.
+  LetWithoutIn if inUnclosedBracket text.toks i => None
   LetWithoutIn => Some (i, GenericParse inlineLetMissingInMsg)
   CaseOf => Some (i, HsCase)
   CaseArms if areArmsBelow text i => Some (i, GenericParse caseArmsMsg)
@@ -413,6 +416,21 @@ letHasIn toks from = go from 0
       TDedent => depth > 0 && go (i + 1) (depth - 1)
       TEof => False
       _ => go (i + 1) depth
+
+-- Whether a bracket opened before token [at] is still open at the end of the text.
+inUnclosedBracket : Array Token -> Int -> Bool
+inUnclosedBracket toks at = closes at 0 < opens 0 0
+  where
+    -- The brackets open at [at].
+    opens i depth
+      | i >= at = depth
+      | otherwise = opens (i + 1) (max 0 (depth + bracketStep (peekTok toks i)))
+    -- How many of them the rest closes, `depth` being the count of open brackets
+    -- since [at].
+    closes i depth
+      | i >= arrayLength toks = 0
+      | isBracketCloseTok (peekTok toks i) && depth == 0 = 1 + closes (i + 1) 0
+      | otherwise = closes (i + 1) (depth + bracketStep (peekTok toks i))
 
 -- ── `case` ─────────────────────────────────────────────────────────────────
 

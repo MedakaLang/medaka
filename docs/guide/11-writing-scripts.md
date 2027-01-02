@@ -173,7 +173,9 @@ Err "app.toml: expected 1 occurrence of `line`, found 2, on lines 4 and 5"
 A script usually makes several edits, often to several files. `replaceEach pairs
 text` makes each pair's replacement in turn, every `old` exactly once, and says
 which pair failed. `replaceExactly n old new text` is the asserted edit for a text
-that is there `n` times. `insertAfter anchor new text` and `insertBefore` put text
+that is there `n` times, and `replaceWordExactly n` counts whole words only.
+`replaceLines first last expected new text` takes lines by number, and is refused when
+line `first` is not `expected`. `insertAfter anchor new text` and `insertBefore` put text
 beside an anchor that is there once. `editFiles` takes a list of paths, each with
 its function, and writes no file unless every function succeeded, so a script
 that fails halfway leaves nothing half-edited. The old and new texts for the `host`

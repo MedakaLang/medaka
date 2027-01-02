@@ -89,7 +89,7 @@ searchWords snap wanted typed words =
   let keep s =
     (wanted.fiKind == None || wanted.fiKind == Some s.syKind)
       && inScope wanted.fiScope s
-      && (s.syPublic || not s.syLibrary)
+      && (s.syPublic || not (s.syLibrary || wanted.fiExported))
   let scored =
     filterMap
       (s => if keep s then scoreOf snap typed words s else None)

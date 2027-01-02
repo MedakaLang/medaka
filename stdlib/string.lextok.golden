@@ -13,6 +13,8 @@ NEWLINE
 IMPORT
 IDENT "char"
 DOT_LBRACE
+IDENT "isAlphaNumAscii"
+COMMA
 IDENT "isDigit"
 COMMA
 IDENT "isSpace"
@@ -1670,6 +1672,636 @@ NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "replaceWordExactly"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+IDENT "replaceWordExactly"
+IDENT "count"
+IDENT "old"
+IDENT "new"
+IDENT "s"
+EQUAL
+IDENT "go"
+LPAREN
+IF
+IDENT "old"
+EQ_EQ
+STRING ""
+THEN
+LBRACKET
+IDENT "s"
+RBRACKET
+ELSE
+IDENT "split"
+IDENT "old"
+IDENT "s"
+RPAREN
+STRING ""
+INT 0
+INT 0
+LBRACKET
+RBRACKET
+INDENT
+WHERE
+INDENT
+IDENT "go"
+LPAREN
+IDENT "piece"
+CONS
+IDENT "rest"
+AS_AT
+LPAREN
+IDENT "next"
+CONS
+IDENT "others"
+RPAREN
+RPAREN
+IDENT "left"
+IDENT "found"
+IDENT "held"
+IDENT "acc"
+EQUAL
+INDENT
+LET
+IDENT "before"
+EQUAL
+IF
+IDENT "piece"
+EQ_EQ
+STRING ""
+THEN
+IDENT "left"
+ELSE
+IDENT "piece"
+NEWLINE
+LET
+IDENT "after"
+EQUAL
+IF
+IDENT "next"
+EQ_EQ
+STRING ""
+AND
+IDENT "not"
+LPAREN
+IDENT "isEmpty"
+IDENT "others"
+RPAREN
+THEN
+IDENT "old"
+ELSE
+IDENT "next"
+NEWLINE
+IF
+IDENT "joinsWord"
+IDENT "before"
+IDENT "old"
+OR
+IDENT "joinsWord"
+IDENT "old"
+IDENT "after"
+THEN
+INDENT
+IDENT "go"
+IDENT "rest"
+IDENT "old"
+IDENT "found"
+LPAREN
+IDENT "held"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "old"
+CONS
+IDENT "piece"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "go"
+IDENT "rest"
+IDENT "old"
+LPAREN
+IDENT "found"
+PLUS
+INT 1
+RPAREN
+IDENT "held"
+LPAREN
+IDENT "new"
+CONS
+IDENT "piece"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "go"
+IDENT "pieces"
+UNDERSCORE
+IDENT "found"
+IDENT "held"
+IDENT "acc"
+EQUAL
+INDENT
+IF
+IDENT "found"
+EQ_EQ
+IDENT "count"
+THEN
+INDENT
+UPPER "Ok"
+LPAREN
+IDENT "stringConcat"
+LPAREN
+IDENT "reversedList"
+IDENT "acc"
+PLUSPLUS
+IDENT "pieces"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "wordCountError"
+IDENT "count"
+IDENT "old"
+IDENT "found"
+IDENT "held"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "wordCountError"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "wordCountError"
+IDENT "wanted"
+IDENT "old"
+IDENT "found"
+IDENT "held"
+EQUAL
+INDENT
+LET
+IDENT "noun"
+EQUAL
+IF
+IDENT "wanted"
+EQ_EQ
+INT 1
+THEN
+STRING "occurrence"
+ELSE
+STRING "occurrences"
+NEWLINE
+LET
+IDENT "inside"
+EQUAL
+MATCH
+IDENT "held"
+INDENT
+INT 0
+FAT_ARROW
+STRING ""
+NEWLINE
+INT 1
+FAT_ARROW
+STRING ", and 1 inside a longer word"
+NEWLINE
+UNDERSCORE
+FAT_ARROW
+INTERP_OPEN ", and "
+IDENT "held"
+INTERP_END " inside longer words"
+NEWLINE
+DEDENT
+NEWLINE
+INTERP_OPEN "expected "
+IDENT "wanted"
+INTERP_MID " "
+IDENT "noun"
+INTERP_MID " of the word `"
+IDENT "quotedNeedle"
+IDENT "old"
+INTERP_MID "`, found "
+IDENT "found"
+INTERP_MID ""
+IDENT "inside"
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "joinsWord"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "joinsWord"
+IDENT "a"
+IDENT "b"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "stringLength"
+IDENT "a"
+NEWLINE
+IDENT "a"
+NEQ
+STRING ""
+AND
+IDENT "b"
+NEQ
+STRING ""
+AND
+IDENT "isWordText"
+LPAREN
+IDENT "stringSlice"
+LPAREN
+IDENT "n"
+MINUS
+INT 1
+RPAREN
+IDENT "n"
+IDENT "a"
+RPAREN
+AND
+IDENT "isWordText"
+LPAREN
+IDENT "stringSlice"
+INT 0
+INT 1
+IDENT "b"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isWordText"
+COLON
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isWordText"
+IDENT "c"
+EQUAL
+IDENT "c"
+EQ_EQ
+STRING "_"
+OR
+IDENT "any"
+IDENT "isAlphaNumAscii"
+IDENT "c"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "replaceLines"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "String"
+UPPER "String"
+NEWLINE
+IDENT "replaceLines"
+IDENT "first"
+IDENT "last"
+IDENT "expected"
+IDENT "new"
+IDENT "s"
+EQUAL
+INDENT
+LET
+IDENT "rows"
+EQUAL
+IDENT "split"
+STRING "\n"
+IDENT "s"
+NEWLINE
+LET
+IDENT "total"
+EQUAL
+IDENT "listLength"
+IDENT "rows"
+MINUS
+LPAREN
+IF
+IDENT "s"
+EQ_EQ
+STRING ""
+OR
+IDENT "endsWith"
+STRING "\n"
+IDENT "s"
+THEN
+INT 1
+ELSE
+INT 0
+RPAREN
+NEWLINE
+IF
+IDENT "first"
+LT
+INT 1
+OR
+IDENT "last"
+LT
+IDENT "first"
+OR
+IDENT "last"
+GT
+IDENT "total"
+THEN
+INDENT
+UPPER "Err"
+INTERP_OPEN "no lines "
+IDENT "first"
+INTERP_MID " to "
+IDENT "last"
+INTERP_MID " in a text of "
+IDENT "total"
+INTERP_MID " "
+IF
+IDENT "total"
+EQ_EQ
+INT 1
+THEN
+STRING "line"
+ELSE
+STRING "lines"
+INTERP_END ""
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "found"
+EQUAL
+IDENT "nthOr"
+STRING ""
+LPAREN
+IDENT "first"
+MINUS
+INT 1
+RPAREN
+IDENT "rows"
+NEWLINE
+IF
+IDENT "found"
+EQ_EQ
+IDENT "expected"
+THEN
+INDENT
+LET
+LPAREN
+IDENT "above"
+COMMA
+IDENT "rest"
+RPAREN
+EQUAL
+IDENT "splitRows"
+LPAREN
+IDENT "first"
+MINUS
+INT 1
+RPAREN
+IDENT "rows"
+LBRACKET
+RBRACKET
+NEWLINE
+LET
+LPAREN
+UNDERSCORE
+COMMA
+IDENT "below"
+RPAREN
+EQUAL
+IDENT "splitRows"
+LPAREN
+IDENT "last"
+MINUS
+IDENT "first"
+PLUS
+INT 1
+RPAREN
+IDENT "rest"
+LBRACKET
+RBRACKET
+NEWLINE
+UPPER "Ok"
+LPAREN
+IDENT "stringConcat"
+LBRACKET
+IDENT "unlines"
+IDENT "above"
+COMMA
+IDENT "new"
+COMMA
+IDENT "join"
+STRING "\n"
+IDENT "below"
+RBRACKET
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "elsewhere"
+EQUAL
+MATCH
+IDENT "rowOf"
+IDENT "expected"
+IDENT "rows"
+INT 1
+INDENT
+UPPER "Some"
+IDENT "n"
+FAT_ARROW
+INTERP_OPEN "; line "
+IDENT "n"
+INTERP_END " is"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+STRING ""
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "Err"
+INTERP_OPEN "expected line "
+IDENT "first"
+INTERP_MID " to be "
+IDENT "debug"
+IDENT "expected"
+INTERP_MID ", found "
+IDENT "debug"
+IDENT "found"
+INTERP_MID ""
+IDENT "elsewhere"
+INTERP_END ""
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "splitRows"
+COLON
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+LPAREN
+UPPER "List"
+UPPER "String"
+COMMA
+UPPER "List"
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "splitRows"
+IDENT "n"
+LPAREN
+IDENT "row"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "acc"
+INDENT
+PIPE
+IDENT "n"
+GT
+INT 0
+EQUAL
+IDENT "splitRows"
+LPAREN
+IDENT "n"
+MINUS
+INT 1
+RPAREN
+IDENT "rest"
+LPAREN
+IDENT "row"
+CONS
+IDENT "acc"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "splitRows"
+UNDERSCORE
+IDENT "rows"
+IDENT "acc"
+EQUAL
+LPAREN
+IDENT "reversedList"
+IDENT "acc"
+COMMA
+IDENT "rows"
+RPAREN
+NEWLINE
+IDENT "rowOf"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "rowOf"
+UNDERSCORE
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "rowOf"
+IDENT "row"
+LPAREN
+IDENT "r"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "n"
+EQUAL
+IF
+IDENT "r"
+EQ_EQ
+IDENT "row"
+THEN
+UPPER "Some"
+IDENT "n"
+ELSE
+IDENT "rowOf"
+IDENT "row"
+IDENT "rest"
+LPAREN
+IDENT "n"
+PLUS
+INT 1
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE

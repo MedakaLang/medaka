@@ -14,7 +14,8 @@ import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
 import fs.{makeDirAll}
 import list.{drop, findMap, head, mapWithIndex, scan, sort, take, zip}
 import string.{
-  contains, join, repeat, replaceAll, split, startsWith, stripSuffix, toChars
+  contains, join, repeat, replaceAll, split, splitLines, splitOnce, startsWith,
+  stripSuffix, toChars, unlines
 }
 import support.diag_codes.{allDiagCodes, codeText}
 import support.path.{dirOf}
@@ -2893,6 +2894,91 @@ test "`check --types` prints a type the module shadows with its module" = withSc
               |> sort,
           ))
 
+test "`check --quiet` prints the verdict and the diagnostics, and no type" = withScratchDir
+  (dir =>
+    let whole = "\{dir}/main.mdk"
+    let wrong = "\{dir}/wrong.mdk"
+    let several = "\{dir}/several.mdk"
+    let ran args = do
+      _ <- writeFiles dir [
+        ("lib.mdk", unlines ["export", "size = 2"]),
+        ("main.mdk", unlines ["a = 1", "main = println a"]),
+        ("several.mdk", unlines ["import lib.{size}", "main = println size"]),
+        ("wrong.mdk", "a = 1 + True\n"),
+      ]
+      medakaSays ("check" :: args)
+    expectEach [
+      (
+        "one file",
+        expectEqual
+          (Ok (0, "-- \{whole}: ok (2 declaration(s) checked, 0 errors)\n", ""))
+          (ran ["--quiet", whole]),
+      ),
+      (
+        "a file with an import",
+        expectEqual
+          (Ok (0, ["-- \{several}: ok"], ""))
+          (map
+            ((code, out, err) => (
+              code,
+              map
+                (l => optionOr l (map fst (splitOnce " (" l)))
+                (splitLines out),
+              err,
+            ))
+            (ran ["--quiet", several])),
+      ),
+      (
+        "an error is as without it",
+        expectEqual (ran [wrong]) (ran ["--quiet", wrong]),
+      ),
+      (
+        "beside a flag that asks for another output",
+        expectEqual
+          [
+            Ok (1, "", "medaka check: --quiet and --json do not combine\n"),
+            Ok (1, "", "medaka check: --quiet and --types do not combine\n"),
+          ]
+          [ran ["--quiet", "--json", whole], ran ["--types", "--quiet", whole]],
+      ),
+    ])
+
+test "an update that assigns a field its record lacks names the record and its fields" =
+  let fields = join ", " (map (n => "f\{intToString n} : Int") [1..=20])
+  let shown = join ", " (map (n => "`f\{intToString n}`") [1..=16])
+  let updated =
+    declared name => unlines [
+      "data O = { \{declared} }",
+      "",
+      "f : O -> O",
+      "f o = { o | \{name} = 2 }",
+      "",
+      "main = println 1",
+    ]
+  expectEach [
+    (
+      "a field nothing declares",
+      saysWithHelp (updated "size : Int, name : String" "args") [
+        "error: main.mdk:4:6: no field `args` in `O`",
+        "  help: `O` has the fields `size`, `name`",
+      ],
+    ),
+    (
+      "a field near one of them",
+      saysWithHelp (updated "size : Int, name : String" "sizf") [
+        "error: main.mdk:4:6: no field `sizf` in `O`",
+        "  help: did you mean `size`?",
+      ],
+    ),
+    (
+      "a record of many fields",
+      saysWithHelp (updated fields "args") [
+        "error: main.mdk:4:6: no field `args` in `O`",
+        "  help: `O` has the fields \{shown}, and 4 more",
+      ],
+    ),
+  ]
+
 test "a second interface of one name is one error, whichever of the two an impl fits" =
   let twice first second =
     only
@@ -4327,7 +4413,7 @@ test "what this language writes in another way is named, and writing it so is ac
       f : P -> P
       f p = { p | nam = "x" }
       """
-      "4:6: unknown field `nam`"
+      "4:6: no field `nam` in `P`"
       ["did you mean `name`?"]
       """
       data P = { name : String, age : Int }

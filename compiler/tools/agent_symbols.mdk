@@ -2009,6 +2009,8 @@ public export data Filter = Filter {
   fiText : String,
   fiKind : Option SymbolKind,
   fiScope : Scope,
+  -- Whether only what another module can import is kept.
+  fiExported : Bool,
 }
 
 -- The symbols [filter] keeps: a whole-name match first, then a prefix, then the rest,
@@ -2034,6 +2036,7 @@ search snap wanted =
   let keep s =
     (wanted.fiKind == None || wanted.fiKind == Some s.syKind)
       && inScope wanted.fiScope s
+      && (s.syPublic || not wanted.fiExported)
       && (inModule == ""
         || s.syModule == inModule
         || endsWith ".\{inModule}" s.syModule)

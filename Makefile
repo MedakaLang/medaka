@@ -464,8 +464,11 @@ inlang-tools-gate-cmd:
 ## ([W-MODULE-BLIND]), and no gate script runs `medaka test` on compiler/tools/*.
 ##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
+##
+## The sibling of the codemods that take a declaration's name: outside every
+## entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-command-tests:
-	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/doc_groups_test.mdk compiler/tools/docs_catalog_test.mdk compiler/tools/docs_cmd_test.mdk compiler/tools/docs_ranking_test.mdk compiler/tools/docs_search_test.mdk compiler/tools/new_cmd_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
+	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/codemod_decl_test.mdk compiler/tools/regions_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/doc_groups_test.mdk compiler/tools/docs_catalog_test.mdk compiler/tools/docs_cmd_test.mdk compiler/tools/docs_ranking_test.mdk compiler/tools/docs_search_test.mdk compiler/tools/new_cmd_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk

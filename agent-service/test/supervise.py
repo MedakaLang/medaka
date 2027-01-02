@@ -1516,6 +1516,11 @@ def real_jobs(bench):
     spawning.write_text('import test.{expectEqual}\n\ntest "spawns" = expectEqual True (isOk (runCommand "true" []))\n')
     refused = client.job('start', paths=[str(spawning)], engine='eval', wait=100)
     assert refused['verdict'] == 'error' and refused['tests']['executed'] == 0 and refused['tests']['skipped'] == 1, refused
+    # The kernel holds the service's children to the service's row, and a test may make a link.
+    linking = root / 'linking.mdk'
+    linking.write_text('import test.{expectEqual}\n\ntest "links" =\n  expectEqual True (map ((code, _, _) => code == 0) (runCommand "ln" ["-s", "core.mdk", "%s"]) == Ok True)\n' % (root / 'link'))
+    linked = client.job('start', paths=[str(linking)], wait=100)
+    assert linked['verdict'] == 'passed' and (root / 'link').is_symlink(), linked
     one = client.job('start', paths=[str(passing), str(crashing)], filter='five', wait=100)
     assert one['verdict'] == 'passed' and one['tests']['executed'] == 1, one
     assert [f['outcome'] for f in one['files']] == ['passed', 'nothing ran'], one

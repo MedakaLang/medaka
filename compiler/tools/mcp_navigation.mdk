@@ -90,6 +90,7 @@ findSchema =
           "scope"
           "string"
           "With `query`: \"project\" (default for a part of a name), \"library\" or \"all\" (default for several words).",
+        property "exported" "boolean" "With `query`: exported names only.",
         property "body" "boolean" "With `query`: include the source text.",
         limitProperty "1000 uses, 50 declarations",
         property
@@ -214,8 +215,12 @@ mostOthers = 6
 nearNames : Snapshot -> String -> String
 nearNames snap name =
   let part = optionOr name (last (split "." (trim name)))
-  let found =
-    search snap Filter { fiText = part, fiKind = None, fiScope = Everywhere }
+  let found = search snap Filter {
+    fiText = part,
+    fiKind = None,
+    fiScope = Everywhere,
+    fiExported = False,
+  }
   match take nearMost found
     [] =>
       "medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
@@ -565,17 +570,31 @@ unparsedFields snap =
       []
     else
       [
-        ("unparsedFiles", jArray (map JString (take 20 files))),
+        ("unparsedFiles", jArray (map JString (take mostUnread files))),
         ("unparsedCount", JInt (length files)),
       ])
     ++ (if coverage.cvWhole then [] else [("fileLimitReached", JBool True)])
+
+-- The files and projects not read that an answer names. Any past these are counted:
+-- a checkout can hold hundreds, and they are not what was asked.
+mostUnread : Int
+mostUnread = 5
+
+-- The projects [dirs], those nearest the top first.
+otherProjectsOf : Int -> List String -> List (String, Json)
+otherProjectsOf _ [] = []
+otherProjectsOf most dirs =
+  let nearest = sortOn (dir => (length (split "/" dir), dir)) dirs
+  [
+    ("otherProjects", jArray (map JString (take most nearest))),
+    ("otherProjectsCount", JInt (length dirs)),
+  ]
 
 -- What a search of the project did not enter.
 otherProjectFields : Snapshot -> Scope -> List (String, Json)
 otherProjectFields snap scope = match (coverageOf snap).cvOthers
   _ if scope == InLibrary => []
-  [] => []
-  dirs => [("otherProjects", jArray (map JString dirs))]
+  dirs => otherProjectsOf mostUnread dirs
 
 -- What an answer about the uses or impls of [target] may lack: files that do not
 -- parse, projects that read this one, and identifiers spelled as it that the index
@@ -597,8 +616,8 @@ coverageFields snap target unknown =
 -- A name its module does not export, or the library's, is not read from here.
 dependentFields : Snapshot -> Symbol -> List (String, Json)
 dependentFields snap s = match (coverageOf snap).cvDependents
-  dirs if s.syPublic && not s.syLibrary && not (isEmpty dirs) =>
-    [("otherProjects", jArray (map JString dirs))]
+  -- each may hold a use, and is a call to make
+  dirs if s.syPublic && not s.syLibrary => otherProjectsOf 20 dirs
   _ => []
 
 -- ── medaka_find ────────────────────────────────────────────────────────
@@ -1086,7 +1105,13 @@ searchReply session stdlibDir args = do
   let scope =
     if described && isNone (fieldStr "scope" args) then Everywhere else asked
   kind <- kindOf (textField "kind" args)
-  let wanted = Filter { fiText = text, fiKind = kind, fiScope = scope }
+  let exportedOnly = boolField "exported" False args
+  let wanted = Filter {
+    fiText = text,
+    fiKind = kind,
+    fiScope = scope,
+    fiExported = exportedOnly,
+  }
   let home =
     openSnapshot session stdlibDir (optionOr "." (textField "file" args))
   -- The projects below that of a call with no file are not searched, and their files
@@ -1124,6 +1149,11 @@ searchReply session stdlibDir args = do
       WordMatch { wmSymbols = [], wmHeld = 0 }
   let found = if byWords then matched.wmSymbols else named
   let total = length found
+  let inLibrary =
+    if described || isSome (fieldStr "scope" args) || isEmpty words then
+      0
+    else
+      length (search snap { wanted | fiScope = InLibrary, fiExported = True })
   let end = start + limitOf 50 500 args
   let page = detailsOf docsAbove snap (take (end - start) (drop start found))
   let withBody = boolField "body" False args
@@ -1150,6 +1180,7 @@ searchReply session stdlibDir args = do
           []
         else
           [("heldBelow", jArray (map JString heldBelow))])
+        ++ (if inLibrary == 0 then [] else [("heldInLibrary", JInt inLibrary)])
         ++ incompleteFields
           (unparsedFields snap ++ otherProjectFields snap scope)))
 

@@ -432,7 +432,7 @@ error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
 
 ```sh
 medaka fmt path/to/file.mdk          # read-only: report unformatted files, exit 1 if any
-medaka fmt --write path/to/file.mdk  # rewrite in place; prints a one-line summary
+medaka fmt --write path/to/file.mdk  # rewrite in place; names each file it rewrote
 medaka fmt --check src/              # explicit form of the default
 medaka fmt --stdout one_file.mdk     # print to stdout (single file only)
 ```

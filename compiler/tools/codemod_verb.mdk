@@ -6,14 +6,16 @@ import support.stage_count.{stageExit}
 import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
-import list.{uniqueOn}
+import list.{head, uniqueOn}
 import frontend.ast.{Decl(..)}
-import frontend.parser.{parseWithPositions}
+import frontend.parser.{parseWithPositions, parseErrorMessage}
+import support.util.{joinWith}
 import driver.source_read.{readSourceE}
 import driver.front_gate.{ppParseError}
+import tools.codemod_decl.{DeclFault(..)}
 import tools.codemod.{
-  findCodemod, codemodMk, codemodWarnDecls, codemodListing, codemodSource,
-  CodeMode(..), splitCodemodArgv, CodemodFault(..)
+  findCodemod, codemodMk, codemodWarnDecls, codemodListing, rewriteText,
+  Rewrite, CodeMode(..), splitCodemodArgv, CodemodFault(..), codemodHelpText
 }
 import support.cli_targets.{lintTargetExists, expandLintTarget}
 
@@ -51,6 +53,8 @@ runCodemodCmd (name :: rest) = match findCodemod name
       else
         ePutStrLn "medaka codemod: unknown codemod `\{name}`"
     listCodemodsAndExit ()
+  Some _ if elem (head rest) [Some "--help", Some "-h"] =>
+    putStrLn "\{codemodHelpText}\n\{codemodListing}"
   Some cm => match splitCodemodArgv rest CmDry [] []
     Err msg => dieMsg msg
     Ok (mode, cargs, targets) => match codemodMk cm cargs
@@ -90,13 +94,10 @@ listCodemodsAndExit _ =
 
 -- --stdout for a single file: parse errors exit 1, otherwise print the rewritten
 -- (or, if unchanged, the original) source.  Advisory warnings go to stderr.
-codemodStdout : (Decl -> (Decl, Bool)) ->
-  (List Decl -> List String) ->
-  String ->
-  <IO> Unit
+codemodStdout : Rewrite -> (List Decl -> List String) -> String -> <IO> Unit
 codemodStdout xf warnFn file = match readSourceE file
   Err e => dieMsg (sourceReadLine file e)
-  Ok src => match codemodSource xf src
+  Ok src => match rewriteText xf src
     Err e => dieMsg (codemodFaultLine src file e)
     Ok result =>
       emitCodemodWarns warnFn file src
@@ -108,7 +109,7 @@ codemodStdout xf warnFn file = match readSourceE file
 -- process should exit 1: for dry-run that is "any file would change"; for
 -- --write it is "any read/parse/write error" (a successful rewrite is exit 0).
 codemodFilesGo : CodeMode ->
-  (Decl -> (Decl, Bool)) ->
+  Rewrite ->
   (List Decl -> List String) ->
   List String ->
   Bool ->
@@ -121,7 +122,7 @@ codemodFilesGo mode xf warnFn xs0 acc0 = go xs0 acc0
       go rest (acc || signal)
 
 codemodOneReport : CodeMode ->
-  (Decl -> (Decl, Bool)) ->
+  Rewrite ->
   (List Decl -> List String) ->
   String ->
   <IO> Bool
@@ -129,7 +130,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
   Err e =>
     ePutStrLn (sourceReadLine file e)
     True
-  Ok src => match codemodSource xf src
+  Ok src => match rewriteText xf src
     Err e =>
       ePutStrLn (codemodFaultLine src file e)
       True
@@ -156,6 +157,17 @@ codemodFaultLine : String -> String -> CodemodFault -> String
 codemodFaultLine src file (Unparsed e) = ppParseError src file e
 codemodFaultLine _ file (KeptAsWritten line) =
   "\{file}:\{line}: not rewritten: a comment inside this declaration has no place in its rewritten text. Move the comment out of the declaration, or make this change by hand; the file is unchanged"
+codemodFaultLine _ file (Undeclared why) =
+  "\{file}: not rewritten: \{declFaultText why}"
+
+declFaultText : DeclFault -> String
+declFaultText (NotDeclared name) =
+  "it has no top-level declaration named `\{name}`"
+declFaultText (DeclaredApart name rows) =
+  "`\{name}` is declared in \{length rows} places, at lines \{joinWith ", " (map intToString rows)}"
+declFaultText (SourceUnparsed e) = parseErrorMessage e
+declFaultText (ResultUnparsed e) =
+  "the file would not parse after the change: \{parseErrorMessage e}"
 
 -- Emit a codemod's advisory warnings for one file to stderr.  Safe to reparse:
 -- the caller only reaches here after `codemodSource` proved the source parses.

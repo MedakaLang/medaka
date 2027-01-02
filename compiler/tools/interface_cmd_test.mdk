@@ -393,6 +393,28 @@ test "a stale prelude interface prints one line on the check family and changes 
                 :: zipWith caseVerdict cases runs)
           other => fail "reference runs failed: \{debug other}")
 
+test "prelude files another compiler wrote are said once, in one line" = withScratchDir
+  (dir =>
+    let foreign name =
+      map
+        (S.replaceFirst "(compiler " "(compiler 0")
+        (mapErr display (readFile (underRoot "stdlib/\{name}")))
+    let ran = do
+      _ <- mapErr display (writeFile "\{dir}/hello.mdk" helloSrc)
+      _ <- mapErr display (stageRoot "\{dir}/other" None)
+      declared <- foreign "core.mdkd"
+      checked <- foreign "core.mdki"
+      _ <- mapErr display (writeFile "\{dir}/other/stdlib/core.mdkd" declared)
+      _ <- mapErr display (writeFile "\{dir}/other/stdlib/core.mdki" checked)
+      match (runCommandBatch "env" 1 [
+        underCheckRoot "\{dir}/other" [] ["check", "\{dir}/hello.mdk"],
+      ])
+        [Ok (code, _, err)] => Ok (code, S.splitLines err)
+        other => Err (debug other)
+    match ran
+      Ok (0, [line]) => expectTrue (S.endsWith "(compiler)" line)
+      other => fail (debug other))
+
 -- ── the elaborated trees, through the built binary ─────────────────────────
 --
 -- A spawned write runs in a fresh process, where core's counters are the
