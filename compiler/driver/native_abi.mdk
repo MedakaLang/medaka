@@ -4,6 +4,7 @@
 import string.{lines, startsWith, words}
 import support.path.{joinPath}
 import backend.runtime_layout.{abiVersion}
+import driver.install_root.{libraryFiles, rootFault, rootNamed}
 
 nativeAbiDefine : String -> Bool
 nativeAbiDefine line = match words line
@@ -26,6 +27,20 @@ nativeIrMatchesAbi : String -> String -> <IO> Bool
 nativeIrMatchesAbi root ir =
   startsWith "; mdk-abi-version \{intToString abiVersion}\n" ir
     && nativeHeaderMatchesAbi root
+
+-- Why [user], which links native code, cannot run from the install's root [root].
+export
+nativeRootFault : String -> String -> <IO> Option String
+nativeRootFault user root =
+  let files = [
+    "medaka_rt.c", "medaka_abi.h", "medaka_runtime.h", "medaka_process.c",
+    "medaka_process.h", "medaka_stdio.c", "medaka_stdio.h"
+  ]
+  match rootFault user root (libraryFiles ++ map ("runtime/" ++ _) files)
+    None if not (nativeHeaderMatchesAbi root) =>
+      Some
+        "the runtime/medaka_abi.h of \{rootNamed root} does not match native runtime ABI \{intToString abiVersion}, which this medaka emits; \{user} needs the `runtime/` of this medaka's own tree"
+    fault => fault
 
 export
 nativeAbiError : String

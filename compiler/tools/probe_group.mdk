@@ -40,7 +40,7 @@ import string.{split, splitOnce}
 import int as Int
 import driver.build_report.{ppBuildReport}
 import driver.build_request.{
-  BuildOptions(..), BuildPaths(..), probeBuildOptions, probeBuildPaths
+  BuildOptions(..), BuildPaths(..), probeBuildOptions
 }
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
@@ -49,7 +49,9 @@ import driver.emit_child.{standInText}
 import driver.load_records.{loadedDigests}
 import driver.loader.{loadProgramFilesE}
 import driver.search_roots.{targetEntryRoots}
-import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
+import tools.probe_backend.{
+  ProbeBackend(..), buildProbe, probeBuildPaths, probeLabel
+}
 import tools.probe_transcript.{
   probeNameNonce, runtimeAlias, runtimeDependencyName, runtimeShimModule
 }

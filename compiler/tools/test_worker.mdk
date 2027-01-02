@@ -38,7 +38,7 @@ import tools.eval_props.{
   decodeEvalPropRows, decodeEvalPropPrefix, startEvalPropWorker,
   takeEvalPropBootstrap
 }
-import tools.probe_transcript.{abortLine, testSeedRef, timedOutText}
+import tools.probe_transcript.{abortLine, runningMedaka, timedOutText}
 import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{NamedTest(..), runOneTestEnv, uncapableExternsEnv}
@@ -118,17 +118,12 @@ interpretedDoctests options prelude target batch =
 -- process, so refs and memoized globals stay shared between them. A panic
 -- aborts the process: the rows it finished stand, the first request without one
 -- takes the abort detail, and the rest run in a fresh child with a fresh root
--- environment. The worker is the binary the user ran when this process is the
--- `medaka test` CLI (the one caller that adopts a run seed, `initTestSeed`), so
--- its verdicts are that binary's own. A frozen test entry that calls this
--- shared library is not the CLI: its worker is the CLI beside the caller's
--- stdlib root. Either way the worker reads that same stdlib root, which
+-- environment. The worker is the running `medaka` (`runningMedaka`), and it
+-- reads the caller's stdlib root, which
 -- `superviseEvalWorker` hands it as MEDAKA_ROOT; the environment never names
 -- the worker.
 propWorkerCli : String -> <IO> String
-propWorkerCli stdlibDir = match !testSeedRef
-  Some _ => executablePath ()
-  None => joinPath (dirOf stdlibDir) "medaka"
+propWorkerCli stdlibDir = runningMedaka (dirOf stdlibDir)
 
 appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
 appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =

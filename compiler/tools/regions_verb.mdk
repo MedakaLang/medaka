@@ -16,7 +16,6 @@ import driver.interface_files.{PreludeInputs}
 import driver.prelude_sources.{readPreludeSources}
 import ir.core_region_sites.{everyFunction}
 import support.stage_count.{stageExit}
-import support.util.{envOr}
 import tools.build_verb.{buildInputFault, selectBuildProfile}
 import tools.regions_cmd.{ProfileBuild(..), regionsArgSpec, runRegions}
 
@@ -65,7 +64,7 @@ countedBinary a functions input out root prelude =
       TNative
       BuildPaths {
         bpRoot = root,
-        bpMedaka = envOr "MEDAKA" "medaka",
+        bpMedaka = executablePath (),
         bpCc = buildCc (),
         bpInput = input,
         bpOut = out,

@@ -1167,6 +1167,34 @@ test "--changed reports the findings a change added and counts no others" = with
       ),
     ])
 
+test "--changed with no commit yet compares with the empty tree" = withScratchDir
+  (dir => match stageSettings dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let lint args = do
+        _ <- gitIn "\{dir}/t" ["init", "-q"]
+        lintIn "\{dir}/t" (["--changed"] ++ args)
+      expectEach [
+        (
+          "every file is the change",
+          graded
+            1
+            (out =>
+              contains "kept/f.mdk" out
+                && contains
+                  "linted against the empty tree, the repository having no commit yet"
+                  out)
+            (lint []),
+        ),
+        (
+          "a commit that is asked for",
+          graded
+            1
+            (contains "or name the files: `medaka lint <path>...`")
+            (lint ["--since=HEAD"]),
+        ),
+      ])
+
 test "--changed refuses what it would ignore" = withScratchDir
   (dir => match stageCommitted dir
     Err e => fail "could not stage the scratch tree: \{e}"

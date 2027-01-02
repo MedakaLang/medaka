@@ -3412,7 +3412,7 @@ name = "effect_containment"
 area = "soundness"
 shard = "gates_7"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/MEDAKA_CONTAINMENT_FULL=1"]
 cost = "cheap"
 kind = "native"
 migration = "done"

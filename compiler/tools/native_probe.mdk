@@ -26,9 +26,7 @@
 --     panics can end another section's run at startup.
 
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
-import driver.build_request.{
-  probeBuildPaths, BuildOptions(..), probeBuildOptions
-}
+import driver.build_request.{BuildOptions(..), probeBuildOptions}
 import driver.scratch_project.{ScratchProbe(..), scratchProbeManifest}
 import driver.search_roots.{targetEntryRoots}
 import support.path.{dirOf, joinPath, baseOf}
@@ -39,6 +37,7 @@ import tools.probe_backend.{
   ProbeBackend,
   ProbeSubject(..),
   buildProbe,
+  probeBuildPaths,
   probeBackendOf,
   probeLinksLibraries,
   probeNamed,

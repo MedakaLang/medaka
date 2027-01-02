@@ -14,9 +14,7 @@ import tools.target_parse.{targetDesugared, targetPropLines}
 import driver.package_graph.{entryDirOf}
 import driver.install_root.{installedRoot}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
-import driver.build_request.{
-  probeBuildPaths, BuildOptions(..), probeBuildOptions
-}
+import driver.build_request.{BuildOptions(..), probeBuildOptions}
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
@@ -34,8 +32,8 @@ import tools.doctest.{printedUnder}
 import string.{stripPrefix}
 import int as Int
 import tools.probe_backend.{
-  ProbeBackend, ProbeSubject(..), buildProbe, probeBuildFailure, probeLabel,
-  probeLinksLibraries, probeNamed, runProbeWith
+  ProbeBackend, ProbeSubject(..), buildProbe, probeBuildPaths,
+  probeBuildFailure, probeLabel, probeLinksLibraries, probeNamed, runProbeWith
 }
 import tools.probe_transcript.{
   Chunk(..), ProbeRun, Section(..), abortLine, chunksOf, decodeValue, endTag,

@@ -52,21 +52,22 @@ import tools.import_hints.{withImportHints}
 import tools.mcp_edits.{findingFiles, profileText}
 import tools.mcp_summary.{counted, fileLines, items}
 import tools.repo_listing.{
-  Difference(..), Listing(..), Repo(..), commitNamed, differencesFrom, gitLine,
-  gitNames, gitlinkMode, ignoredAmong, ignoredManifests, isDirectory, isLink,
-  isRepository, isUnder, linkMode, listedPaths, listingBelow, listingOf,
+  Base(..), Difference(..), Listing(..), Repo(..), baseNamed, differencesFrom,
+  gitLine, gitNames, gitlinkMode, ignoredAmong, ignoredManifests, isDirectory,
+  isLink, isRepository, isUnder, linkMode, listedPaths, listingBelow, listingOf,
   nameBelow, namedFrom, notInRepository, topOf
 }
 
 -- The `.mdk` files under the directory [dir] that differ from the commit [since], or
--- that git does not track and does not ignore.  A file that was deleted is not one.
+-- that git does not track and does not ignore, and what they were compared with.  A file
+-- that was deleted is not one.
 export
-changedFiles : String -> String -> <IO> Result String (List String)
+changedFiles : String -> Option String -> <IO> Result String (Base, List String)
 changedFiles dir since = do
   found <- differingUnder dir since
-  Ok found.dfFiles
+  Ok (found.dfSince.snBase, found.dfFiles)
 
--- What differs from a commit.  [chFiles] are the `.mdk` files that differ or are
+-- What differs from a commit, [chBase].  [chFiles] are the `.mdk` files that differ or are
 -- new.  [chManifests] are the manifests (`medaka.toml`) that differ, are new or
 -- are gone: a manifest decides the target and the dependencies of every file of
 -- its project, so a change to one is a change to them all, and with it gone the
@@ -102,6 +103,7 @@ changedFiles dir since = do
 -- directory and that an import or a dependency can lead to, which nothing here looks
 -- at.  [chUnread] are lines of an answer that say what else was not looked at.
 public export data Change = Change {
+  chBase : Option Base,
   chFiles : List String,
   chManifests : List String,
   chReached : List (String, String),
@@ -176,12 +178,12 @@ data Differing = Differing {
   dfWithin : List String,
 }
 
-differingUnder : String -> String -> <IO> Result String Differing
+differingUnder : String -> Option String -> <IO> Result String Differing
 differingUnder dir since = do
   top <- topOf dir
-  commit <- commitNamed dir since
+  base <- baseNamed dir since
   whole <- listingOf top
-  said <- differencesFrom commit whole
+  said <- differencesFrom base.bsTree whole
   let here = canonicalOrSelf dir
   let (unreadable, differences) =
     partition (d => contains "\u{fffd}" d.diPath) said
@@ -241,7 +243,7 @@ differingUnder dir since = do
   Ok Differing {
     dfTop = top,
     dfHere = here,
-    dfSince = Since { snHome = top, snRev = since, snCommit = commit },
+    dfSince = Since { snHome = top, snBase = base },
     dfSpell =
       path => match nameBelow here dir path
         Some name => name
@@ -366,7 +368,7 @@ dirsAbove found = go found.dfHere
 -- What differs from the commit [since] under the directory [dir], and the
 -- manifest above it that governs it.
 export
-changedSince : String -> String -> String -> <IO> Result String Change
+changedSince : String -> String -> Option String -> <IO> Result String Change
 changedSince stdlibDir dir since = do
   found <- differingUnder dir since
   let listing = found.dfListing
@@ -457,7 +459,7 @@ changedSince stdlibDir dir since = do
       ++ map
         (manifest => (
           manifest,
-          "git ignores it, so whether it differs from \{since} is not known",
+          "git ignores it, so whether it differs from \{found.dfSince.snBase.bsName} is not known",
         ))
         (filter
           (manifest => not (any (pair => fst pair == manifest) named))
@@ -500,6 +502,7 @@ changedSince stdlibDir dir since = do
       ++ filter (manifest => not (any (== manifest) unknown)) governs
   let counted = unique (sort (filter isManifest paths ++ map fst naming))
   Ok Change {
+    chBase = Some found.dfSince.snBase,
     chFiles =
       unique
         (sort
@@ -955,9 +958,8 @@ isEntry modes since path = match revisionAt since (dirAt path)
       Ok (entry :: _) => any (mode => startsWith "\{mode} " entry) modes
       _ => False
 
--- The commit a change is counted from: [snCommit], which the caller names [snRev], in
--- the repository whose top directory is [snHome].
-data Since = Since { snHome : String, snRev : String, snCommit : String }
+-- What a change is counted from in the repository whose top directory is [snHome].
+data Since = Since { snHome : String, snBase : Base }
 
 -- The commit that [since] stands for in the repository the directory [at] is
 -- in: itself in its own repository, and the commit recorded there in a
@@ -972,7 +974,7 @@ revisionAt since at = do
 revisionIn : Since -> String -> <IO> Option String
 revisionIn since top =
   if top == since.snHome then
-    Some since.snCommit
+    Some since.snBase.bsTree
   else match gitLine top ["rev-parse", "--show-superproject-working-tree"]
     Some outer if outer /= "" && canonicalOrSelf outer /= top => do
       let over = canonicalOrSelf outer
@@ -1124,8 +1126,10 @@ manifestsReaching found manifests places steps packages =
         optionOr [] (hmGet real declared)
           ++ flatMap go (optionOr [] (hmGet real depsOf))
     go home
+  let base = since.snBase
+  let from = if base.bsUnborn then base.bsName else "the commit \{base.bsName}"
   let clashText entry =
-    "\{entry} has the name of a dependency, and the commit \{since.snRev} does not hold it"
+    "\{entry} has the name of a dependency, and \{from} does not hold it"
   let written = setOf (filter writes manifests)
   let homes = map (manifest => (manifest, visit (dirAt manifest))) manifests
   each spread !leadsThere
@@ -1222,6 +1226,7 @@ quotedTexts text = everyOther (drop 1 (split "\"" text))
 export
 changeOf : List String -> List String -> Change
 changeOf files manifests = Change {
+  chBase = None,
   chFiles = files,
   chManifests = manifests,
   chReached = [],
@@ -1867,6 +1872,7 @@ checkWithDependents session toolchain limit budget dir change =
           part)
       parts
   let several = length reports > 1
+  let (red, clean) = partition (r => r.prErrors > 0) reports
   let before =
     pathLines
       ++ addedLines
@@ -1883,7 +1889,7 @@ checkWithDependents session toolchain limit budget dir change =
       before
         ++ flatMap
           (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
-          reports,
+          (clean ++ red),
     cdIncomplete =
       map (incompleteIn None) (filterMap incompleteText before)
         ++ flatMap
@@ -2184,10 +2190,18 @@ projectReport toolchain within reading extent toldElsewhere typedApart part =
   let ran = check.skMade
   let left = check.skWaiting + check.skLeft
   let seconds = if check.skWaiting > 0 then within else None
+  -- A walk of the project that stopped at its limit read some files and not
+  -- others, and no file it did not read is a dependent here.
+  let whole = (coverageOf snap).cvWhole
   let notChecked = match (left, seconds)
     (0, _) => "the checks made did not read them"
     (_, Some s) =>
-      "that takes \{counted left "more check"} of a program; this call made \{intToString ran} and started no other after \{intToString s} s, and the same call goes on from here while no file changes"
+      let again =
+        if whole then
+          "and the same call goes on from here while no file changes"
+        else
+          "and the same call starts over, as not every file of the project was read (`seconds` gives it more)"
+      "that takes \{counted left "more check"} of a program; this call made \{intToString ran} and started no other after \{intToString s} s, \{again}"
     _ =>
       "that takes \{counted left "more check"} of a program; this call made \{intToString ran}, and a larger `limit` makes more"
   let headline =
@@ -2214,16 +2228,40 @@ projectReport toolchain within reading extent toldElsewhere typedApart part =
   each (f => hmSet (shown f.fdFile) () said) check.skFindings
   let unread =
     filter (p => isNone (hmGet (shown p) said)) (coverageOf snap).cvUnparsed
-  -- A walk of the project that stopped at its limit read some files and not
-  -- others, and no file it did not read is a dependent here.
-  let whole = (coverageOf snap).cvWhole
   let partial =
     if whole then
       []
     else
       [
-        "INCOMPLETE: the project at \{snapshotRoot snap} has more files and directories than one call reads, so some of its files were not read: a file that was not read is not checked as one that depends on the change, and whether it does is not known.",
+        "INCOMPLETE: the project at \{snapshotRoot snap} has more files and directories than one call reads, its dependencies counted, so some of them were not read: a file that was not read is not checked as one that depends on the change, and whether it does is not known.",
       ]
+  let errorLines =
+    flatMap fileLines (items "files" (jObject [("files", entries)]))
+  -- Errors end the text, after short lists, so that whoever reads only the last lines
+  -- of a long answer reads them.  The document has the whole lists.
+  let isRed = not (isEmpty errors)
+  let most = if isRed then mostWhenRed else mostNamed
+  let besides =
+    (match mistakes repeated
+        0 => []
+        n => [
+          "\{counted n "error"} in a file of another project \{isOrAre n} told under the project that tells \{themOrIt n}, and not counted here.",
+        ])
+      ++ (if leftOut == 0 then
+        []
+      else
+        [
+          "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
+        ])
+      ++ listed
+        "These programs were checked as modules only, so their `main` was not judged\{if whole then " (the same call goes on from here)" else ""}"
+        check.skAsModules
+      ++ listedUpTo
+        most
+        "The types of these files were not checked, because a name in them or in a file they import does not resolve"
+        untyped
+      ++ listedUpTo most "Tests that reach these files" tests
+      ++ stale
   ProjectReport {
     prRoot = snapshotRoot snap,
     prFiles = items "files" (jObject [("files", entries)]),
@@ -2238,27 +2276,8 @@ projectReport toolchain within reading extent toldElsewhere typedApart part =
         ++ listed
           "INCOMPLETE: these paths are links to a file of the project that starts a program, and the program as it starts at the link, which reads its imports from the link's directory, was NOT checked"
           elsewhere
-        ++ (headline
-          :: flatMap fileLines (items "files" (jObject [("files", entries)])))
-        ++ (match mistakes repeated
-          0 => []
-          n => [
-            "\{counted n "error"} in a file of another project \{isOrAre n} told under the project that tells \{themOrIt n}, and not counted here.",
-          ])
-        ++ (if leftOut == 0 then
-          []
-        else
-          [
-            "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
-          ])
-        ++ listed
-          "These programs were checked as modules only, so their `main` was not judged (the same call goes on from here)"
-          check.skAsModules
-        ++ listed
-          "The types of these files were not checked, because a name in them or in a file they import does not resolve"
-          untyped
-        ++ listed "Tests that reach these files" tests
-        ++ stale,
+        ++ [headline]
+        ++ (if isRed then besides ++ errorLines else errorLines ++ besides),
     prJson =
       jObject
         ([
@@ -2333,10 +2352,17 @@ shown : String -> String
 shown path = optionOr path (stripPrefix "./" path)
 
 listed : String -> List String -> List String
-listed _ [] = []
-listed what given =
+listed = listedUpTo mostNamed
+
+listedUpTo : Int -> String -> List String -> List String
+listedUpTo _ _ [] = []
+listedUpTo most what given =
   let paths = map shown given
-  let more = match length paths - mostNamed
+  let more = match length paths - most
     n if n > 0 => " and \{intToString n} more"
     _ => ""
-  ["\{what}: \{join ", " (take mostNamed paths)}\{more}"]
+  ["\{what}: \{join ", " (take most paths)}\{more}"]
+
+-- The paths a list names beside an error.
+mostWhenRed : Int
+mostWhenRed = 3
