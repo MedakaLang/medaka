@@ -54,8 +54,9 @@
 #   * the compiler answers otherwise than the model for an instance at
 #     `String` and a goal at `String @Store "a/*"` (the part before the
 #     paths): scripts/ServesCases.lean writes an interface, an impl and a use
-#     for every small method type at six heads, with the method the
-#     interface's own, its superinterface's or a context's, and says by the
+#     for every small method type at seven heads, with the method the
+#     interface's own, its superinterface's or a context's, each in one
+#     module and across an import, and says by the
 #     rule of EffectCore/Variance.lean whether the instance serves the goal.
 # Reports, and does not fail on, the cases the model accepts and the compiler
 # refuses: the compiler is coarser than the model where its spec says so.
@@ -367,24 +368,25 @@ fi
 i=0
 while [ "$i" -lt "$JOBS" ]; do
   (
-    MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json "$SV/g$i.mdk" > "$SV/g$i.json" 2> "$SV/g$i.err"
-    echo "$?" > "$SV/g$i.rc"
+    for sv in "g$i" "h$i"; do
+      MEDAKA_NO_CHECK_STORE=1 run_t 600 "$MEDAKA_BIN" check --json "$SV/$sv.mdk" > "$SV/$sv.json" 2> "$SV/$sv.err"
+      echo "$?" > "$SV/$sv.rc"
+    done
   ) &
   i=$((i + 1))
 done
 wait
 : > "$SV/both"
-i=0
-while [ "$i" -lt "$JOBS" ]; do
-  serves_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$SV/g$i.json" | grep -v '"T-AUTHORITY"' | sort -u | tr '\n' ' ')"
-  if [ "$(cat "$SV/g$i.rc")" -gt 1 ] || [ -n "$serves_codes" ] || ! grep -q '"diagnostics"' "$SV/g$i.json"; then
-    head -5 "$SV/g$i.err"
-    echo "formal_agreement: FAIL: instances: \`medaka check\` of g$i.mdk exited $(cat "$SV/g$i.rc") and gave the codes '$serves_codes' beside T-AUTHORITY, or no list of diagnostics: the generated file is not what was meant."
+for svt in "$SV"/*.tsv; do
+  sv="$(basename "$svt" .tsv)"
+  serves_codes="$(grep -o '"code": *"[A-Z0-9-]*"' "$SV/$sv.json" | grep -v '"T-AUTHORITY"' | sort -u | tr '\n' ' ')"
+  if [ "$(cat "$SV/$sv.rc")" -gt 1 ] || [ -n "$serves_codes" ] || ! grep -q '"diagnostics"' "$SV/$sv.json"; then
+    head -5 "$SV/$sv.err"
+    echo "formal_agreement: FAIL: instances: \`medaka check\` of $sv.mdk exited $(cat "$SV/$sv.rc") and gave the codes '$serves_codes' beside T-AUTHORITY, or no list of diagnostics: the generated file is not what was meant."
     fail=1
   fi
-  grep -o '"line": *[0-9]*' "$SV/g$i.json" | grep -o '[0-9]*$' | sort -un > "$SV/g$i.lines"
-  awk -F "$TAB" -v lines="$SV/g$i.lines" 'BEGIN { while ((getline l < lines) > 0) bad[l] = 1 } { print (($1 in bad) ? 0 : 1) "\t" $2 "\t" $3 }' "$SV/g$i.tsv" >> "$SV/both"
-  i=$((i + 1))
+  grep -o '"line": *[0-9]*' "$SV/$sv.json" | grep -o '[0-9]*$' | sort -un > "$SV/$sv.lines"
+  awk -F "$TAB" -v lines="$SV/$sv.lines" 'BEGIN { while ((getline l < lines) > 0) bad[l] = 1 } { print (($1 in bad) ? 0 : 1) "\t" $2 "\t" $3 }' "$svt" >> "$SV/both"
 done
 serves_all="$(grep -c . "$SV/both" || true)"
 serves_yes="$(awk -F "$TAB" '$2 == 1' "$SV/both" | wc -l | tr -d ' ')"

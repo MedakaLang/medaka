@@ -2574,6 +2574,11 @@ variance, is that of an argument:
   `impl Id String` returns an unqualified `String` whatever it was given. At
   `impl Id (List a)` the elements keep their qualifier, because the head's
   variable carries it.
+- A parameter no method names, or names only under a slot that holds nothing of
+  it, serves every goal: `impl Mark String` of an interface with no methods, and
+  `nm : Proxy a -> String` where `data Proxy a = Proxy`, in whichever module
+  `Proxy` is declared
+  (`test/effect_param_fixtures/interface_variance_modules/phantom_accept.mdk`).
 - A parameter that stands for a type constructor (`f` in `f a -> Int`) is held at
   the head's own type: nothing says how the constructor uses its argument
   (§6.8).
@@ -2590,6 +2595,12 @@ function's dictionary, is held the same way: the dictionary is built at the
 instance's head and passed anywhere, so a use of it is at that type or at one
 the dictionary serves. Which instance is selected, and the dictionary that is
 built, are the same whether the goal is qualified or not.
+
+Where the instance serves the goal, nothing raises the allowance, and it settles at
+the least solution (§4.1), as at a call of a function that takes the value in. So a
+function with no signature that hashes, compares or shows what it stores gives its
+result the bound of what it stored, and a caller that needs a wider one writes the
+signature (`test/effect_param_fixtures/unsigned_helper_keeps_bound_reject.mdk`).
 
 The rule is proved of the record of methods in `formal/effect-core`
 (`EffectCore/Variance.lean`), and the compiler is measured against it on every

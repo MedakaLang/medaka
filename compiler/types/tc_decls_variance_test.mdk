@@ -2,8 +2,7 @@
 -- `inferParamPolarities`, since the join itself is private), the `DeclEnvs` polarity
 -- fixpoint (`declEnvPolarityChain`) on recursive and mutually recursive datatypes and across
 -- modules, and the seed of the per-run table.  The declarations are parsed
--- from source so each row states the datatype it relies on.  A phantom parameter is
--- published as covariant, so no chain row can observe `PPhantom`.  The chain publishes what
+-- from source so each row states the datatype it relies on.  The chain publishes what
 -- a LATER module reads, so its declarations are `export data` (a private one is dropped).
 
 import types.tc_decls_variance.{
@@ -99,12 +98,12 @@ test "covariant joined with contravariant is invariant, in either field order" =
       (polsOf "export data Both a = L a | R (a -> Int)" "Both"),
   ]
 
-test "an argument of an argument is covariant again, and a phantom parameter publishes as covariant" = expectAll
+test "an argument of an argument is covariant again, and a phantom parameter publishes as itself" = expectAll
   [
     expectEqual
       (Some ["co"])
       (polsOf "export data Cc a = Cc ((a -> Int) -> Int)" "Cc"),
-    expectEqual (Some ["co"]) (polsOf "export data Ph a = Ph Int" "Ph"),
+    expectEqual (Some ["phantom"]) (polsOf "export data Ph a = Ph Int" "Ph"),
   ]
 
 test "an interface has the polarities of the record of its methods and superinterfaces" =
@@ -155,8 +154,24 @@ test "an interface has the polarities of the record of its methods and superinte
       expectEqual (Some ["contra", "co"]) (polsOf ifaces "Two"),
       expectEqual (Some ["co", "contra"]) (polsOf ifaces "Swap"),
       expectEqual (Some ["inv"]) (polsOf ifaces "Cons"),
-      expectEqual (Some ["co"]) (polsOf ifaces "Mark"),
+      expectEqual (Some ["phantom"]) (polsOf ifaces "Mark"),
     ]
+
+test "a type over a phantom slot has one polarity wherever the slot's type is declared" =
+  let ph = "export data Ph a = Ph Int"
+  let over =
+    """
+    export data Sink a = Sink (Ph a -> Int)
+    export data Both a = Both (Ph a -> Int) a
+    """
+  let apart = chainRows [moduleOf 1 ph, moduleOf 2 over]
+  let together = chainRows [moduleOf 1 "\{ph}\n\{over}"]
+  expectAll [
+    expectEqual (Some ["phantom"]) (lookup "Sink" together),
+    expectEqual (Some ["phantom"]) (lookup "Sink" apart),
+    expectEqual (Some ["co"]) (lookup "Both" together),
+    expectEqual (Some ["co"]) (lookup "Both" apart),
+  ]
 
 test "a type and an interface of one name have a row each" =
   let src =
@@ -264,10 +279,10 @@ test "an extern data parameter is invariant, where a constructor-less data param
   ]
   expectAll [
     expectEqual (Some ["inv"]) (lookup "Chan" rows),
-    expectEqual (Some ["co"]) (lookup "Tag" rows),
+    expectEqual (Some ["phantom"]) (lookup "Tag" rows),
   ]
 
-test "the seed publishes phantom as covariant and keeps a row the table already holds" =
+test "the seed publishes a phantom as itself and keeps a row the table already holds" =
   let m = blankModuleCtx (probeGraphCtx ()) "probe"
   let decls =
     parse "export data Ph a = Ph Int\nexport data Cell a = Cell (a -> a)"
@@ -279,7 +294,7 @@ test "the seed publishes phantom as covariant and keeps a row the table already 
   let first = rows ()
   seedParamPolarityFixpointScoped m decls decls
   expectAll [
-    expectEqual (Some ["co"]) (lookup "Ph" first),
+    expectEqual (Some ["phantom"]) (lookup "Ph" first),
     expectEqual (Some ["inv"]) (lookup "Cell" first),
     expectEqual first (rows ()),
   ]

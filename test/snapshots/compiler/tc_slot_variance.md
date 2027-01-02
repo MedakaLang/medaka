@@ -1,5 +1,5 @@
 # META
-source_lines=163
+source_lines=165
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_slot_variance: the polarity of each argument slot of a type constructor, as unification
@@ -48,7 +48,8 @@ monoSlotNonCovariant mctx hd = match slotVariance mctx hd
   SlotCovariant => False
   SlotFixed | SlotUnseen => True
 
--- What the checker can say of the slot applied at the node above [hd].
+-- What the checker can say of the slot applied at the node above [hd].  A slot
+-- nothing fills reads as covariant: no effect can be dropped through it.
 -- [SlotUnseen] is a slot with no variance to read (`openSlotPolarities`); it
 -- is held by equality like a fixed one, and differs only in that solving a
 -- variable head can still give it a variance.
@@ -60,7 +61,7 @@ slotVariance mctx hd = nextSlot (openSlotPolarities mctx hd)
 
 export
 nextSlot : Option (List Polarity) -> SlotVariance
-nextSlot (Some (PCo :: _)) = SlotCovariant
+nextSlot (Some ((PCo | PPhantom) :: _)) = SlotCovariant
 nextSlot (Some (_ :: _)) = SlotFixed
 nextSlot (Some [] | None) = SlotUnseen
 
@@ -101,7 +102,7 @@ producedSlotCovariants mctx head = match openSlotPolarities mctx head
   None => []
 
 isCovariantPolarity : Polarity -> Bool
-isCovariantPolarity PCo = True
+isCovariantPolarity (PCo | PPhantom) = True
 isCovariantPolarity _ = False
 
 -- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`
@@ -126,6 +127,7 @@ polMul PContra PContra = PCo
 -- A head's type is unqualified, the wider of the two, so that holds where the
 -- parameter's polarity and the signs on the way down to the qualifier compose to
 -- `PContra`: every method takes a value of that type in and none gives one out.
+-- It holds at every type where they compose to `PPhantom`.
 -- An interface with no row is held at every position.
 --
 -- A position where the head has a variable, or the type one was given, is left
@@ -146,7 +148,7 @@ goalAsServed mctx sign0 head0 goal0 = go sign0 head0 goal0
     go sign head goal = match (sign, normalize head, normalize goal)
       (PInv, _, held) => held
       (_, TVar _ | TQual _ _, held) => held
-      (PContra, h, TQual g _) => go sign h g
+      (PContra | PPhantom, h, TQual g _) => go sign h g
       (_, h, TQual g q) => TQual (go sign h g) q
       (_, TApp h1 h2, TApp g1 g2) =>
         TApp (go sign h1 g1) (go (polMul sign (nextSlotPolarity mctx g1)) h2 g2)
@@ -185,7 +187,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "slotVariance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "SlotVariance"))))
 (DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EApp (EVar "nextSlot") (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd"))))
 (DTypeSig true "nextSlot" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "SlotVariance")))
-(DFunDef false "nextSlot" ((PCon "Some" (PCons (PCon "PCo") PWild))) (EVar "SlotCovariant"))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons (POr (PCon "PCo") (PCon "PPhantom")) PWild))) (EVar "SlotCovariant"))
 (DFunDef false "nextSlot" ((PCon "Some" (PCons PWild PWild))) (EVar "SlotFixed"))
 (DFunDef false "nextSlot" ((POr (PCon "Some" (PList)) (PCon "None"))) (EVar "SlotUnseen"))
 (DTypeSig true "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
@@ -196,7 +198,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "producedSlotCovariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Bool")))))
 (DFunDef false "producedSlotCovariants" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "head")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EApp (EVar "map") (EVar "isCovariantPolarity")) (EVar "polarities"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "isCovariantPolarity" (TyFun (TyCon "Polarity") (TyCon "Bool")))
-(DFunDef false "isCovariantPolarity" ((PCon "PCo")) (EVar "True"))
+(DFunDef false "isCovariantPolarity" ((POr (PCon "PCo") (PCon "PPhantom"))) (EVar "True"))
 (DFunDef false "isCovariantPolarity" (PWild) (EVar "False"))
 (DTypeSig true "polMul" (TyFun (TyCon "Polarity") (TyFun (TyCon "Polarity") (TyCon "Polarity"))))
 (DFunDef false "polMul" ((PCon "PPhantom") PWild) (EVar "PPhantom"))
@@ -209,7 +211,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "goalsAsServed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "goalsAsServed" ((PVar "mctx") (PVar "iface") (PVar "heads0") (PVar "goals0")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "q") (PVar "qs")) (PCons (PVar "h") (PVar "hs")) (PCons (PVar "g") (PVar "gs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "goalAsServed") (EVar "mctx")) (EVar "q")) (EVar "h")) (EVar "g")) (EApp (EApp (EApp (EVar "go") (EVar "qs")) (EVar "hs")) (EVar "gs")))) (clause (PWild PWild (PVar "goals")) (EVar "goals")))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")))) (EVar "heads0")) (EVar "goals0"))))))
 (DTypeSig false "goalAsServed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Polarity") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
-(DFunDef false "goalAsServed" ((PVar "mctx") (PVar "sign0") (PVar "head0") (PVar "goal0")) (ELetGroup ((lgb "go" (clause ((PVar "sign") (PVar "head") (PVar "goal")) (EMatch (ETuple (EVar "sign") (EApp (EVar "normalize") (EVar "head")) (EApp (EVar "normalize") (EVar "goal"))) (arm (PTuple (PCon "PInv") PWild (PVar "held")) () (EVar "held")) (arm (PTuple PWild (POr (PCon "TVar" PWild) (PCon "TQual" PWild PWild)) (PVar "held")) () (EVar "held")) (arm (PTuple (PCon "PContra") (PVar "h") (PCon "TQual" (PVar "g") PWild)) () (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (arm (PTuple PWild (PVar "h") (PCon "TQual" (PVar "g") (PVar "q"))) () (EApp (EApp (EVar "TQual") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (EVar "q"))) (arm (PTuple PWild (PCon "TApp" (PVar "h1") (PVar "h2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EVar "TApp") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h1")) (EVar "g1"))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EApp (EApp (EVar "nextSlotPolarity") (EVar "mctx")) (EVar "g1")))) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild (PCon "TFun" (PVar "h1") PWild (PVar "h2")) (PCon "TFun" (PVar "g1") (PVar "row") (PVar "g2"))) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EVar "PContra"))) (EVar "h1")) (EVar "g1"))) (EVar "row")) (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild PWild (PVar "held")) () (EVar "held")))))) (EApp (EApp (EApp (EVar "go") (EVar "sign0")) (EVar "head0")) (EVar "goal0"))))
+(DFunDef false "goalAsServed" ((PVar "mctx") (PVar "sign0") (PVar "head0") (PVar "goal0")) (ELetGroup ((lgb "go" (clause ((PVar "sign") (PVar "head") (PVar "goal")) (EMatch (ETuple (EVar "sign") (EApp (EVar "normalize") (EVar "head")) (EApp (EVar "normalize") (EVar "goal"))) (arm (PTuple (PCon "PInv") PWild (PVar "held")) () (EVar "held")) (arm (PTuple PWild (POr (PCon "TVar" PWild) (PCon "TQual" PWild PWild)) (PVar "held")) () (EVar "held")) (arm (PTuple (POr (PCon "PContra") (PCon "PPhantom")) (PVar "h") (PCon "TQual" (PVar "g") PWild)) () (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (arm (PTuple PWild (PVar "h") (PCon "TQual" (PVar "g") (PVar "q"))) () (EApp (EApp (EVar "TQual") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (EVar "q"))) (arm (PTuple PWild (PCon "TApp" (PVar "h1") (PVar "h2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EVar "TApp") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h1")) (EVar "g1"))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EApp (EApp (EVar "nextSlotPolarity") (EVar "mctx")) (EVar "g1")))) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild (PCon "TFun" (PVar "h1") PWild (PVar "h2")) (PCon "TFun" (PVar "g1") (PVar "row") (PVar "g2"))) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EVar "PContra"))) (EVar "h1")) (EVar "g1"))) (EVar "row")) (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild PWild (PVar "held")) () (EVar "held")))))) (EApp (EApp (EApp (EVar "go") (EVar "sign0")) (EVar "head0")) (EVar "goal0"))))
 (DTypeSig false "nextSlotPolarity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Polarity"))))
 (DFunDef false "nextSlotPolarity" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd")) (arm (PCon "Some" (PCons (PVar "q") PWild)) () (EVar "q")) (arm (POr (PCon "Some" (PList)) (PCon "None")) () (EVar "PInv"))))
 (DTypeSig true "polarityAt" (TyFun (TyApp (TyCon "List") (TyCon "Polarity")) (TyFun (TyCon "Int") (TyCon "Polarity"))))
@@ -235,7 +237,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "slotVariance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "SlotVariance"))))
 (DFunDef false "slotVariance" ((PVar "mctx") (PVar "hd")) (EApp (EVar "nextSlot") (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd"))))
 (DTypeSig true "nextSlot" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "SlotVariance")))
-(DFunDef false "nextSlot" ((PCon "Some" (PCons (PCon "PCo") PWild))) (EVar "SlotCovariant"))
+(DFunDef false "nextSlot" ((PCon "Some" (PCons (POr (PCon "PCo") (PCon "PPhantom")) PWild))) (EVar "SlotCovariant"))
 (DFunDef false "nextSlot" ((PCon "Some" (PCons PWild PWild))) (EVar "SlotFixed"))
 (DFunDef false "nextSlot" ((POr (PCon "Some" (PList)) (PCon "None"))) (EVar "SlotUnseen"))
 (DTypeSig true "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
@@ -246,7 +248,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "producedSlotCovariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Bool")))))
 (DFunDef false "producedSlotCovariants" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "head")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EApp (EMethodRef "map") (EVar "isCovariantPolarity")) (EVar "polarities"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "isCovariantPolarity" (TyFun (TyCon "Polarity") (TyCon "Bool")))
-(DFunDef false "isCovariantPolarity" ((PCon "PCo")) (EVar "True"))
+(DFunDef false "isCovariantPolarity" ((POr (PCon "PCo") (PCon "PPhantom"))) (EVar "True"))
 (DFunDef false "isCovariantPolarity" (PWild) (EVar "False"))
 (DTypeSig true "polMul" (TyFun (TyCon "Polarity") (TyFun (TyCon "Polarity") (TyCon "Polarity"))))
 (DFunDef false "polMul" ((PCon "PPhantom") PWild) (EVar "PPhantom"))
@@ -259,7 +261,7 @@ polarityAt (q :: rest) i = if i <= 0 then q else polarityAt rest (i - 1)
 (DTypeSig true "goalsAsServed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "goalsAsServed" ((PVar "mctx") (PVar "iface") (PVar "heads0") (PVar "goals0")) (ELetGroup ((lgb "go" (clause ((PCons (PVar "q") (PVar "qs")) (PCons (PVar "h") (PVar "hs")) (PCons (PVar "g") (PVar "gs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "goalAsServed") (EVar "mctx")) (EVar "q")) (EVar "h")) (EVar "g")) (EApp (EApp (EApp (EVar "go") (EVar "qs")) (EVar "hs")) (EVar "gs")))) (clause (PWild PWild (PVar "goals")) (EVar "goals")))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")))) (EVar "heads0")) (EVar "goals0"))))))
 (DTypeSig false "goalAsServed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Polarity") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
-(DFunDef false "goalAsServed" ((PVar "mctx") (PVar "sign0") (PVar "head0") (PVar "goal0")) (ELetGroup ((lgb "go" (clause ((PVar "sign") (PVar "head") (PVar "goal")) (EMatch (ETuple (EVar "sign") (EApp (EVar "normalize") (EVar "head")) (EApp (EVar "normalize") (EVar "goal"))) (arm (PTuple (PCon "PInv") PWild (PVar "held")) () (EVar "held")) (arm (PTuple PWild (POr (PCon "TVar" PWild) (PCon "TQual" PWild PWild)) (PVar "held")) () (EVar "held")) (arm (PTuple (PCon "PContra") (PVar "h") (PCon "TQual" (PVar "g") PWild)) () (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (arm (PTuple PWild (PVar "h") (PCon "TQual" (PVar "g") (PVar "q"))) () (EApp (EApp (EVar "TQual") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (EVar "q"))) (arm (PTuple PWild (PCon "TApp" (PVar "h1") (PVar "h2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EVar "TApp") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h1")) (EVar "g1"))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EApp (EApp (EVar "nextSlotPolarity") (EVar "mctx")) (EVar "g1")))) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild (PCon "TFun" (PVar "h1") PWild (PVar "h2")) (PCon "TFun" (PVar "g1") (PVar "row") (PVar "g2"))) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EVar "PContra"))) (EVar "h1")) (EVar "g1"))) (EVar "row")) (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild PWild (PVar "held")) () (EVar "held")))))) (EApp (EApp (EApp (EVar "go") (EVar "sign0")) (EVar "head0")) (EVar "goal0"))))
+(DFunDef false "goalAsServed" ((PVar "mctx") (PVar "sign0") (PVar "head0") (PVar "goal0")) (ELetGroup ((lgb "go" (clause ((PVar "sign") (PVar "head") (PVar "goal")) (EMatch (ETuple (EVar "sign") (EApp (EVar "normalize") (EVar "head")) (EApp (EVar "normalize") (EVar "goal"))) (arm (PTuple (PCon "PInv") PWild (PVar "held")) () (EVar "held")) (arm (PTuple PWild (POr (PCon "TVar" PWild) (PCon "TQual" PWild PWild)) (PVar "held")) () (EVar "held")) (arm (PTuple (POr (PCon "PContra") (PCon "PPhantom")) (PVar "h") (PCon "TQual" (PVar "g") PWild)) () (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (arm (PTuple PWild (PVar "h") (PCon "TQual" (PVar "g") (PVar "q"))) () (EApp (EApp (EVar "TQual") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h")) (EVar "g"))) (EVar "q"))) (arm (PTuple PWild (PCon "TApp" (PVar "h1") (PVar "h2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EVar "TApp") (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h1")) (EVar "g1"))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EApp (EApp (EVar "nextSlotPolarity") (EVar "mctx")) (EVar "g1")))) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild (PCon "TFun" (PVar "h1") PWild (PVar "h2")) (PCon "TFun" (PVar "g1") (PVar "row") (PVar "g2"))) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "sign")) (EVar "PContra"))) (EVar "h1")) (EVar "g1"))) (EVar "row")) (EApp (EApp (EApp (EVar "go") (EVar "sign")) (EVar "h2")) (EVar "g2")))) (arm (PTuple PWild PWild (PVar "held")) () (EVar "held")))))) (EApp (EApp (EApp (EVar "go") (EVar "sign0")) (EVar "head0")) (EVar "goal0"))))
 (DTypeSig false "nextSlotPolarity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Polarity"))))
 (DFunDef false "nextSlotPolarity" ((PVar "mctx") (PVar "hd")) (EMatch (EApp (EApp (EVar "openSlotPolarities") (EVar "mctx")) (EVar "hd")) (arm (PCon "Some" (PCons (PVar "q") PWild)) () (EVar "q")) (arm (POr (PCon "Some" (PList)) (PCon "None")) () (EVar "PInv"))))
 (DTypeSig true "polarityAt" (TyFun (TyApp (TyCon "List") (TyCon "Polarity")) (TyFun (TyCon "Int") (TyCon "Polarity"))))

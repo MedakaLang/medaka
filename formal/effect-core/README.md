@@ -107,7 +107,8 @@ of its superinterfaces' (`IfaceSig.flat`), at the types the impl writes. `Ty.onl
 whether a parameter occurs in a method's type only where the method takes a value in, or
 only where it gives one out. An instance serves a goal (`serves`) when, for each parameter,
 the type is the head's own, or every method only takes the parameter in and the goal's type
-is the narrower, or every method only gives it out and the head's is. `evidence_serves`
+is the narrower, or every method only gives it out and the head's is, or no method names the
+parameter. `evidence_serves`
 proves it: each method at the heads is that method at the goal. `returned_not_served`
 refutes the rule without the condition, by an instance at `String` whose method gives back
 a text of its own (#5318).
@@ -118,7 +119,9 @@ rule of its own. A context of a method is a parameter of it, and a data type is 
 and at the goal, and fails where the two differ.
 
 Not covered: a parameter that stands for a type constructor (`f` in `f a -> Int`), which the
-compiler holds to the head's own type, and a cell (`Ref a`), which it takes to do both.
+compiler holds to the head's own type, and a cell (`Ref a`), which it takes to do both. Of data types the model has those of one field (see "Data types"),
+so `List`, a tuple, and a type of several constructors or that names itself are the compiler's
+reading alone.
 
 ## Data types
 
@@ -402,10 +405,11 @@ it is not. The summary line counts the cases of each kind.
 
 The script then asks the compiler about instances. `scripts/ServesCases.lean` writes an
 interface, an impl at a head over `String`, and a use of it at the same type over
-`String @Store "a/*"`, for 1,386 cases: each of 77 method types, at six heads, with the method
+`String @Store "a/*"`, for 2,016 cases: each of 96 method types, at seven heads, with the method
 the interface's own, its superinterface's, or that of an interface its method has a context
-over. `medaka check` must accept the uses `serves` says the instance serves, 176 of them, and
-refuse the others.
+over. Each case is checked in one module and with the interface, the impl and the data types
+imported. `medaka check` must accept the uses `serves` says the instance serves, 579 of them,
+and refuse the others.
 
 To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
 FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.

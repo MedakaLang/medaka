@@ -128,7 +128,7 @@ varianceOf : Polarity -> Variance
 varianceOf PCo = VCo
 varianceOf PContra = VContra
 varianceOf PInv = VInv
--- never published (`publishedPolarity`); read as the phantom it means
+-- nothing fills the slot, so what it is read as adds no effect
 varianceOf PPhantom = VCo
 
 -- Every constructor under its result head: the head's arguments as the

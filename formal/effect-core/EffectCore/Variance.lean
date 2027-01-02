@@ -12,6 +12,7 @@
     narrower than the head's: a method that takes any text takes a bounded one.
   - Where every method only gives it out, the head's type may be the narrower.
   - Where they do both, the two must be the same type.
+  - Where no method names it, the two may be any types.
 
   `evidence_serves` is that rule proved, for any number of parameters, each judged
   by itself.  The sign of an occurrence is the product of the signs on the way to
@@ -44,27 +45,32 @@ def Ty.only (k : Nat) (pos : Bool) : Ty → Bool
 def Carries (ρ₁ ρ₂ : TEnv) (t : Ty) : Prop :=
   ∀ k, (∀ v, ρ₁ k v ↔ ρ₂ k v) ∨
     (Ty.only k false t = true ∧ ∀ v, ρ₂ k v → ρ₁ k v) ∨
-    (Ty.only k true t = true ∧ ∀ v, ρ₁ k v → ρ₂ k v)
+    (Ty.only k true t = true ∧ ∀ v, ρ₁ k v → ρ₂ k v) ∨
+    (Ty.only k false t = true ∧ Ty.only k true t = true)
 
 theorem Carries.param {ρ₁ ρ₂ : TEnv} {a b : Ty} {r : Row} (h : Carries ρ₁ ρ₂ (.arr a r b)) :
     Carries ρ₂ ρ₁ a := by
   intro k
-  rcases h k with h | ⟨ho, hs⟩ | ⟨ho, hs⟩
+  rcases h k with h | ⟨ho, hs⟩ | ⟨ho, hs⟩ | ⟨hi, ho⟩
   · exact Or.inl fun v => (h v).symm
   · simp only [Ty.only, Bool.and_eq_true] at ho
-    exact Or.inr (Or.inr ⟨ho.1, hs⟩)
+    exact Or.inr (Or.inr (Or.inl ⟨ho.1, hs⟩))
   · simp only [Ty.only, Bool.and_eq_true] at ho
     exact Or.inr (Or.inl ⟨ho.1, hs⟩)
+  · simp only [Ty.only, Bool.and_eq_true] at hi ho
+    exact Or.inr (Or.inr (Or.inr ⟨ho.1, hi.1⟩))
 
 theorem Carries.result {ρ₁ ρ₂ : TEnv} {a b : Ty} {r : Row} (h : Carries ρ₁ ρ₂ (.arr a r b)) :
     Carries ρ₁ ρ₂ b := by
   intro k
-  rcases h k with h | ⟨ho, hs⟩ | ⟨ho, hs⟩
+  rcases h k with h | ⟨ho, hs⟩ | ⟨ho, hs⟩ | ⟨hi, ho⟩
   · exact Or.inl h
   · simp only [Ty.only, Bool.and_eq_true] at ho
     exact Or.inr (Or.inl ⟨ho.2, hs⟩)
   · simp only [Ty.only, Bool.and_eq_true] at ho
-    exact Or.inr (Or.inr ⟨ho.2, hs⟩)
+    exact Or.inr (Or.inr (Or.inl ⟨ho.2, hs⟩))
+  · simp only [Ty.only, Bool.and_eq_true] at hi ho
+    exact Or.inr (Or.inr (Or.inr ⟨hi.2, ho.2⟩))
 
 theorem Carries.sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) :
     ∀ (t : Ty) (ρ₁ ρ₂ : TEnv), Carries ρ₁ ρ₂ t → ∀ v, V P δ η ρ₁ t v → V P δ η ρ₂ t v := by
@@ -78,10 +84,11 @@ theorem Carries.sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) 
     exact ⟨htr, fun w hw => ihb ρ₁ ρ₂ h.result w (hres w hw)⟩
   | tvar k =>
     intro ρ₁ ρ₂ h v hv
-    rcases h k with h | ⟨ho, _⟩ | ⟨_, hs⟩
+    rcases h k with h | ⟨ho, _⟩ | ⟨_, hs⟩ | ⟨ho, _⟩
     · exact (h v).mp hv
     · simp [Ty.only] at ho
     · exact hs v hv
+    · simp [Ty.only] at ho
   | data d as rs => intro _ _ _ v hv; exact hv.elim
   | tapp f a _ _ => intro _ _ _ v hv; exact hv.elim
 
@@ -89,7 +96,8 @@ theorem Carries.sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) 
     parameter being the variable `k` of the methods' types. -/
 def servesAt (B : List Auth) (methods : List Ty) (k : Nat) (h g : Ty) : Bool :=
   h == g || (methods.all (Ty.only k false) && Ty.sub B g h) ||
-    (methods.all (Ty.only k true) && Ty.sub B h g)
+    (methods.all (Ty.only k true) && Ty.sub B h g) ||
+    (methods.all (Ty.only k false) && methods.all (Ty.only k true))
 
 /-- The rule, every parameter judged by itself. -/
 def serves (B : List Auth) (methods heads goals : List Ty) : Bool :=
@@ -114,10 +122,11 @@ theorem evidence_serves (P : List FunDef) {B : List Auth} {methods heads goals :
     simp only [servesAt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk,
       List.getElem?_eq_getElem hk', Option.getD_some, Bool.or_eq_true, Bool.and_eq_true,
       beq_iff_eq, List.all_eq_true] at h ⊢
-    rcases h with (h | ⟨ho, h⟩) | ⟨ho, h⟩
+    rcases h with ((h | ⟨ho, h⟩) | ⟨ho, h⟩) | ⟨hi, ho⟩
     · exact Or.inl fun w => by rw [h]
     · exact Or.inr (Or.inl ⟨ho m hm, fun w hw => Ty.sub_sound P hδ η ρ h w hw⟩)
-    · exact Or.inr (Or.inr ⟨ho m hm, fun w hw => Ty.sub_sound P hδ η ρ h w hw⟩)
+    · exact Or.inr (Or.inr (Or.inl ⟨ho m hm, fun w hw => Ty.sub_sound P hδ η ρ h w hw⟩))
+    · exact Or.inr (Or.inr (Or.inr ⟨hi m hm, ho m hm⟩))
   · have hk' : ¬ k < goals.length := hlen ▸ hk
     refine Or.inl fun w => ?_
     show V P δ η ρ _ w ↔ V P δ η ρ _ w

@@ -44,7 +44,8 @@ monoSlotNonCovariant mctx hd = match slotVariance mctx hd
   SlotCovariant => False
   SlotFixed | SlotUnseen => True
 
--- What the checker can say of the slot applied at the node above [hd].
+-- What the checker can say of the slot applied at the node above [hd].  A slot
+-- nothing fills reads as covariant: no effect can be dropped through it.
 -- [SlotUnseen] is a slot with no variance to read (`openSlotPolarities`); it
 -- is held by equality like a fixed one, and differs only in that solving a
 -- variable head can still give it a variance.
@@ -56,7 +57,7 @@ slotVariance mctx hd = nextSlot (openSlotPolarities mctx hd)
 
 export
 nextSlot : Option (List Polarity) -> SlotVariance
-nextSlot (Some (PCo :: _)) = SlotCovariant
+nextSlot (Some ((PCo | PPhantom) :: _)) = SlotCovariant
 nextSlot (Some (_ :: _)) = SlotFixed
 nextSlot (Some [] | None) = SlotUnseen
 
@@ -97,7 +98,7 @@ producedSlotCovariants mctx head = match openSlotPolarities mctx head
   None => []
 
 isCovariantPolarity : Polarity -> Bool
-isCovariantPolarity PCo = True
+isCovariantPolarity (PCo | PPhantom) = True
 isCovariantPolarity _ = False
 
 -- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`
@@ -122,6 +123,7 @@ polMul PContra PContra = PCo
 -- A head's type is unqualified, the wider of the two, so that holds where the
 -- parameter's polarity and the signs on the way down to the qualifier compose to
 -- `PContra`: every method takes a value of that type in and none gives one out.
+-- It holds at every type where they compose to `PPhantom`.
 -- An interface with no row is held at every position.
 --
 -- A position where the head has a variable, or the type one was given, is left
@@ -142,7 +144,7 @@ goalAsServed mctx sign0 head0 goal0 = go sign0 head0 goal0
     go sign head goal = match (sign, normalize head, normalize goal)
       (PInv, _, held) => held
       (_, TVar _ | TQual _ _, held) => held
-      (PContra, h, TQual g _) => go sign h g
+      (PContra | PPhantom, h, TQual g _) => go sign h g
       (_, h, TQual g q) => TQual (go sign h g) q
       (_, TApp h1 h2, TApp g1 g2) =>
         TApp (go sign h1 g1) (go (polMul sign (nextSlotPolarity mctx g1)) h2 g2)

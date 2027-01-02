@@ -1,0 +1,59 @@
+-- An interface that gives out no value of its parameter and takes none in: no
+-- method, a marker above one that does, and a type of this module and of another
+-- that holds nothing of it.
+import proxy.{Proxy(..)}
+
+data Near a = Near
+
+held : Ref (String @FileRead "cfg/*")
+held = Ref "cfg/b"
+
+interface Mark a
+
+impl Mark String
+
+marking : Mark a => Ref a -> Unit
+marking _ = ()
+
+atMark : Unit -> Unit
+atMark _ = marking held
+
+interface Shown a requires Mark a where
+  shown : a -> String
+
+impl Shown String where
+  shown s = s
+
+showing : Shown a => Ref a -> String
+showing r = shown !r
+
+interface Named a where
+  named : Proxy a -> String
+  near : Near a -> String
+
+impl Named String where
+  named _ = "String"
+  near _ = "near"
+
+nearOf : Ref a -> Near a
+nearOf _ = Near
+
+farOf : Ref a -> Proxy a
+farOf _ = Proxy
+
+naming : Named a => Ref a -> String
+naming r = named (farOf r) ++ near (nearOf r)
+
+atNamed : Unit -> String
+atNamed _ = naming held
+
+-- At a head neither type of which is the narrower.
+cells : Ref (Ref (String @FileRead "cfg/*"))
+cells = Ref held
+
+impl Mark (Ref String)
+
+atCell : Unit -> Unit
+atCell _ = marking cells
+
+main = println (showing held)

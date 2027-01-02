@@ -203,9 +203,7 @@ declEnvPolarityEntriesFix base ds =
   let bottom = map (e => (fst e, map (_ => PPhantom) (snd e))) first
   let height = 3 * fold (n e => n + listLen (snd e)) 0 first + 3
   let settled = declEnvPolarityFixGo base odecls height bottom
-  map
-    (ie => (fst (snd ie), map publishedPolarity (snd (snd ie))))
-    (sortOn fst (zipL (map fst ordered) settled))
+  map snd (sortOn fst (zipL (map fst ordered) settled))
 
 -- The declarations of [ds] that carry a polarity row, each tagged with its
 -- position among them, reordered so a declaration comes after the types it
@@ -302,12 +300,6 @@ declEnvPolarityFixGo base ds fuel0 prev0 = go fuel0 prev0
       else
         let next = declEnvPolarityEntries (prev ++ base) ds
         if polarityEntriesEq prev next then prev else go (fuel - 1) next
-
--- A parameter with no occurrence is phantom: nothing about it can be
--- laundered, so the published verdict is the lenient one.
-publishedPolarity : Polarity -> Polarity
-publishedPolarity PPhantom = PCo
-publishedPolarity q = q
 
 -- POSITIONAL, not keyed: the two lists are two rounds over the SAME [ds], so
 -- `declEnvPolarityEntries`' decl-order output puts the same declaration at the
@@ -598,9 +590,8 @@ typeOccurrencesArgs tab pol headPols i0 xs0 = go i0 xs0
       typeOccurrences tab (polMul pol (polarityAtOr headPols i)) t
         ++ go (i + 1) rest
 
--- No occurrence at all is `PPhantom`, the join's unit; a published entry
--- reads it as `PCo` (`publishedPolarity`) — nothing about a phantom parameter
--- can be laundered, so the lenient verdict is the correct one, not a default.
+-- No occurrence at all is `PPhantom`, the join's unit.  It is published as it is,
+-- so that a type in a later module composes with it as one in this module does.
 joinPolarities : List Polarity -> Polarity
 joinPolarities [] = PPhantom
 joinPolarities (q :: rest) = joinPolaritiesGo q rest

@@ -383,8 +383,9 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - The goals an instance serves are in (`EffectCore/Variance.lean`, #6326): an
      interface is the record of its methods and superinterfaces, and an instance at a
      wider text is evidence at a narrower one where the interface only takes its
-     parameter in (`evidence_serves`). The compiler is compared with the rule on 1,386
-     generated interfaces, 176 of them served, with no difference. The corpus has a pair
+     parameter in (`evidence_serves`). The compiler is compared with the rule on 2,016
+     generated interfaces, 579 of them served, each in one module and across an import,
+     with no difference. The corpus has a pair
      for the limit of the rule, which makes 21 entries; it is no historical hole.
    - What this comparison does not show for interfaces: every impl of an interface
      declares the method's row, so a choice of impl other than the model's would

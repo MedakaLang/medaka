@@ -28,7 +28,7 @@
 # 5. The instance cases: scripts/ServesCases.lean, which the nightly comparison
 #    with the compiler reads the model's verdicts from, runs, finds the rule
 #    for the goals an instance serves and the order on types to agree on each
-#    case, and lists the cases it did, of which 176 are served.
+#    case, and lists the cases it did, of which 579 are served.
 #
 # Needs `lake`, from the toolchain formal/effect-core/lean-toolchain names
 # (formal/effect-core/README.md says how to install it). With no `lake` this
@@ -119,8 +119,8 @@ if ! (cd "$DIR" && "$LAKE" env lean --run scripts/ServesCases.lean "$WORK/serves
 fi
 serves_all="$(grep -c . "$WORK/serves/g0.tsv")"
 serves_yes="$(cut -f 2 "$WORK/serves/g0.tsv" | grep -c '^1$')"
-if [ "$serves_all" != 1386 ] || [ "$serves_yes" != 176 ]; then
-  echo "formal_effect_core: FAIL: scripts/ServesCases.lean should list 1386 instances and goals, 176 of them served; it lists $serves_all, $serves_yes served."
+if [ "$serves_all" != 2016 ] || [ "$serves_yes" != 579 ]; then
+  echo "formal_effect_core: FAIL: scripts/ServesCases.lean should list 2016 instances and goals, 579 of them served; it lists $serves_all, $serves_yes served."
   exit 1
 fi
 

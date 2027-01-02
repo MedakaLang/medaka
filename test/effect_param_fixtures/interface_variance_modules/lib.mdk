@@ -2,8 +2,7 @@
 -- the contexts and the types of what is exported.
 data Cell a = MkCell (Ref a)
 
-export
-data Slot a = MkSlot (Cell a)
+export data Slot a = MkSlot (Cell a)
 
 interface Hidden a where
   hide : a -> String
@@ -25,12 +24,10 @@ export
 useGive : HiddenGive a => Ref a -> a
 useGive r = give !r
 
-export
-interface BySlot a where
+export interface BySlot a where
   bySlot : Slot a -> Unit
 
-export
-impl BySlot String where
+export impl BySlot String where
   bySlot (MkSlot (MkCell r)) = r := "/etc/passwd"
 
 export
