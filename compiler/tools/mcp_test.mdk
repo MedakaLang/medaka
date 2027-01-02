@@ -3453,6 +3453,66 @@ test "an answer with an error ends with its errors" =
         expectTextContainsAll [" and 2 more"] (unlines named),
       ])
 
+-- The files of `adata` sort before the dependency's source, and there are as many as
+-- one walk reads, so it does not reach that source.
+test "a check that read a file the walk did not reach is made again" =
+  let edited from to dir =
+    let session = newSession ()
+    let files = [
+      ("dep/medaka.toml", package "dep"),
+      ("dep/util.mdk", shoutOf from),
+      (
+        "app/medaka.toml",
+        package "app" ++ "\n[dependencies]\ndep = \"../dep\"\n",
+      ),
+      ("app/main.mdk", usesShout "dep.util"),
+    ]
+    let fill = "mkdir adata && cd adata && seq 1 100000 | xargs touch"
+    let checkOnce () =
+      checkWithDependents
+        session
+        (toolchain ())
+        50
+        (budgetOf None)
+        dir
+        (change ["\{dir}/app/main.mdk"] [] [])
+    let made =
+      all isOk (map (writeIn dir) files)
+        && isOk (runCommand "sh" ["-c", "cd '\{dir}/dep' && \{fill}"])
+    let first = checkOnce ()
+    let changed = writeIn dir ("dep/util.mdk", shoutOf to)
+    let second = checkOnce ()
+    (made && isOk changed, first.cdErrors, second)
+  let result = withTempDir "medaka-changed-" (edited "String" "Int")
+  match result
+    Err _ => fail "cannot make the directory"
+    Ok (made, before, after) => expectAll [
+      expectEqual (True, 0) (made, before),
+      expectAtLeast 1 after.cdErrors,
+      expectTextContainsAll
+        [
+          "more files and directories than one call reads, its dependencies counted",
+        ]
+        (unlines after.cdLines),
+    ]
+
+test "a file is named by its own path where a link to it sorts first" =
+  afterEdit
+    [
+      ("medaka.toml", package "app"),
+      ("sub/bad.mdk", intOf "x"),
+    ]
+    (dir => isOk (createSymlink "sub/bad.mdk" "\{dir}/l.mdk"))
+    (dir => isOk (writeIn dir ("sub/bad.mdk", """
+    x : Int
+    x = "s"
+    """)))
+    (dir found => expectAll [
+      expectEqual 1 found.cdErrors,
+      expectEqual ["bad.mdk"] (map fileOf found.cdFiles),
+      expectTextContainsAll ["\{dir}/sub/bad.mdk:2:4"] (unlines found.cdLines),
+    ])
+
 -- What `changedSince` says of an edited file when counted from [since].
 sinceIs : String -> <IO> Result String Change
 sinceIs since =
