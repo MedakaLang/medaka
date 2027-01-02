@@ -1,5 +1,5 @@
 # META
-source_lines=704
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_variance: polarity and variance of declared types and interfaces: occurrence polarity,
@@ -276,8 +276,10 @@ polarityTysNames : List Ty -> List String
 polarityTysNames tys = fold (acc t => polarityTyConNames t acc) [] tys
 
 -- Every type constructor and interface name written in [t], prepended onto
--- [acc].  Only the ORDER of the fixpoint reads this, so a row's contents are
--- skipped.
+-- [acc].  It must list every name whose polarities `typeOccurrences` reads:
+-- `settlePolarities` computes a declaration again only when a name listed here
+-- moves, so a name left out leaves a row too lenient.  An effect row's contents
+-- read no polarities and are skipped.
 polarityTyConNames : Ty -> List String -> List String
 polarityTyConNames (TyCon { tyConName = n }) acc = n :: acc
 polarityTyConNames (TyApp a b) acc =
