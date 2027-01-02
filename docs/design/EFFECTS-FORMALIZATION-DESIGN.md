@@ -151,7 +151,7 @@ grant of PR #6186). A call may also carry the written elements of the function i
    every frame in force admits. For patterns read as texts, which were all the model had at
    first, this said that a refusal at run time means a link led out of a bound, never that
    a grant was passed short. Of a path pattern it says how the path is spelled, and a `..`
-   the checker did not see is refused too (`Frames.seen_granted`, section 5, stage 2).
+   the checker did not see is refused too (`Frames.seen_granted`, section 6, stage 2).
 3. `EffectCore.Frames.call_frames_in_force`. While a callee runs, at any depth, the frame of
    the call, its owner frame, and every frame already in force are among the frames of each
    request. No typing is involved; this states what the runtime must do.
@@ -498,7 +498,7 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      #3564 has its core side, as a hole the run
      closes, so the corpus has 22 entries and 17 holes wait.
    - The measurement of the refusal found no difference from the runtime, on 59,040
-     names and three engines, stems among the leads. That of the appends, 5,457 paths
+     names and three engines, stems among the leads. That of the appends, 5,863 paths
      the compiler does not see whole, found the model wrong in two places before it
      agreed: a value typed at `a/*` followed by `b` is still in the directory that
      holds `a`, and one followed by `./x` may close a `..`. A `..` the checker sees

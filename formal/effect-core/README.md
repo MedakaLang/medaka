@@ -277,7 +277,7 @@ name can climb out of the working directory and come back in.
   lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
   is refused and not that the next name is compared. And no frame is an exact path.
 - The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
-  5,457 functions that read a text before, between or after a name and a directory typed at
+  5,863 functions that read a text before, between or after a name and a directory typed at
   a pattern. The script fails where the compiler and `ATm.cat` answer differently. Each
   case is grouped in the source as the model is asked it.
 
