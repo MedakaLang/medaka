@@ -12,7 +12,7 @@ import EffectCore.Interfaces
 import EffectCore.Data
 import EffectCore.Variance
 import EffectCore.Refuted
-import EffectCore.Frames.Sound
+import EffectCore.Frames.Refusal
 
 open Lean Elab Command in
 elab "#standard_axioms " ids:ident+ : command => do
@@ -44,6 +44,10 @@ elab "#standard_axioms " ids:ident+ : command => do
   EffectCore.Path.admits_append
   EffectCore.Pat.covers_sound
   EffectCore.Pat.close_sound
-  EffectCore.Pat.dir_beneath
+  EffectCore.Pat.seen_beneath
   EffectCore.Frames.program_sound
   EffectCore.Frames.call_frames_in_force
+  EffectCore.Frames.granted_in_call
+  EffectCore.Frames.granted_in_main
+  EffectCore.Frames.seen_granted
+  EffectCore.Pat.holds_leads

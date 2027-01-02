@@ -10,6 +10,7 @@ import EffectCore.Variance
 import EffectCore.Examples
 import EffectCore.Frames.Lang
 import EffectCore.Frames.Sound
+import EffectCore.Frames.Refusal
 import EffectCore.Frames.Examples
 import EffectCore.Refuted
 import EffectCore.Corpus

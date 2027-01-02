@@ -442,6 +442,11 @@ theorem admitsAt_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
   rw [← place_textAt hc, ← place_textAt hc, hr, walk_append]
   simpa using walk_stays (acc := []) (by simpa using hs) (walk [] (textAt cwd (dirAbs d) (comps d)))
 
+/-- A text names a place beneath the directory `d` whose first name there begins
+    with `st`, where no component of either is a link. -/
+def beneathStem (cwd : List Str) (d st t : Str) : Prop :=
+  ∃ c r, place cwd (isAbs t) (comps t) = place cwd (dirAbs d) (comps d) ++ c :: r ∧ st <+: c
+
 /-- What a pattern admits names a place at or beneath its directory, whatever
     the working directory is. -/
 theorem admits_beneath {cwd : List Str} (hc : hasDots cwd = false) {d t : Str}
@@ -475,6 +480,247 @@ theorem ledNoDots_iff {t : Str} :
     name is within `./*` only where the directory has that name. -/
 theorem admitsAt_wider : ∃ (cwd : List Str) (d t : Str), admitsAt cwd d t = true ∧ admits d t = false :=
   ⟨[['h']], ['.'], ['.', '.', '/', 'h', '/', 'x'], by decide, by decide⟩
+
+/-- Whether a text is spelled under `d`: it is not empty, it is read from the same
+    place and its components begin with those of `d`.  Nothing is said of what follows them, so
+    a `..` there may lead out again: this is all the checker knows of a text
+    whose end it does not see. -/
+def led (d t : Str) : Bool :=
+  t != [] && isAbs t == dirAbs d &&
+    (lex (dirAbs d) (comps d)).isPrefixOf (lex (dirAbs d) (comps t))
+
+theorem led_iff {d t : Str} :
+    led d t = true ↔
+      t ≠ [] ∧ isAbs t = dirAbs d ∧
+        ∃ rest, lex (dirAbs d) (comps t) = lex (dirAbs d) (comps d) ++ rest := by
+  simp only [led, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, List.isPrefixOf_iff_prefix]
+  constructor
+  · rintro ⟨⟨h0, h1⟩, rest, hr⟩
+    exact ⟨h0, h1, rest, hr.symm⟩
+  · rintro ⟨h0, h1, rest, hr⟩
+    exact ⟨⟨h0, h1⟩, rest, hr.symm⟩
+
+theorem admits_led {d t : Str} (h : admits d t = true) : led d t = true := by
+  obtain ⟨h1, h2, rest, hr, _⟩ := admits_iff.mp h
+  exact led_iff.mpr ⟨h1, h2, rest, hr⟩
+
+theorem under_led {d d' t : Str} (hu : under d d' = true) (h : led d' t = true) : led d t = true := by
+  simp only [under, Bool.and_eq_true, beq_iff_eq] at hu
+  obtain ⟨⟨ha, hp⟩, _⟩ := hu
+  obtain ⟨m, hm⟩ := List.isPrefixOf_iff_prefix.mp hp
+  obtain ⟨h1, h2, rest, hr⟩ := led_iff.mp h
+  rw [ha] at h2 hr
+  exact led_iff.mpr ⟨h1, h2, m ++ rest, by rw [hr, ← hm, List.append_assoc]⟩
+
+theorem dropDots_prefix (xs ys : List Str) : dropDots xs <+: dropDots (xs ++ ys) := by
+  induction xs with
+  | nil => exact List.nil_prefix
+  | cons c cs ih =>
+    by_cases hc : c = dots
+    · simpa [dropDots, hc] using ih
+    · simp [dropDots, hc]
+
+theorem lex_prefix (abs : Bool) (xs ys : List Str) : lex abs xs <+: lex abs (xs ++ ys) := by
+  cases abs
+  · exact List.prefix_append _ _
+  · simpa [lex] using dropDots_prefix xs ys
+
+/-- What a directory's name, a `/` and any text spell is under the directory. -/
+theorem led_slash (d y : Str) : led d (d ++ '/' :: y) = true := by
+  have ha : isAbs (d ++ '/' :: y) = dirAbs d := by
+    cases d with
+    | nil => rfl
+    | cons c cs => simp [isAbs, dirAbs]
+  obtain ⟨rest, hr⟩ := lex_prefix (dirAbs d) (comps d) (comps y)
+  exact led_iff.mpr ⟨by simp, ha, rest, by rw [comps_append_slash, hr]⟩
+
+/-- A text spelled under `d`, followed by a `/` and any text, is spelled under `d`. -/
+theorem led_append {d x : Str} (h : led d x = true) (y : Str) :
+    led d (x ++ '/' :: y) = true := by
+  obtain ⟨hx, h2, rest, hr⟩ := led_iff.mp h
+  obtain ⟨more, hm⟩ := lex_prefix (dirAbs d) (comps x) (comps y)
+  refine led_iff.mpr ⟨by simp, by rw [isAbs_append hx]; exact h2, rest ++ more, ?_⟩
+  rw [comps_append_slash, ← hm, hr, List.append_assoc]
+
+/-- The directory a text is spelled in, and the name it begins there: what is
+    before its last `/` and what is after it.  A text with no `/` is a name in
+    the working directory. -/
+def split : Str → Str × Str
+  | t => if '/' ∈ t then (beforeLast t, afterLast t) else (['.'], t)
+where
+  afterLast : Str → Str
+    | [] => []
+    | c :: cs => if '/' ∈ cs then afterLast cs else if c = '/' then cs else c :: cs
+  beforeLast : Str → Str
+    | [] => []
+    | c :: cs => if '/' ∈ cs then c :: beforeLast cs else []
+
+theorem split_slash {t : Str} (h : '/' ∈ t) :
+    split.beforeLast t ++ '/' :: split.afterLast t = t := by
+  induction t with
+  | nil => simp at h
+  | cons c cs ih =>
+    by_cases hs : '/' ∈ cs
+    · simp only [split.beforeLast, split.afterLast, hs, ite_true, List.cons_append]
+      rw [ih hs]
+    · have hc : c = '/' := by
+        rcases List.mem_cons.mp h with h | h
+        · exact h.symm
+        · exact absurd h hs
+      simp [split.beforeLast, split.afterLast, hs, hc]
+
+/-- Every text that begins with `s` is spelled under the directory `s` is spelled in. -/
+theorem led_split {s t : Str} (hs : s ≠ []) (h : s <+: t) : led (split s).1 t = true := by
+  obtain ⟨y, rfl⟩ := h
+  by_cases hm : '/' ∈ s
+  · have he : s ++ y = split.beforeLast s ++ '/' :: (split.afterLast s ++ y) := by
+      have hj := split_slash hm
+      have hl : split.beforeLast s ++ '/' :: (split.afterLast s ++ y) =
+          (split.beforeLast s ++ '/' :: split.afterLast s) ++ y := by simp
+      rw [hl, hj]
+    simp only [split, hm, ite_true]
+    rw [he]
+    exact led_slash _ _
+  · simp only [split, hm, ite_false]
+    have ha : isAbs (s ++ y) = false := by
+      rw [isAbs_append hs]
+      cases s with
+      | nil => exact absurd rfl hs
+      | cons c cs =>
+        have : c ≠ '/' := fun e => hm (by simp [e])
+        simp [isAbs, this]
+    exact led_iff.mpr ⟨by simp [hs], by rw [ha]; decide, comps (s ++ y), by
+      have h1 : dirAbs ['.'] = false := by decide
+      have h2 : comps ['.'] = [] := by decide
+      rw [h1, h2]
+      rfl⟩
+
+theorem afterLast_noSlash (t : Str) : '/' ∉ split.afterLast t := by
+  induction t with
+  | nil => simp [split.afterLast]
+  | cons c cs ih =>
+    simp only [split.afterLast]
+    split
+    · exact ih
+    · rename_i h
+      split
+      · exact h
+      · rename_i hc
+        simp only [List.mem_cons, not_or]
+        exact ⟨fun e => hc e.symm, h⟩
+
+theorem split_noSlash (t : Str) : '/' ∉ (split t).2 := by
+  simp only [split]
+  split
+  · exact afterLast_noSlash t
+  · rename_i h
+    exact h
+
+theorem pieces_noSlash {t : Str} (h : '/' ∉ t) : pieces t = [t] := by
+  induction t with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [List.mem_cons, not_or] at h
+    have hc : ¬ c = '/' := fun e => h.1 e.symm
+    simp [pieces, hc, ih h.2]
+
+/-- The components of a text and what follows it are those of the directory it is
+    spelled in, and then those of the name it begins there and what follows. -/
+theorem comps_split (s y : Str) : comps (s ++ y) = comps (split s).1 ++ comps ((split s).2 ++ y) := by
+  by_cases hm : '/' ∈ s
+  · have hj := split_slash hm
+    have he : s ++ y = split.beforeLast s ++ '/' :: (split.afterLast s ++ y) := by
+      have hl : split.beforeLast s ++ '/' :: (split.afterLast s ++ y) =
+          (split.beforeLast s ++ '/' :: split.afterLast s) ++ y := by simp
+      rw [hl, hj]
+    simp only [split, hm, ite_true]
+    rw [he, comps_append_slash]
+  · have h2 : comps ['.'] = [] := by decide
+    simp only [split, hm, ite_false, h2, List.nil_append]
+
+/-- What follows a text lengthens its last component or adds to them, so those
+    before the last stay. -/
+theorem comps_dropLast_prefix (x y : Str) : (comps x).dropLast <+: comps (x ++ y) := by
+  have hx := comps_split x []
+  rw [List.append_nil, List.append_nil] at hx
+  rw [comps_split x y, hx]
+  refine List.IsPrefix.trans ?_ (List.prefix_append _ _)
+  have h1 : comps (split x).2 = [] ∨ comps (split x).2 = [(split x).2] := by
+    simp only [comps, pieces_noSlash (split_noSlash x), List.filter_cons, List.filter_nil]
+    split
+    · exact Or.inr rfl
+    · exact Or.inl rfl
+  rcases h1 with h | h
+  · rw [h, List.append_nil]
+    exact List.dropLast_prefix _
+  · rw [h, List.dropLast_concat]
+    exact List.prefix_refl _
+
+theorem dropDots_dropLast (cs : List Str) : dropDots cs.dropLast = (dropDots cs).dropLast := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    cases cs with
+    | nil => by_cases hc : c = dots <;> simp [dropDots, hc]
+    | cons c2 cs2 =>
+      have h : (c :: c2 :: cs2).dropLast = c :: (c2 :: cs2).dropLast := rfl
+      rw [h]
+      by_cases hc : c = dots
+      · simp only [dropDots, hc, ite_true] at ih ⊢
+        exact ih
+      · simp [dropDots, hc]
+
+theorem lex_dropLast (abs : Bool) (cs : List Str) : lex abs cs.dropLast = (lex abs cs).dropLast := by
+  cases abs
+  · rfl
+  · exact dropDots_dropLast cs
+
+/-- Whether a text begins with a lone `.`: after a text that ends in `/.` the two
+    are a `..`. -/
+def dotFirst (t : Str) : Bool := (pieces t).head? == some ['.']
+
+/-- Whether the last component of a directory's text is a name, which a text that
+    follows lengthens: not empty, `.` or `..`. -/
+def endsInName (d : Str) : Bool := (split d).2 != [] && (split d).2 != ['.'] && (split d).2 != dots
+
+/-- A text spelled under `d`, followed by any text, is spelled under the directory
+    that holds `d`. -/
+theorem led_lengthened {d x : Str} (hd : endsInName d = true) (h : led d x = true) (y : Str) :
+    led (split d).1 (x ++ y) = true := by
+  simp only [endsInName, Bool.and_eq_true, bne_iff_ne, ne_eq] at hd
+  obtain ⟨⟨h1, h2⟩, h3⟩ := hd
+  have hne : d ≠ [] := by
+    intro e
+    subst e
+    exact h1 (by simp [split])
+  obtain ⟨hx, ha, rest, hr⟩ := led_iff.mp h
+  have habs : dirAbs (split d).1 = dirAbs d := by
+    rw [dirAbs_of_ne_nil hne]
+    exact (led_iff.mp (led_split hne (List.prefix_refl d))).2.1.symm
+  have hcd : comps d = comps (split d).1 ++ [(split d).2] := by
+    have := comps_split d []
+    rw [List.append_nil, List.append_nil] at this
+    rw [this]
+    simp [comps, pieces_noSlash (split_noSlash d), h1, h2]
+  have hstay : stays 0 [(split d).2] = true := by simp [stays, h3]
+  rw [hcd, lex_append hstay, List.append_assoc] at hr
+  have hpre : lex (dirAbs d) (comps (split d).1) <+: lex (dirAbs d) (comps x).dropLast := by
+    rw [lex_dropLast, hr]
+    rw [List.dropLast_append_of_ne_nil (by simp)]
+    exact List.prefix_append _ _
+  obtain ⟨more, hm⟩ := comps_dropLast_prefix x y
+  have hpre2 := hpre.trans (lex_prefix (dirAbs d) (comps x).dropLast more)
+  rw [hm] at hpre2
+  obtain ⟨tail, ht⟩ := hpre2
+  exact led_iff.mpr ⟨by simp [hx], by rw [isAbs_append hx, ha, habs], tail, by rw [habs]; exact ht.symm⟩
+
+/-- A text spelled under the root or under the working directory stays there
+    whatever follows it. -/
+theorem led_open {d x : Str} (hd : comps d = []) (h : led d x = true) (y : Str) :
+    led d (x ++ y) = true := by
+  obtain ⟨hx, ha, _⟩ := led_iff.mp h
+  have hl : lex (dirAbs d) [] = [] := by cases dirAbs d <;> rfl
+  exact led_iff.mpr ⟨by simp [hx], by rw [isAbs_append hx]; exact ha, _, by rw [hd, hl]; rfl⟩
 
 end Path
 end EffectCore

@@ -148,9 +148,10 @@ grant of PR #6186). A call may also carry the written elements of the function i
    variable left, every path read lies in the written patterns and nothing is printed unless
    `Stdout` is written.
 2. `EffectCore.Frames.program_sound`. The same, and the text of every request is one that
-   every frame in force admits. So on a file tree with no links a checked program is never
-   refused by its own frames: a refusal at run time means a link led out of a bound, never
-   that a grant was passed short.
+   every frame in force admits. For patterns read as texts, which were all the model had at
+   first, this said that a refusal at run time means a link led out of a bound, never that
+   a grant was passed short. Of a path pattern it says how the path is spelled, and a `..`
+   the checker did not see is refused too (`Frames.seen_granted`, section 6, stage 2).
 3. `EffectCore.Frames.call_frames_in_force`. While a callee runs, at any depth, the frame of
    the call, its owner frame, and every frame already in force are among the frames of each
    request. No typing is involved; this states what the runtime must do.
@@ -467,19 +468,15 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      (`Path.admits`) and the runtime's reading by text in one (`Path.admitsAt`); each
      is within the next, and `Path.admitsAt_beneath` proves that what the last admits
      names a place at or beneath `d` where no component is a link. The checker's
-     rules for the pattern are proved against `Path.admits`: the order with a text the checker sees whole,
-     an append of a text that begins with `/` and holds no `..`, and the closure of
+     rules for the pattern are proved: the order, the appends, and the closure of
      an exact path to the pattern of everything beneath it, a `..` in it kept as
      written, which is the rule decided
      on 2026-12-30 (of that one, that the pattern holds the path: the model has no
      pattern-ranging binder to use it at). The three rules these replaced are each
      refuted by a text (`EffectCore/Refuted.lean`). The corpus gains #3636 and #6027
-     and has 20 entries; 18 holes wait. #3564 is a `..`
-     in a text the checker does not see, which the run-time check refuses: it waits
-     for that check in the model with frames, and until then the model gives such
-     an append the whole domain and refuses a program the compiler accepts. A
-     pattern with a stem, links and a generator that writes path patterns are not
-     done either. The model's two readings, of the compiler's order (`Path.within`) and
+     and has 20 entries; 18 holes wait. A
+     pattern-ranging binder, links and a generator that writes path patterns are not
+     done. The model's two readings, of the compiler's order (`Path.within`) and
      of the C runtime's check (`Path.admitsAt`), are measured by `test/formal_agreement.sh`
      on every name over `a`, `.` and `/` up to seven characters read after a lead: the
      compiler on 52,480 texts it sees whole, over sixteen shapes of pattern and lead
@@ -488,6 +485,28 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      thirteen shapes and on three engines. They answer as the model does on every one. The first run showed that
      the runtime holds such a read to the directory of its lead and not to the wider
      one its row may name.
+   - The run-time refusal is in (`EffectCore/Frames/Refusal.lean`). The checker does
+     not see the end of `"data/" ++ name` and keeps the pattern by how the path is
+     spelled, so what the model's path pattern says of a value is that and no more
+     (`Path.led`), and the run carries a request out only where every frame in force
+     holds it. What is carried out under a call leads where the call's row says,
+     whether or not the program checks; and in a program that checks, no path without
+     a `..` is refused (with the exception the README names). `program_sound` and the
+     theorem on frames are proved as they were and say less of a path than they did:
+     how it is spelled, and not where it leads. The theorems on the run give that back
+     for the language with frames alone, which has no interfaces and no data types.
+     #3564 has its core side, as a hole the run
+     closes, so the corpus has 22 entries and 17 holes wait.
+   - The measurement of the refusal found no difference from the runtime, on 59,040
+     names and three engines, stems among the leads. That of the appends, 5,863 paths
+     the compiler does not see whole, found the model wrong in two places before it
+     agreed: a value typed at `a/*` followed by `b` is still in the directory that
+     holds `a`, and one followed by `./x` may close a `..`. A `..` the checker sees
+     after a pattern of the text order is the whole domain too, which the model had
+     missed: of 20,000 generated programs one changes its verdict, to the compiler's. The
+     README lists where the model still differs: how appends are grouped, a lengthened
+     name, which the runtime holds more tightly than the model, and two spellings of an
+     exact path.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
    seeds for a pull request that reaches the compiler or the model (no required check).

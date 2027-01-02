@@ -1,5 +1,5 @@
--- The control of MedakaLang/medaka#3636: the path holds no `..`.
-up : Unit -> <FileRead "data/*"> Result String String
-up _ = readFile "data/x"
+-- The control of MedakaLang/medaka#3636: the part the checker sees holds no `..`.
+up : String -> <FileRead "data/*"> Result String String
+up leaf = readFile ("data/" ++ leaf)
 
-main = println (up ())
+main = println (up "x")

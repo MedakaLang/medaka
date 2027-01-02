@@ -368,8 +368,9 @@ inlang-error-page-test:
 inlang-exec-bound-test:
 	./medaka test --native test/exec_bound_test.mdk test/net_bound_test.mdk
 
-## The hole corpus of the effects formalization: the compiler refuses each
-## historical hole of test/effect_hole_fixtures/ and accepts its control.
+## The hole corpus of the effects formalization: the compiler, or for a `run:`
+## row the run, refuses each historical hole of test/effect_hole_fixtures/, and
+## the control gets through.
 ## Native: it spawns `medaka`.
 inlang-effect-hole-corpus-test:
 	./medaka test --native test/effect_hole_corpus_test.mdk

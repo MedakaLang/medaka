@@ -26,7 +26,7 @@
 3502	misapplied	yes	h3502	T-EFFECT-LEAK	an unbound authority variable was solved to an exact element after an append
 3523	misapplied	yes	h3523	T-EFFECT-LEAK	a repeated variable in an impl head matched whatever its rows and authorities
 3544	misapplied	awaits:domains	-	-	two Product labels were taken for one domain
-3564	wrong-rule	awaits:path-frames	-	-	a .. segment walked out of a prefix bound
+3564	wrong-rule	yes	h3564	run:ENOTCAPABLE	a .. segment walked out of a prefix bound
 3626	misapplied	awaits:kinds	-	-	an alias of a row-wrapped type gave no row where it was used
 3636	wrong-rule	yes	h3636	T-EFFECT-LEAK	the prefix order was textual, so data/../x lay within data/*
 4828	misapplied	awaits:kinds	-	-	an effect-kinded interface variable was accepted at the wrong arity
