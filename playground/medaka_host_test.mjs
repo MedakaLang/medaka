@@ -500,7 +500,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   const msgs = await runInWorker(build('read', 'wasmgc/browser-worker'));
   check('(e) worker: the vfs is empty at the start of the next run',
     last(msgs).type === 'done'
-      && streamText(msgs, 'stdout') === "missing: ENOENT: no such file or directory, open 'probe.bin'\n",
+      && streamText(msgs, 'stdout') === "missing: ENOENT: probe.bin: No such file or directory\n",
     JSON.stringify(msgs));
 }
 

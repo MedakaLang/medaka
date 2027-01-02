@@ -55,7 +55,7 @@ if (bytes.length < 4 || WASM_MAGIC.some((b, i) => bytes[i] !== b)) {
 }
 const hostUrl = pathToFileURL(nodePath.join(__dirname, '..', '..', 'playground', 'medaka_host.mjs')).href;
 
-// The file source: Node fs.  A failure's message is the guest's Err text.
+// The file source: Node fs.  A failure's `code` is the token of the guest's Err text.
 const vfs = {
   readFile: (p) => fs.readFileSync(p),   // -> Buffer; throws on missing/unreadable
   exists: (p) => fs.existsSync(p),

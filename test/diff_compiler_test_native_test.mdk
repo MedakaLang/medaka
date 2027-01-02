@@ -1589,6 +1589,65 @@ groupWitnessRow dir = match writeGroupDir dir [
 test "group probe: a passing file is run from the group's probe" =
   withScratchDir groupWitnessRow
 
+-- A test that writes a module its group compiled, and a later file that reads it.
+groupRewriteSrc : String
+groupRewriteSrc =
+  """
+  import test.{expectEqual}
+
+  test "rewrites the subject" =
+    let wrote = writeFile "SUBJECT" "export\\nshown : Int -> Int\\nshown x = x\\n"
+    expectEqual (Ok ()) wrote
+  """
+
+groupReaderSrc : String
+groupReaderSrc =
+  """
+  import test.{expectEqual}
+  import subject.{shown}
+
+  test "reads the subject" = expectEqual 11 (shown 1)
+  """
+
+-- The walk of [dir] under [assignments], from the files as they are written here.
+rewrittenWalk : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+rewrittenWalk dir assignments = do
+  () <- writeGroupDir dir [
+    ("subject.mdk", groupSubjectSrc),
+    (
+      "a_test.mdk",
+      replaceAll "SUBJECT" "\{dir}/subject.mdk" groupRewriteSrc,
+    ),
+    ("b_test.mdk", groupReaderSrc),
+  ]
+  runVerbEnv 300 (["MEDAKA_TEST_JOBS=1"] ++ assignments) [
+    "test", "--engines", "native", dir
+  ]
+
+groupRewriteRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+groupRewriteRow dir = match (
+  rewrittenWalk dir groupsOn,
+  rewrittenWalk dir groupsOff,
+)
+  (Ok (grouped@(code, out, err)), Ok alone) => expectAll [
+    expectEqual alone grouped,
+    expectEqual 1 code,
+    expectTextContainsAll
+      [
+        "\{dir}/a_test.mdk: 1/1 passed",
+        "FAIL \{dir}/b_test.mdk:4: reads the subject [native]",
+        "expected 11 but got 1",
+      ]
+      (out ++ err),
+  ]
+  (Err e, _) => fail "grouped run: \{e}"
+  (_, Err e) => fail "ungrouped run: \{e}"
+
+test "group probe: a file whose import an earlier test rewrote is run with the new text" =
+  withScratchDir groupRewriteRow
+
 -- One member that does not typecheck leaves the group unbuilt, and every file
 -- then reports as it does alone: the ill-typed one its error at its own path,
 -- the others their tests.
