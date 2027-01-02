@@ -458,7 +458,8 @@ test "check over a directory prints the error of an imported module once" = with
       Err e => fail (display e)
       Ok () => match boundedVerb (medakaBin ()) ["check", dir]
         Err e => fail e
-        Ok (_, out, err) => expectAll [
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
           expectEqual 1 (S.countOccurrences "type mismatch: Int vs String" err),
           expectEqual 1 (S.countOccurrences "unbound variable `yy`" err),
           expectTextContainsAll
