@@ -20,6 +20,7 @@ import driver.wasm_build.{
 import tools.probe_transcript.{
   Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
 }
+import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.doctest.{Engine(..), engineName}
 import types.target_profile.{lookupProfile}
 import support.path.{joinPath}
@@ -119,8 +120,8 @@ heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }
 
--- Run the probe built to `paths.bpOut` with the run's seed, the environment the
--- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
+-- Run the probe built to `paths.bpOut` with the run's seed and under its limit, with
+-- the environment the probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
 -- [arguments] are for the probe program itself: the `args` its `main` reads.
 export
 runProbeWith : ProbeBackend ->
@@ -131,7 +132,9 @@ runProbeWith : ProbeBackend ->
 runProbeWith backend paths extra arguments =
   let env = probeEnv paths
   andThen (probeRunToken backend paths) (token =>
-    runUnderSeed (probeRunArgv backend paths token (env ++ extra) arguments))
+    runWatched
+      FromStart
+      (probeRunArgv backend paths token (env ++ extra) arguments))
 
 -- What a run is told of the object it is to load: for the VM, the token of
 -- the build this process made at that path, and nothing for a backend whose

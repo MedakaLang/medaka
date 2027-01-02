@@ -2549,6 +2549,67 @@ sessionAnswersWith env dir calls = do
 answerIsError : Json -> Option Json
 answerIsError message = andThen (get "result" message) (get "isError")
 
+test "a search names a few of the files and projects it did not read, and says what the library has" = withScratchDir
+  (dir =>
+    let find args = ("medaka_find", jObject args)
+    let staged = do
+      _ <- traverse
+        (n => writeOk "\{dir}/bad\{n}.mdk" "f = (\n")
+        [1, 2, 3, 4, 5, 6, 7]
+      _ <- traverse
+        (n => do
+          _ <- mapErr display (makeDirAll "\{dir}/p\{n}")
+          writeOk "\{dir}/p\{n}/medaka.toml" "[project]\nname = \"p\"\n")
+        [1, 2, 3, 4, 5, 6]
+      _ <- writeOk
+        "\{dir}/main.mdk"
+        (unlines ["export", "cutShort = 1", "", "cutBetweenOwn = cutShort"])
+      sessionAnswers dir [
+        find [("query", JString "cutBetween")],
+        find [("query", JString "cutBetween"), ("scope", JString "project")],
+        find [("query", JString "cut"), ("exported", JBool True)],
+      ]
+    let library =
+      "The library declares 1 exported name that matches, not listed: pass `scope` \"library\" or \"all\"."
+    match staged
+      Err e => fail e
+      Ok [plain, inProject, exported] => expectEach [
+        (
+          "files that do not parse",
+          expectTextContainsAll
+            [
+              "do not parse: ./bad1.mdk, ./bad2.mdk, ./bad3.mdk, ./bad4.mdk, ./bad5.mdk and 2 more",
+            ]
+            (resultText plain),
+        ),
+        (
+          "projects below",
+          expectTextContainsAll
+            ["pass one as `file`: ./p1, ./p2, ./p3, ./p4, ./p5 and 1 more"]
+            (resultText plain),
+        ),
+        (
+          "a match in the library",
+          expectTextContainsAll
+            ["1 symbol found", library, "cutBetweenOwn (value, private)"]
+            (resultText plain),
+        ),
+        (
+          "a call that gave its scope",
+          expectFalse (contains "The library declares" (resultText inProject)),
+        ),
+        (
+          "exported names alone",
+          expectAll [
+            expectTextContainsAll
+              ["1 symbol found", "cutShort (value)"]
+              (resultText exported),
+            expectFalse (contains "cutBetweenOwn" (resultText exported)),
+          ],
+        ),
+      ]
+      other => fail (debug other))
+
 -- What `medaka fmt --write` makes of [source], written to [path] for it.
 formattedByCli : String -> String -> <Exec, IO, FileRead> Result String String
 formattedByCli path source = do
@@ -3890,7 +3951,7 @@ test "medaka check --changed from below a project whose manifest is gone checks 
     ++ r#" && git rm -q medaka.toml && cd app"#)
   [
     "Changed: ../medaka.toml",
-    "Checked alone, with no project manifest above it: main.mdk",
+    "Checked alone, with no project manifest above them: main.mdk, ../util.mdk",
     "unknown module: util",
     "exit 1",
   ]
@@ -3930,6 +3991,10 @@ packageChain =
 kernNamesShared : String
 kernNamesShared =
   r#"printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#
+
+test "medaka check --changed asks the directory's own repositories, whatever the environment names" = changedSays
+  "printf 'main = println 1\\n' > a.mdk && git init -q n && printf 'main = println (1 + \"a\")\\n' > n/b.mdk && git -C n add -A && git -C n -c user.email=a@b.c -c user.name=a commit -q -m n && git add a.mdk && git -c user.email=a@b.c -c user.name=a commit -q -m a && export GIT_DIR=\"$1/.git\" GIT_INDEX_FILE=\"$1/.git/index\" GIT_LITERAL_PATHSPECS=1"
+  ["Changed: n/b.mdk", "n/b.mdk:1:", "exit 1"]
 
 -- As `changedSays`, and the answer holds none of [unsaid].
 changedSaysWithout : String ->
@@ -4196,7 +4261,7 @@ test "medaka check --changed from inside a package judges the project above that
     ++ r#" && printf '[package]\nname = "tools"\n' > deps/util/medaka.toml && cd deps/util"#)
   [
     "Changed: medaka.toml\n",
-    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
+    "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: ../../medaka.toml.",
     "dependency `util` is the package `tools`",
     "exit 1",
   ]

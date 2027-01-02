@@ -603,7 +603,12 @@ found : Snapshot -> String -> Option SymbolKind -> List String
 found snap text kind =
   map
     (s => "\{s.syModule}.\{s.syName}")
-    (search snap Filter { fiText = text, fiKind = kind, fiScope = InProject })
+    (search snap Filter {
+      fiText = text,
+      fiKind = kind,
+      fiScope = InProject,
+      fiExported = False,
+    })
 
 test "a name's definition, references, implementations and search follow its binder" = inProject
   projectFiles
@@ -1447,6 +1452,7 @@ test "the projects around a project count for an answer" = inProject
             fiText = name,
             fiKind = None,
             fiScope = InLibrary,
+            fiExported = False,
           }))
     let missing name = map (r => r.rfSpellings) (coreUses name)
     let operatorLines name =
@@ -1833,7 +1839,12 @@ test "the library below a project's directory is the library" =
       let found scope text =
         map
           (s => (s.syModule, s.syName, s.syLibrary))
-          (search snap Filter { fiText = text, fiKind = None, fiScope = scope })
+          (search snap Filter {
+            fiText = text,
+            fiKind = None,
+            fiScope = scope,
+            fiExported = False,
+          })
       [
         (
           "a search of the library finds it",
@@ -1884,6 +1895,7 @@ test "a handle names one symbol of one snapshot" =
         fiText = "one",
         fiKind = None,
         fiScope = InProject,
+        fiExported = False,
       }
       let first = open ()
       let handles = map (handleOf first) (ones first)
@@ -2178,6 +2190,26 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
           ["3 symbols found, 1 here", "handle ", "`cursor`", "INCOMPLETE"]
           ["\"nextCursor\"", "\"otherProjects\"", "\"handle\""]
           (searched [("query", JString "value"), ("limit", JInt 1)]),
+      ),
+      (
+        "a search for exported names alone",
+        expectAll [
+          expectTextContainsAll
+            ["INCOMPLETE", "export value : Int"]
+            (fst
+              (searched [
+                ("query", JString "value"),
+                ("exported", JBool True),
+              ])),
+          expectFalse
+            (contains
+              ", private)"
+              (fst
+                (searched [
+                  ("query", JString "value"),
+                  ("exported", JBool True),
+                ]))),
+        ],
       ),
       (
         "uses that have no place",

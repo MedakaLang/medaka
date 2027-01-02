@@ -1,5 +1,5 @@
 # META
-source_lines=677
+source_lines=656
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for what `stdlib/net_async.mdk` does when a task is cancelled: what
@@ -33,6 +33,7 @@ import string.{repeat}
 import io_error.{IoError, Kind(..), toHostText}
 import net.{Connection, Listener, connect, listen, listenPort, send}
 import net_async as A
+import async.testkit_test.{idle, cancelledBefore}
 import test.{expectEqual}
 import time.duration.{millis}
 
@@ -80,26 +81,6 @@ serveThenCancel lis port seen = scope (owner => defer
     "the server was cancelled"
   else
     "the server ended"))
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- `async_cancel_test`'s helper again: one shared copy would need a new
--- stdlib export, because no module both test files import can hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- `async_cancel_test`'s helper again, for the reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 orPanic : String -> Result IoError a -> a
 orPanic what r = resultOrPanic what (mapErr toHostText r)
@@ -514,9 +495,7 @@ test "cancelling the task that runs a serveIn loop stops the loop and leaves its
 -- # A look made after the cancellation
 
 -- Yields in turn for good: a task that is running, and ends at the yield its
--- cancellation finds it in.  `async_cancel_test`'s helper again, for the
--- reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
+-- cancellation finds it in.
 spinning : Unit -> Async e Unit
 spinning _ = deferThen yield (_ => spinning ())
 
@@ -691,6 +670,7 @@ test "a dial cancelled at any step leaves no socket open" =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "toHostText" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "connect" false) (mem "listen" false) (mem "listenPort" false) (mem "send" false))))
 (DUse false (UseAlias ("net_async") "A"))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false) (mem "cancelledBefore" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DTypeSig false "describe" (TyFun (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))) (TyCon "String")))
@@ -705,10 +685,6 @@ test "a dial cancelled at any step leaves no socket open" =
 (DFunDef false "stopOnceHeld" ((PVar "held") (PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))
 (DTypeSig false "serveThenCancel" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "String"))))))
 (DFunDef false "serveThenCancel" ((PVar "lis") (PVar "port") (PVar "seen")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "stopOnceHeld") (EVar "held")) (EVar "stop")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "A.serve") (EVar "lis")) (EApp (EVar "holdOpen") (EVar "held"))))) (ELam ((PVar "served")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EVar "deferPure") (EIf (EApp (EVar "isNone") (EVar "served")) (ELit (LString "the server was cancelled")) (ELit (LString "the server ended")))))))))))))))))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "deferPure") (ELit LUnit)) (EApp (EApp (EVar "deferThen") (EApp (EVar "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))
 (DTypeSig false "orPanic" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")) (TyVar "a"))))
 (DFunDef false "orPanic" ((PVar "what") (PVar "r")) (EApp (EApp (EVar "resultOrPanic") (EVar "what")) (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EVar "r"))))
 (DTypeSig false "text" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")) (TyCon "String")))
@@ -816,6 +792,7 @@ test "a dial cancelled at any step leaves no socket open" =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "toHostText" false))))
 (DUse false (UseGroup ("net") ((mem "Connection" false) (mem "Listener" false) (mem "connect" false) (mem "listen" false) (mem "listenPort" false) (mem "send" false))))
 (DUse false (UseAlias ("net_async") "A"))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false) (mem "cancelledBefore" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DTypeSig false "describe" (TyFun (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes"))) (TyCon "String")))
@@ -830,10 +807,6 @@ test "a dial cancelled at any step leaves no socket open" =
 (DFunDef false "stopOnceHeld" ((PVar "held") (PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))
 (DTypeSig false "serveThenCancel" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "String"))))))
 (DFunDef false "serveThenCancel" ((PVar "lis") (PVar "port") (PVar "seen")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "stopOnceHeld") (EVar "held")) (EVar "stop")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "A.serve") (EVar "lis")) (EApp (EVar "holdOpen") (EVar "held"))))) (ELam ((PVar "served")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EIf (EApp (EVar "isNone") (EVar "served")) (ELit (LString "the server was cancelled")) (ELit (LString "the server ended")))))))))))))))))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EMethodRef "deferPure") (ELit LUnit)) (EApp (EApp (EMethodRef "deferThen") (EApp (EMethodRef "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))
 (DTypeSig false "orPanic" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")) (TyVar "a"))))
 (DFunDef false "orPanic" ((PVar "what") (PVar "r")) (EApp (EApp (EDictApp "resultOrPanic") (EVar "what")) (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EVar "r"))))
 (DTypeSig false "text" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")) (TyCon "String")))

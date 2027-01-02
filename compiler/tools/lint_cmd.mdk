@@ -26,7 +26,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import list.{findMap, indexed}
+import list.{findMap, indexed, take}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
@@ -44,6 +44,7 @@ import tools.lint.{
   Applicability(..),
   Category(..),
   ProjectRule(..),
+  StdlibIndexError(..),
   Directive,
   Finding,
   Fixability(..),
@@ -555,13 +556,34 @@ lintCacheCtx True False =
 -- Exit 1 iff any diagnostic is a
 -- hard error (severity 1) — matches `runCheckJsonCmd`'s convention.
 export
-runLintJsonCmd : LintRun -> List String -> <IO> Unit
-runLintJsonCmd run files =
+runLintJsonCmd : LintRun -> List FileDiags -> List String -> <IO> Unit
+runLintJsonCmd run refused files =
   let quads = lintFilesToDiagQuads run files
   let cross = projectJsonFindings run quads
-  let merged = mergeProjectIntoTriples cross (map dropQuadParse quads)
+  let merged =
+    refused ++ mergeProjectIntoTriples cross (map dropQuadParse quads)
   putStr (cjAllToJson merged)
   if anyList cjLintTripleHasErr merged then stageExit 1
+
+-- A package fault as the entry of its manifest in the `--json` document.
+export
+faultEntry : StdlibIndexError -> FileDiags
+faultEntry fault = FileDiags {
+  path = fault.path,
+  source = fault.source,
+  diags = [fault.diagnostic],
+}
+
+-- The first few of [paths], and how many more there are.
+export
+namedPaths : List String -> String
+namedPaths paths =
+  let more = listLen paths - mostNamed
+  let rest = if more > 0 then " and \{intToString more} more" else ""
+  "\{joinWith ", " (take mostNamed paths)}\{rest}"
+
+mostNamed : Int
+mostNamed = 5
 
 -- The project rules' findings over the parses the per-file pass left in `quads`, so
 -- that no file is read twice.  `medaka lint --json` and the MCP server fold them

@@ -1,0 +1,98 @@
+{- What `medaka doc --check` takes for a name that a page does not show, on pages
+   written out as `medaka doc` renders them, and the verb over a file. -}
+
+import doc_names.{NameFault(..), faultText, namesEverywhere, pageFaults}
+import test.{expectAll, expectEqual, expectOkThen, expectTextContainsAll}
+import test_process.{boundedVerbSeconds, medakaBin, withScratchDir}
+
+corePage : String
+corePage =
+  """
+# `core`
+
+### `map f xs`
+
+```
+interface Mappable f
+  map : (a -> <e> b) -> f a -> <e> f b
+```
+"""
+
+-- The faults of a page of one entry, `pick i rows`, with [prose] as its text.
+faultsIn : List String -> String -> List String
+faultsIn excused prose =
+  let page =
+    "# `table`\n\n### `pick i rows`\n\n```\npick : Int -> Table -> Row\n```\n\n\{prose}\n"
+  map
+    (fault => fault.written)
+    (pageFaults
+      (namesEverywhere ["list", "async.scope"] [corePage])
+      excused
+      page)
+
+test "a name of the page, of the prelude, or a dotted name of a module is shown" =
+  expectEqual
+    []
+    (faultsIn
+      []
+      "`pick` of a `Table` is `map` of a `Mappable`, as `list.sort`, `async.scope.spawn`.")
+
+test "a parameter, a private name and a bare library name are not" =
+  expectEqual
+    ["i", "rowAt", "sort"]
+    (faultsIn [] "`i` is for `rowAt`; see `sort`. `pick`.")
+
+test "a qualifier that is no module is not" =
+  expectEqual ["tabel.pick"] (faultsIn [] "See `tabel.pick`.")
+
+test "code, a constant and an excused span are no names" =
+  expectEqual
+    []
+    (faultsIn ["true"] "`pick 1 t`, `ENOENT`, `true` and an open ` tick.")
+
+test "an example block is not read, and shows nothing" =
+  expectEqual
+    ["local"]
+    (faultsIn [] "```medaka\nlocal = `x`\n```\n\n`local` is bound above.")
+
+test "a fault names its heading" =
+  expectEqual
+    "`q` under `f x` names nothing visible on the page"
+    (faultText NameFault { written = "q", entry = "f x", qualifier = None })
+
+unshownSrc : String
+unshownSrc =
+  """
+{- | One more than [n].
+
+   It is `hidden`, applied. -}
+export
+shown : Int -> Int
+shown n = hidden n
+
+hidden : Int -> Int
+hidden n = n + 1
+"""
+
+test "`medaka doc --check` names the file and line, and `--except` excuses" = withScratchDir
+  (dir =>
+    let source = "\{dir}/unshown.mdk"
+    let excused = "\{dir}/excused.txt"
+    let check args =
+      boundedVerbSeconds 60 (medakaBin ()) (["doc", "--check"] ++ args)
+    let ran = do
+      writeFile source unshownSrc
+      writeFile excused "unshown\thidden\ta test\n"
+      refused <- check [source]
+      passed <- check ["--except", excused, source]
+      Ok (refused, passed)
+    expectOkThen
+      (((code, _, err), (excusedCode, _, _)) => expectAll [
+        expectEqual (1, 0) (code, excusedCode),
+        expectTextContainsAll
+          [
+            "unshown.mdk:3: `hidden` under `shown` names nothing visible on the page",
+          ]
+          err,
+      ])
+      ran)

@@ -1,5 +1,5 @@
 # META
-source_lines=811
+source_lines=877
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -42,7 +42,9 @@ import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
 import char.{isAlphaAscii, isSpace}
-import string.{contains, padLeft, repeat, replaceAll, toUpper, trimAscii}
+import string.{
+  contains, padLeft, repeat, replaceAll, stripPrefix, toUpper, trimAscii
+}
 import list.{dropWhileEnd, partition, takeWhile, uniqueBy}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -86,6 +88,11 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+  -- why the program that holds it did not build
+  | Unbuilt String
+  -- why it did not run
+  | Unrun String
+  deriving (Eq, Debug)
 
 -- The outcome of one `test` or example, with its name and the line it is on.
 public export data TestRow = TestRow {
@@ -103,6 +110,8 @@ withPrinted _ _ (Pass expected actual) = Pass expected actual
 withPrinted out err (Fail msg expected actual) =
   Fail (printedUnder msg out err) expected actual
 withPrinted out err (Errored msg) = Errored (printedUnder msg out err)
+withPrinted out err (Unrun why) = Unrun (printedUnder why out err)
+withPrinted _ _ (Unbuilt why) = Unbuilt why
 
 -- [msg] with [out] and [err] under it, each stream under its heading.
 export
@@ -152,6 +161,11 @@ export
 runErrors : RunResult -> Int
 runErrors (RunResult _ _ _ e _) = e
 
+-- How many of the errors of [result] are examples that did not run.
+export
+runUnrun : RunResult -> Int
+runUnrun (RunResult _ _ _ _ d) = countResult didNotRun d
+
 export
 runDetails : RunResult -> List (Example, ExResult)
 runDetails (RunResult _ _ _ _ d) = d
@@ -189,8 +203,16 @@ export
 doctestFailSuffix : RunResult -> String
 doctestFailSuffix result
   | runFailed result > 0 || runErrors result > 0 =
-    " (\{intToString (runFailed result)} failed, \{intToString (runErrors result)} errors)"
+    let unrun = runUnrun result
+    " (\{intToString (runFailed result)} failed, \{intToString (runErrors result - unrun)} errors\{notRunPart unrun})"
   | otherwise = ""
+
+-- The part of a summary's suffix that counts what did not run: empty for none,
+-- so that a run in which everything ran reads as it would without it.
+export
+notRunPart : Int -> String
+notRunPart 0 = ""
+notRunPart n = ", \{intToString n} not run"
 
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
@@ -210,6 +232,13 @@ printDoctestOne target ex res =
     Errored msg =>
       putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
       putStrLn ("        " ++ msg)
+    Unbuilt why => printExampleNotRun loc ex why
+    Unrun why => printExampleNotRun loc ex why
+
+printExampleNotRun : String -> Example -> String -> <IO> Unit
+printExampleNotRun loc ex why =
+  putStrLn "  NOT RUN \{loc}: \{exampleLabel ex}"
+  putStrLn ("        " ++ why)
 
 -- Names each comment line that looks like an example and was not run.
 export
@@ -699,7 +728,7 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- judges one example at a time (`judgeExample`) from `renderOneExample`.
 
 export
-buildDetailsFrom : Result String (List (Result String String)) ->
+buildDetailsFrom : Result ExResult (List (Result String String)) ->
   DoctestBatch ->
   RunResult
 buildDetailsFrom renderedResult batch =
@@ -715,21 +744,21 @@ runResultOf details =
   let errors = countResult isErrored details
   RunResult (listLen details) passed failed errors details
 
-detailsGoFrom : Result String (List (Result String String)) ->
+detailsGoFrom : Result ExResult (List (Result String String)) ->
   List (Result String (List Decl)) ->
   List Example ->
   List (Example, ExResult)
--- Whole-file error: every example is Errored with that message, unless its own
+-- Whole-file error: every example has that result, unless its own
 -- synth failed (a parse error, or a name error `withLineErrors` folded in): that
 -- failure is reported at its own location, never as the whole-file failure.
-detailsGoFrom (Err msg) synthResults examples =
-  zipWith (ex sr => (ex, oneResultErr msg sr)) examples synthResults
+detailsGoFrom (Err whole) synthResults examples =
+  zipWith (ex sr => (ex, oneResultErr whole sr)) examples synthResults
 detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
 
-oneResultErr : String -> Result String (List Decl) -> ExResult
+oneResultErr : ExResult -> Result String (List Decl) -> ExResult
 oneResultErr _ (Err synthMsg) = Errored synthMsg
-oneResultErr msg (Ok _) = Errored msg
+oneResultErr whole (Ok _) = whole
 
 -- Successful run: one rendered Result per example, positionally aligned (a
 -- per-example synth failure still wins — it never reaches the rendered
@@ -752,8 +781,37 @@ judgeExample : Result String String ->
   Example ->
   ExResult
 judgeExample _ (Err synthMsg) _ex = Errored synthMsg
-judgeExample (Err msg) (Ok _) _ex = Errored msg
+judgeExample (Err msg) (Ok _) _ex = erroredOr msg
 judgeExample (Ok actual) (Ok _) ex = compareValue ex actual
+
+-- The result that [msg] tells of: that the thing it is about did not run, when
+-- the message opens with the words a `test` says so with, else an error.
+erroredOr : String -> ExResult
+erroredOr msg = match stripPrefix unrunLead msg
+  Some why => Unrun why
+  None => Errored msg
+
+-- What a message opens with when what it is about did not run.
+unrunLead : String
+unrunLead = "not run: "
+
+-- The message of a result that is no verdict, as `--json` carries it: one that did
+-- not run opens with `not run: `.  Empty for a verdict.
+export
+noVerdictText : ExResult -> String
+noVerdictText (Errored msg) = msg
+noVerdictText (Unbuilt why) = unrunLead ++ why
+noVerdictText (Unrun why) = unrunLead ++ why
+noVerdictText _ = ""
+
+-- [result], read as not run when it is a failure whose message says so: a test
+-- that cannot run where it is fails with `not run: ` and the reason.
+export
+unrunWhenSaid : ExResult -> ExResult
+unrunWhenSaid (result@(Fail msg _ _)) = match stripPrefix unrunLead msg
+  Some why => Unrun why
+  None => result
+unrunWhenSaid result = result
 
 -- The doctest arm has no message of its own: the two operands ARE the
 -- report, so `Fail`'s message slot stays empty here and the `test` arm
@@ -785,8 +843,8 @@ exResultJsonFields (Fail msg expected actual) =
       ("actual", JString actual),
     ]
     ++ detail
-exResultJsonFields (Errored msg) =
-  [("status", JString "error"), ("detail", JString msg)]
+exResultJsonFields result =
+  [("status", JString "error"), ("detail", JString (noVerdictText result))]
 
 isPass : ExResult -> Bool
 isPass (Pass _ _) = True
@@ -796,9 +854,17 @@ isFail : ExResult -> Bool
 isFail (Fail _ _ _) = True
 isFail _ = False
 
+-- An example that did not run is counted with the errors, so that no count of
+-- failures leaves it out (`runUnrun` tells how many they are).
 isErrored : ExResult -> Bool
 isErrored (Errored _) = True
-isErrored _ = False
+isErrored result = didNotRun result
+
+export
+didNotRun : ExResult -> Bool
+didNotRun (Unbuilt _) = True
+didNotRun (Unrun _) = True
+didNotRun _ = False
 
 countResult : (ExResult -> Bool) -> List (Example, ExResult) -> Int
 countResult p details = count ((_, r) => p r) details
@@ -827,7 +893,7 @@ isUse _ = False
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isSpace" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "toUpper" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "toUpper" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "partition" false) (mem "takeWhile" false) (mem "uniqueBy" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
@@ -840,12 +906,16 @@ isUse _ = False
 (DFunDef false "exampleLabel" ((PVar "ex")) (EMatch (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex"))) (arm (PCons (PVar "first") (PCons PWild PWild)) () (EBinOp "++" (EVar "first") (ELit (LString " ...")))) (arm PWild () (EApp (EVar "exampleInput") (EVar "ex")))))
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
-(DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String"))) (variant "Unbuilt" (ConPos (TyCon "String"))) (variant "Unrun" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ExResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Pass" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Pass" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "Fail" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Fail" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "Errored" (PVar "$der$a0")) (PCon "Errored" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unbuilt" (PVar "$der$a0")) (PCon "Unbuilt" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unrun" (PVar "$der$a0")) (PCon "Unrun" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ExResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Pass" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Pass ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "Fail" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Fail ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "Errored" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Errored ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unbuilt" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unbuilt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unrun" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unrun ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Unrun" (PVar "why"))) (EApp (EVar "Unrun") (EApp (EApp (EApp (EVar "printedUnder") (EVar "why")) (EVar "out")) (EVar "err"))))
+(DFunDef false "withPrinted" (PWild PWild (PCon "Unbuilt" (PVar "why"))) (EApp (EVar "Unbuilt") (EVar "why")))
 (DTypeSig true "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
 (DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -863,6 +933,8 @@ isUse _ = False
 (DFunDef false "runFailed" ((PCon "RunResult" PWild PWild (PVar "f") PWild PWild)) (EVar "f"))
 (DTypeSig true "runErrors" (TyFun (TyCon "RunResult") (TyCon "Int")))
 (DFunDef false "runErrors" ((PCon "RunResult" PWild PWild PWild (PVar "e") PWild)) (EVar "e"))
+(DTypeSig true "runUnrun" (TyFun (TyCon "RunResult") (TyCon "Int")))
+(DFunDef false "runUnrun" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EApp (EApp (EVar "countResult") (EVar "didNotRun")) (EVar "d")))
 (DTypeSig true "runDetails" (TyFun (TyCon "RunResult") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "runDetails" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EVar "d"))
 (DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos)) (variant "EngVm" (ConPos))) ())
@@ -872,11 +944,16 @@ isUse _ = False
 (DFunDef false "engineName" ((PCon "EngWasm")) (ELit (LString "wasm")))
 (DFunDef false "engineName" ((PCon "EngVm")) (ELit (LString "vm")))
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
-(DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "unrun") (EApp (EVar "runUnrun") (EVar "result"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EApp (EVar "runErrors") (EVar "result")) (EVar "unrun"))))) (ELit (LString " errors"))) (EApp (EVar "$core.display") (EApp (EVar "notRunPart") (EVar "unrun")))) (ELit (LString ")"))))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "notRunPart" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "notRunPart" ((PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "notRunPart" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString ", ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " not run"))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printDoctestDetails" ((PVar "target") (PVar "details")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "ex") (PVar "res"))) (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res")))) (EVar "details")))
 (DTypeSig false "printDoctestOne" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg"))))))))))
+(DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg")))))) (arm (PCon "Unbuilt" (PVar "why")) () (EApp (EApp (EApp (EVar "printExampleNotRun") (EVar "loc")) (EVar "ex")) (EVar "why"))) (arm (PCon "Unrun" (PVar "why")) () (EApp (EApp (EApp (EVar "printExampleNotRun") (EVar "loc")) (EVar "ex")) (EVar "why")))))))
+(DTypeSig false "printExampleNotRun" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "printExampleNotRun" ((PVar "loc") (PVar "ex") (PVar "why")) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  NOT RUN ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "why"))))))
 (DTypeSig true "printNotRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printNotRun" (PWild (PList)) (ELit LUnit))
 (DFunDef false "printNotRun" ((PVar "target") (PVar "lines")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "NotRun" (PVar "line") (PVar "text"))) (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  NOT RUN ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))))) (EVar "lines"))) (DoExpr (EApp (EVar "putStrLn") (ELit (LString "        an example's line is `-- > expr`, or `> expr` on a line of its own in a block comment; where the line is prose, an empty comment line under it says so"))))))
@@ -992,16 +1069,16 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
+(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
 (DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "bindings")) (EVar "examples"))))))
 (DTypeSig true "runResultOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "RunResult")))
 (DFunDef false "runResultOf" ((PVar "details")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "details"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
-(DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
+(DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
+(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "whole")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "whole")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))
-(DTypeSig false "oneResultErr" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
+(DTypeSig false "oneResultErr" (TyFun (TyCon "ExResult") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
 (DFunDef false "oneResultErr" (PWild (PCon "Err" (PVar "synthMsg"))) (EApp (EVar "Errored") (EVar "synthMsg")))
-(DFunDef false "oneResultErr" ((PVar "msg") (PCon "Ok" PWild)) (EApp (EVar "Errored") (EVar "msg")))
+(DFunDef false "oneResultErr" ((PVar "whole") (PCon "Ok" PWild)) (EVar "whole"))
 (DTypeSig false "detailsGoOk" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
 (DFunDef false "detailsGoOk" ((PCons (PVar "r") (PVar "rRest")) (PCons (PVar "sr") (PVar "srRest")) (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "ex") (EApp (EApp (EApp (EVar "judgeExample") (EVar "r")) (EVar "sr")) (EVar "ex"))) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rRest")) (EVar "srRest")) (EVar "rest"))))
 (DFunDef false "detailsGoOk" (PWild PWild (PList)) (EListLit))
@@ -1009,14 +1086,26 @@ isUse _ = False
 (DFunDef false "detailsGoOk" (PWild (PList) (PCons PWild PWild)) (EListLit))
 (DTypeSig true "judgeExample" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "judgeExample" (PWild (PCon "Err" (PVar "synthMsg")) (PVar "_ex")) (EApp (EVar "Errored") (EVar "synthMsg")))
-(DFunDef false "judgeExample" ((PCon "Err" (PVar "msg")) (PCon "Ok" PWild) (PVar "_ex")) (EApp (EVar "Errored") (EVar "msg")))
+(DFunDef false "judgeExample" ((PCon "Err" (PVar "msg")) (PCon "Ok" PWild) (PVar "_ex")) (EApp (EVar "erroredOr") (EVar "msg")))
 (DFunDef false "judgeExample" ((PCon "Ok" (PVar "actual")) (PCon "Ok" PWild) (PVar "ex")) (EApp (EApp (EVar "compareValue") (EVar "ex")) (EVar "actual")))
+(DTypeSig false "erroredOr" (TyFun (TyCon "String") (TyCon "ExResult")))
+(DFunDef false "erroredOr" ((PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "unrunLead")) (EVar "msg")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Unrun") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Errored") (EVar "msg")))))
+(DTypeSig false "unrunLead" (TyCon "String"))
+(DFunDef false "unrunLead" () (ELit (LString "not run: ")))
+(DTypeSig true "noVerdictText" (TyFun (TyCon "ExResult") (TyCon "String")))
+(DFunDef false "noVerdictText" ((PCon "Errored" (PVar "msg"))) (EVar "msg"))
+(DFunDef false "noVerdictText" ((PCon "Unbuilt" (PVar "why"))) (EBinOp "++" (EVar "unrunLead") (EVar "why")))
+(DFunDef false "noVerdictText" ((PCon "Unrun" (PVar "why"))) (EBinOp "++" (EVar "unrunLead") (EVar "why")))
+(DFunDef false "noVerdictText" (PWild) (ELit (LString "")))
+(DTypeSig true "unrunWhenSaid" (TyFun (TyCon "ExResult") (TyCon "ExResult")))
+(DFunDef false "unrunWhenSaid" ((PAs "result" (PCon "Fail" (PVar "msg") PWild PWild))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "unrunLead")) (EVar "msg")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Unrun") (EVar "why"))) (arm (PCon "None") () (EVar "result"))))
+(DFunDef false "unrunWhenSaid" ((PVar "result")) (EVar "result"))
 (DTypeSig false "compareValue" (TyFun (TyCon "Example") (TyFun (TyCon "String") (TyCon "ExResult"))))
 (DFunDef false "compareValue" ((PVar "ex") (PVar "actual")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "None") () (EApp (EApp (EVar "Pass") (ELit (LString ""))) (EVar "actual"))) (arm (PCon "Some" (PVar "exp")) () (EIf (EBinOp "==" (EVar "actual") (EVar "exp")) (EApp (EApp (EVar "Pass") (EVar "exp")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (ELit (LString ""))) (EVar "exp")) (EVar "actual"))))))
 (DTypeSig true "exResultJsonFields" (TyFun (TyCon "ExResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "exResultJsonFields" ((PCon "Pass" (PVar "expected") (PVar "actual"))) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "pass")))) (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))))
 (DFunDef false "exResultJsonFields" ((PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EBlock (DoLet false false (PVar "detail") (EIf (EBinOp "==" (EVar "msg") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "msg")))))) (DoExpr (EBinOp "++" (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "fail")))) (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EVar "detail")))))
-(DFunDef false "exResultJsonFields" ((PCon "Errored" (PVar "msg"))) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "error")))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "msg")))))
+(DFunDef false "exResultJsonFields" ((PVar "result")) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "error")))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EApp (EVar "noVerdictText") (EVar "result"))))))
 (DTypeSig false "isPass" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "isPass" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "isPass" (PWild) (EVar "False"))
@@ -1025,7 +1114,11 @@ isUse _ = False
 (DFunDef false "isFail" (PWild) (EVar "False"))
 (DTypeSig false "isErrored" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "isErrored" ((PCon "Errored" PWild)) (EVar "True"))
-(DFunDef false "isErrored" (PWild) (EVar "False"))
+(DFunDef false "isErrored" ((PVar "result")) (EApp (EVar "didNotRun") (EVar "result")))
+(DTypeSig true "didNotRun" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DFunDef false "didNotRun" ((PCon "Unbuilt" PWild)) (EVar "True"))
+(DFunDef false "didNotRun" ((PCon "Unrun" PWild)) (EVar "True"))
+(DFunDef false "didNotRun" (PWild) (EVar "False"))
 (DTypeSig false "countResult" (TyFun (TyFun (TyCon "ExResult") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "Int"))))
 (DFunDef false "countResult" ((PVar "p") (PVar "details")) (EApp (EApp (EVar "count") (ELam ((PTuple PWild (PVar "r"))) (EApp (EVar "p") (EVar "r")))) (EVar "details")))
 (DTypeSig true "hasUseDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
@@ -1048,7 +1141,7 @@ isUse _ = False
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isSpace" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "toUpper" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "padLeft" false) (mem "repeat" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "toUpper" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhileEnd" false) (mem "partition" false) (mem "takeWhile" false) (mem "uniqueBy" false))))
 (DData Public "Example" () ((variant "Example" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int")))) ())
 (DTypeSig true "exampleInput" (TyFun (TyCon "Example") (TyCon "String")))
@@ -1061,12 +1154,16 @@ isUse _ = False
 (DFunDef false "exampleLabel" ((PVar "ex")) (EMatch (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex"))) (arm (PCons (PVar "first") (PCons PWild PWild)) () (EBinOp "++" (EVar "first") (ELit (LString " ...")))) (arm PWild () (EApp (EVar "exampleInput") (EVar "ex")))))
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
-(DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String"))) (variant "Unbuilt" (ConPos (TyCon "String"))) (variant "Unrun" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ExResult")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Pass" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Pass" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "Fail" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Fail" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "Errored" (PVar "$der$a0")) (PCon "Errored" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unbuilt" (PVar "$der$a0")) (PCon "Unbuilt" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Unrun" (PVar "$der$a0")) (PCon "Unrun" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ExResult")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Pass" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Pass ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "Fail" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Fail ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "Errored" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Errored ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unbuilt" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unbuilt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Unrun" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Unrun ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Errored" (PVar "msg"))) (EApp (EVar "Errored") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))))
+(DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Unrun" (PVar "why"))) (EApp (EVar "Unrun") (EApp (EApp (EApp (EVar "printedUnder") (EVar "why")) (EVar "out")) (EVar "err"))))
+(DFunDef false "withPrinted" (PWild PWild (PCon "Unbuilt" (PVar "why"))) (EApp (EVar "Unbuilt") (EVar "why")))
 (DTypeSig true "printedUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "printedUnder" ((PVar "msg") (PVar "out") (PVar "err")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "msg")) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard output"))) (EVar "out"))) (EApp (EApp (EVar "printedBlock") (ELit (LString "standard error"))) (EVar "err")))))
 (DTypeSig false "printedBlock" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -1084,6 +1181,8 @@ isUse _ = False
 (DFunDef false "runFailed" ((PCon "RunResult" PWild PWild (PVar "f") PWild PWild)) (EVar "f"))
 (DTypeSig true "runErrors" (TyFun (TyCon "RunResult") (TyCon "Int")))
 (DFunDef false "runErrors" ((PCon "RunResult" PWild PWild PWild (PVar "e") PWild)) (EVar "e"))
+(DTypeSig true "runUnrun" (TyFun (TyCon "RunResult") (TyCon "Int")))
+(DFunDef false "runUnrun" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EApp (EApp (EVar "countResult") (EVar "didNotRun")) (EVar "d")))
 (DTypeSig true "runDetails" (TyFun (TyCon "RunResult") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "runDetails" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EVar "d"))
 (DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos)) (variant "EngVm" (ConPos))) ())
@@ -1093,11 +1192,16 @@ isUse _ = False
 (DFunDef false "engineName" ((PCon "EngWasm")) (ELit (LString "wasm")))
 (DFunDef false "engineName" ((PCon "EngVm")) (ELit (LString "vm")))
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
-(DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBlock (DoLet false false (PVar "unrun") (EApp (EVar "runUnrun") (EVar "result"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EApp (EVar "runErrors") (EVar "result")) (EVar "unrun"))))) (ELit (LString " errors"))) (EApp (EVar "$core.display") (EApp (EVar "notRunPart") (EVar "unrun")))) (ELit (LString ")"))))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "notRunPart" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "notRunPart" ((PLit (LInt 0))) (ELit (LString "")))
+(DFunDef false "notRunPart" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString ", ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " not run"))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printDoctestDetails" ((PVar "target") (PVar "details")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "ex") (PVar "res"))) (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res")))) (EVar "details")))
 (DTypeSig false "printDoctestOne" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg"))))))))))
+(DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg")))))) (arm (PCon "Unbuilt" (PVar "why")) () (EApp (EApp (EApp (EVar "printExampleNotRun") (EVar "loc")) (EVar "ex")) (EVar "why"))) (arm (PCon "Unrun" (PVar "why")) () (EApp (EApp (EApp (EVar "printExampleNotRun") (EVar "loc")) (EVar "ex")) (EVar "why")))))))
+(DTypeSig false "printExampleNotRun" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "printExampleNotRun" ((PVar "loc") (PVar "ex") (PVar "why")) (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  NOT RUN ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "why"))))))
 (DTypeSig true "printNotRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printNotRun" (PWild (PList)) (ELit LUnit))
 (DFunDef false "printNotRun" ((PVar "target") (PVar "lines")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PCon "NotRun" (PVar "line") (PVar "text"))) (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  NOT RUN ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))))) (EVar "lines"))) (DoExpr (EApp (EVar "putStrLn") (ELit (LString "        an example's line is `-- > expr`, or `> expr` on a line of its own in a block comment; where the line is prose, an empty comment line under it says so"))))))
@@ -1213,16 +1317,16 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
+(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
 (DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "bindings")) (EVar "examples"))))))
 (DTypeSig true "runResultOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "RunResult")))
 (DFunDef false "runResultOf" ((PVar "details")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "details"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
-(DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
+(DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
+(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "whole")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "whole")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))
-(DTypeSig false "oneResultErr" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
+(DTypeSig false "oneResultErr" (TyFun (TyCon "ExResult") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
 (DFunDef false "oneResultErr" (PWild (PCon "Err" (PVar "synthMsg"))) (EApp (EVar "Errored") (EVar "synthMsg")))
-(DFunDef false "oneResultErr" ((PVar "msg") (PCon "Ok" PWild)) (EApp (EVar "Errored") (EVar "msg")))
+(DFunDef false "oneResultErr" ((PVar "whole") (PCon "Ok" PWild)) (EVar "whole"))
 (DTypeSig false "detailsGoOk" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
 (DFunDef false "detailsGoOk" ((PCons (PVar "r") (PVar "rRest")) (PCons (PVar "sr") (PVar "srRest")) (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "ex") (EApp (EApp (EApp (EVar "judgeExample") (EVar "r")) (EVar "sr")) (EVar "ex"))) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rRest")) (EVar "srRest")) (EVar "rest"))))
 (DFunDef false "detailsGoOk" (PWild PWild (PList)) (EListLit))
@@ -1230,14 +1334,26 @@ isUse _ = False
 (DFunDef false "detailsGoOk" (PWild (PList) (PCons PWild PWild)) (EListLit))
 (DTypeSig true "judgeExample" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "judgeExample" (PWild (PCon "Err" (PVar "synthMsg")) (PVar "_ex")) (EApp (EVar "Errored") (EVar "synthMsg")))
-(DFunDef false "judgeExample" ((PCon "Err" (PVar "msg")) (PCon "Ok" PWild) (PVar "_ex")) (EApp (EVar "Errored") (EVar "msg")))
+(DFunDef false "judgeExample" ((PCon "Err" (PVar "msg")) (PCon "Ok" PWild) (PVar "_ex")) (EApp (EVar "erroredOr") (EVar "msg")))
 (DFunDef false "judgeExample" ((PCon "Ok" (PVar "actual")) (PCon "Ok" PWild) (PVar "ex")) (EApp (EApp (EVar "compareValue") (EVar "ex")) (EVar "actual")))
+(DTypeSig false "erroredOr" (TyFun (TyCon "String") (TyCon "ExResult")))
+(DFunDef false "erroredOr" ((PVar "msg")) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "unrunLead")) (EVar "msg")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Unrun") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Errored") (EVar "msg")))))
+(DTypeSig false "unrunLead" (TyCon "String"))
+(DFunDef false "unrunLead" () (ELit (LString "not run: ")))
+(DTypeSig true "noVerdictText" (TyFun (TyCon "ExResult") (TyCon "String")))
+(DFunDef false "noVerdictText" ((PCon "Errored" (PVar "msg"))) (EVar "msg"))
+(DFunDef false "noVerdictText" ((PCon "Unbuilt" (PVar "why"))) (EBinOp "++" (EVar "unrunLead") (EVar "why")))
+(DFunDef false "noVerdictText" ((PCon "Unrun" (PVar "why"))) (EBinOp "++" (EVar "unrunLead") (EVar "why")))
+(DFunDef false "noVerdictText" (PWild) (ELit (LString "")))
+(DTypeSig true "unrunWhenSaid" (TyFun (TyCon "ExResult") (TyCon "ExResult")))
+(DFunDef false "unrunWhenSaid" ((PAs "result" (PCon "Fail" (PVar "msg") PWild PWild))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "unrunLead")) (EVar "msg")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Unrun") (EVar "why"))) (arm (PCon "None") () (EVar "result"))))
+(DFunDef false "unrunWhenSaid" ((PVar "result")) (EVar "result"))
 (DTypeSig false "compareValue" (TyFun (TyCon "Example") (TyFun (TyCon "String") (TyCon "ExResult"))))
 (DFunDef false "compareValue" ((PVar "ex") (PVar "actual")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "None") () (EApp (EApp (EVar "Pass") (ELit (LString ""))) (EVar "actual"))) (arm (PCon "Some" (PVar "exp")) () (EIf (EBinOp "==" (EVar "actual") (EVar "exp")) (EApp (EApp (EVar "Pass") (EVar "exp")) (EVar "actual")) (EApp (EApp (EApp (EVar "Fail") (ELit (LString ""))) (EVar "exp")) (EVar "actual"))))))
 (DTypeSig true "exResultJsonFields" (TyFun (TyCon "ExResult") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
 (DFunDef false "exResultJsonFields" ((PCon "Pass" (PVar "expected") (PVar "actual"))) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "pass")))) (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))))
 (DFunDef false "exResultJsonFields" ((PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EBlock (DoLet false false (PVar "detail") (EIf (EBinOp "==" (EVar "msg") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "msg")))))) (DoExpr (EBinOp "++" (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "fail")))) (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EVar "detail")))))
-(DFunDef false "exResultJsonFields" ((PCon "Errored" (PVar "msg"))) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "error")))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "msg")))))
+(DFunDef false "exResultJsonFields" ((PVar "result")) (EListLit (ETuple (ELit (LString "status")) (EApp (EVar "JString") (ELit (LString "error")))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EApp (EVar "noVerdictText") (EVar "result"))))))
 (DTypeSig false "isPass" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "isPass" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "isPass" (PWild) (EVar "False"))
@@ -1246,7 +1362,11 @@ isUse _ = False
 (DFunDef false "isFail" (PWild) (EVar "False"))
 (DTypeSig false "isErrored" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "isErrored" ((PCon "Errored" PWild)) (EVar "True"))
-(DFunDef false "isErrored" (PWild) (EVar "False"))
+(DFunDef false "isErrored" ((PVar "result")) (EApp (EVar "didNotRun") (EVar "result")))
+(DTypeSig true "didNotRun" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DFunDef false "didNotRun" ((PCon "Unbuilt" PWild)) (EVar "True"))
+(DFunDef false "didNotRun" ((PCon "Unrun" PWild)) (EVar "True"))
+(DFunDef false "didNotRun" (PWild) (EVar "False"))
 (DTypeSig false "countResult" (TyFun (TyFun (TyCon "ExResult") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "Int"))))
 (DFunDef false "countResult" ((PVar "p") (PVar "details")) (EApp (EApp (EDictApp "count") (ELam ((PTuple PWild (PVar "r"))) (EApp (EVar "p") (EVar "r")))) (EVar "details")))
 (DTypeSig true "hasUseDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))

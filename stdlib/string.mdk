@@ -36,7 +36,7 @@
 -- List/Array duals: `arrayFromList` and the prelude's `toList` convert in one call.
 
 import core.{Ordering(..), Option}
-import char.{isDigit, isSpace, isUpperAscii}
+import char.{isAlphaNumAscii, isDigit, isSpace, isUpperAscii}
 import seq.{Seq, unfold}
 
 -- `Debug String`/`Debug Char` and the other primitive instances live in the
@@ -678,6 +678,108 @@ replaceExactly count old new s =
     Ok (replaceAll old new s)
   else
     Err (occurrenceError count old s found)
+
+{- | The string with every occurrence of the word `old` replaced by `new`,
+   provided there are exactly `count`.
+
+   An occurrence counts when no ASCII letter, digit or `_` runs on from it: a
+   longer word that holds `old` is not counted and stays. An end of `old` that
+   is none of these itself needs nothing beside it. `Err` when the count is
+   another, which also says how many occurrences are inside longer words.
+
+   > replaceWordExactly 2 "n" "m" "n + n in"
+   Ok "m + m in"
+   > replaceWordExactly 1 "cat" "dog" "concat cats"
+   Err "expected 1 occurrence of the word `cat`, found 0, and 2 inside longer words"
+   > replaceWordExactly 1 "--old" "--new" "a --old b"
+   Ok "a --new b" -}
+export
+replaceWordExactly : Int -> String -> String -> String -> Result String String
+replaceWordExactly count old new s = go (if old == "" then [s] else split old s) "" 0 0 []
+  where
+    -- The pieces are what is between the occurrences of `old`. `left` is the
+    -- text before the next piece, read when the piece is empty. `acc` holds
+    -- the output so far, latest first.
+    go (piece :: rest@(next :: others)) left found held acc =
+      let before = if piece == "" then left else piece
+      let after = if next == "" && not (isEmpty others) then old else next
+      if joinsWord before old || joinsWord old after then
+        go rest old found (held + 1) (old :: piece :: acc)
+      else
+        go rest old (found + 1) held (new :: piece :: acc)
+    go pieces _ found held acc =
+      if found == count then
+        Ok (stringConcat (reversedList acc ++ pieces))
+      else
+        Err (wordCountError count old found held)
+
+wordCountError : Int -> String -> Int -> Int -> String
+wordCountError wanted old found held =
+  let noun = if wanted == 1 then "occurrence" else "occurrences"
+  let inside = match held
+    0 => ""
+    1 => ", and 1 inside a longer word"
+    _ => ", and \{held} inside longer words"
+  "expected \{wanted} \{noun} of the word `\{quotedNeedle old}`, found \{found}\{inside}"
+
+-- Whether the last character of `a` and the first of `b` are of one word.
+joinsWord : String -> String -> Bool
+joinsWord a b =
+  let n = stringLength a
+  a /= ""
+    && b /= ""
+    && isWordText (stringSlice (n - 1) n a)
+    && isWordText (stringSlice 0 1 b)
+
+isWordText : String -> Bool
+isWordText c = c == "_" || any isAlphaNumAscii c
+
+{- | The string with its lines `first` to `last` replaced by `new`, provided
+   line `first` is `expected`. Lines count from 1.
+
+   `new` is whole lines, each with its line break, and `""` deletes the
+   lines. `Err` when line `first` is another text, which says what it is and
+   which line is `expected` when one is, or when the string has no such lines.
+
+   > replaceLines 2 3 "b" "x\n" "a\nb\nc\nd\n"
+   Ok "a\nx\nd\n"
+   > replaceLines 2 2 "b" "" "a\nb\nc\n"
+   Ok "a\nc\n"
+   > replaceLines 1 2 "b" "" "a\nb\nc\n"
+   Err "expected line 1 to be \"b\", found \"a\"; line 2 is"
+   > replaceLines 2 9 "b" "" "a\nb\nc\n"
+   Err "no lines 2 to 9 in a text of 3 lines" -}
+export
+replaceLines : Int -> Int -> String -> String -> String -> Result String String
+replaceLines first last expected new s =
+  let rows = split "\n" s
+  let total = listLength rows - (if s == "" || endsWith "\n" s then 1 else 0)
+  if first < 1 || last < first || last > total then
+    Err
+      "no lines \{first} to \{last} in a text of \{total} \{if total == 1 then "line" else "lines"}"
+  else
+    let found = nthOr "" (first - 1) rows
+    if found == expected then
+      let (above, rest) = splitRows (first - 1) rows []
+      let (_, below) = splitRows (last - first + 1) rest []
+      Ok (stringConcat [unlines above, new, join "\n" below])
+    else
+      let elsewhere = match rowOf expected rows 1
+        Some n => "; line \{n} is"
+        None => ""
+      Err
+        "expected line \{first} to be \{debug expected}, found \{debug found}\{elsewhere}"
+
+-- The first `n` of `rows`, and the rest. `acc` is the rows taken, latest first.
+splitRows : Int -> List String -> List String -> (List String, List String)
+splitRows n (row :: rest) acc
+  | n > 0 = splitRows (n - 1) rest (row :: acc)
+splitRows _ rows acc = (reversedList acc, rows)
+
+-- The place of `row` in the rows, the first of which is `n`.
+rowOf : String -> List String -> Int -> Option Int
+rowOf _ [] _ = None
+rowOf row (r :: rest) n = if r == row then Some n else rowOf row rest (n + 1)
 
 {- | The string after every pair's replacement, made in order: each pair is
    an `old` text and the `new` text that takes its place.

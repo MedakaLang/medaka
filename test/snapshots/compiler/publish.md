@@ -1,5 +1,5 @@
 # META
-source_lines=879
+source_lines=895
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -23,7 +23,9 @@ import types.repr.{
   ppGoal, ppSchemeCon, vecOblTypes
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
-import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
+import types.effect_rows.{
+  EffRow(..), Effvar(..), Atom(..), RowEntry, atomsUnion
+}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
@@ -61,12 +63,26 @@ public export data TcDiag =
 
 -- What a report says of the mistake behind it.  A module's check folds the reports of one
 -- mistake (`types.tc_error_causes`): a report enters with the types it says clash and
--- leaves alone or with the reports it stands for.
+-- leaves alone or with the reports it stands for.  An effect or authority report keeps
+-- what it was made from, for the helps written once the module's trees are at hand.
 public export data Behind =
   | TcAlone
   | TcClash Clash
+  | TcRowLeak RowLeak
+  -- the two rows of an index that must be one
+  | TcRowsDiffer (List RowEntry) (List RowEntry)
+  -- a value of the whole domain where one within these pattern-ranging binders is due
+  | TcPastRoots (List String)
   -- the clause that names the other places in text, and the reports there
   | TcAlsoAt String (List TcDiag)
+
+-- What a place performs beyond the row it allows, with what the report's text adds on
+-- why, which is empty where the text names no cause.
+public export data RowLeak = RowLeak {
+  rlPerformed : List RowEntry,
+  rlAllowed : List RowEntry,
+  rlWhy : String,
+}
 
 -- [d] and the reports it stands for.
 export
@@ -888,7 +904,7 @@ moduleSchemes r =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeCon" false) (mem "vecOblTypes" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "RowEntry" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
@@ -903,7 +919,8 @@ moduleSchemes r =
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "ContextGoal" true) (mem "InvocationOps" false))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "InvocationOwner" true) (mem "ManifestEntryInput" true) (mem "publishManifests" false))))
 (DData Public "TcDiag" () ((variant "TcDiag" (ConPos (TyCon "DiagCode") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Behind")))) ())
-(DData Public "Behind" () ((variant "TcAlone" (ConPos)) (variant "TcClash" (ConPos (TyCon "Clash"))) (variant "TcAlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())
+(DData Public "Behind" () ((variant "TcAlone" (ConPos)) (variant "TcClash" (ConPos (TyCon "Clash"))) (variant "TcRowLeak" (ConPos (TyCon "RowLeak"))) (variant "TcRowsDiffer" (ConPos (TyApp (TyCon "List") (TyCon "RowEntry")) (TyApp (TyCon "List") (TyCon "RowEntry")))) (variant "TcPastRoots" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "TcAlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())
+(DData Public "RowLeak" () ((variant "RowLeak" (ConNamed (field "rlPerformed" (TyApp (TyCon "List") (TyCon "RowEntry"))) (field "rlAllowed" (TyApp (TyCon "List") (TyCon "RowEntry"))) (field "rlWhy" (TyCon "String"))))) ())
 (DTypeSig true "eachReport" (TyFun (TyCon "TcDiag") (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "eachReport" ((PAs "d" (PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcAlsoAt" PWild (PVar "others"))))) (EBinOp "::" (EVar "d") (EVar "others")))
 (DFunDef false "eachReport" ((PVar "d")) (EListLit (EVar "d")))
@@ -1053,7 +1070,7 @@ moduleSchemes r =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeCon" false) (mem "vecOblTypes" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "RowEntry" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
@@ -1068,7 +1085,8 @@ moduleSchemes r =
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "ContextGoal" true) (mem "InvocationOps" false))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "InvocationOwner" true) (mem "ManifestEntryInput" true) (mem "publishManifests" false))))
 (DData Public "TcDiag" () ((variant "TcDiag" (ConPos (TyCon "DiagCode") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyCon "Behind")))) ())
-(DData Public "Behind" () ((variant "TcAlone" (ConPos)) (variant "TcClash" (ConPos (TyCon "Clash"))) (variant "TcAlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())
+(DData Public "Behind" () ((variant "TcAlone" (ConPos)) (variant "TcClash" (ConPos (TyCon "Clash"))) (variant "TcRowLeak" (ConPos (TyCon "RowLeak"))) (variant "TcRowsDiffer" (ConPos (TyApp (TyCon "List") (TyCon "RowEntry")) (TyApp (TyCon "List") (TyCon "RowEntry")))) (variant "TcPastRoots" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "TcAlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())
+(DData Public "RowLeak" () ((variant "RowLeak" (ConNamed (field "rlPerformed" (TyApp (TyCon "List") (TyCon "RowEntry"))) (field "rlAllowed" (TyApp (TyCon "List") (TyCon "RowEntry"))) (field "rlWhy" (TyCon "String"))))) ())
 (DTypeSig true "eachReport" (TyFun (TyCon "TcDiag") (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "eachReport" ((PAs "d" (PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcAlsoAt" PWild (PVar "others"))))) (EBinOp "::" (EVar "d") (EVar "others")))
 (DFunDef false "eachReport" ((PVar "d")) (EListLit (EVar "d")))

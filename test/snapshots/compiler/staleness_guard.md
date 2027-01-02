@@ -1,5 +1,5 @@
 # META
-source_lines=131
+source_lines=133
 stages=DESUGAR,MARK
 # SOURCE
 -- The staleness guard: whether this binary was built from the compiler and library
@@ -8,6 +8,7 @@ stages=DESUGAR,MARK
 import driver.cli_diagnostics.{dieMsg}
 import tools.run_args.{runFlagGiven}
 import driver.install_root.{installedRoot}
+import driver.interface_files.{otherCompilerReported}
 import support.util.{envOr}
 import support.path.{dirOf, joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
@@ -106,6 +107,7 @@ checkSourceStaleness (StaleSources compilerDir) argv =
     registerEarlyNotice argv msg
   else
     ePutStrLn msg
+    otherCompilerReported := True
 checkSourceStaleness _ _ = ()
 
 -- Is this argv one whose aborted run writes its envelope to stderr: `medaka run
@@ -137,6 +139,7 @@ registerEarlyNotice _ _ = ()
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "runFlagGiven" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "otherCompilerReported" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
@@ -152,7 +155,7 @@ registerEarlyNotice _ _ = ()
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler or stdlib source that differs from ")) (EApp (EVar "dirOf") (EVar "compilerDir"))) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
+(DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler or stdlib source that differs from ")) (EApp (EVar "dirOf") (EVar "compilerDir"))) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "otherCompilerReported")) (EVar "True")))))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "envelopeOnStderrInvocation" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "run")) (PVar "rest"))) (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "rest")))
@@ -165,6 +168,7 @@ registerEarlyNotice _ _ = ()
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "runFlagGiven" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "otherCompilerReported" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
@@ -180,7 +184,7 @@ registerEarlyNotice _ _ = ()
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler or stdlib source that differs from ")) (EApp (EVar "dirOf") (EVar "compilerDir"))) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
+(DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler or stdlib source that differs from ")) (EApp (EVar "dirOf") (EVar "compilerDir"))) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "otherCompilerReported")) (EVar "True")))))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "envelopeOnStderrInvocation" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "envelopeOnStderrInvocation" ((PCons (PLit (LString "run")) (PVar "rest"))) (EApp (EApp (EVar "runFlagGiven") (ELit (LString "--json"))) (EVar "rest")))

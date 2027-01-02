@@ -255,7 +255,8 @@ measured, per-corpus decisions, not defaults.
 ## Verify
 
 ```sh
-./medaka test <file_or_sibling>.mdk     # doctests, test blocks and props native
+./medaka test --quiet <file_or_sibling>.mdk   # doctests, test blocks and props native;
+                                         # --quiet prints failures and totals, no line per pass
 ./medaka test --engines eval,native <file>.mdk   # both engines; exit is the AND
 ./medaka check <file_or_sibling>.mdk    # typechecks cleanly
 ./medaka fmt --check <file>.mdk && ./medaka lint <file>.mdk

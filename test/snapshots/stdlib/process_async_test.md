@@ -1,5 +1,5 @@
 # META
-source_lines=1130
+source_lines=1111
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -29,6 +29,7 @@ import string.{repeat, startsWith, trim}
 import fs.{withTempDir}
 import time.instant.{Instant}
 import time.duration.{millis, toMillis}
+import async.testkit_test.{idle, cancelledBefore}
 import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
@@ -45,26 +46,6 @@ options = SpawnOptions {
 pipedOptions : List String -> SpawnOptions
 pipedOptions args =
   { options | arguments = args, stdin = Piped, stdout = Piped }
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- `None` when the operation did not complete.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 test "how a read, a write, a wait and a stop ended can be compared and printed" =
   expectEqual
@@ -1153,15 +1134,12 @@ test "a start begun by a cancelled task answers nothing and starts no child" =
 (DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
 (DUse false (UseAlias ("time" "instant") "Instant"))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false) (mem "cancelledBefore" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit)) (fa "workDir" (EVar "rootDir")) (fa "environment" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
 (DFunDef false "pipedOptions" ((PVar "args")) (ERecordUpdate (EVar "options") ((fa "arguments" (EVar "args")) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Piped")))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "deferPure") (ELit LUnit)) (EApp (EApp (EVar "deferThen") (EApp (EVar "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))
 (DTest false "how a read, a write, a wait and a stop ended can be compared and printed" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LString "ReadTimedOut")) (ELit (LString "WriteTimedOut 2")) (ELit (LString "ChildExited (Exited 3)")) (ELit (LString "Killed (Signalled 9 False)"))))) (ETuple (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0)))) (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (EBinOp "/=" (EApp (EVar "Written") (ELit (LInt 4))) (EApp (EVar "WriteTimedOut") (ELit (LInt 4))))) (EBinOp "/=" (EVar "ReadCancelled") (EVar "EndOfStream"))) (EBinOp "/=" (EApp (EVar "Stopped") (EApp (EVar "Exited") (ELit (LInt 0)))) (EVar "KillTimedOut"))) (EListLit (EApp (EVar "debug") (EVar "ReadTimedOut")) (EApp (EVar "debug") (EApp (EVar "WriteTimedOut") (ELit (LInt 2)))) (EApp (EVar "debug") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 3))))) (EApp (EVar "debug") (EApp (EVar "Killed") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))))))
 (DTest false "cancel tokens retain cancellation" (EBlock (DoLet false false (PVar "token") (EApp (EVar "run") (EApp (EVar "CancelToken.new") (ELit LUnit)))) (DoLet false false (PVar "before") (EApp (EVar "CancelToken.isCancelledNow") (EVar "token"))) (DoExpr (EApp (EVar "run") (EApp (EVar "CancelToken.cancel") (EVar "token")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True"))) (ETuple (EVar "before") (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")))))))
 (DTest false "cancel takes priority over an expired deadline" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "run") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "token") (EApp (EVar "run") (EApp (EVar "CancelToken.new") (ELit LUnit)))) (DoExpr (EApp (EVar "run") (EApp (EVar "CancelToken.cancel") (EVar "token")))) (DoLet false false (PVar "result") (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EVar "token")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartCancelled" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))
@@ -1292,15 +1270,12 @@ test "a start begun by a cancelled task answers nothing and starts no child" =
 (DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
 (DUse false (UseAlias ("time" "instant") "Instant"))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("async" "testkit_test") ((mem "idle" false) (mem "cancelledBefore" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit)) (fa "workDir" (EVar "rootDir")) (fa "environment" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
 (DFunDef false "pipedOptions" ((PVar "args")) (ERecordUpdate (EVar "options") ((fa "arguments" (EVar "args")) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Piped")))))
-(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EMethodRef "deferPure") (ELit LUnit)) (EApp (EApp (EMethodRef "deferThen") (EApp (EMethodRef "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
-(DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))
 (DTest false "how a read, a write, a wait and a stop ended can be compared and printed" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (EListLit (ELit (LString "ReadTimedOut")) (ELit (LString "WriteTimedOut 2")) (ELit (LString "ChildExited (Exited 3)")) (ELit (LString "Killed (Signalled 9 False)"))))) (ETuple (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0)))) (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 0))))) (EBinOp "/=" (EApp (EVar "Written") (ELit (LInt 4))) (EApp (EVar "WriteTimedOut") (ELit (LInt 4))))) (EBinOp "/=" (EVar "ReadCancelled") (EVar "EndOfStream"))) (EBinOp "/=" (EApp (EVar "Stopped") (EApp (EVar "Exited") (ELit (LInt 0)))) (EVar "KillTimedOut"))) (EListLit (EApp (EMethodRef "debug") (EVar "ReadTimedOut")) (EApp (EMethodRef "debug") (EApp (EVar "WriteTimedOut") (ELit (LInt 2)))) (EApp (EMethodRef "debug") (EApp (EVar "ChildExited") (EApp (EVar "Exited") (ELit (LInt 3))))) (EApp (EMethodRef "debug") (EApp (EVar "Killed") (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))))))
 (DTest false "cancel tokens retain cancellation" (EBlock (DoLet false false (PVar "token") (EApp (EVar "run") (EApp (EVar "CancelToken.new") (ELit LUnit)))) (DoLet false false (PVar "before") (EApp (EVar "CancelToken.isCancelledNow") (EVar "token"))) (DoExpr (EApp (EVar "run") (EApp (EVar "CancelToken.cancel") (EVar "token")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True"))) (ETuple (EVar "before") (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")))))))
 (DTest false "cancel takes priority over an expired deadline" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "run") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt -1)))))) (DoLet false false (PVar "token") (EApp (EVar "run") (EApp (EVar "CancelToken.new") (ELit LUnit)))) (DoExpr (EApp (EVar "run") (EApp (EVar "CancelToken.cancel") (EVar "token")))) (DoLet false false (PVar "result") (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EVar "token")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Ok" (PCon "StartCancelled" (PCon "LaunchStopped"))) () (EVar "True")) (arm PWild () (EVar "False")))))))

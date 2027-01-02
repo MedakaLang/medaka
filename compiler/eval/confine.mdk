@@ -4,12 +4,13 @@
 
 import eval.abort.{runtimePanic}
 import eval.canonical_path.{
-  confinePath, confineForms, ElementForm(..), resolveElement, canonPath
+  confinePath, confineForms, ElementForm(..), resolveElement, patternForm,
+  canonPath
 }
 import eval.expr.{apply}
 import eval.file_place.{
-  Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
-  heldElement, pointedOf, judge, spelt
+  Leaf(..), Held(..), Said(..), Authority(..), Judged(..), Spelt(..),
+  endsInName, heldElement, pointedOf, judge, spelt
 }
 import eval.marshal.{tokenErr, unString}
 import eval.performed_log.{asEvaluator}
@@ -118,12 +119,18 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
     result))
 
 -- `mdk_file_bound_admits`: a read under a bound is admitted at the place an
--- element that was a link with no target pointed at when it was fixed.
+-- element that led to nothing through a link pointed at when it was fixed.
 readForms : List ElementForm -> List Held -> List ElementForm
-readForms ((ExactForm followed named _) :: forms) (element :: held) =
-  ExactForm followed named (pointedOf element) :: readForms forms held
-readForms (form :: forms) (_ :: held) = form :: readForms forms held
+readForms (form :: forms) (element :: held) =
+  readForm form element :: readForms forms held
 readForms forms _ = forms
+
+readForm : ElementForm -> Held -> ElementForm
+readForm (ExactForm followed named _) element =
+  ExactForm followed named (pointedOf element)
+readForm (PatternForm None None) (HeldPattern _ _ stem (Some dir)) =
+  patternForm dir stem
+readForm form _ = form
 
 confined : Bool ->
   Confine ->
@@ -295,6 +302,8 @@ refusalText path elems why =
 -- `mdk_confine_canonical`: a path under /proc, or one of the names /dev has
 -- for the process's own descriptors, is judged by its canonical form.  A
 -- refusal names [shown]: the call's own path, of which [path] can be a part.
+-- It is the refusal of the outermost authority that refuses, for the reason the
+-- runtime states.
 export
 confineCanonical : String ->
   Bool ->
@@ -308,28 +317,24 @@ confineCanonical shown write leaf grant path =
       None
     else
       confinePath shown (leaf == AsEntry) grant path
-  match own
-    Some msg => Some msg
-    None => confineEnclosing shown write leaf path fileBounds.value
+  confineEnclosing shown write leaf path own fileBounds.value
 
 confineEnclosing : String ->
   Bool ->
   Leaf ->
   String ->
+  Option String ->
   List (Bool, List String, List ElementForm, List Held) ->
   <FileRead | e> Option String
-confineEnclosing shown write leaf path modes0 = go modes0
+confineEnclosing shown write leaf path own modes = go own modes
   where
-    go [] = None
-    go ((mode, grant, forms, _) :: rest) =
-      let refused =
-        if mode == write && isNonEmptyL grant then
-          confineForms shown (leaf == AsEntry) grant forms path
-        else
-          None
-      match refused
-        Some msg => Some msg
-        None => go rest
+    go refused [] = refused
+    go refused ((mode, grant, forms, _) :: rest) =
+      if mode /= write || isEmptyL grant then
+        go refused rest
+      else match confineForms shown (leaf == AsEntry) grant forms path
+        None => go refused rest
+        said => go said rest
 
 export
 refusal : Option String -> Confined

@@ -59,7 +59,9 @@ import types.registry.{
   spRows,
 }
 import types.repr.{Mono(..), normalize}
-import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
+import support.ordmap.{
+  omEmpty, omHasKey, omInsert, omKeys, omLookup, omSize, OrdMap
+}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
@@ -861,8 +863,23 @@ pushUndeclaredField mctx fname te =
     TFun _ _ _ =>
       pushTypeError mctx TUnknownField msg
       poisonMismatchVars mctx te te
-    TVar _ => pushTypeError mctx TUnknownField msg
+    TVar _ => match suggestFieldInReach mctx fname
+      None => pushTypeError mctx TUnknownField msg
+      Some sug =>
+        pushTypeErrorHelp mctx TUnknownField msg "did you mean `\{sug}`?"
     _ => pushTypeErrorHelp mctx TUnknownField msg (noMethodsHelp fname)
+
+-- The field nearest to [fname] among those of every record in reach, for a receiver
+-- whose type is not known.  The names are many, so a short one allows fewer slips.
+suggestFieldInReach : ModuleCtx -> String -> Option String
+suggestFieldInReach mctx fname
+  | stringLength fname < 3 = None
+  | otherwise =
+    let limit = min 2 (max 1 (stringLength fname / 3))
+    omKeys mctx.mcCells.fieldOwnersRef.value
+      |> filterList (f => isSome (typoWithin limit fname f))
+      |> filterList (f => not (isEmpty (fieldOwnerNames mctx f)))
+      |> (near => map fst (bestFieldCandidate fname limit near None))
 
 noOwnerFieldMsg : ModuleCtx -> String -> Mono -> String
 noOwnerFieldMsg mctx fname (te@(TFun _ _ _)) =
@@ -1237,6 +1254,18 @@ unknownFieldFresh mctx fname rname declared =
   -- `ambiguous instance` cascade (record_wrong_field).
   poisonMismatchVars mctx v v
   v
+
+-- An assigned field of a literal or an update that the record [rname] lacks.  The
+-- error stands at the whole expression, which is no place to put a name right, so a
+-- near name is told and no `fix` is given.
+export
+pushUnknownFieldAssigned : ModuleCtx -> String -> String -> List String -> Unit
+pushUnknownFieldAssigned mctx fname rname declared =
+  pushTypeErrorHelp
+    mctx
+    TUnknownField
+    (unknownFieldMsg fname rname)
+    (fieldsHelp rname (suggestField fname declared) declared)
 
 pushUnknownFieldMaybeSuggest : ModuleCtx ->
   String ->

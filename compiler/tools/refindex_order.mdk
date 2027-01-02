@@ -7,7 +7,7 @@ import frontend.parser.{Positions}
 import frontend.visibility.{useModId}
 import hash_map.{HashMap, new as hmNew}
 import list.{reverse, sort}
-import support.path.{joinPath}
+import support.path.{canonicalOrSelf, joinPath}
 import support.util.{startsWith, endsWith}
 import tools.refindex_context.{Ctx, hmGetC, hmSetC}
 
@@ -31,7 +31,9 @@ enumerateMdkFiles root = fst (enumerateWithin 1000000000 (_ => False) root)
 
 -- `enumerateMdkFiles` over at most [limit] directory entries, without entering a
 -- directory below [root] that [closed] accepts, and whether the walk saw every entry
--- of the others.
+-- of the others.  A link to a directory is entered, and one that leads back to a
+-- directory the walk is in is entered once on any way down, so that the files have
+-- their path through it and the walk ends.
 export
 enumerateWithin : Int ->
   (String -> <IO> Bool) ->
@@ -40,45 +42,84 @@ enumerateWithin : Int ->
 enumerateWithin limit closed root =
   let acc = Ref []
   let left = Ref limit
-  enumerateDir closed left acc root
+  enumerateDir closed left acc Place {
+    plPath = root,
+    plReal = canonicalOrSelf root,
+    plThrough = [],
+    plBack = False,
+  }
   (sort !acc, !left > 0)
+
+-- Where a walk is: the directory as the walk names it and as the system resolves it,
+-- the directories that hold the links it came through, and whether one of those links
+-- led back to a directory the walk was in.
+data Place = Place {
+  plPath : String,
+  plReal : String,
+  plThrough : List String,
+  plBack : Bool,
+}
 
 enumerateDir : (String -> <IO> Bool) ->
   Ref Int ->
   Ref (List String) ->
-  String ->
+  Place ->
   <IO> Unit
-enumerateDir closed left acc dir = match listDir dir
+enumerateDir closed left acc place = match listDir place.plPath
   Err _ => ()
   Ok entries =>
-    enumerateEntries closed left acc dir (sort (dropDotEntries entries))
+    enumerateEntries closed left acc place (sort (dropDotEntries entries))
 
 enumerateEntries : (String -> <IO> Bool) ->
   Ref Int ->
   Ref (List String) ->
-  String ->
+  Place ->
   List String ->
   <IO> Unit
-enumerateEntries closed left acc dir xs0 = go xs0
+enumerateEntries closed left acc place xs0 = go xs0
   where
     go [] = ()
     go (name :: rest) =
       if !left > 0 then
         left := !left - 1
-        enumerateOne closed left acc dir name
+        enumerateOne closed left acc place name
         go rest
 
 enumerateOne : (String -> <IO> Bool) ->
   Ref Int ->
   Ref (List String) ->
-  String ->
+  Place ->
   String ->
   <IO> Unit
-enumerateOne closed left acc dir name =
-  let full = joinPath dir name
+enumerateOne closed left acc place name =
+  let full = joinPath place.plPath name
   match listDir full
-    Ok _ => if not (closed full) then enumerateDir closed left acc full
+    Ok _ =>
+      if not (closed full) then
+        each
+          (enumerateDir closed left acc)
+          (toList (placeBelow place name full))
     Err _ => if endsWith ".mdk" name then acc := full :: !acc
+
+-- The directory [full], the entry [name] of [place], as a place, or None for a second
+-- link that leads back.
+placeBelow : Place -> String -> String -> <IO> Option Place
+placeBelow place name full =
+  if isSymlink full == Ok True then
+    let real = canonicalOrSelf full
+    let holds dir = dir == real || startsWith "\{real}/" dir
+    let isBack = any holds (place.plReal :: place.plThrough)
+    if isBack && place.plBack then
+      None
+    else
+      Some Place {
+        plPath = full,
+        plReal = real,
+        plThrough = place.plReal :: place.plThrough,
+        plBack = isBack || place.plBack,
+      }
+  else
+    Some ({ place | plPath = full, plReal = joinPath place.plReal name })
 
 dropDotEntries : List String -> List String
 dropDotEntries names = filter (n => not (startsWith "." n)) names

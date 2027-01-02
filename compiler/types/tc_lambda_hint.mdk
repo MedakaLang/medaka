@@ -17,11 +17,9 @@ import frontend.ast.{
   Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
 }
 import frontend.ast_walk.{childExprs, declBodies, DeclBody(..)}
-import list.{head}
-import string.{contains, split, stripPrefix}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import types.publish.{TcDiag(..)}
+import types.publish.{Behind(..), TcDiag(..)}
 
 -- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
 -- a lambda parameter with no written type saying so in its help.
@@ -41,35 +39,13 @@ lambdaParamHelps decls diags =
 -- value.  A function called that writes the whole label itself is not told apart.
 refusesAtBound : TcDiag -> Bool
 refusesAtBound (TcDiag TAuthority _ _ _ _ _ _) = True
-refusesAtBound (TcDiag TEffectLeak _ _ msg _ _ _) = leakOfWholeHeldLabel msg
+refusesAtBound (TcDiag _ _ _ _ _ _ (TcRowLeak leak)) =
+  any
+    (e =>
+      e.reText == e.reLabel
+        && any (held => held.reLabel == e.reLabel) leak.rlAllowed)
+    leak.rlPerformed
 refusesAtBound _ = False
-
--- Whether the effect leak message [msg] performs the whole of a label that its row
--- holds.  The wording is `types.tc_unify_rows.effectLeakMsg`'s, "performs <A> where only <B>
--- is allowed": a message worded otherwise is no such leak, so a change of that wording
--- ends this help and nothing else.
-leakOfWholeHeldLabel : String -> Bool
-leakOfWholeHeldLabel msg = match split "> where only <" msg
-  [before, after] => match (
-    stripPrefix "performs <" before,
-    split "> is allowed" after,
-  )
-    (Some performed, allowed :: _) =>
-      let held = map labelOf (split ", " allowed)
-      any
-        (atom => isBareLabel atom && any (== atom) held)
-        (split ", " performed)
-    _ => False
-  _ => False
-
--- Whether [atom] is a label with no bound.  The split at `", "` also cuts a set bound
--- into pieces, which hold a quote or a brace.
-isBareLabel : String -> Bool
-isBareLabel atom = not (any (mark => contains mark atom) [" ", "\"", "{", "}"])
-
--- The label of an atom as a row prints it, a label and then its bound.
-labelOf : String -> String
-labelOf atom = optionOr atom (head (split " " atom))
 
 helpAt : OrdMap String -> TcDiag -> TcDiag
 helpAt uses (d@(TcDiag code sev (Some loc) msg help fix behind)) =

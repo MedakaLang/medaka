@@ -38,31 +38,9 @@ import async.channel.{Channel}
 import async.scope.{Scope, scope}
 import async.task.{join}
 import list.{reverse, sort, take}
+import async.testkit_test.{note, idle, yields, forever, cancelledBefore}
 import test.{expectAll, expectEqual, expectNone, expectTrue}
 import time.duration.{hours, millis}
-
--- Held in other test files too, for the reason `idle` below is.
--- lint-disable-next-line rule-duplicate-body
-note : Ref (List String) -> String -> Async e Unit
-note log s = liftIO (_ => log := s :: !log)
-
--- `n` steps that do nothing.  A bind is one step, where a `yield` and the
--- bind after it are two, so counting in these reaches every round of the
--- scheduler.  None of them is a place where a task is cancelled.  The test
--- files of the modules built on `async` hold this helper again: one shared
--- copy would need a new stdlib export, because no module they all import can
--- hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `n` yields.  Each is a place where a cancelled task ends, so a task that
--- gets through them was not cancelled.  Held in other test files too, for the
--- reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-yields : Int -> Async e Unit
-yields n = fold (done _ => deferThen done (_ => yield)) (deferPure ()) [1..=n]
 
 -- Starts a task that sets `event` once the others have had `n` turns, two
 -- steps each.
@@ -71,13 +49,6 @@ setAfter owner n event =
   Scope.spawn
     owner
     (deferThen (idle (2 * n)) (_ => liftIO (_ => setEventInPlace event)))
-
--- Parks on an event nothing sets.  Held in other test files too, for the
--- reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-forever : Unit -> Async e Unit
-forever _ =
-  deferThen (liftIO (_ => newEvent ())) (never => awaitAny [waitEvent never])
 
 -- Waits for good, then logs and answers 1: neither happens in a task that is
 -- cancelled at the wait.
@@ -346,18 +317,6 @@ test "a cancelled task whose waits are served at once ends at the next one all t
         (deferThen (newSemaphore 1) (sem =>
           repeated 20000 (withPermit sem (deferPure 1)))),
     ]
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- Held again by the same test files as `idle`, for the same reason.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 test "an operation begun by a cancelled task does not start: nothing is taken, sent or entered" =
   let log = Ref []

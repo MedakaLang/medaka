@@ -328,8 +328,11 @@ first by its text and then by a walk of the file system:
   nothing is there and the link still points there, reads the file once one
   is made there, and is refused once the link points elsewhere or a file
   stands where the link was. A reader opened there and `canonicalizePath`
-  are admitted as the read is. To a write it admits nothing. An element that led to nothing for another reason (a link
-  to itself, a link through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
+  are admitted as the read is. To a write it admits nothing. The same holds
+  of a link with no target above the last component (`cur/f`, with `cur` the
+  link), and of a pattern whose directory is reached through one (`cur/*`).
+  An element that led to nothing for another reason (a link to itself, a link
+  through a file) admits nothing, to a read either. A pattern `d/s*` admits what lies in `d` under a first component
   that begins with `s`, and `*` alone admits every path. A pattern whose stem
   `s` is empty also admits `d` itself. To an extern that acts on an entry,
   and where no directory is at `d` yet, that is the name `d` has in the
@@ -342,8 +345,8 @@ first by its text and then by a walk of the file system:
   path derives, says nothing the path does not, and is not asked.
 - The empty path is refused, and so is every path under the empty authority,
   which a call receives as the one empty element. An element that is empty,
-  or whose directory has no canonical form when its authority is taken,
-  admits nothing.
+  or whose directory has no canonical form when its authority is taken and
+  points at no place to read (above), admits nothing.
 
 A file extern then acts at the place it was judged at. One that opens a
 file's contents, lists a directory or opens a stream opens the name in the
@@ -391,8 +394,8 @@ an ordinary link:
   canonical `d` followed by `/s`. A path with no canonical form is refused.
 
 The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`,
-or, for the empty path, a write through a link whose target is absent, and a
-path with no canonical form,
+or, for the empty path, and a write through a link whose target is absent, at
+a place the authority would admit to a read,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
 from `fileExists`, whose answer could otherwise be mistaken for a real one. A
@@ -409,6 +412,14 @@ the place it names: it is judged by that place first, so one that leads out
 is refused. An element of 4096 bytes or more names no place and admits no
 path, so a path that long written as a literal is refused. The whole domain
 confines nothing.
+
+A read of a path that leads to nothing through a link of an element's own is
+the system's "no such file" only while the path points at the place it pointed
+at when the authority was entered. Pointed elsewhere since, it is refused, in
+the same words whether or not anything is there. Where several authorities
+refuse, the refusal names the innermost that refuses by the path's text, or
+by an element spelt with no link of its own, and else the outermost: an inner
+authority's answer could otherwise tell of a place an outer one does not admit.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
@@ -649,7 +660,8 @@ before the body performs anything, so every file a run reaches lies
 within what its manifest named when the program started. An implementation may
 enter a bound with forms it took for an earlier bound of the same elements when
 the program has performed no host operation since. An element that has no
-canonical form when it is taken admits nothing. Entering a bound that is
+canonical form when it is taken admits nothing, but for a read at the place a
+link with no target pointed at (above). Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
 follow:
@@ -1155,7 +1167,15 @@ value through: a parenthesis, an annotation, an interpolated part, another
 append, a `let` or a `where` of the same body, a block, and each branch of an
 `if` or a `match`. Anything else (a parameter, a function's result, a field, a
 name bound outside the body) is a part of unknown text between the texts it
-does see. A name is read through the binding that is in scope where it is
+does see. A lambda given to a parameter whose function type returns a
+`String @q` has its body judged at that result. A local function with no written
+type is inferred before its use, so its result is a plain `String`: in
+`map under found` with `under name = root ++ "/" ++ name` bound in a `where`, the
+elements are the whole domain, and the lambda `name => root ++ "/" ++ name`
+written there is within `root`. A written type on a local function annotates its
+value, and the calls the function makes to itself share the one instance of that
+type, so a named parameter `r` of it is one authority for all of them; the same
+function at the top level has a signature, and each call there has its own. A name is read through the binding that is in scope where it is
 written: `let up = up ++ "/q"` reads the definition of `up` that it hides, and
 an arm that only names its scrutinee reads the scrutinee. A parameter, and a
 `let` whose definition shows no text (`let d = rootOf n`), is read by its

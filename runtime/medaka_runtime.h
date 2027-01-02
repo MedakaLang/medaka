@@ -235,8 +235,9 @@ enum mdk_bound_kind {
    the last of an array has kind -1.  A file element also has `written`, the
    absolute text of its directory (a pattern) or of itself (an exact element)
    with no link read; a pattern has `dir`, its directory's canonical path, and
-   `stem`.  An exact element that was a link with no target has `pointed`, the
-   canonical form of the place the link named, which only a read is judged by.
+   `stem`.  An element, or a pattern's directory, that led to nothing through a
+   link with no target has `pointed`, the canonical form of the place the path
+   pointed at, which a read is judged by and which admits no write.
    Any of the texts is absent when it could not be read. */
 struct mdk_fixed_element {
   int kind;

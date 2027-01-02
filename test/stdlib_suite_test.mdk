@@ -168,6 +168,7 @@ suites = [
   ("async/scope_test", (29, VmAndNative)),
   ("async/task", (1, VmAndNative)),
   ("async/task_test", (6, VmAndNative)),
+  ("async/testkit_test", (1, VmAndNative)),
   ("async_cancel_test", (66, VmAndNative)),
   ("async_event_test", (5, VmAndNative)),
   ("async_stack_test", (5, NativeSpeed)),
@@ -641,6 +642,9 @@ test "stdlib/async/task.mdk executed its floor of assertions" =
 
 test "stdlib/async/task_test.mdk executed its floor of assertions" =
   floorExpectation "async/task_test"
+
+test "stdlib/async/testkit_test.mdk executed its floor of assertions" =
+  floorExpectation "async/testkit_test"
 
 test "stdlib/async_cancel_test.mdk executed its floor of assertions" =
   floorExpectation "async_cancel_test"

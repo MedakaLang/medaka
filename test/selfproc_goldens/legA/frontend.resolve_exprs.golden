@@ -23,7 +23,6 @@ checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
 checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
 conversionNotes : List (String, String)
 errorsBefore : List ResError -> List ResError -> List ResError
-fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
 fieldsOwnedBy : (String, String) -> HashMap String (List (String, String)) -> List String
 foreignCallOf : Expr -> Expr -> ResError -> ResError
@@ -46,5 +45,6 @@ stringPrefixes : List String
 touching : Option Loc -> Option Loc -> Bool
 underItsAlias : Env -> String -> ResError -> ResError
 withCtorPlace : CtorPlace -> ResError -> ResError
+withheldFieldErr : Option Loc -> Env -> String -> List ResError
 withheldFieldOf : Env -> String -> Option (String, String)
 wordOperator : Expr -> Expr -> Option ResError

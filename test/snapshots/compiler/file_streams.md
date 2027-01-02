@@ -1,5 +1,5 @@
 # META
-source_lines=217
+source_lines=221
 stages=DESUGAR,MARK
 # SOURCE
 -- The externs over an open file, which check the path the file was opened at as well
@@ -72,9 +72,9 @@ fileErrorKind "EBADF" = 6
 fileErrorKind "ENOTDIR" = 8
 fileErrorKind _ = 7
 
--- The canonical path each open stream had when it was opened, by its token, or
--- `None` for one whose path has no canonical form.
-streamPaths : HM.HashMap Int (Option String)
+-- The path each open stream was opened by and the canonical path that had then,
+-- by the stream's token; `None` for a path with no canonical form.
+streamPaths : HM.HashMap Int (String, Option String)
 streamPaths = HM.new ()
 
 export
@@ -84,8 +84,9 @@ grantedOpen write f =
 
 openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
 openedStream path (opened@(VCon "Ok" [VInt token])) =
-  let canonical = asEvaluator (_ => canonPath False (unString path))
-  HM.insertInPlace token canonical streamPaths
+  let text = unString path
+  let canonical = asEvaluator (_ => canonPath False text)
+  HM.insertInPlace token (text, canonical) streamPaths
   opened
 openedStream _ refused = refused
 
@@ -129,13 +130,16 @@ streamIsOpen : Value <IO> -> Bool
 streamIsOpen (VInt token) = HM.has token streamPaths
 streamIsOpen _ = True
 
+-- The refusal names the path the stream was opened by: where that led is
+-- outside the bound now in force, and is not told.
 openedOutside : Bool ->
   Value <IO> ->
   Value <IO> ->
   <FileRead, FileWrite | e> Option String
 openedOutside write (VList elems) (VInt token) = match HM.get token streamPaths
-  Some (Some canon) if not (canonAdmitted write (map unString elems) canon) =>
-    Some "\{canon} is outside the granted authority"
+  Some (path, Some canon) if not
+    (canonAdmitted write (map unString elems) canon) =>
+    Some "\{path} is outside the granted authority"
   _ => None
 openedOutside _ _ _ = None
 
@@ -256,12 +260,12 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DFunDef false "fileErrorKind" ((PLit (LString "EBADF"))) (ELit (LInt 6)))
 (DFunDef false "fileErrorKind" ((PLit (LString "ENOTDIR"))) (ELit (LInt 8)))
 (DFunDef false "fileErrorKind" (PWild) (ELit (LInt 7)))
-(DTypeSig false "streamPaths" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "streamPaths" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "streamPaths" () (EApp (EVar "HM.new") (ELit LUnit)))
 (DTypeSig true "grantedOpen" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedOpen" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EApp (EApp (EApp (EVar "streamConfined") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "openedStream") (EVar "a")) (EApp (EVar "f") (EVar "a"))))))))))
 (DTypeSig false "openedStream" (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None))))))
-(DFunDef false "openedStream" ((PVar "path") (PAs "opened" (PCon "VCon" (PLit (LString "Ok")) (PList (PCon "VInt" (PVar "token")))))) (EBlock (DoLet false false (PVar "canonical") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EVar "unString") (EVar "path")))))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "token")) (EVar "canonical")) (EVar "streamPaths"))) (DoExpr (EVar "opened"))))
+(DFunDef false "openedStream" ((PVar "path") (PAs "opened" (PCon "VCon" (PLit (LString "Ok")) (PList (PCon "VInt" (PVar "token")))))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "unString") (EVar "path"))) (DoLet false false (PVar "canonical") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "text"))))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "token")) (ETuple (EVar "text") (EVar "canonical"))) (EVar "streamPaths"))) (DoExpr (EVar "opened"))))
 (DFunDef false "openedStream" (PWild (PVar "refused")) (EVar "refused"))
 (DTypeSig true "grantedStream" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedStream" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "b")) (EApp (EVar "VPrim") (ELam ((PVar "c")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EIf (EApp (EVar "not") (EApp (EVar "streamIsOpen") (EVar "b"))) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EApp (EVar "streamNamed") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EApp (EApp (EApp (EVar "openedOutside") (EVar "write")) (EVar "g")) (EVar "b")))) (ELam (PWild) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c"))))))))))))))))
@@ -272,7 +276,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DFunDef false "streamIsOpen" ((PCon "VInt" (PVar "token"))) (EApp (EApp (EVar "HM.has") (EVar "token")) (EVar "streamPaths")))
 (DFunDef false "streamIsOpen" (PWild) (EVar "True"))
 (DTypeSig false "openedOutside" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "openedOutside" ((PVar "write") (PCon "VList" (PVar "elems")) (PCon "VInt" (PVar "token"))) (EMatch (EApp (EApp (EVar "HM.get") (EVar "token")) (EVar "streamPaths")) (arm (PCon "Some" (PCon "Some" (PVar "canon"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EVar "canonAdmitted") (EVar "write")) (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (EVar "canon"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is outside the granted authority"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "openedOutside" ((PVar "write") (PCon "VList" (PVar "elems")) (PCon "VInt" (PVar "token"))) (EMatch (EApp (EApp (EVar "HM.get") (EVar "token")) (EVar "streamPaths")) (arm (PCon "Some" (PTuple (PVar "path") (PCon "Some" (PVar "canon")))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EVar "canonAdmitted") (EVar "write")) (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (EVar "canon"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "openedOutside" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "canonAdmitted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Bool"))))))
 (DFunDef false "canonAdmitted" ((PVar "write") (PVar "grant") (PVar "canon")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "map") (EApp (EVar "resolveElement") (EVar "False"))) (EVar "grant"))))) (DoLet false true (PVar "admitted") (ELam ((PVar "held")) (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "held")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "False")) (EVar "canon"))) (EVar "held"))))) (DoExpr (EBinOp "&&" (EApp (EVar "admitted") (EVar "forms")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "mode") PWild (PVar "held") PWild)) (EBinOp "||" (EBinOp "/=" (EVar "mode") (EVar "write")) (EApp (EVar "admitted") (EVar "held"))))) (EFieldAccess (EVar "fileBounds") "value"))))))
@@ -348,12 +352,12 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DFunDef false "fileErrorKind" ((PLit (LString "EBADF"))) (ELit (LInt 6)))
 (DFunDef false "fileErrorKind" ((PLit (LString "ENOTDIR"))) (ELit (LInt 8)))
 (DFunDef false "fileErrorKind" (PWild) (ELit (LInt 7)))
-(DTypeSig false "streamPaths" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "streamPaths" (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "streamPaths" () (EApp (EVar "HM.new") (ELit LUnit)))
 (DTypeSig true "grantedOpen" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedOpen" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EApp (EApp (EApp (EVar "streamConfined") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "openedStream") (EVar "a")) (EApp (EVar "f") (EVar "a"))))))))))
 (DTypeSig false "openedStream" (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None))))))
-(DFunDef false "openedStream" ((PVar "path") (PAs "opened" (PCon "VCon" (PLit (LString "Ok")) (PList (PCon "VInt" (PVar "token")))))) (EBlock (DoLet false false (PVar "canonical") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EVar "unString") (EVar "path")))))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "token")) (EVar "canonical")) (EVar "streamPaths"))) (DoExpr (EVar "opened"))))
+(DFunDef false "openedStream" ((PVar "path") (PAs "opened" (PCon "VCon" (PLit (LString "Ok")) (PList (PCon "VInt" (PVar "token")))))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "unString") (EVar "path"))) (DoLet false false (PVar "canonical") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "canonPath") (EVar "False")) (EVar "text"))))) (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "token")) (ETuple (EVar "text") (EVar "canonical"))) (EVar "streamPaths"))) (DoExpr (EVar "opened"))))
 (DFunDef false "openedStream" (PWild (PVar "refused")) (EVar "refused"))
 (DTypeSig true "grantedStream" (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))) (TyApp (TyCon "Value") (TyRow ("IO") None)))))
 (DFunDef false "grantedStream" ((PVar "write") (PVar "f")) (EApp (EVar "VPrim") (ELam ((PVar "a")) (EApp (EVar "VPrim") (ELam ((PVar "b")) (EApp (EVar "VPrim") (ELam ((PVar "c")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EIf (EApp (EVar "not") (EApp (EVar "streamIsOpen") (EVar "b"))) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EApp (EVar "streamNamed") (EVar "write")) (EVar "g")) (EVar "a")) (ELam (PWild) (EApp (EApp (EVar "streamAnswer") (EApp (EVar "refusal") (EApp (EApp (EApp (EVar "openedOutside") (EVar "write")) (EVar "g")) (EVar "b")))) (ELam (PWild) (EApp (EApp (EApp (EVar "f") (EVar "a")) (EVar "b")) (EVar "c"))))))))))))))))
@@ -364,7 +368,7 @@ pFileCloseWrite _ _ = panic "fileCloseWriteRaw: expected String Int"
 (DFunDef false "streamIsOpen" ((PCon "VInt" (PVar "token"))) (EApp (EApp (EVar "HM.has") (EVar "token")) (EVar "streamPaths")))
 (DFunDef false "streamIsOpen" (PWild) (EVar "True"))
 (DTypeSig false "openedOutside" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "openedOutside" ((PVar "write") (PCon "VList" (PVar "elems")) (PCon "VInt" (PVar "token"))) (EMatch (EApp (EApp (EVar "HM.get") (EVar "token")) (EVar "streamPaths")) (arm (PCon "Some" (PCon "Some" (PVar "canon"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EVar "canonAdmitted") (EVar "write")) (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (EVar "canon"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is outside the granted authority"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "openedOutside" ((PVar "write") (PCon "VList" (PVar "elems")) (PCon "VInt" (PVar "token"))) (EMatch (EApp (EApp (EVar "HM.get") (EVar "token")) (EVar "streamPaths")) (arm (PCon "Some" (PTuple (PVar "path") (PCon "Some" (PVar "canon")))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EVar "canonAdmitted") (EVar "write")) (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (EVar "canon"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is outside the granted authority"))))) (arm PWild () (EVar "None"))))
 (DFunDef false "openedOutside" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "canonAdmitted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Bool"))))))
 (DFunDef false "canonAdmitted" ((PVar "write") (PVar "grant") (PVar "canon")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveElement") (EVar "False"))) (EVar "grant"))))) (DoLet false true (PVar "admitted") (ELam ((PVar "held")) (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "held")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "formAdmits") (EVar "False")) (EVar "canon"))) (EVar "held"))))) (DoExpr (EBinOp "&&" (EApp (EVar "admitted") (EVar "forms")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "mode") PWild (PVar "held") PWild)) (EBinOp "||" (EBinOp "/=" (EVar "mode") (EVar "write")) (EApp (EVar "admitted") (EVar "held"))))) (EFieldAccess (EVar "fileBounds") "value"))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=361
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -24,6 +24,7 @@ import driver.wasm_build.{
 import tools.probe_transcript.{
   Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
 }
+import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.doctest.{Engine(..), engineName}
 import types.target_profile.{lookupProfile}
 import support.path.{joinPath}
@@ -123,8 +124,8 @@ heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }
 
--- Run the probe built to `paths.bpOut` with the run's seed, the environment the
--- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
+-- Run the probe built to `paths.bpOut` with the run's seed and under its limit, with
+-- the environment the probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
 -- [arguments] are for the probe program itself: the `args` its `main` reads.
 export
 runProbeWith : ProbeBackend ->
@@ -135,7 +136,9 @@ runProbeWith : ProbeBackend ->
 runProbeWith backend paths extra arguments =
   let env = probeEnv paths
   andThen (probeRunToken backend paths) (token =>
-    runUnderSeed (probeRunArgv backend paths token (env ++ extra) arguments))
+    runWatched
+      FromStart
+      (probeRunArgv backend paths token (env ++ extra) arguments))
 
 -- What a run is told of the object it is to load: for the VM, the token of
 -- the build this process made at that path, and nothing for a backend whose
@@ -368,6 +371,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
 (DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
@@ -401,7 +405,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
+(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EApp (EVar "runWatched") (EVar "FromStart")) (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "probeRunToken" ((PCon "VmProbe") (PVar "paths")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "paths") "bpOut")) (EUnOp "!" (EVar "builtTokens"))) (arm (PCon "Some" (PVar "token")) () (EApp (EVar "Ok") (EVar "token"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no VM test probe was built at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpOut"))) (ELit (LString " in this run")))))))
 (DFunDef false "probeRunToken" (PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))
@@ -453,6 +457,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
 (DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
+(DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
@@ -486,7 +491,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
 (DTypeSig true "runProbeWith" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EVar "runUnderSeed") (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
+(DFunDef false "runProbeWith" ((PVar "backend") (PVar "paths") (PVar "extra") (PVar "arguments")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "probeEnv") (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "probeRunToken") (EVar "backend")) (EVar "paths"))) (ELam ((PVar "token")) (EApp (EApp (EVar "runWatched") (EVar "FromStart")) (EApp (EApp (EApp (EApp (EApp (EVar "probeRunArgv") (EVar "backend")) (EVar "paths")) (EVar "token")) (EBinOp "++" (EVar "env") (EVar "extra"))) (EVar "arguments"))))))))
 (DTypeSig false "probeRunToken" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "probeRunToken" ((PCon "VmProbe") (PVar "paths")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "paths") "bpOut")) (EUnOp "!" (EVar "builtTokens"))) (arm (PCon "Some" (PVar "token")) () (EApp (EVar "Ok") (EVar "token"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no VM test probe was built at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpOut"))) (ELit (LString " in this run")))))))
 (DFunDef false "probeRunToken" (PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))

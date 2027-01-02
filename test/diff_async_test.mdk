@@ -97,6 +97,7 @@ import compiler_cli_test_support.{
   chompNewlines,
   fixtureStems,
   wasmBuildArgv,
+  wasmEmitter,
 }
 import fs.{expectUnitCount}
 import list.{sort}
@@ -118,6 +119,8 @@ import test.{
   expectEach,
   expectEqual,
   expectLineContainsAll,
+  expectOkThen,
+  expectTextContainsAll,
   fail,
   labelFail,
   pass,
@@ -173,7 +176,10 @@ scopeRoster = [
     "scope_ended_spawn",
     "runtime error [E-PANIC]: async: a task was spawned through a scope that has ended",
   ),
-  ("scope_second_wait", deadlockLine),
+  (
+    "scope_second_wait",
+    "nothing is left to wake it: 1 on an event (of a task, a channel, a semaphore or a scope), 1 on a flag",
+  ),
 ]
 
 -- | Wasm-only fixtures that must print their `.expected` stdout and then stop
@@ -316,6 +322,17 @@ buildAndRunWith secs flags env argv scratch name = do
 noJspiPreload : Unit -> <IO> String
 noJspiPreload () = "\{medakaRoot ()}/test/async_jspi_fixtures/no_jspi.mjs"
 
+-- `check`, where the wasm emitter is built.  Elsewhere the test did not run, which
+-- `medaka test` counts apart from a failure and still fails on.
+onWasm : (Unit -> <Exec, FileRead, IO> Expectation) ->
+  <Exec, FileRead, IO> Expectation
+onWasm check =
+  if fileExists (wasmEmitter ()) then
+    check ()
+  else
+    fail
+      "not run: the wasm emitter \{wasmEmitter ()} is not built; build it with `sh test/wasm/build_wasm_oracle.sh`"
+
 -- Builds the .mdk file `entry` for wasm into `out`.
 buildWasmFile : String -> String -> <Exec, IO> Result String Unit
 buildWasmFile = buildWasmFileWith []
@@ -425,7 +442,7 @@ test "diff_async: build+exec matches the committed stdout for every native fixtu
   gradeAll "native" gradeFixture exitZeroRoster
 
 test "diff_async: wasm build+run matches the same committed stdout for every wasm fixture" =
-  gradeAll "wasm" gradeWasmFixture wasmRoster
+  onWasm (_ => gradeAll "wasm" gradeWasmFixture wasmRoster)
 
 -- # The read pool
 
@@ -534,16 +551,15 @@ test "diff_async: pool_reads_many under `medaka run` prints its expected stdout"
           (medakaBin ())
           (["run"] ++ internalFlags ++ ["\{corpus ()}/\{manyFixture}.mdk"]))))
 
-test "diff_async: pool_reads_many built for wasm prints its expected stdout" = withPoolFixture
-  manyFixture
-  (scratch want =>
+test "diff_async: pool_reads_many built for wasm prints its expected stdout" = onWasm
+  (_ => withPoolFixture manyFixture (scratch want =>
     let wasmPath = "\{scratch}/\{manyFixture}.wasm"
     match (buildWasmFileWith
       internalFlags
       "\{corpus ()}/\{manyFixture}.mdk"
       wasmPath)
       Err e => fail "\{manyFixture}: \{e}"
-      Ok _ => gradePool "wasm" manyFixture want (runWasmFile wasmPath 0))
+      Ok _ => gradePool "wasm" manyFixture want (runWasmFile wasmPath 0)))
 
 -- A forced collection makes ten thousand tasks take minutes, so this arm runs
 -- five hundred, still more reads than the pool holds at once.
@@ -695,23 +711,29 @@ gradeNoJspi want result =
       Err e => Some e
 
 test "diff_async: overlap_sleeps without JSPI prints the same stdout through Atomics.wait" =
-  match (freshDir (), wantOutput "overlap_sleeps")
-    (Err e, _) => fail "could not make a scratch directory: \{e}"
-    (_, Err e) => fail "overlap_sleeps: \{e}"
-    (Ok scratch, Ok want) =>
-      let wasmPath = "\{scratch}/overlap_sleeps.wasm"
-      let verdict =
-        match buildWasmFile "\{corpus ()}/overlap_sleeps.mdk" wasmPath
-          Err e => fail "overlap_sleeps: \{e}"
-          Ok _ => match gradeNoJspi want (runNoJspiTraced () wasmPath)
-            Some e => fail e
-            None => pass
-      bestEffort
-        "scratch cleanup, after the verdict is computed"
-        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
-      verdict
+  onWasm (_ => overlapsWithoutJspi ())
+
+overlapsWithoutJspi : Unit -> <Exec, FileRead, IO> Expectation
+overlapsWithoutJspi _ = match (freshDir (), wantOutput "overlap_sleeps")
+  (Err e, _) => fail "could not make a scratch directory: \{e}"
+  (_, Err e) => fail "overlap_sleeps: \{e}"
+  (Ok scratch, Ok want) =>
+    let wasmPath = "\{scratch}/overlap_sleeps.wasm"
+    let verdict = match buildWasmFile "\{corpus ()}/overlap_sleeps.mdk" wasmPath
+      Err e => fail "overlap_sleeps: \{e}"
+      Ok _ => match gradeNoJspi want (runNoJspiTraced () wasmPath)
+        Some e => fail e
+        None => pass
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
+    verdict
 
 test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Suspending sleep" =
+  onWasm (_ => overlapsUnderJspi ())
+
+overlapsUnderJspi : Unit -> <Exec, FileRead, IO> Expectation
+overlapsUnderJspi _ =
   if not (nodeHasJspi ()) then
     println
       "SKIP diff_async JSPI arm: node --experimental-wasm-jspi exposes no WebAssembly.Suspending"
@@ -822,17 +844,20 @@ detectOverlap scratch =
     (_, Err e) => fail "overlap_sleeps build: \{e}"
 
 test "diff_async: overlap_sleeps on wasm really sleeps without burning CPU" =
-  match freshDir ()
-    Err e => fail "could not make a scratch directory: \{e}"
-    Ok scratch =>
-      let verdict =
-        match writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
-          Err e => fail "could not write baseline.mdk: \{e}"
-          Ok _ => detectOverlap scratch
-      bestEffort
-        "scratch cleanup, after the verdict is computed"
-        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
-      verdict
+  onWasm (_ => overlapReallySleeps ())
+
+overlapReallySleeps : Unit -> <Exec, FileRead, IO> Expectation
+overlapReallySleeps _ = match freshDir ()
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok scratch =>
+    let verdict =
+      match writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
+        Err e => fail "could not write baseline.mdk: \{e}"
+        Ok _ => detectOverlap scratch
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
+    verdict
 
 -- # The deadlock fixture
 --
@@ -842,7 +867,7 @@ test "diff_async: overlap_sleeps on wasm really sleeps without burning CPU" =
 
 deadlockLine : String
 deadlockLine =
-  "runtime error [E-PANIC]: async: every remaining task is waiting on a task that can never finish (deadlock)"
+  "runtime error [E-PANIC]: async: deadlock: every remaining task waits and nothing is left to wake it: 1 on a flag"
 
 -- Grades fixture `name`'s `(exit, stdout, stderr)`: exit 1, the `.expected`
 -- stdout, and `line` contained in stderr (`run` prefixes a `file:line:col`).
@@ -881,6 +906,47 @@ test "diff_async: async_deadlock under `medaka run` exits 1 with the coded line"
       "\{corpus ()}/\{deadlockFixture}.mdk",
     ])
 
+-- Two tasks wait for a value on a channel nothing sends to, the main task for the
+-- scope they are in, and a third on a flag.
+mixedDeadlockSrc : String
+mixedDeadlockSrc =
+  """
+import async.{Async, awaitAny, run, waitFlag}
+import async.channel as C
+import async.scope.{scope, spawn}
+
+receives : C.Channel Int -> Async e Unit
+receives ch = deferMap (_ => ()) (C.recv ch)
+
+program : Async <> Unit
+program = defer
+  ch <- C.new 1
+  scope (owner => defer
+    spawn owner (receives ch)
+    spawn owner (receives ch)
+    spawn owner (awaitAny [waitFlag (Ref False)]))
+
+main : <> Unit
+main = run program
+"""
+
+test "diff_async: a deadlock counts its tasks by what they wait on" = withScratchDir
+  (scratch =>
+    let path = "\{scratch}/mixed.mdk"
+    let ran = do
+      writeFile path mixedDeadlockSrc
+      boundedVerbSeconds 30 (medakaBin ()) ["run", path]
+    expectOkThen
+      ((code, _, err) => expectAll [
+        expectEqual 1 code,
+        expectTextContainsAll
+          [
+            "wake it: 3 on an event (of a task, a channel, a semaphore or a scope), 1 on a flag",
+          ]
+          err,
+      ])
+      ran)
+
 test "diff_async: each scope fixture under `medaka run` exits 1 with its coded line" =
   expectEach
     (map
@@ -908,15 +974,18 @@ test "diff_async: async_deadlock built native exits 1 with the coded line" =
       verdict
 
 test "diff_async: async_deadlock built for wasm exits 1 with the coded line" =
-  match freshDir ()
-    Err e => fail "could not make a scratch directory: \{e}"
-    Ok scratch =>
-      let verdict =
-        gradeDeadlock "wasm" (buildAndRunWasm scratch deadlockFixture 1)
-      bestEffort
-        "scratch cleanup, after the verdict is computed"
-        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
-      verdict
+  onWasm (_ => deadlocksOnWasm ())
+
+deadlocksOnWasm : Unit -> <Exec, FileRead, IO> Expectation
+deadlocksOnWasm _ = match freshDir ()
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok scratch =>
+    let verdict =
+      gradeDeadlock "wasm" (buildAndRunWasm scratch deadlockFixture 1)
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
+    verdict
 
 -- # ioPoll on wasm
 --
@@ -941,10 +1010,10 @@ gradeIoPollTrap name = match freshDir ()
     verdict
 
 test "diff_async: wasm_poll_order evaluates ioPoll's arguments left to right on wasm, then exits 1 with the coded line" =
-  gradeIoPollTrap "wasm_poll_order"
+  onWasm (_ => gradeIoPollTrap "wasm_poll_order")
 
 test "diff_async: wasm_poll_stdin's wait on descriptor 0 exits 1 with the coded line on wasm" =
-  gradeIoPollTrap "wasm_poll_stdin"
+  onWasm (_ => gradeIoPollTrap "wasm_poll_stdin")
 
 -- The readiness externs the async runtime is built on — those
 -- `echo_overlap` and `no_starvation` exercise, and the rest of the family,

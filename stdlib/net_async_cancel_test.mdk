@@ -29,6 +29,7 @@ import string.{repeat}
 import io_error.{IoError, Kind(..), toHostText}
 import net.{Connection, Listener, connect, listen, listenPort, send}
 import net_async as A
+import async.testkit_test.{idle, cancelledBefore}
 import test.{expectEqual}
 import time.duration.{millis}
 
@@ -76,26 +77,6 @@ serveThenCancel lis port seen = scope (owner => defer
     "the server was cancelled"
   else
     "the server ended"))
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- `async_cancel_test`'s helper again: one shared copy would need a new
--- stdlib export, because no module both test files import can hold it.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- `async_cancel_test`'s helper again, for the reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 orPanic : String -> Result IoError a -> a
 orPanic what r = resultOrPanic what (mapErr toHostText r)
@@ -510,9 +491,7 @@ test "cancelling the task that runs a serveIn loop stops the loop and leaves its
 -- # A look made after the cancellation
 
 -- Yields in turn for good: a task that is running, and ends at the yield its
--- cancellation finds it in.  `async_cancel_test`'s helper again, for the
--- reason `idle` is.
--- lint-disable-next-line rule-duplicate-body
+-- cancellation finds it in.
 spinning : Unit -> Async e Unit
 spinning _ = deferThen yield (_ => spinning ())
 

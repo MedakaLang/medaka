@@ -4,7 +4,7 @@
 import tools.doctest.{
   Example, ExResult(..), NotRun(..), RunResult(..), Engine, engineName,
   runDetails, runPassed, runFailed, runErrors, exampleInput, exampleLine,
-  exResultJsonFields
+  exResultJsonFields, noVerdictText
 }
 import tools.prop_runner.{
   propResultName, propResultDetail, propResultEngine, propResultSeed,
@@ -23,8 +23,9 @@ import tools.test_gate.{TestReportError, renderTestReportError}
 import tools.test_report.{
   GradedReport(..), cliCountFailedGradedProps, cliCountFailedGradedTests,
   cliCountPassedGradedProps, cliCountPassedGradedTests, gradedRows,
-  propLineField
+  propLineField, unbuiltReasons
 }
+import support.util.{joinWith}
 
 export
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
@@ -90,6 +91,13 @@ cliTypeErrorField : Result TestReportError a -> List (String, Json)
 cliTypeErrorField (Err err) =
   [("typeError", JString (renderTestReportError err))]
 cliTypeErrorField (Ok _) = []
+
+-- Why a program that holds the file's tests did not build, when one did not: the
+-- tests it holds are errors whose detail opens with `not run: `.
+cliBuildErrorField : GradedReport -> List (String, Json)
+cliBuildErrorField graded = match unbuiltReasons graded
+  [] => []
+  reasons => [("buildError", JString (joinWith "\n" reasons))]
 
 -- The engine an envelope's top-level `engine` field names: the first requested.
 export
@@ -159,7 +167,7 @@ cliRawTestOperands (Pass expected actual) = [
 cliRawTestOperands (Fail detail expected actual) =
   [("expected", JString expected), ("actual", JString actual)]
     ++ (if detail == "" then [] else [("detail", JString detail)])
-cliRawTestOperands (Errored detail) = [("detail", JString detail)]
+cliRawTestOperands result = [("detail", JString (noVerdictText result))]
 
 cliIssueField : Option Int -> List (String, Json)
 cliIssueField None = []
@@ -196,6 +204,7 @@ cliGradedTestReportJson path engines outcome =
         ("engine", JString (cliPrimaryEngineName runEngines)),
       ]
       ++ cliTypeErrorField outcome
+      ++ cliBuildErrorField (gradedRows outcome)
       ++ [
         ("doctests", cliDoctestsJson doctests),
         ("properties", jArray (map (cliGradedPropJson propLines) props)),

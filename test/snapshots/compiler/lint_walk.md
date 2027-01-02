@@ -1,5 +1,5 @@
 # META
-source_lines=2010
+source_lines=2040
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -921,13 +921,43 @@ projectRootsOf sdir paths = unique (map (projectRootOfPath sdir) paths)
 -- `medaka check` words them: one `packageFaultsOf` call per project root, asked
 -- of the first path under it, and one diagnostic per faulty project, attributed
 -- to the manifest its fault cites.  A project whose packages are invalid has no
--- index to build and no file to lint, and one faulty project refuses the whole
--- run.
+-- index to build and no file to lint, so an index over its paths is refused; a run
+-- over several projects leaves that one out first (`splitByPackages`).
 packageFaultsIn : String -> List String -> <IO> List StdlibIndexError
-packageFaultsIn sdir paths =
-  let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
+packageFaultsIn sdir paths = map snd (rootFaults sdir (rootsOfPaths sdir paths))
+
+-- The paths to lint, and for each project whose packages are invalid its fault with
+-- the paths it keeps from being linted.
+public export data PackageSplit = PackageSplit {
+  lintable : List String,
+  refused : List (StdlibIndexError, List String),
+}
+
+export
+splitByPackages : List String -> <IO> PackageSplit
+splitByPackages paths =
+  let sdir = lintStdlibDir ()
+  let byRoot = rootsOfPaths sdir paths
+  let faults = rootFaults sdir byRoot
+  let under root = map snd (filter ((r, _) => r == root) byRoot)
+  PackageSplit {
+    lintable =
+      byRoot
+        |> filter ((root, _) => all ((faulty, _) => faulty /= root) faults)
+        |> map snd,
+    refused = map ((root, fault) => (fault, under root)) faults,
+  }
+
+-- Each path after the root of its project.
+rootsOfPaths : String -> List String -> <IO> List (String, String)
+rootsOfPaths sdir = map (p => (projectRootOfPath sdir p, p))
+
+rootFaults : String ->
+  List (String, String) ->
+  <IO> List (String, StdlibIndexError)
+rootFaults sdir byRoot =
   flatMap
-    (rp => packageFaultOf sdir (snd rp))
+    ((root, path) => map (fault => (root, fault)) (packageFaultOf sdir path))
     (uniqueBy (a b => fst a == fst b) byRoot)
 
 packageFaultOf : String -> String -> <IO> List StdlibIndexError
@@ -2222,7 +2252,14 @@ appendIfPath file diag entry =
 (DTypeSig false "projectRootsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "unique") (EApp (EApp (EVar "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "rootFaults") (EVar "sdir")) (EApp (EApp (EVar "rootsOfPaths") (EVar "sdir")) (EVar "paths")))))
+(DData Public "PackageSplit" () ((variant "PackageSplit" (ConNamed (field "lintable" (TyApp (TyCon "List") (TyCon "String"))) (field "refused" (TyApp (TyCon "List") (TyTuple (TyCon "StdlibIndexError") (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DTypeSig true "splitByPackages" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "PackageSplit"))))
+(DFunDef false "splitByPackages" ((PVar "paths")) (EBlock (DoLet false false (PVar "sdir") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "rootsOfPaths") (EVar "sdir")) (EVar "paths"))) (DoLet false false (PVar "faults") (EApp (EApp (EVar "rootFaults") (EVar "sdir")) (EVar "byRoot"))) (DoLet false true (PVar "under") (ELam ((PVar "root")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "r") PWild)) (EBinOp "==" (EVar "r") (EVar "root")))) (EVar "byRoot"))))) (DoExpr (ERecordCreate "PackageSplit" ((fa "lintable" (EBinOp "|>" (EBinOp "|>" (EVar "byRoot") (EApp (EVar "filter") (ELam ((PTuple (PVar "root") PWild)) (EApp (EApp (EVar "all") (ELam ((PTuple (PVar "faulty") PWild)) (EBinOp "/=" (EVar "faulty") (EVar "root")))) (EVar "faults"))))) (EApp (EVar "map") (EVar "snd")))) (fa "refused" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "root") (PVar "fault"))) (ETuple (EVar "fault") (EApp (EVar "under") (EVar "root"))))) (EVar "faults"))))))))
+(DTypeSig false "rootsOfPaths" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "rootsOfPaths" ((PVar "sdir")) (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))))
+(DTypeSig false "rootFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "StdlibIndexError")))))))
+(DFunDef false "rootFaults" ((PVar "sdir") (PVar "byRoot")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "root") (PVar "path"))) (EApp (EApp (EVar "map") (ELam ((PVar "fault")) (ETuple (EVar "root") (EVar "fault")))) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EVar "path"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))
 (DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
 (DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")) (EVar "Alone")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
@@ -2664,7 +2701,14 @@ appendIfPath file diag entry =
 (DTypeSig false "projectRootsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "rootFaults") (EVar "sdir")) (EApp (EApp (EVar "rootsOfPaths") (EVar "sdir")) (EVar "paths")))))
+(DData Public "PackageSplit" () ((variant "PackageSplit" (ConNamed (field "lintable" (TyApp (TyCon "List") (TyCon "String"))) (field "refused" (TyApp (TyCon "List") (TyTuple (TyCon "StdlibIndexError") (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DTypeSig true "splitByPackages" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "PackageSplit"))))
+(DFunDef false "splitByPackages" ((PVar "paths")) (EBlock (DoLet false false (PVar "sdir") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "rootsOfPaths") (EVar "sdir")) (EVar "paths"))) (DoLet false false (PVar "faults") (EApp (EApp (EVar "rootFaults") (EVar "sdir")) (EVar "byRoot"))) (DoLet false true (PVar "under") (ELam ((PVar "root")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "r") PWild)) (EBinOp "==" (EVar "r") (EVar "root")))) (EVar "byRoot"))))) (DoExpr (ERecordCreate "PackageSplit" ((fa "lintable" (EBinOp "|>" (EBinOp "|>" (EVar "byRoot") (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "root") PWild)) (EApp (EApp (EDictApp "all") (ELam ((PTuple (PVar "faulty") PWild)) (EBinOp "/=" (EVar "faulty") (EVar "root")))) (EVar "faults"))))) (EApp (EMethodRef "map") (EVar "snd")))) (fa "refused" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "root") (PVar "fault"))) (ETuple (EVar "fault") (EApp (EVar "under") (EVar "root"))))) (EVar "faults"))))))))
+(DTypeSig false "rootsOfPaths" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "rootsOfPaths" ((PVar "sdir")) (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))))
+(DTypeSig false "rootFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "StdlibIndexError")))))))
+(DFunDef false "rootFaults" ((PVar "sdir") (PVar "byRoot")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "root") (PVar "path"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fault")) (ETuple (EVar "root") (EVar "fault")))) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EVar "path"))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))
 (DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
 (DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")) (EVar "Alone")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))

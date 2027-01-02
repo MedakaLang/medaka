@@ -13,6 +13,7 @@ import env as Env
 import io_error.{IoError, Kind(..), new}
 import list.{sort}
 import signal.{Signal(..), Watch, next, withCancel, withWatch}
+import async.testkit_test.{cancelledBefore}
 import test.{expectAll, expectEqual, expectNone, expectOkThen, fail}
 import time.duration.{seconds}
 
@@ -33,26 +34,6 @@ posixNames = [
   (User2, "USR2"),
   (WindowChange, "WINCH"),
 ]
-
--- `n` steps that do nothing, none of them a place where a task is cancelled.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-idle : Int -> Async e Unit
-idle n =
-  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
-
--- `operation` begun by a task that is already cancelled: the task cancels its
--- own region and takes steps enough for that to arrive, none of them a wait.
--- `None` when the operation did not complete.
--- A test file is self-contained, so this is `async_cancel_test`'s helper again.
--- lint-disable-next-line rule-duplicate-body
-cancelledBefore : Async e a -> Async e (Option a)
-cancelledBefore operation = defer
-  stop <- liftIO (_ => newEvent ())
-  until (waitEvent stop) (defer
-    liftIO (_ => setEventInPlace stop)
-    idle 6
-    operation)
 
 test "each constructor is its own signal" =
   expectAll

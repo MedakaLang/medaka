@@ -138,6 +138,7 @@ roster = [
   ("async/scope_test", Runs 29),
   ("async/task", Runs 1),
   ("async/task_test", Runs 6),
+  ("async/testkit_test", Runs 1),
   ("async_cancel_test", Runs 63),
   ("async_event_test", Runs 5),
   ("async_stack_test", Runs 5),

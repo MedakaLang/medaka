@@ -1080,7 +1080,8 @@ p2 = Pt { p | y = 9 }  -- variant functional update (copy p, override y)
 constructor, any base is. Where it has more, the base is a name an as-pattern bound over
 a pattern of that constructor, and nothing else: not a parameter, a `let`, a call, a
 field read, nor the scrutinee of a `match` inside the constructor's arm. Any other base
-is the type error `T-VARIANT-UPDATE-BASE`.
+is the type error `T-VARIANT-UPDATE-BASE`. A dotted path reads that constructor's field, so
+`Con { v | a.b = e }` asks nothing of the other constructors.
 
 ```medaka
 data Shape = Circle { r : Int } | Rect { w : Int, h : Int }

@@ -1,4 +1,5 @@
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
+canonicalPathIds : List (String, String) -> List String -> <IO> String -> <IO> String
 dependencyDecls : List (String, String) -> <IO> List (String, String)
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 fileHome : MintScope -> String -> Option (ModuleHome, String)

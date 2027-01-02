@@ -31,6 +31,7 @@ pushNoImplErrorAs : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> List Mon
 pushNoImplErrorHelp : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> String -> Unit
 pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
+pushTypeErrorBehind : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Behind -> Unit
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
 pushTypeErrorHelpOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit

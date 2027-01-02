@@ -1,5 +1,5 @@
 # META
-source_lines=926
+source_lines=941
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -276,6 +276,21 @@ pushTypeErrorHelp mctx code msg help =
   recordOncePerBinding
     mctx
     (TcDiag code 1 mctx.mcLoc msg (helpText help) None TcAlone)
+
+-- `pushTypeErrorHelp` at [loc], or at the enclosing construct where there is none, for a
+-- report that keeps what it was made from ([behind]).
+export
+pushTypeErrorBehind : ModuleCtx ->
+  DiagCode ->
+  Option Loc ->
+  String ->
+  String ->
+  Behind ->
+  Unit
+pushTypeErrorBehind mctx code loc msg help behind =
+  recordOncePerBinding
+    mctx
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) None behind)
 
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  `None` falls back to the enclosing construct's span.
@@ -980,6 +995,8 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DFunDef false "pushTypeError" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "code")) (EVar "None")) (EVar "msg")))
 (DTypeSig true "pushTypeErrorHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorHelp" ((PVar "mctx") (PVar "code") (PVar "msg") (PVar "help")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None")) (EVar "TcAlone"))))
+(DTypeSig true "pushTypeErrorBehind" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Behind") (TyCon "Unit"))))))))
+(DFunDef false "pushTypeErrorBehind" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg") (PVar "help") (PVar "behind")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None")) (EVar "behind"))))
 (DTypeSig true "pushTypeErrorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")) (EVar "TcAlone"))))
 (DTypeSig true "recordOncePerBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
@@ -1137,6 +1154,8 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DFunDef false "pushTypeError" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "code")) (EVar "None")) (EVar "msg")))
 (DTypeSig true "pushTypeErrorHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorHelp" ((PVar "mctx") (PVar "code") (PVar "msg") (PVar "help")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None")) (EVar "TcAlone"))))
+(DTypeSig true "pushTypeErrorBehind" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Behind") (TyCon "Unit"))))))))
+(DFunDef false "pushTypeErrorBehind" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg") (PVar "help") (PVar "behind")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None")) (EVar "behind"))))
 (DTypeSig true "pushTypeErrorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EApp (EApp (EVar "recordOncePerBinding") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")) (EVar "TcAlone"))))
 (DTypeSig true "recordOncePerBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))

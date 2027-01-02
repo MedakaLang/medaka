@@ -2,7 +2,7 @@ backend.core_validate	1
 driver.cc_version	1
 driver.diagnostics	1
 driver.emitter_stamp	1
-driver.interface_files	5
+driver.interface_files	6
 driver.load_records	1
 driver.pass_cache	1
 driver.run_envelope	3
@@ -39,12 +39,13 @@ tools.printer_decl	1
 tools.printer_pieces	3
 tools.printer_spans	1
 tools.probe_backend	1
-tools.probe_transcript	4
+tools.probe_transcript	5
 tools.prop_runner	5
 tools.refindex_prelude	2
 tools.repl	3
 tools.target_parse	2
 tools.test_record	1
+tools.test_seed	1
 tools.test_trees	1
 types.module_interface	1
 types.prelude_elab	1

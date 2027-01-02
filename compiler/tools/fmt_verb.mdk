@@ -19,8 +19,8 @@ import support.cli_targets.{expandLintTarget}
 -- Only `--write` changes a file.  A bare `medaka fmt` is `--check`: it names the files
 -- that are not formatted and exits 1 if there are any, like `gofmt -l`.  That default
 -- holds for one file, several and a directory, where `--stdout` takes exactly one file.
--- `--write` always says what it did (`fmtWriteSummaryLine`), so a write is never
--- silent.
+-- `--write` always says what it did: the path of each file written, and for several
+-- targets how many there were (`fmtWriteSummaryLine`).
 export
 fmtHelpText : String
 fmtHelpText = stringConcat [
@@ -33,8 +33,10 @@ fmtHelpText = stringConcat [
   "  --check      explicit form of the default\n",
   "  --stdout     print the formatted result to stdout (single file only);\n",
   "               never writes\n",
-  "  --write, -w  rewrite the file(s) in place and print a one-line summary\n",
-  "               (\"formatted N file(s)\" / \"already formatted\")\n", "\n",
+  "  --write, -w  rewrite the file(s) in place; print \"formatted <path>\" for\n",
+  "               each file rewritten and, for several, a last line with the\n",
+  "               count (\"formatted N file(s)\" / \"already formatted\")\n",
+  "\n",
   "A path may be a file or a directory (recursively expanded; dotfiles and\n",
   "dot-dirs are skipped).\n"
 ]
@@ -177,7 +179,12 @@ fmtOneReport mode file = match readForFmt mode file
                 Err msg =>
                   ePutStrLn "\{file}: \{hostTextAt file msg}"
                   (True, False)
-                Ok _ => (False, True)
+                Ok _ =>
+                  putStrLn (wroteLine file)
+                  (False, True)
+
+wroteLine : String -> String
+wroteLine file = "formatted \{file}"
 
 -- What `fmt --write` says in place of rewriting [file] with text that does
 -- not parse.
@@ -239,4 +246,4 @@ fmtOne mode file = match readForFmt mode file
               Some fault => dieMsg (fmtFaultLine file fault)
               None => match rewriteSource file src formatted
                 Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
-                Ok _ => putStrLn "formatted 1 file"
+                Ok _ => putStrLn (wroteLine file)

@@ -1,0 +1,172 @@
+-- compiler/tools/doc_names.mdk — `medaka doc --check`: the names a module's doc
+-- comments write in backticks, held to what a reader of its page can see.
+--
+-- A page shows its own headings and signatures, the prelude's (`core` and `runtime`),
+-- and the library's modules, which a dotted name opens with.  A backticked name that
+-- is none of these leads nowhere.  The pages are read as rendered Markdown, so the
+-- check sees what the reader does.
+
+import char.{isAlphaAscii, isLowerAscii}
+import support.char.{isIdentChar}
+import set as S
+import set.{Set}
+import list.{get}
+import string.{fromChars, lines, split, startsWith, stripPrefix, take, words}
+
+-- A name on a page that the page does not show, and the heading it stands under.
+public export data NameFault = NameFault {
+  written : String,
+  entry : String,
+  qualifier : Option String,
+} deriving (Eq, Debug)
+
+export
+faultText : NameFault -> String
+faultText fault = match fault.qualifier
+  None =>
+    "`\{fault.written}` under `\{fault.entry}` names nothing visible on the page"
+  Some q =>
+    "`\{fault.written}` under `\{fault.entry}` qualifies with `\{q}`, which is neither a stdlib module nor visible on the page"
+
+-- What every page may name: the language's own words, the library's [modules] with the
+-- directories they are in, and what the pages of the [prelude] modules declare.
+export
+namesEverywhere : List String -> List String -> Set String
+namesEverywhere modules prelude =
+  S.fromList
+    (languageWords
+      ++ modules
+      ++ flatMap directoryOf modules
+      ++ flatMap (declaredOn << pageParts) prelude)
+
+languageWords : List String
+languageWords = [
+  "match", "if", "then", "else", "let", "in", "data", "type", "impl",
+  "interface", "import", "export", "public", "deriving", "where", "do", "defer",
+  "extern", "prop", "test", "newtype", "True", "False", "not", "otherwise",
+  "main", "Int", "Float", "String", "Bool", "Char", "Unit", "List", "Array",
+  "Ref", "Option", "Result", "Effect", "Type"
+]
+
+directoryOf : String -> List String
+directoryOf moduleId = match split "." moduleId
+  [dir, _] => [dir]
+  _ => []
+
+-- The faults of the [page] of a module, in the page's order.  [excused] are spans its
+-- prose may quote all the same.
+export
+pageFaults : Set String -> List String -> String -> List NameFault
+pageFaults everywhere excused page =
+  let parts = pageParts page
+  let shown = S.fromList (excused ++ flatMap shownBy parts)
+  let known name = S.has name shown || S.has name everywhere
+  go known (S.fromList excused) "(module)" parts
+  where
+    go _ _ _ [] = []
+    go known quoted _ ((Heading span) :: rest) = go known quoted span rest
+    go known quoted entry ((Code _) :: rest) = go known quoted entry rest
+    go known quoted entry ((Prose line) :: rest) =
+      filterMap (faultOf known quoted entry) (spansOf line)
+        ++ go known quoted entry rest
+
+-- A single name with no lower-case letter is a constant of some other text.
+faultOf : (String -> Bool) -> Set String -> String -> String -> Option NameFault
+faultOf known quoted entry written
+  | S.has written quoted = None
+  | otherwise = match split "." written
+    [name] if isName name && any isLowerAscii (toList (stringToChars name)) =>
+      if known name then
+        None
+      else
+        Some NameFault { written = written, entry = entry, qualifier = None }
+    q :: _ :: _ if all isName (split "." written) =>
+      if known q then
+        None
+      else
+        Some NameFault { written = written, entry = entry, qualifier = Some q }
+    _ => None
+
+isName : String -> Bool
+isName s = match toList (stringToChars s)
+  [] => False
+  c :: rest => (isAlphaAscii c || c == '_') && all isIdentChar rest
+
+-- ── the parts of a page ─────────────────────────────────────────────────────
+
+-- A heading that names an entry, a line of a signature block, and a line of prose.
+data Part = Heading String | Code String | Prose String
+
+-- The lines of an example, which is a block with a language, are no part, nor is the
+-- line of an interface's implementors: the generator writes it, and it links types of
+-- other modules to their pages.
+pageParts : String -> List Part
+pageParts page = outside (lines page)
+  where
+    outside [] = []
+    outside (l :: rest) = match stripPrefix "```" l
+      Some "" => inside Code rest
+      Some _ => skipped rest
+      None => match headingSpan l
+        Some span => Heading span :: outside rest
+        None if startsWith "#" l || startsWith "Implemented by: " l =>
+          outside rest
+        None => Prose l :: outside rest
+    inside _ [] = []
+    inside part (l :: rest)
+      | startsWith "```" l = outside rest
+      | otherwise = part l :: inside part rest
+    skipped [] = []
+    skipped (l :: rest)
+      | startsWith "```" l = outside rest
+      | otherwise = skipped rest
+
+-- The code span that opens a heading below the page's own.
+headingSpan : String -> Option String
+headingSpan l = match words l
+  hashes :: first :: _ if startsWith "##" hashes && startsWith "`" first =>
+    get 1 (split "`" l)
+  _ => None
+
+-- The text of each closed `code span` of a line.
+spansOf : String -> List String
+spansOf l = outside (split "`" l)
+  where
+    outside (_ :: span :: rest@(_ :: _)) =
+      if span == "" then outside rest else span :: outside rest
+    outside _ = []
+
+firstWord : String -> String
+firstWord s = option "" identity (get 0 (words s))
+
+-- What a page shows to its own prose.
+shownBy : Part -> List String
+shownBy (Heading span) = [firstWord span]
+shownBy (Code l) = namesIn l
+shownBy (Prose _) = []
+
+-- What a prelude page declares to every other: its entries, the types and
+-- constructors of its signatures, and the methods.
+declaredOn : List Part -> List String
+declaredOn parts = flatMap declared parts
+  where
+    declared (Heading span) = [firstWord span]
+    declared (Code l) = filter startsUpper (namesIn l) ++ methodOf l
+    declared (Prose _) = []
+
+startsUpper : String -> Bool
+startsUpper s = take 1 s >= "A" && take 1 s <= "Z"
+
+methodOf : String -> List String
+methodOf l = match stripPrefix "  " l
+  Some rest => match namesIn rest
+    name :: _ if startsWith "\{name} : " rest => [name]
+    _ => []
+  None => []
+
+-- The runs of name characters of a line.
+namesIn : String -> List String
+namesIn l =
+  words
+    (fromChars
+      (map (c => if isIdentChar c then c else ' ') (toList (stringToChars l))))

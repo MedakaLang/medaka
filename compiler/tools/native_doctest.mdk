@@ -80,12 +80,14 @@ import tools.probe_transcript.{
   sentinelLine,
   spliceAfter,
   tagsInOrder,
+  timedOutText,
   valuePrintExprWith,
   withRegions,
   withTarget,
 }
 import tools.doctest.{
   Example,
+  ExResult(..),
   RunResult,
   DoctestBatch(..),
   buildDetailsFrom,
@@ -174,13 +176,14 @@ runNativeDoctests subject batch =
 nativeRendered : ProbeSubject ->
   List Example ->
   List (Result String (List Decl)) ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 nativeRendered (subject@(ProbeSubject backend target tsrc)) examples synthResults =
   let probed = probedSource target tsrc
   match makeTempDir ()
     Err e =>
       Err
-        "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
+        (Unbuilt
+          "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}")
     Ok tmpDir =>
       -- The nonce is drawn HERE, before the probe source is written, so it
       -- reaches `runInTmp` in time to land in the generated code the target's
@@ -223,7 +226,7 @@ runInTmp : ProbeSubject ->
   List (Result String (List Decl)) ->
   String ->
   String ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 runInTmp (ProbeSubject backend target tsrc) examples synthResults tmpDir nonce =
   let probe = DoctestProbe {
     dpBackend = backend,
@@ -243,14 +246,16 @@ runInTmp (ProbeSubject backend target tsrc) examples synthResults tmpDir nonce =
     spTmpDir = tmpDir,
     spLinks = probeLinksLibraries backend,
   }
-    Err (TargetPackages fault) => Err fault
+    Err (TargetPackages fault) => Err (Unbuilt fault)
     Err (ScratchFailure e) =>
       Err
-        "\{probeLabel backend} doctest runner: could not create the scratch manifest: \{e}"
+        (Unbuilt
+          "\{probeLabel backend} doctest runner: could not create the scratch manifest: \{e}")
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
         Err
-          "\{probeLabel backend} doctest runner: could not write the scratch manifest: \{hostText e}"
+          (Unbuilt
+            "\{probeLabel backend} doctest runner: could not write the scratch manifest: \{hostText e}")
       Ok _ => writeAndRun probe True synthResults
 
 -- One file's doctest probe: what it is a probe of, where it is written and
@@ -273,7 +278,7 @@ data DoctestProbe = DoctestProbe {
 writeAndRun : DoctestProbe ->
   Bool ->
   List (Result String (List Decl)) ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 writeAndRun probe mayRetry synthResults =
   let section = doctestSection probe.dpNonce probe.dpExamples synthResults
   let source = probeSource probe.dpSource section
@@ -288,14 +293,15 @@ writeAndRun probe mayRetry synthResults =
   match writeFile probe.dpEntry source
     Err e =>
       Err
-        "\{probeLabel probe.dpBackend} doctest runner: could not write the probe source: \{hostText e}"
+        (Unbuilt
+          "\{probeLabel probe.dpBackend} doctest runner: could not write the probe source: \{hostText e}")
     Ok _ => buildAndRun written source mayRetry synthResults
 
 buildAndRun : DoctestProbe ->
   String ->
   Bool ->
   List (Result String (List Decl)) ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 buildAndRun probe source mayRetry synthResults =
   let backend = probe.dpBackend
   let target = probe.dpTarget
@@ -316,7 +322,7 @@ buildAndRun probe source mayRetry synthResults =
         "\{probeLabel backend} doctest runner: \{probeBuildFailure backend paths probe.dpSplice target rep}"
       match blamedExamples probe source mayRetry rep
         Some blames => runWithout probe blames whole synthResults
-        None => Err whole
+        None => Err (Unbuilt whole)
     -- The report's notes are deliberately dropped on SUCCESS even though
     -- MEDAKA_KEEP_IR=1 can still force this runner to keep IR
     -- (effectiveKeepIr ORs the env var in regardless of the False passed
@@ -332,7 +338,8 @@ buildAndRun probe source mayRetry synthResults =
       match run []
         Err e =>
           Err
-            "\{probeLabel backend} doctest runner: could not run the compiled probe: \{e}"
+            (Errored
+              "\{probeLabel backend} doctest runner: could not run the compiled probe: \{e}")
         Ok ran =>
           doctestRendered
             backend
@@ -369,7 +376,7 @@ runWithout : DoctestProbe ->
   M.Map Int String ->
   String ->
   List (Result String (List Decl)) ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 runWithout probe blames whole synthResults =
   let kept = mapWithIndex (unlessBlamed blames) synthResults
   let others =
@@ -378,7 +385,7 @@ runWithout probe blames whole synthResults =
     else
       Ok (map (_ => Err "not built") kept)
   match others
-    Err _ => Err whole
+    Err _ => Err (Unbuilt whole)
     Ok rendered => Ok (mapWithIndex (blameAt probe blames) rendered)
 
 unlessBlamed : M.Map Int String ->
@@ -485,7 +492,7 @@ doctestRendered : ProbeBackend ->
   List (Result String (List Decl)) ->
   (Int, String, String) ->
   ProbeRun ->
-  <IO> Result String (List (Result String String))
+  <IO> Result ExResult (List (Result String String))
 doctestRendered backend nonce examples synthResults ran rerun =
   resumeAfter
     (examplesEnded backend nonce)
@@ -502,7 +509,7 @@ examplesEnded : ProbeBackend ->
   Int ->
   List (Example, Result String (List Decl)) ->
   (Int, String, String) ->
-  Result String (List (Result String String), Option Int)
+  Result ExResult (List (Result String String), Option Int)
 examplesEnded backend nonce first items (code, out, errOut) =
   let (examples, synthResults) = unzip items
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl out)
@@ -513,7 +520,7 @@ examplesEnded backend nonce first items (code, out, errOut) =
       find (endedIn chunks) [first..first + length items],
     )
   else
-    Err (forgedTranscript backend)
+    Err (Errored (forgedTranscript backend))
 
 -- Whether the run ended in example [i]: it started and its value is not complete.
 endedIn : List Chunk -> Int -> Bool
@@ -612,7 +619,8 @@ doctestRegions nonce examples synthResults start = go 0 start examples synthResu
 runnerName : String -> Int -> String
 runnerName nonce i = "__ndr_\{probeNameNonce nonce}_\{intToString i}__"
 
--- Per example, a runner: the sentinel, the example run, the value's sentinel,
+-- Per example, a runner: the sentinel, written out at once so that a probe killed
+-- in the example leaves the values before it, the example run, the value's sentinel,
 -- the value, then the next example's runner.  The runner after the last example
 -- writes the end tag, and that of an example with no binding only calls the next.
 -- The example runs before the value's sentinel, so whatever it prints
@@ -640,6 +648,7 @@ runnerLines nonce i (ex :: rest) ((Ok _) :: srRest) =
   [
       "\{runnerName nonce i} _ =",
       "  let _ = \{print} \"\{sentinel (intToString i)}\"",
+      "  let _ = \{runtimeAlias nonce}.flushOut ()",
       "  let \{resultName nonce i} = \{probeBindingName nonce i} ()",
       "  let _ = \{print} \"\\n\{sentinel (valueTag i)}\"",
     ]
@@ -666,8 +675,10 @@ valueLines nonce i ex = match exampleExpected ex
 -- The error of an example whose chunk is missing or not closed by the next
 -- sentinel.  A value printed in full before the probe died is still judged.
 abortNote : ProbeBackend -> Int -> String -> String
-abortNote backend code errOut =
-  "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{abortDetail errOut}"
+abortNote backend code errOut = match timedOutText (abortLine (splitNl errOut))
+  Some text => text
+  None =>
+    "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{abortDetail errOut}"
 
 -- The line of the probe's stderr that says why it stopped, when it has one.
 abortDetail : String -> String

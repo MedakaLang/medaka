@@ -90,11 +90,26 @@ has to be Python" for the one way through.
 | one text, there once | `replaceOnce old new` |
 | several, each there once, in order | `replaceEach [(old, new), ...]` |
 | a text there `n` times, all replaced | `replaceExactly n old new`; `replaceExactly 0` asserts it is absent |
+| a word, and no longer word that holds it | `replaceWordExactly n old new` |
+| lines 10 to 14, when line 10 is the text expected | `replaceLines 10 14 "text of line 10" new`; `""` deletes them |
 | text put beside an anchor that is there once | `insertAfter anchor new`, `insertBefore anchor new` |
 | a block between two markers | `cutBetween start end`, then join the parts |
 | one file | `fs.editFile path f` |
 | several files, all written or none | `fs.editFiles [(path, f), ...]` |
+| an edited copy at another path | `fs.copyFile from to`, then `editFile to f` |
 | two steps on one text | a `do` block: `s => do`, `a <- replaceOnce ... s`, `replaceOnce ... a` |
+
+A whole declaration is edited by its name, not by its text, so `fmt` may have laid it
+out in any way. Its signature, clauses, attributes and the comment above it are taken
+together; a name the file does not declare writes nothing:
+
+```sh
+./medaka codemod delete-decl --name walkUp,probe --write <abs path>.mdk
+./medaka codemod replace-decl --name walkUp --text "$(cat new.mdk)" --write <abs path>.mdk
+```
+
+Without `--write` they only say which files would change. Then run `medaka_check`, which
+names each use of what was deleted. A name is changed everywhere by `medaka_rename`.
 
 A failed edit says where the old text nearly is: the lines of each occurrence when
 there are several, and when there is none the line where its first lines are and the

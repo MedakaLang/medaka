@@ -799,6 +799,13 @@ it, and each line can be overturned.
   sandbox whatever runs its parent.
 - **The static system is unchanged.** Rows, authorities and the solver are as
   they were.
+- **A path through a link that leads to nothing** is judged by the runtime as
+  §14 says ("A link that leads to no file"), and the kernel profile follows
+  only in part. A profile's rule names what is there when the run starts. So a
+  read element that leads to nothing then has no rule, unless a `FileWrite`
+  element admits the place it points at: the runtime admits a read there once
+  the place is made, and the kernel refuses it (`EACCES`). Nor does the kernel
+  know that a link was pointed elsewhere: that refusal is the runtime's alone.
 
 ## 14. The file check, rebuilt on a held directory
 
@@ -939,7 +946,13 @@ opened the same way.
 
 **Several authorities.** A call under a grant and under bounds is admitted when
 each admits it. The grant is asked first and then the bounds from the
-innermost out, as today, and the first to refuse is the one a refusal names.
+innermost out. A refusal by text (step 1), or by an element spelt with no link
+of its own, rests on nothing outside that element: the first authority to give
+one is the one the refusal names, and ends the asking. Any other refusal rests
+on where an element's own links lead, which for an inner authority can be a
+place that an outer one does not admit. So the outer ones are asked too, and
+the refusal names the outermost that refuses: the same one, with the same text,
+whatever stands at that place (#6338).
 Each gives a place, and the places must be the same: the same name in
 the same directory (`st_dev`, `st_ino`), or the same file where one of them
 is a directory by itself. The call is then made
@@ -965,10 +978,12 @@ whether a file exists, is judged by where the link points:
   absent is an absent file. The call is not made and fails with `ENOENT`, as
   a failure of the walk does, so a refusal by any other authority still comes
   first. A target that leaves is refused as any link out is.
-- Under an exact element at the link itself there is no directory to stay
-  beneath. The place the link points at is read when the element is fixed
-  (`pointed`: the canonical form of the target's directory, and its last
-  name), and a read is at that place. It is `ENOENT` while nothing is there
+- An exact element, and the directory of a pattern, can itself lead to nothing
+  through a link, at its last name or above it (`cur/f` and `cur/*`, with
+  `cur` a link to a directory that was removed, #6210). There is no directory
+  to stay beneath. The place the path points at is read when the element is
+  fixed (`pointed`: each link with no target replaced by its target, and the
+  canonical form of the result), and a read is at that place. It is `ENOENT` while nothing is there
   and the link still points there, the file once one is made, and a refusal
   when the link has been pointed elsewhere since. So a read under an exact
   grant at a link reaches the link's target wherever it is, as it does when
@@ -982,8 +997,19 @@ whether a file exists, is judged by where the link points:
   come to name another place or a file, and also one whose reading fails for
   another reason though its link was not touched, where the system has an
   error of its own (a directory on the way replaced by a file, `ENOTDIR`; a
-  target with a `..` after an absent name, `ENOENT`). An exact element
+  target with a `..` after an absent name, `ENOENT`). An element
   answers "no file" for no path but one that names its place now.
+- That refusal is one text, "is outside the granted authority", whether or
+  not anything is at the new place, and the same for an element that led to
+  nothing when it was fixed: what it led to then can be outside the bounds
+  around it, and is not told apart either.
+- Not closed: a link whose target goes out of a bound and comes back in
+  (`../out/d/../../in/x`) leads to a place inside, if `out/d` is there. A
+  plain link `in/l` to `../out/d`, with `out/d` itself a link to `../in/kept`,
+  does the same with no `..` after the name outside. A
+  pattern around it refuses the link. But an element fixed while the link was
+  so, or a stream read through it, is admitted or not by whether `out/d` is
+  there, or by where it leads.
 - The check by canonical form (§5) admits the same place to a read under a
   bound, so a reader opened at the link once its target is there, and
   `canonicalizePath` of it, are held as the read is.
@@ -996,15 +1022,17 @@ whether a file exists, is judged by where the link points:
   element admits that place, and then the directory that holds it.
 - Every write through such a link is refused, before and after its target is
   there: the rule admits no write.
-- An exact element that led to nothing for another reason names no place and
-  keeps its refusal, for a read too (`MDK_WALK_UNRESOLVED`): a link to
+- An element that led to nothing for another reason names no place and
+  refuses a read too: a link to
   itself, a link through a file, a target with a `..` after an absent name. A
   call at a literal path is under such an element, since its own row is the
   path. An element that names a directory by its spelling (`link/`, `link/.`)
   at a link with no target is read as the link is. Under a pattern the walk has its own answer
   for each of these (the system's `ELOOP`, `ENOTDIR` or `ENOENT`), and the
   two are not made one here.
-- A path its canonical form judges (§5) keeps its refusal.
+- A path its canonical form judges (§5) is refused when it has none. That
+  refusal too names the outermost authority that refuses, and has the one
+  text.
 
 **Refusals** are `ENOTCAPABLE` with the path as the program wrote it and the
 authority, and never name a place outside the bound. A path that climbs out,

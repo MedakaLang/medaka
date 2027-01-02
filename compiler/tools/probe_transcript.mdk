@@ -158,16 +158,62 @@ export
 builtToken : String -> Option String
 builtToken line = sentTagOf "vm-probe-built " line
 
--- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
--- without the record this run was asked for.
+-- The arguments of an `env` that runs [assignmentsAndCommand] with the run's seed
+-- and without the record this run was asked for.
+export
+seededWords : List String -> <IO> List String
+seededWords assignmentsAndCommand =
+  seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
+
+-- `env` run with [assignmentsAndCommand], as `seededWords` completes it.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  let words = seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
-  if !emptyInputRef then
-    runCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
-  else
-    runCommand "env" words
+  let words = seededWords assignmentsAndCommand
+  let (program, arguments) =
+    if !emptyInputRef then
+      boundCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
+    else
+      boundCommand "env" words
+  runCommand program arguments
+
+-- [program] and its [arguments] as a command that dies when this process does,
+-- however this one ends, on a system that offers that (Linux, with util-linux).
+-- Elsewhere the command as it is, which then outlives a killed run.
+export
+boundCommand : String -> List String -> (String, List String)
+boundCommand program arguments =
+  ("sh", ["-c", boundScript, "sh", program] ++ arguments)
+
+boundScript : String
+boundScript =
+  """
+if setpriv --pdeathsig KILL true 2>/dev/null; then
+  exec setpriv --pdeathsig KILL "$@"
+fi
+exec "$@"
+"""
+
+-- The seconds a test may run before it is stopped (`--timeout`): one limit per run,
+-- as the seed is.
+export
+testTimeoutRef : Ref (Option Int)
+testTimeoutRef = Ref None
+
+-- The last line of the standard error of a program stopped at the limit.
+export
+timedOutLine : Int -> String
+timedOutLine seconds =
+  "\{timedOutLead}still running after \{intToString seconds} s (--timeout \{intToString seconds})"
+
+timedOutLead : String
+timedOutLead = "medaka test: timed out: "
+
+-- What a report says of a program stopped at the limit, from the line that says why
+-- it ended (`abortLine`); `None` for any other end.
+export
+timedOutText : String -> Option String
+timedOutText line = map ("timed out: " ++ _) (stripPrefix timedOutLead line)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -528,11 +574,13 @@ firstNonEmptyLine (l :: rest)
 -- line that is not blank stands in.
 export
 abortLine : List String -> String
-abortLine stderrLines =
-  match (last
-    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
-    Some line => trimAscii line
-    None => firstNonEmptyLine stderrLines
+abortLine stderrLines = match last stderrLines
+  Some line if startsWith timedOutLead line => line
+  _ =>
+    match (last
+      (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
+      Some line => trimAscii line
+      None => firstNonEmptyLine stderrLines
 
 -- What a target's own top-level `main` is renamed to inside a probe.  It is
 -- a unit function, not a value: a top-level value other than `main` must have

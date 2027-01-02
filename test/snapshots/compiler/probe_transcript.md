@@ -1,5 +1,5 @@
 # META
-source_lines=738
+source_lines=786
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -162,16 +162,62 @@ export
 builtToken : String -> Option String
 builtToken line = sentTagOf "vm-probe-built " line
 
--- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
--- without the record this run was asked for.
+-- The arguments of an `env` that runs [assignmentsAndCommand] with the run's seed
+-- and without the record this run was asked for.
+export
+seededWords : List String -> <IO> List String
+seededWords assignmentsAndCommand =
+  seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
+
+-- `env` run with [assignmentsAndCommand], as `seededWords` completes it.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  let words = seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
-  if !emptyInputRef then
-    runCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
-  else
-    runCommand "env" words
+  let words = seededWords assignmentsAndCommand
+  let (program, arguments) =
+    if !emptyInputRef then
+      boundCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
+    else
+      boundCommand "env" words
+  runCommand program arguments
+
+-- [program] and its [arguments] as a command that dies when this process does,
+-- however this one ends, on a system that offers that (Linux, with util-linux).
+-- Elsewhere the command as it is, which then outlives a killed run.
+export
+boundCommand : String -> List String -> (String, List String)
+boundCommand program arguments =
+  ("sh", ["-c", boundScript, "sh", program] ++ arguments)
+
+boundScript : String
+boundScript =
+  """
+if setpriv --pdeathsig KILL true 2>/dev/null; then
+  exec setpriv --pdeathsig KILL "$@"
+fi
+exec "$@"
+"""
+
+-- The seconds a test may run before it is stopped (`--timeout`): one limit per run,
+-- as the seed is.
+export
+testTimeoutRef : Ref (Option Int)
+testTimeoutRef = Ref None
+
+-- The last line of the standard error of a program stopped at the limit.
+export
+timedOutLine : Int -> String
+timedOutLine seconds =
+  "\{timedOutLead}still running after \{intToString seconds} s (--timeout \{intToString seconds})"
+
+timedOutLead : String
+timedOutLead = "medaka test: timed out: "
+
+-- What a report says of a program stopped at the limit, from the line that says why
+-- it ended (`abortLine`); `None` for any other end.
+export
+timedOutText : String -> Option String
+timedOutText line = map ("timed out: " ++ _) (stripPrefix timedOutLead line)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -532,11 +578,13 @@ firstNonEmptyLine (l :: rest)
 -- line that is not blank stands in.
 export
 abortLine : List String -> String
-abortLine stderrLines =
-  match (last
-    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
-    Some line => trimAscii line
-    None => firstNonEmptyLine stderrLines
+abortLine stderrLines = match last stderrLines
+  Some line if startsWith timedOutLead line => line
+  _ =>
+    match (last
+      (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
+      Some line => trimAscii line
+      None => firstNonEmptyLine stderrLines
 
 -- What a target's own top-level `main` is renamed to inside a probe.  It is
 -- a unit function, not a value: a top-level value other than `main` must have
@@ -770,8 +818,22 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "builtLine" ((PVar "token")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-probe-built ")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString ""))))
 (DTypeSig true "builtToken" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtToken" ((PVar "line")) (EApp (EApp (EVar "sentTagOf") (ELit (LString "vm-probe-built "))) (EVar "line")))
+(DTypeSig true "seededWords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "seededWords" ((PVar "assignmentsAndCommand")) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EApp (EVar "seededWords") (EVar "assignmentsAndCommand"))) (DoLet false false (PTuple (PVar "program") (PVar "arguments")) (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "boundCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "boundCommand") (ELit (LString "env"))) (EVar "words")))) (DoExpr (EApp (EApp (EVar "runCommand") (EVar "program")) (EVar "arguments")))))
+(DTypeSig true "boundCommand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "boundCommand" ((PVar "program") (PVar "arguments")) (ETuple (ELit (LString "sh")) (EBinOp "++" (EListLit (ELit (LString "-c")) (EVar "boundScript") (ELit (LString "sh")) (EVar "program")) (EVar "arguments"))))
+(DTypeSig false "boundScript" (TyCon "String"))
+(DFunDef false "boundScript" () (ELit (LString "if setpriv --pdeathsig KILL true 2>/dev/null; then\n  exec setpriv --pdeathsig KILL \"$@\"\nfi\nexec \"$@\"\n")))
+(DTypeSig true "testTimeoutRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "testTimeoutRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "timedOutLine" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "timedOutLine" ((PVar "seconds")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "timedOutLead"))) (ELit (LString "still running after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "seconds")))) (ELit (LString " s (--timeout "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "seconds")))) (ELit (LString ")"))))
+(DTypeSig false "timedOutLead" (TyCon "String"))
+(DFunDef false "timedOutLead" () (ELit (LString "medaka test: timed out: ")))
+(DTypeSig true "timedOutText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "timedOutText" ((PVar "line")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "timed out: ")) (EVar "$sec$s")))) (EApp (EApp (EVar "stripPrefix") (EVar "timedOutLead")) (EVar "line"))))
 (DTypeSig false "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -863,7 +925,7 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EVar "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
+(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EVar "stderrLines")) (arm (PCon "Some" (PVar "line")) ((GBool (EApp (EApp (EVar "startsWith") (EVar "timedOutLead")) (EVar "line")))) (EVar "line")) (arm PWild () (EMatch (EApp (EVar "last") (EApp (EApp (EVar "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))))
 (DTypeSig false "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig false "freshMainName" (TyFun (TyCon "String") (TyCon "String")))
@@ -950,8 +1012,22 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "builtLine" ((PVar "token")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-probe-built ")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString ""))))
 (DTypeSig true "builtToken" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtToken" ((PVar "line")) (EApp (EApp (EVar "sentTagOf") (ELit (LString "vm-probe-built "))) (EVar "line")))
+(DTypeSig true "seededWords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "seededWords" ((PVar "assignmentsAndCommand")) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EApp (EVar "seededWords") (EVar "assignmentsAndCommand"))) (DoLet false false (PTuple (PVar "program") (PVar "arguments")) (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "boundCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "boundCommand") (ELit (LString "env"))) (EVar "words")))) (DoExpr (EApp (EApp (EVar "runCommand") (EVar "program")) (EVar "arguments")))))
+(DTypeSig true "boundCommand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "boundCommand" ((PVar "program") (PVar "arguments")) (ETuple (ELit (LString "sh")) (EBinOp "++" (EListLit (ELit (LString "-c")) (EVar "boundScript") (ELit (LString "sh")) (EVar "program")) (EVar "arguments"))))
+(DTypeSig false "boundScript" (TyCon "String"))
+(DFunDef false "boundScript" () (ELit (LString "if setpriv --pdeathsig KILL true 2>/dev/null; then\n  exec setpriv --pdeathsig KILL \"$@\"\nfi\nexec \"$@\"\n")))
+(DTypeSig true "testTimeoutRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "testTimeoutRef" () (EApp (EVar "Ref") (EVar "None")))
+(DTypeSig true "timedOutLine" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "timedOutLine" ((PVar "seconds")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "timedOutLead"))) (ELit (LString "still running after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "seconds")))) (ELit (LString " s (--timeout "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "seconds")))) (ELit (LString ")"))))
+(DTypeSig false "timedOutLead" (TyCon "String"))
+(DFunDef false "timedOutLead" () (ELit (LString "medaka test: timed out: ")))
+(DTypeSig true "timedOutText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "timedOutText" ((PVar "line")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "timed out: ")) (EVar "$sec$s")))) (EApp (EApp (EVar "stripPrefix") (EVar "timedOutLead")) (EVar "line"))))
 (DTypeSig false "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -1043,7 +1119,7 @@ applyEdit _ (UnitArg _ col) l =
 (DFunDef false "firstNonEmptyLine" ((PList)) (ELit (LString "")))
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
+(DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EVar "stderrLines")) (arm (PCon "Some" (PVar "line")) ((GBool (EApp (EApp (EVar "startsWith") (EVar "timedOutLead")) (EVar "line")))) (EVar "line")) (arm PWild () (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))))
 (DTypeSig false "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
 (DTypeSig false "freshMainName" (TyFun (TyCon "String") (TyCon "String")))

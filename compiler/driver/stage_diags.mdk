@@ -110,7 +110,7 @@ diagOfTypeError (TcDiag code _ loc msg help fix behind) =
 
 placesOf : (TcDiag -> Diag) -> Behind -> Places
 placesOf toDiag (TcAlsoAt clause others) = AlsoAt clause (map toDiag others)
-placesOf _ (TcClash _) = Alone
+placesOf _ (TcClash _ | TcRowLeak _ | TcRowsDiffer _ _ | TcPastRoots _) = Alone
 placesOf _ TcAlone = Alone
 
 fixOfLocRepl : (Loc, String) -> Fix

@@ -186,11 +186,11 @@ diagNode (TcDiag code severity loc message help fix behind) =
       ]
       ++ placesNodes behind)
 
--- The other places of a folded report.  The types of a clash are for the fold of the
--- module's own check, which is over, so they are not kept.
+-- The other places of a folded report.  What a report was made from is read by the
+-- module's own check, which is over, so it is not kept.
 placesNodes : Behind -> List SExp
 placesNodes (TcAlsoAt clause others) = [SAtom clause, listSExp diagNode others]
-placesNodes (TcClash _) = []
+placesNodes (TcClash _ | TcRowLeak _ | TcRowsDiffer _ _ | TcPastRoots _) = []
 placesNodes TcAlone = []
 
 -- The carried block's line: none for no diagnostics.
@@ -1015,7 +1015,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix"))) (EApp (EVar "placesNodes") (EVar "behind")))))
 (DTypeSig false "placesNodes" (TyFun (TyCon "Behind") (TyApp (TyCon "List") (TyCon "SExp"))))
 (DFunDef false "placesNodes" ((PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EListLit (EApp (EVar "SAtom") (EVar "clause")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "others"))))
-(DFunDef false "placesNodes" ((PCon "TcClash" PWild)) (EListLit))
+(DFunDef false "placesNodes" ((POr (PCon "TcClash" PWild) (PCon "TcRowLeak" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild))) (EListLit))
 (DFunDef false "placesNodes" ((PCon "TcAlone")) (EListLit))
 (DTypeSig true "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
 (DFunDef false "carriedText" ((PList)) (ELit (LString "")))
@@ -1187,7 +1187,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EBinOp "++" (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix"))) (EApp (EVar "placesNodes") (EVar "behind")))))
 (DTypeSig false "placesNodes" (TyFun (TyCon "Behind") (TyApp (TyCon "List") (TyCon "SExp"))))
 (DFunDef false "placesNodes" ((PCon "TcAlsoAt" (PVar "clause") (PVar "others"))) (EListLit (EApp (EVar "SAtom") (EVar "clause")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "others"))))
-(DFunDef false "placesNodes" ((PCon "TcClash" PWild)) (EListLit))
+(DFunDef false "placesNodes" ((POr (PCon "TcClash" PWild) (PCon "TcRowLeak" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild))) (EListLit))
 (DFunDef false "placesNodes" ((PCon "TcAlone")) (EListLit))
 (DTypeSig true "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
 (DFunDef false "carriedText" ((PList)) (ELit (LString "")))

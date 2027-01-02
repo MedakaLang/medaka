@@ -1,8 +1,8 @@
 running doctests in test/compiler_test_fixtures/user_arbitrary.mdk
-  ok   test/compiler_test_fixtures/user_arbitrary.mdk:20: isRed Red
-  ok   test/compiler_test_fixtures/user_arbitrary.mdk:22: isRed Green
-  ok   test/compiler_test_fixtures/user_arbitrary.mdk:31: wrapIsRed (Wrap Red)
-  ok   test/compiler_test_fixtures/user_arbitrary.mdk:33: wrapIsRed (Wrap Green)
+  ok   test/compiler_test_fixtures/user_arbitrary.mdk: isRed Red
+  ok   test/compiler_test_fixtures/user_arbitrary.mdk: isRed Green
+  ok   test/compiler_test_fixtures/user_arbitrary.mdk: wrapIsRed (Wrap Red)
+  ok   test/compiler_test_fixtures/user_arbitrary.mdk: wrapIsRed (Wrap Green)
 
 test/compiler_test_fixtures/user_arbitrary.mdk: 4/4 passed
 Testing "user generator is honored" [eval] ... OK (100 tests passed)

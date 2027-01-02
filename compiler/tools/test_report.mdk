@@ -21,11 +21,11 @@
 import tools.doctest.{
   Example, ExResult(..), NotRun, withoutPrinted, RunResult, Engine, engineName,
   doctestFailSuffix, printDoctestDetails, runDetails, runPassed, runFailed,
-  runErrors
+  runErrors, runUnrun, didNotRun, noVerdictText, notRunPart
 }
 import tools.prop_runner.{
   propResultName, propResultPassed, propResultDetail, propResultEngine,
-  propResultSeed, propResultCases
+  propResultSeed, propResultCases, propResultFailureKind, PropFailureKind(..)
 }
 import tools.test_pins_report.{
   rawTestPassed, GradedProp, GradedTest, gradedPropPassed, gradedTestPassed,
@@ -33,13 +33,14 @@ import tools.test_pins_report.{
   gradedPropStatus, gradedPropPinDetail, gradedTestStatus, gradedTestPinDetail
 }
 import support.util.{
-  listLen, joinNl, filterList, joinWith, lookupAssoc, splitNl
+  listLen, joinNl, filterList, isNonEmptyL, joinWith, lookupAssoc, splitNl
 }
-import string.{indexOf}
-import list.{somes}
+import string.{indexOf, splitOnce}
+import list.{somes, unique, uniqueBy}
 import json.{Json(..)}
-import tools.test_gate.{TestReportError}
+import tools.test_gate.{TestReportError, notRunLine}
 import tools.test_options.{Report(..)}
+import tools.test_seed.{seedBeforeSummary}
 
 -- The graded rows of one file that passed its gate.  [propLines] is the line of
 -- each property, by name (`tools.target_parse.targetPropLines`).
@@ -82,49 +83,157 @@ gradedRows outcome =
 export
 reportDoctests : Report -> String -> RunResult -> <IO> (Bool, Tally)
 reportDoctests report target result =
-  printDoctestDetails target (quietDoctestRows report (runDetails result))
-  let total = runPassed result + runFailed result + runErrors result
-  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
-  putStr (doctestFailSuffix result)
-  putStr "\n"
+  let unbuilt = toList (unbuiltReason (map snd (runDetails result)))
+  match unbuilt
+    [] => printDoctests report target result
+    _ => ()
   (
     runFailed result == 0 && runErrors result == 0,
     Tally {
       tallyPassed = runPassed result,
       tallyFailed = runFailed result + runErrors result,
-      tallyErrors = runErrors result,
+      tallyErrors = runErrors result - runUnrun result,
       tallyKnownRed = 0,
+      tallyNotRun = runUnrun result,
+      tallyUnbuilt = unbuilt,
     },
   )
+
+printDoctests : Report -> String -> RunResult -> <IO> Unit
+printDoctests report target result =
+  printDoctestDetails target (quietDoctestRows report (runDetails result))
+  let total = runPassed result + runFailed result + runErrors result
+  seedBeforeSummary (total - runPassed result - runUnrun result)
+  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
+  putStr (doctestFailSuffix result)
+  putStr "\n"
+
+-- Why a section's program did not build, when none of its [results] is anything
+-- else.  Such a section prints no rows: `printUnbuilt` gives the reason once for the
+-- file.
+unbuiltReason : List ExResult -> Option String
+unbuiltReason results = match traverse unbuiltText results
+  Some (reason :: _) => Some reason
+  _ => None
+
+unbuiltText : ExResult -> Option String
+unbuiltText (Unbuilt why) = Some why
+unbuiltText _ = None
+
+-- `unbuiltReason` of the `test` rows of one engine.  A row a pin expects to fail so
+-- is a verdict.
+unbuiltTests : List GradedTest -> Option String
+unbuiltTests rows
+  | any gradedTestPassed rows = None
+  | otherwise =
+    unbuiltReason
+      (map
+        (row =>
+          let (_, _, _, raw) = gradedTestRaw row
+          raw)
+        rows)
+
+-- `unbuiltReason` of the property rows.
+export
+unbuiltProps : List GradedProp -> Option String
+unbuiltProps rows
+  | any gradedPropPassed rows = None
+  | otherwise =
+    unbuiltReason
+      (map
+        (row =>
+          let raw = gradedPropRaw row
+          match propResultFailureKind raw
+            Some PropBuildError => Unbuilt (propResultDetail raw)
+            _ => Errored (propResultDetail raw))
+        rows)
+
+-- Why the programs that hold a report's tests did not build, each reason once.
+export
+unbuiltReasons : GradedReport -> List String
+unbuiltReasons graded =
+  let doctests =
+    filterMap
+      ((_, run) => unbuiltReason (map snd (runDetails run)))
+      graded.doctests
+  distinctReasons
+    (doctests
+      ++ toList (unbuiltProps graded.props)
+      ++ unbuiltTestReasons graded.tests)
+
+-- The reasons of the `test` rows, one for each engine whose program did not build.
+export
+unbuiltTestReasons : List GradedTest -> List String
+unbuiltTestReasons rows =
+  let engineOf row =
+    let (engine, _, _, _) = gradedTestRaw row
+    engine
+  let engines = unique (map engineOf rows)
+  filterMap (engine => unbuiltTests (gradedTestsForEngine engine rows)) engines
+
+-- Each section's runner puts its own name before what the build said, and the same
+-- fault stops them all: a reason that differs from an earlier one by that name alone
+-- is left out.
+distinctReasons : List String -> List String
+distinctReasons = uniqueBy (on (==) afterRunner)
+
+afterRunner : String -> String
+afterRunner reason = option reason snd (splitOnce " runner: " reason)
+
+-- Ends the report of a file with sections whose program did not build: each reason,
+-- and, when no test of the file ran, the line that says so in place of a count.
+-- Whether it printed that line.
+export
+printUnbuilt : String -> List Tally -> <IO> Bool
+printUnbuilt target tallies =
+  let whole = fold tallyAdd noTally tallies
+  match distinctReasons whole.tallyUnbuilt
+    [] => False
+    reasons =>
+      each (reason => putStrLn (indentVerdictMsg reason)) reasons
+      let none = whole.tallyNotRun == tallyRows whole
+      if none then putStrLn "\n\{notRunLine target "build failed"}"
+      none
 
 -- One phase's rows as the report's total line counts them: passed, failed
 -- (failures and errors), known-red.  They are the numbers `--json` `summary`
 -- carries, so the two cannot disagree.
--- `tallyErrors` counts the rows of `tallyFailed` that errored rather than
--- failed, so the total line can split them as each section's line does.
+-- `tallyErrors` and `tallyNotRun` count the rows of `tallyFailed` that errored and
+-- that did not run rather than failed, so the total line can split them as each
+-- section's line does.  `tallyUnbuilt` is why the phase's programs did not build.
 public export data Tally = Tally {
   tallyPassed : Int,
   tallyFailed : Int,
   tallyErrors : Int,
   tallyKnownRed : Int,
+  tallyNotRun : Int,
+  tallyUnbuilt : List String,
 }
 
 export
 noTally : Tally
-noTally =
-  Tally { tallyPassed = 0, tallyFailed = 0, tallyErrors = 0, tallyKnownRed = 0 }
+noTally = Tally {
+  tallyPassed = 0,
+  tallyFailed = 0,
+  tallyErrors = 0,
+  tallyKnownRed = 0,
+  tallyNotRun = 0,
+  tallyUnbuilt = [],
+}
 
 export
 tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f e k) (Tally p2 f2 e2 k2) = Tally {
-  tallyPassed = p + p2,
-  tallyFailed = f + f2,
-  tallyErrors = e + e2,
-  tallyKnownRed = k + k2,
+tallyAdd a b = Tally {
+  tallyPassed = a.tallyPassed + b.tallyPassed,
+  tallyFailed = a.tallyFailed + b.tallyFailed,
+  tallyErrors = a.tallyErrors + b.tallyErrors,
+  tallyKnownRed = a.tallyKnownRed + b.tallyKnownRed,
+  tallyNotRun = a.tallyNotRun + b.tallyNotRun,
+  tallyUnbuilt = a.tallyUnbuilt ++ b.tallyUnbuilt,
 }
 
 tallyRows : Tally -> Int
-tallyRows (Tally p f _ k) = p + f + k
+tallyRows t = t.tallyPassed + t.tallyFailed + t.tallyKnownRed
 
 -- Closes a report that shows more than one section, or one section under more
 -- than one engine: those print several summary lines, and a failure that
@@ -136,12 +245,14 @@ printTotalLine : List Engine -> String -> List Tally -> <IO> Unit
 printTotalLine engines target tallies =
   let shown = count (t => tallyRows t > 0) tallies
   let several = shown >= 2 || shown >= 1 && listLen engines >= 2
-  if several then
+  let unbuilt = any (t => isNonEmptyL t.tallyUnbuilt) tallies
+  if several || unbuilt then
     putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
 
 totalLineText : String -> Tally -> String
-totalLineText target (Tally p f e k) =
-  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix (f - e) e k
+totalLineText target t =
+  summaryLineText target totalKind t.tallyPassed (tallyRows t)
+    ++ totalLineSuffix t
 
 -- The `<target>: P/T passed` line: `plainKind` for one section's summary,
 -- `totalKind` for the closing total.
@@ -199,15 +310,19 @@ export
 propRowArrow : String
 propRowArrow = "] ... "
 
-totalLineSuffix : Int -> Int -> Int -> String
-totalLineSuffix 0 0 0 = ""
-totalLineSuffix f e k =
+totalLineSuffix : Tally -> String
+totalLineSuffix t =
+  let e = t.tallyErrors
+  let k = t.tallyKnownRed
+  let n = t.tallyNotRun
+  let f = t.tallyFailed - e - n
   let parts = [
-    if f > 0 || e == 0 then Some "\{intToString f} failed" else None,
+    if f > 0 || e + n == 0 then Some "\{intToString f} failed" else None,
     if e > 0 then Some "\{intToString e} errors" else None,
     if k > 0 then Some "\{intToString k} known-red" else None,
+    if n > 0 then Some "\{intToString n} not run" else None,
   ]
-  " (\{joinWith ", " (somes parts)})"
+  if f + e + k + n == 0 then "" else " (\{joinWith ", " (somes parts)})"
 
 -- The `<target>: properties P/T passed` line that closes the property phase,
 -- as the doctest and `test` phases close with theirs; under `--quiet` it is
@@ -216,6 +331,7 @@ export
 printPropSummary : String -> List GradedProp -> <IO> Unit
 printPropSummary _ [] = ()
 printPropSummary target rows =
+  seedBeforeSummary (cliCountFailedGradedProps rows)
   putStr
     ("\n"
       ++ summaryLineText
@@ -227,7 +343,8 @@ printPropSummary target rows =
     (gradedTestSummarySuffix
       (cliCountFailedGradedProps rows)
       0
-      (knownRedCountProps rows))
+      (knownRedCountProps rows)
+      0)
   putStr "\n"
 
 -- `told` is the long detail the rows above last printed in full, with the
@@ -340,14 +457,21 @@ gradedTestsForEngine engine (row :: rest) =
 -- `<f>: P/T passed[ (F failed, E errors)]` summary). Returns True iff every
 -- test passed.
 printGradedTestGroup : Report -> String -> List GradedTest -> <IO> Bool
-printGradedTestGroup report target rows =
+printGradedTestGroup report target rows = match unbuiltTests rows
+  Some _ => False
+  None => printGradedTestSection report target rows
+
+printGradedTestSection : Report -> String -> List GradedTest -> <IO> Bool
+printGradedTestSection report target rows =
   let passed = printGradedTestLines report target (quietTestRows report rows)
   let passedCount = cliCountPassedGradedTests rows
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
+  let notRun = gradedTestNotRunCount rows
   let total = listLen rows
+  seedBeforeSummary (failedCount + errorCount)
   putStr ("\n" ++ summaryLineText target plainKind passedCount total)
-  putStr (gradedTestSummarySuffix failedCount errorCount knownRed)
+  putStr (gradedTestSummarySuffix failedCount errorCount knownRed notRun)
   putStr "\n"
   passed
 
@@ -375,10 +499,9 @@ printGradedTestLines report target rows = go None rows
 -- test that printed it.  A file that does not build gives every one of its
 -- tests the same error, and the report prints it under the first only.
 toldAfter : Option (String, Int) -> Int -> ExResult -> Option (String, Int)
-toldAfter told line (Errored msg)
-  | isSome (toldLine told msg) = told
-  | otherwise = Some (msg, line)
-toldAfter told _ _ = told
+toldAfter told line raw = match noVerdictText raw
+  "" => told
+  msg => if isSome (toldLine told msg) then told else Some (msg, line)
 
 -- The line of the test above that printed `msg` in full, when one did.  A
 -- one-line error is as short as a pointer to it, so it is printed each time.
@@ -403,12 +526,23 @@ gradedTestHumanFailureCounts (row :: rest) =
         if gradedTestPassed row then (failed, errors) else (failed + 1, errors)
       Fail _ _ _ => (failed + 1, errors)
       Errored _ => (failed, errors + 1)
+      _ => (failed, errors)
 
-gradedTestSummarySuffix : Int -> Int -> Int -> String
-gradedTestSummarySuffix failed errors knownRed
-  | failed == 0 && errors == 0 && knownRed == 0 = ""
+-- The tests that did not run, which `gradedTestHumanFailureCounts` leaves out.
+export
+gradedTestNotRunCount : List GradedTest -> Int
+gradedTestNotRunCount rows =
+  count
+    (row =>
+      let (_, _, _, raw) = gradedTestRaw row
+      didNotRun raw && gradedTestStatus row /= "known-red")
+    rows
+
+gradedTestSummarySuffix : Int -> Int -> Int -> Int -> String
+gradedTestSummarySuffix failed errors knownRed notRun
+  | failed + errors + knownRed + notRun == 0 = ""
   | otherwise =
-    " (\{intToString failed} failed, \{intToString errors} errors, \{intToString knownRed} known-red)"
+    " (\{intToString failed} failed, \{intToString errors} errors, \{intToString knownRed} known-red\{notRunPart notRun})"
 
 gradedTestPinDetailText : GradedTest -> String
 gradedTestPinDetailText row = optionOr "" (gradedTestPinDetail row)
@@ -478,10 +612,17 @@ printTestVerdict target told line name result =
       putStrLn (indentVerdictMsg msg)
     Errored msg =>
       putStrLn "  FAIL \{loc}: \{name}"
-      putStrLn (indentVerdictMsg (erroredText target told msg))
+      putStrLn (indentVerdictMsg (erroredText target told result msg))
+    Unbuilt why =>
+      putStrLn "  NOT RUN \{loc}: \{name}"
+      putStrLn (indentVerdictMsg (erroredText target told result why))
+    Unrun why =>
+      putStrLn "  NOT RUN \{loc}: \{name}"
+      putStrLn (indentVerdictMsg (erroredText target told result why))
 
-erroredText : String -> Option (String, Int) -> String -> String
-erroredText target told msg = match toldLine told msg
+-- [msg], what [result] says of itself, or the test above that said the same.
+erroredText : String -> Option (String, Int) -> ExResult -> String -> String
+erroredText target told result msg = match toldLine told (noVerdictText result)
   Some first => "the same error as \{target}:\{intToString first}, above"
   None => msg
 

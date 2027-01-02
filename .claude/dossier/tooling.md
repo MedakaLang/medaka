@@ -4,8 +4,8 @@ Bare `medaka fmt <file>` (no flag) behaves like `--check` — reports files that
 formatted, exit 1 if any; it never writes.
 
 #1348 — the bare `medaka fmt <file>` form used to default to writing, silently, with no
-output. Fixed so `--write` is the only mutating mode and always prints a summary
-(`formatted N file(s)` / `already formatted`). `medaka fmt --help` (and `--help`/`-h` on any
+output. Fixed so `--write` is the only mutating mode and always says what it did
+(`formatted <path>` for each file, then a count; or `already formatted`). `medaka fmt --help` (and `--help`/`-h` on any
 subcommand) prints that subcommand's flags.
 
 Tree-cleanliness verified 2026-07-14: `sqlite/lib/varint.mdk` and `stdlib/byte_parser.mdk` both

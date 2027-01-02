@@ -206,6 +206,25 @@ test "brace-block if still reports its hint" =
     ))
     (hintSummary "main = if True { 1 } else { 0 }")
 
+inlineLetHint : Option (String, String)
+inlineLetHint = Some (
+  "P-PARSE",
+  "inline `let` requires `in`, as in `else let x = e in body`; for a multi-line body put `else` on its own line and indent the block",
+)
+
+test "a branch's `let` with no `in` is not judged inside a bracket that is never closed" =
+  let branch = "  if n > 1 then\n    let y = n + 1\n    y\n  else\n    n\n"
+  expectEach
+    (map
+      ((src, expected) => (src, expectEqual expected (hintSummary src)))
+      [
+        ("xs = [\n  \"a\"\n\nf n =\n\{branch}", None),
+        ("xs = g (h [1]\n\nf n =\n\{branch}\nys = [1]\n", None),
+        ("xs = [1]\n\nf n =\n\{branch}", None),
+        ("xs = [if a then let y = 1 else 2]\n", inlineLetHint),
+        ("f a = (if a then 1 else let y = 1)\ng = [\n", inlineLetHint),
+      ])
+
 caseArmsHint : Option (String, String)
 caseArmsHint = Some (
   "P-PARSE",

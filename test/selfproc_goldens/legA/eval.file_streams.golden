@@ -23,5 +23,5 @@ streamAnswer : Confined -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamIsOpen : Value <IO> -> Bool
 streamNamed : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-streamPaths : HashMap Int (Option String)
+streamPaths : HashMap Int (String, Option String)
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e

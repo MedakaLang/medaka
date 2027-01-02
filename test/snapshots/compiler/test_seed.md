@@ -74,25 +74,25 @@ abortEnvelopeTemplate _ =
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
     |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
 
--- Printed once after the summary of a run in which something failed; a green
--- run prints nothing.
+-- Printed once in a run in which something failed; a green run prints nothing.
 export
 printTestSeedLine : Unit -> <IO> Unit
 printTestSeedLine _ = match !testSeedRef
   Some n => putStrLn (testSeedLine n)
   None => ()
 
--- Passes [ok] through, printing the seed line first when the tests ran and
--- something failed. A refusal before any test ran returns False without
--- reaching this, so it prints no rerun hint.
+-- Whether this process has printed its seed line.
+seedToldRef : Ref Bool
+seedToldRef = Ref False
+
+-- The seed line of a file's report, ahead of the summary of the first of its
+-- sections in which [failures] is not zero, so that the verdict stays the last line.
 export
-seedHintUnless : Bool -> <IO> Bool
-seedHintUnless ok =
-  if ok then
-    True
-  else
+seedBeforeSummary : Int -> <IO> Unit
+seedBeforeSummary failures =
+  if failures > 0 && not !seedToldRef then
+    seedToldRef := True
     printTestSeedLine ()
-    False
 
 -- A per-file child prints its own seed line when its tests ran and failed; the
 -- parent strips them and prints the one line itself. The Bool says whether the
@@ -132,8 +132,10 @@ dropSeedLine out = match !testSeedRef
 (DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ERecordCreate "FileDiags" ((fa "path" (EUnOp "!" (EVar "currentEvalFile"))) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EVar "diag"))))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
 (DTypeSig true "printTestSeedLine" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printTestSeedLine" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "putStrLn") (EApp (EVar "testSeedLine") (EVar "n")))) (arm (PCon "None") () (ELit LUnit))))
-(DTypeSig true "seedHintUnless" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "seedHintUnless" ((PVar "ok")) (EIf (EVar "ok") (EVar "True") (EBlock (DoExpr (EApp (EVar "printTestSeedLine") (ELit LUnit))) (DoExpr (EVar "False")))))
+(DTypeSig false "seedToldRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
+(DFunDef false "seedToldRef" () (EApp (EVar "Ref") (EVar "False")))
+(DTypeSig true "seedBeforeSummary" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "seedBeforeSummary" ((PVar "failures")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "failures") (ELit (LInt 0))) (EApp (EVar "not") (EUnOp "!" (EVar "seedToldRef")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seedToldRef")) (EVar "True"))) (DoExpr (EApp (EVar "printTestSeedLine") (ELit LUnit)))) (ELit LUnit)))
 (DTypeSig true "dropSeedLine" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "dropSeedLine" ((PVar "out")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EApp (EVar "testSeedLine") (EVar "n")) (ELit (LString "\n")))) (ELit (LString ""))) (EVar "out"))) (DoExpr (ETuple (EVar "shown") (EBinOp "/=" (EVar "shown") (EVar "out")))))) (arm (PCon "None") () (ETuple (EVar "out") (EVar "False")))))
 # MARK
@@ -164,7 +166,9 @@ dropSeedLine out = match !testSeedRef
 (DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ERecordCreate "FileDiags" ((fa "path" (EUnOp "!" (EVar "currentEvalFile"))) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EVar "diag"))))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
 (DTypeSig true "printTestSeedLine" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printTestSeedLine" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "putStrLn") (EApp (EVar "testSeedLine") (EVar "n")))) (arm (PCon "None") () (ELit LUnit))))
-(DTypeSig true "seedHintUnless" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "seedHintUnless" ((PVar "ok")) (EIf (EVar "ok") (EVar "True") (EBlock (DoExpr (EApp (EVar "printTestSeedLine") (ELit LUnit))) (DoExpr (EVar "False")))))
+(DTypeSig false "seedToldRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
+(DFunDef false "seedToldRef" () (EApp (EVar "Ref") (EVar "False")))
+(DTypeSig true "seedBeforeSummary" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "seedBeforeSummary" ((PVar "failures")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "failures") (ELit (LInt 0))) (EApp (EVar "not") (EUnOp "!" (EVar "seedToldRef")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seedToldRef")) (EVar "True"))) (DoExpr (EApp (EVar "printTestSeedLine") (ELit LUnit)))) (ELit LUnit)))
 (DTypeSig true "dropSeedLine" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "dropSeedLine" ((PVar "out")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EApp (EVar "testSeedLine") (EVar "n")) (ELit (LString "\n")))) (ELit (LString ""))) (EVar "out"))) (DoExpr (ETuple (EVar "shown") (EBinOp "/=" (EVar "shown") (EVar "out")))))) (arm (PCon "None") () (ETuple (EVar "out") (EVar "False")))))

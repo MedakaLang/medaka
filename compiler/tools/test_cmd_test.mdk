@@ -165,9 +165,10 @@ test "a directory run still names an unparseable file beside a filter miss" = fi
     expectTextContainsAll
       [
         "a_miss_test.mdk: --filter matched no doctests, props, or `test",
-        "b_broken_test.mdk: test runner died (child exited",
+        "b_broken_test.mdk: not run (parse error)",
       ]
       e,
+    expectFalse (contains "test runner died" e),
     expectFalse (contains "a_miss_test.mdk: test runner died" e),
     expectFalse (contains "c_hit_test.mdk: test runner died" e),
   ])
@@ -306,8 +307,8 @@ test "a directory run is the same serial or concurrent, in order, naming only un
         expectNotEqual c1 0,
         expectFalse (contains "b_fail_test.mdk: test runner died" e4),
         expectFalse (contains "e_prop_fail_test.mdk: test runner died" e4),
-        expectTrue
-          (contains "c_broken_test.mdk: test runner died (child exited" e4),
+        expectTrue (contains "c_broken_test.mdk: not run (parse error)" e4),
+        expectFalse (contains "c_broken_test.mdk: test runner died" e4),
         expectFalse (contains "a_ok_test.mdk: test runner died" e4),
         expectFalse (contains "d_ok_test.mdk: test runner died" e4),
         appearsBefore
@@ -638,7 +639,8 @@ test "medaka test runs a target against the core.mdk beside runtime.mdk" = withS
 
 -- The run seed: one `medaka test` invocation picks it (MEDAKA_SEED, else
 -- entropy), every engine draws from it, and a run whose tests ran and failed
--- prints `seed: N (rerun with MEDAKA_SEED=N)` once, after the summary.
+-- prints `seed: N (rerun with MEDAKA_SEED=N)` once, before the first summary that
+-- counts a failure.
 
 -- `medaka test` with MEDAKA_SEED set to `seed`, or removed from the
 -- environment when it is None.
@@ -785,7 +787,7 @@ runDraw n mainPath = match runVerb "env" [
   Ok (_, out, _) => trim out
   Err e => "spawn failed: \{e}"
 
-test "a failing test prints one seed line after the summary, and that seed replays the failure" =
+test "a failing test prints one seed line before the summary, and that seed replays the failure" =
   withFixtures
     [("draw_test.mdk", drawTestSrc), ("draw.mdk", drawMainSrc)]
     (dir =>
@@ -797,7 +799,9 @@ test "a failing test prints one seed line after the summary, and that seed repla
             Some n => expectAll [
               expectNotEqual 0 code,
               expectEqual (seedLineFor n) line,
-              expectEqual line (lastNonEmpty out),
+              expectEqual
+                "\{target}: 0/1 passed (1 failed, 0 errors, 0 known-red)"
+                (lastNonEmpty out),
               expectTrue (contains "0/1 passed" out),
               withSpawn
                 (seededTest (Some n) [target])
@@ -2869,11 +2873,7 @@ test "a file the VM refuses says why once, for all its built-ins and all its tes
               "; the same holds for `runCommandBatch`, which is reached too"
               out),
           expectEqual 1 (countOccurrences "help: run the tests natively" out),
-          expectTrue
-            (contains
-              "  FAIL \{target}:12: false starts twice [vm]\n       the same error as \{target}:10, above"
-              out),
-          expectTrue (contains "0/2 passed" out),
+          expectEqual "\{target}: not run (build failed)" (lastNonEmpty out),
         ]))
 
 -- # A test run held to a policy
@@ -3235,7 +3235,7 @@ test "a second policy is refused, not ignored" =
           err),
     ])
 
-test "a refusal every property of a file shares is printed under the first only" =
+test "a refusal every property of a file shares is printed once" =
   withFixtures
     [
       ("props_test.mdk", spawningPropsSrc),
@@ -3253,10 +3253,9 @@ test "a refusal every property of a file shares is printed under the first only"
         expectEqual 1 code,
         expectEqual 1 (countOccurrences "a test performs <Exec>" out),
         expectEqual 1 (countOccurrences "help: grant it" out),
-        expectTrue
-          (contains
-            "Testing \"true stays quiet\" [vm] ... FAILED (the same error as \"true is quiet\", above)"
-            out),
+        expectEqual
+          "\{dir}/props_test.mdk: not run (build failed)"
+          (lastNonEmpty out),
       ]))
 
 test "a policy is refused for an engine nothing holds to it" = expectAll [
@@ -3373,11 +3372,11 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
               "\{target}: properties 1/1 passed",
               "  FAIL \{target}:16: third fails [eval]",
               "       expected 1 but got 2",
+              seedLineFor 7,
               "",
               "\{target}: 2/3 passed (1 failed, 0 errors, 0 known-red)",
               "",
               "\{target}: total 5/6 passed (1 failed)",
-              seedLineFor 7,
               "",
             ]
             (lines out)))
@@ -3785,3 +3784,231 @@ test "a test that writes over the built test object gets nothing of it run" =
               ]
               out,
           ]))
+
+-- # What a run says of tests that gave no verdict
+
+-- A file that typechecks and does not link: nothing defines the symbol.
+unlinkedSrc : String
+unlinkedSrc =
+  """
+import test.{expectEqual}
+
+extern medaka_test_symbol_nothing_defines : Int -> <FFI "c"> Int
+
+test "one" = expectEqual (medaka_test_symbol_nothing_defines 1) 1
+
+test "two" = expectEqual 2 2
+"""
+
+test "a file that does not build is told once, as not run, with no verdict and no seed" =
+  withFixtures
+    [("unlinked_test.mdk", unlinkedSrc)]
+    (dir =>
+      let target = "\{dir}/unlinked_test.mdk"
+      withSpawn (seededTest (Some 7) [target]) ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectEqual "\{target}: not run (build failed)" (lastNonEmpty out),
+        expectEqual 1 (countOccurrences "could not build" out),
+        expectTrue (contains "medaka_test_symbol_nothing_defines" out),
+        expectFalse (contains "FAIL" out),
+        expectFalse (contains "passed" out),
+        expectEqual [] (seedLines (lines out)),
+      ]))
+
+test "--json tells a file that does not build by a member of its own" =
+  withFixtures
+    [("unlinked_test.mdk", unlinkedSrc)]
+    (dir => withSpawn
+      (seededTest (Some 7) ["--json", "\{dir}/unlinked_test.mdk"])
+      ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectSatisfies
+          "the build error"
+          (any (isStringWith "medaka_test_symbol_nothing_defines"))
+          (jsonMember "buildError" out),
+        expectNone (jsonMember "typeError" out),
+        expectEqual 2 (countOccurrences "\"detail\":\"not run: " out),
+      ]))
+
+test "a file refused before its tests ends by saying what refused it" =
+  withFixtures
+    [
+      (
+        "ill_test.mdk",
+        """
+        import test.{expectEqual}
+
+        test "a" = expectEqual 1 "a"
+        """,
+      ),
+      (
+        "unbound_test.mdk",
+        """
+        import test.{expectEqual}
+
+        test "a" = expectEqual 1 nothingHere
+        """,
+      ),
+      ("broken_test.mdk", dirBrokenSrc),
+    ]
+    (dir => expectAll [
+      refusedAs "\{dir}/ill_test.mdk" "type error",
+      refusedAs "\{dir}/unbound_test.mdk" "name error",
+      refusedAs "\{dir}/broken_test.mdk" "parse error",
+    ])
+
+refusedAs : String -> String -> <Exec, IO> Expectation
+refusedAs target why = withSpawn
+  (seededTest (Some 7) [target])
+  ((code, out, err) => expectAll [
+    expectEqual (1, "") (code, out),
+    expectEqual "\{target}: not run (\{why})" (lastNonEmpty err),
+  ])
+
+notRunSrc : String
+notRunSrc =
+  """
+import test.{expectEqual, fail}
+
+test "passes" = expectEqual 1 1
+
+test "lacks its tool" = fail "not run: the tool is not built"
+"""
+
+test "a test that says it did not run is counted apart and fails the run" =
+  withFixtures
+    [("tool_test.mdk", notRunSrc)]
+    (dir =>
+      let target = "\{dir}/tool_test.mdk"
+      let run engine = withSpawn
+        (seededTest (Some 7) ["--engines", engine, target])
+        ((code, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTrue
+            (contains
+              "  NOT RUN \{target}:5: lacks its tool [\{engine}]\n       the tool is not built\n"
+              out),
+          expectEqual
+            "\{target}: 1/2 passed (0 failed, 0 errors, 0 known-red, 1 not run)"
+            (lastNonEmpty out),
+        ])
+      expectAll [run "native", run "eval"])
+
+-- # The time one test may take
+
+endlessSrc : String
+endlessSrc =
+  """
+import test.{expectEqual}
+
+spin : Int -> Int
+spin n = if n < 0 then 0 else spin (n + 1 - 1)
+
+test "first passes" = expectEqual 1 1
+
+test "second never ends" = expectEqual (spin 1) 0
+
+test "third passes" = expectEqual 2 2
+"""
+
+test "--timeout stops a test that does not end, names it, and runs the next one" =
+  withFixtures
+    [("endless_test.mdk", endlessSrc)]
+    (dir =>
+      let target = "\{dir}/endless_test.mdk"
+      let run engine = withSpawn
+        (seededTest (Some 7) ["--timeout", "1", "--engines", engine, target])
+        ((code, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTrue
+            (contains
+              "  FAIL \{target}:8: second never ends [\{engine}]\n       timed out: still running after 1 s (--timeout 1)\n"
+              out),
+          expectTrue (contains "  ok   \{target}:10: third passes" out),
+          expectEqual
+            "\{target}: 2/3 passed (0 failed, 1 errors, 0 known-red)"
+            (lastNonEmpty out),
+        ])
+      expectAll [run "native", run "vm"])
+
+endlessOthersSrc : String
+endlessOthersSrc =
+  """
+-- > spin 1
+-- 0
+-- > 1 + 1
+-- 2
+spin : Int -> Int
+spin n = if n < 0 then 0 else spin (n + 1 - 1)
+
+prop "never ends" (n : Int) = spin 1 == n
+
+prop "holds" (n : Int) = n == n
+"""
+
+test "--timeout holds a doctest and a property too" =
+  withFixtures
+    [("endless.mdk", endlessOthersSrc)]
+    (dir => withSpawn
+      (seededTest (Some 7) ["--timeout", "1", "\{dir}/endless.mdk"])
+      ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectEqual
+          2
+          (countOccurrences "timed out: still running after 1 s" out),
+        expectTrue (contains "  ok   \{dir}/endless.mdk:3: 1 + 1" out),
+        expectTrue (contains "Testing \"holds\" [native] ... OK" out),
+      ]))
+
+test "a test that ends inside the limit is not stopped, whatever the build took" =
+  withFixtures
+    [("fine_test.mdk", dirPassingSrc)]
+    (dir => withSpawn
+      (seededTest (Some 7) ["--timeout", "1", "\{dir}/fine_test.mdk"])
+      ((code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTrue (contains "1/1 passed" out),
+      ]))
+
+test "--timeout takes a whole number of seconds from 1 up" = withSpawn
+  (seededTest (Some 7) ["--timeout", "0", "x.mdk"])
+  ((code, out, err) => expectAll [
+    expectEqual (1, "") (code, out),
+    expectTrue
+      (contains "--timeout requires a positive number of seconds, got 0" err),
+  ])
+
+-- Starts `medaka test` on $2, waits for the program of its tests, kills `medaka
+-- test` alone and prints whether the program is still there.
+orphanScript : String
+orphanScript =
+  r#""$1" test "$2" > /dev/null 2>&1 &
+run=$!
+i=0
+while [ $i -lt 300 ]; do
+  probe=$(pgrep -P "$run" -x ts_probe) && break
+  sleep 0.1
+  i=$((i + 1))
+done
+[ -n "$probe" ] || { echo "no probe started"; kill -KILL "$run"; exit; }
+kill -KILL "$run"
+sleep 0.5
+if kill -0 "$probe" 2>/dev/null; then echo left; kill -KILL "$probe"; else echo gone; fi
+"#
+
+-- Only Linux offers a program that dies with the one that started it.
+test "the program of a file's tests ends when `medaka test` is killed" =
+  if endsWith "linux" (buildTarget ()) then
+    withFixtures
+      [("endless_test.mdk", endlessSrc)]
+      (dir => withSpawn
+        (runVerb "sh" [
+          "-c",
+          orphanScript,
+          "sh",
+          medakaBin (),
+          "\{dir}/endless_test.mdk",
+        ])
+        ((_, out, _) => expectEqual "gone" (trim out)))
+  else
+    expectTrue True

@@ -1,3 +1,4 @@
+appendComponent : String -> String -> String
 begins : Option String -> String -> Bool
 cPathText : String -> String
 canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
@@ -11,5 +12,8 @@ formAdmits : Bool -> String -> ElementForm -> Bool
 inexactText : String -> Bool
 joinComponents : Bool -> List String -> String
 namesEntry : String -> Bool
+pathComponents : String -> List String
+pathMax : Int
+patternForm : String -> String -> ElementForm
 resolveElement : Bool -> String -> <FileRead | e> ElementForm
 resolvePath : String -> <FileRead | e> Option String

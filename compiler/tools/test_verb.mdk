@@ -27,8 +27,8 @@ import tools.test_json.{
 }
 import tools.test_options.{
   testArgSpec, parseTestEngines, parseTestCasesFlag, parseTestIntFlag,
-  parseTestQuiet, adoptTestPolicy, PhaseScope(..), TestOptions(..),
-  TestRequest(..)
+  parseTestQuiet, parseTestTimeoutFlag, adoptTestPolicy, PhaseScope(..),
+  TestOptions(..), TestRequest(..)
 }
 import tools.test_gate.{TestReportError(..)}
 import tools.test_report.{GradedReport}
@@ -39,7 +39,7 @@ import tools.test_selection.{
 import tools.test_walk.{checkTestMdkRoster, testFilesGo, unenteredNote}
 import tools.test_worker.{runEvalWorkerCmd}
 import driver.staleness_guard.{buildSources}
-import tools.probe_transcript.{PolicySource(..), testSeedRef}
+import tools.probe_transcript.{PolicySource(..), testSeedRef, testTimeoutRef}
 import tools.prop_runner.{seedPropRng}
 import tools.test_record.{
   TestRecord, closeTestRecord, openTestRecord, recordSelected
@@ -65,6 +65,8 @@ requestOf held a = do
   cases <- parseTestCasesFlag a
   seed <- parseTestIntFlag "--seed" a
   report <- parseTestQuiet a
+  timeout <- parseTestTimeoutFlag a
+  let _ = testTimeoutRef := timeout
   let _ = match seed
     Some s => seedPropRng s
     None => ()

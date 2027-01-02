@@ -14,7 +14,7 @@ import support.util.{joinWith}
 import tools.doctest.{
   Example, ExResult(..), exResultJsonFields, RunResult(..), Engine(..),
   engineName, exampleInput, exampleLine, runPassed, runFailed, runErrors,
-  runDetails
+  runDetails, noVerdictText
 }
 import tools.eval_props.{propFailureKindJson}
 import tools.lsp_message.{fieldStr}
@@ -224,7 +224,7 @@ testRowJson row =
     Fail detail expected actual =>
       [("expected", JString expected), ("actual", JString actual)]
         ++ (if detail == "" then [] else [("detail", JString detail)])
-    Errored detail => [("detail", JString detail)]
+    _ => [("detail", JString (noVerdictText raw))]
   jObject
     ([
         ("name", JString name),

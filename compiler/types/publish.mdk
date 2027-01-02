@@ -19,7 +19,9 @@ import types.repr.{
   ppGoal, ppSchemeCon, vecOblTypes
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
-import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
+import types.effect_rows.{
+  EffRow(..), Effvar(..), Atom(..), RowEntry, atomsUnion
+}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
@@ -57,12 +59,26 @@ public export data TcDiag =
 
 -- What a report says of the mistake behind it.  A module's check folds the reports of one
 -- mistake (`types.tc_error_causes`): a report enters with the types it says clash and
--- leaves alone or with the reports it stands for.
+-- leaves alone or with the reports it stands for.  An effect or authority report keeps
+-- what it was made from, for the helps written once the module's trees are at hand.
 public export data Behind =
   | TcAlone
   | TcClash Clash
+  | TcRowLeak RowLeak
+  -- the two rows of an index that must be one
+  | TcRowsDiffer (List RowEntry) (List RowEntry)
+  -- a value of the whole domain where one within these pattern-ranging binders is due
+  | TcPastRoots (List String)
   -- the clause that names the other places in text, and the reports there
   | TcAlsoAt String (List TcDiag)
+
+-- What a place performs beyond the row it allows, with what the report's text adds on
+-- why, which is empty where the text names no cause.
+public export data RowLeak = RowLeak {
+  rlPerformed : List RowEntry,
+  rlAllowed : List RowEntry,
+  rlWhy : String,
+}
 
 -- [d] and the reports it stands for.
 export

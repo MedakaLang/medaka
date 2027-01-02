@@ -959,7 +959,7 @@ Types: [`Index`](core.md#index)
 Panics with an index error when `i` is out of range; `array.get` is the
 `Option`-returning form.
 
-[Source of `Index (Array a) Int a`](../../stdlib/core.mdk#L1631)
+[Source of `Index (Array a) Int a`](../../stdlib/core.mdk#L1637)
 
 ### `IndexMut (Array a) Int a`
 
@@ -973,7 +973,7 @@ Writes the element at `i` in place, in `O(1)`.
 
 Panics with an index error when `i` is out of range.
 
-[Source of `IndexMut (Array a) Int a`](../../stdlib/core.mdk#L1648)
+[Source of `IndexMut (Array a) Int a`](../../stdlib/core.mdk#L1654)
 
 ### `Slice (Array a)`
 
@@ -993,7 +993,7 @@ Panics with a slice error when the range runs outside the array;
 [|20, 30|]
 ```
 
-[Source of `Slice (Array a)`](../../stdlib/core.mdk#L1703)
+[Source of `Slice (Array a)`](../../stdlib/core.mdk#L1709)
 
 ### `Traversable Array`
 
@@ -1006,7 +1006,7 @@ Types: [`Traversable`](core.md#traversable)
 Runs the action on each element in index order; the first failure is the
 result.
 
-[Source of `Traversable Array`](../../stdlib/core.mdk#L1909)
+[Source of `Traversable Array`](../../stdlib/core.mdk#L1915)
 
 ### `Arbitrary (Array a)`
 
@@ -1018,5 +1018,5 @@ Types: [`Arbitrary`](core.md#arbitrary)
 
 A random array of up to ten elements drawn from the element's instance.
 
-[Source of `Arbitrary (Array a)`](../../stdlib/core.mdk#L2497)
+[Source of `Arbitrary (Array a)`](../../stdlib/core.mdk#L2503)
 

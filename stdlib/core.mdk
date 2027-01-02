@@ -1325,7 +1325,10 @@ unless b m = if b then pure () else m
 
    The method names differ from `map` and `andThen` so that each block form
    picks one family: a `defer` block desugars to `deferThen` and `deferPure`
-   the way a `do` block desugars to `andThen` and `pure`. -}
+   the way a `do` block desugars to `andThen` and `pure`.
+
+   On an `async.Async`, a `deferMap` is a step of its own, and another task may
+   run before it. -}
 export interface DeferredMappable (f : Effect -> Type -> Type) where
   deferMap : (a -> <e> b) -> f e a -> f e b
 
@@ -1340,7 +1343,10 @@ export interface DeferredApplicative (f : Effect -> Type -> Type) requires Defer
 {- | Deferred containers that can be sequenced.
 
    `deferThen ma f` records `f` to run on the value of `ma`. A `defer` block
-   desugars to it. -}
+   desugars to it.
+
+   On an `async.Async`, each `deferThen` is a step of its own, and another task
+   may run between `ma` and `f`. -}
 export interface DeferredThenable (f : Effect -> Type -> Type) requires DeferredApplicative f where
   deferThen : f e a -> (a -> <e> f e b) -> f e b
 

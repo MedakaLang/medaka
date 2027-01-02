@@ -1,5 +1,5 @@
 # META
-source_lines=158
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_gate.mdk — how a target is judged before any of its tests
@@ -117,6 +117,29 @@ resolveGate roots sources mods written =
         (stdlibExportsReader roots)
         (resolvedErrorsByFile (map idAndPath mods) written)))
 
+-- The last line of the report of a file none of whose tests ran, which says why.  A
+-- walk of a directory knows by it that the file's own process finished.
+export
+notRunLine : String -> String -> String
+notRunLine target why = "\{notRunLead target}\{why})"
+
+export
+notRunLead : String -> String
+notRunLead target = "\{target}: not run ("
+
+-- Prints why [target] was refused before any of its tests ran: [text], then the line
+-- that closes its report.  Both go to standard error.
+export
+printRefusal : String -> String -> String -> <IO> Unit
+printRefusal target why text =
+  ePutStrLn text
+  ePutStrLn (notRunLine target why)
+
+-- What kind of fault a gate's refusal names.
+export
+refusalKind : TestReportError -> String
+refusalKind err = if namesAlone err then "name error" else "type error"
+
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says
 -- which kind of fault refused the file.
 export
@@ -131,9 +154,7 @@ gateRefusal target err =
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText = "\{typecheckGateHead target}\n\{errText}"
 
--- The first line of `typecheckGateFail`, which a directory run reads off a
--- child's stderr to tell a file that failed its typecheck from a dead runner.
-export
+-- The first line of `typecheckGateFail`.
 typecheckGateHead : String -> String
 typecheckGateHead target =
   "type error in \{target}; `medaka test` requires it to `medaka check` first:"
@@ -143,9 +164,7 @@ typecheckGateHead target =
 nameGateFail : String -> String -> String
 nameGateFail target errText = "\{nameGateHead target}\n\{errText}"
 
--- The first line of `nameGateFail`; a directory run reads it as it reads
--- `typecheckGateHead`.
-export
+-- The first line of `nameGateFail`.
 nameGateHead : String -> String
 nameGateHead target =
   "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:"
@@ -194,15 +213,23 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DFunDef false "diagnosticGate" ((PVar "sources") (PVar "results")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "ds"))) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (fa "diags" (EVar "ds")))))) (EVar "results"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "file")) (EFieldAccess (EVar "file") "diags"))) (EVar "files")))) (EApp (EVar "Some") (EApp (EVar "TestDiagnosticError") (EVar "files"))) (EVar "None")))))
 (DTypeSig true "resolveGate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestReportError"))))))))
 (DFunDef false "resolveGate" ((PVar "roots") (PVar "sources") (PVar "mods") (PVar "written")) (EApp (EApp (EVar "diagnosticGate") (EVar "sources")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EApp (EVar "map") (EVar "diagOfResError")) (EVar "errs"))))) (EApp (EApp (EVar "hintResErrorPairs") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (EApp (EApp (EVar "resolvedErrorsByFile") (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "mods"))) (EVar "written"))))))
+(DTypeSig true "notRunLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "notRunLine" ((PVar "target") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "notRunLead") (EVar "target")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ")"))))
+(DTypeSig true "notRunLead" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "notRunLead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": not run ("))))
+(DTypeSig true "printRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "printRefusal" ((PVar "target") (PVar "why") (PVar "text")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "text"))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "notRunLine") (EVar "target")) (EVar "why"))))))
+(DTypeSig true "refusalKind" (TyFun (TyCon "TestReportError") (TyCon "String")))
+(DFunDef false "refusalKind" ((PVar "err")) (EIf (EApp (EVar "namesAlone") (EVar "err")) (ELit (LString "name error")) (ELit (LString "type error"))))
 (DTypeSig true "gateRefusal" (TyFun (TyCon "TestTarget") (TyFun (TyCon "TestReportError") (TyCon "String"))))
 (DFunDef false "gateRefusal" ((PVar "target") (PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "renderTestReportError") (EVar "err"))) (DoExpr (EIf (EApp (EVar "namesAlone") (EVar "err")) (EApp (EApp (EVar "nameGateFail") (EFieldAccess (EVar "target") "path")) (EVar "text")) (EApp (EApp (EVar "typecheckGateFail") (EFieldAccess (EVar "target") "path")) (EVar "text"))))))
 (DTypeSig false "typecheckGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typecheckGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "typecheckGateHead") (EVar "target")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig true "typecheckGateHead" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "typecheckGateHead" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "typecheckGateHead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "type error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires it to `medaka check` first:"))))
 (DTypeSig false "nameGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nameGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "nameGateHead") (EVar "target")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig true "nameGateHead" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "nameGateHead" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "nameGateHead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "name error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires its names to resolve, as `medaka check` reports:"))))
 (DTypeSig false "namesAlone" (TyFun (TyCon "TestReportError") (TyCon "Bool")))
 (DFunDef false "namesAlone" ((PCon "TestSetupError" PWild)) (EVar "False"))
@@ -243,15 +270,23 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DFunDef false "diagnosticGate" ((PVar "sources") (PVar "results")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "ds"))) (ERecordCreate "FileDiags" ((fa "path" (EVar "path")) (fa "source" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (fa "diags" (EVar "ds")))))) (EVar "results"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "file")) (EFieldAccess (EVar "file") "diags"))) (EVar "files")))) (EApp (EVar "Some") (EApp (EVar "TestDiagnosticError") (EVar "files"))) (EVar "None")))))
 (DTypeSig true "resolveGate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestReportError"))))))))
 (DFunDef false "resolveGate" ((PVar "roots") (PVar "sources") (PVar "mods") (PVar "written")) (EApp (EApp (EVar "diagnosticGate") (EVar "sources")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "file") (PVar "errs"))) (ETuple (EVar "file") (EApp (EApp (EMethodRef "map") (EVar "diagOfResError")) (EVar "errs"))))) (EApp (EApp (EVar "hintResErrorPairs") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (EApp (EApp (EVar "resolvedErrorsByFile") (EApp (EApp (EMethodRef "map") (EVar "idAndPath")) (EVar "mods"))) (EVar "written"))))))
+(DTypeSig true "notRunLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "notRunLine" ((PVar "target") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "notRunLead") (EVar "target")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ")"))))
+(DTypeSig true "notRunLead" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "notRunLead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": not run ("))))
+(DTypeSig true "printRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "printRefusal" ((PVar "target") (PVar "why") (PVar "text")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "text"))) (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "notRunLine") (EVar "target")) (EVar "why"))))))
+(DTypeSig true "refusalKind" (TyFun (TyCon "TestReportError") (TyCon "String")))
+(DFunDef false "refusalKind" ((PVar "err")) (EIf (EApp (EVar "namesAlone") (EVar "err")) (ELit (LString "name error")) (ELit (LString "type error"))))
 (DTypeSig true "gateRefusal" (TyFun (TyCon "TestTarget") (TyFun (TyCon "TestReportError") (TyCon "String"))))
 (DFunDef false "gateRefusal" ((PVar "target") (PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "renderTestReportError") (EVar "err"))) (DoExpr (EIf (EApp (EVar "namesAlone") (EVar "err")) (EApp (EApp (EVar "nameGateFail") (EFieldAccess (EVar "target") "path")) (EVar "text")) (EApp (EApp (EVar "typecheckGateFail") (EFieldAccess (EVar "target") "path")) (EVar "text"))))))
 (DTypeSig false "typecheckGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typecheckGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "typecheckGateHead") (EVar "target")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig true "typecheckGateHead" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "typecheckGateHead" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "typecheckGateHead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "type error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires it to `medaka check` first:"))))
 (DTypeSig false "nameGateFail" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nameGateFail" ((PVar "target") (PVar "errText")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "nameGateHead") (EVar "target")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "errText"))) (ELit (LString ""))))
-(DTypeSig true "nameGateHead" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "nameGateHead" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "nameGateHead" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "name error in ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "; `medaka test` requires its names to resolve, as `medaka check` reports:"))))
 (DTypeSig false "namesAlone" (TyFun (TyCon "TestReportError") (TyCon "Bool")))
 (DFunDef false "namesAlone" ((PCon "TestSetupError" PWild)) (EVar "False"))

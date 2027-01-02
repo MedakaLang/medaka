@@ -30,6 +30,10 @@ type errors of the declarations that do parse. It leaves out an error that
 repairing the syntax might take away, such as a use of the function that did not
 parse, so a few errors may still appear only afterwards.
 
+A file with no error gets the type of each of its own top-level names and a last line
+that says it passed. `--quiet` leaves the types out and prints that line alone, and
+`--types` prints the prelude's types too.
+
 Given a directory, `check` checks every `.mdk` file under it; with no argument it
 checks the project around the current directory (the nearest `medaka.toml` above
 it). Each clean file gets its `ok` line, each failing file its errors, and the run
@@ -67,7 +71,7 @@ file.mdk:12: not formatted
 
 ```
 $ medaka fmt --write file.mdk
-formatted 1 file
+formatted file.mdk
 ```
 
 `fmt` produces one canonical layout, preserves comments, and is idempotent. With no

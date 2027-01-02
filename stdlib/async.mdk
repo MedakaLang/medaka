@@ -13,6 +13,11 @@
    `let` line above the block's first step runs when the task is built, not
    when it is driven: read a `Ref` inside a `liftIO` step instead.
 
+   Each `deferThen` and `deferMap` on an `Async` is a step, even on a value
+   that is already there, so adding a `deferMap` to one task can change the
+   order in which two tasks run. The same holds for a task that is woken:
+   other tasks may run between what woke it and the code after its wait.
+
    `sleep` parks a task for a duration. `scope` is how a task starts
    others: it hands its body a `Scope`, the operations of `async.scope`
    start a task through it, and the scope ends only when those tasks have,
@@ -1694,7 +1699,7 @@ wake sched block =
     let alsoReady = askPoller sched limit ready
     requeue sched alsoReady
   else if idle then
-    sleepThrough now soonest
+    sleepThrough sched now soonest
   else
     requeue sched ready
 
@@ -1784,12 +1789,29 @@ readNow (Some (Due _ (Timer now _))) = Some (now ())
 
 -- Nothing is runnable and no descriptor is being watched: sleep through the
 -- nearest deadline, or report the deadlock when there is no deadline either.
-sleepThrough : Option Instant -> Option (Due e) -> <e> Unit
-sleepThrough (Some now) (Some (Due t (Timer _ sleepFor))) =
+sleepThrough : Scheduler e -> Option Instant -> Option (Due e) -> <e> Unit
+sleepThrough _ (Some now) (Some (Due t (Timer _ sleepFor))) =
   sleepFor (millisUntil now t)
-sleepThrough _ _ =
-  panic
-    "async: every remaining task is waiting on a task that can never finish (deadlock)"
+sleepThrough sched _ _ =
+  let onFlags = count (task => !task.live) !sched.polled
+  panic (deadlockText (!sched.parked - onFlags) onFlags)
+
+-- What a deadlock of tasks parked on events and of tasks parked on flags says.
+-- Joining a task, a channel, a semaphore and a scope all wait on an event, which
+-- does not know what it belongs to.
+deadlockText : Int -> Int -> String
+deadlockText onEvents onFlags =
+  let events =
+    "\{intToString onEvents} on an event (of a task, a channel, a semaphore or a scope)"
+  let flags = "\{intToString onFlags} on a flag"
+  let waits =
+    if onFlags == 0 then
+      events
+    else if onEvents == 0 then
+      flags
+    else
+      "\{events}, \{flags}"
+  "async: deadlock: every remaining task waits and nothing is left to wake it: \{waits}"
 
 -- A zero timeout while something is still runnable; otherwise wait for the
 -- nearest deadline, or indefinitely when nothing parked is waiting on time.

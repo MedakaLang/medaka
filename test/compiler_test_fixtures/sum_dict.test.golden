@@ -1,6 +1,6 @@
 running doctests in test/compiler_test_fixtures/sum_dict.mdk
-  ok   test/compiler_test_fixtures/sum_dict.mdk:14: sum [1, 2, 3, 4]
-  ok   test/compiler_test_fixtures/sum_dict.mdk:16: product [2, 3, 4]
-  ok   test/compiler_test_fixtures/sum_dict.mdk:18: sum [10]
+  ok   test/compiler_test_fixtures/sum_dict.mdk: sum [1, 2, 3, 4]
+  ok   test/compiler_test_fixtures/sum_dict.mdk: product [2, 3, 4]
+  ok   test/compiler_test_fixtures/sum_dict.mdk: sum [10]
 
 test/compiler_test_fixtures/sum_dict.mdk: 3/3 passed
