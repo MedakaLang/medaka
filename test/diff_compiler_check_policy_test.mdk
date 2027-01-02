@@ -642,7 +642,10 @@ test "the prelude's own source as the entry is read as the prelude: manifest, ch
     Ok (code, out, err) =>
       let text = out ++ err
       expectAll [
-        expectEqual wanted code,
+        if code == wanted then
+          pass
+        else
+          fail "exit \{intToString code}, and \{intToString wanted} was wanted",
         expectTextContainsAll [why] text,
         if contains "E-PANIC" text then fail "it panicked: \{text}" else pass,
       ]
