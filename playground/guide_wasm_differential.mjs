@@ -53,55 +53,61 @@
 // drift apart silently.
 //
 // Usage:
-//   node playground/guide_wasm_differential.mjs [--guide <dir>] [--only <id>]
+//   node playground/guide_wasm_differential.mjs [--guide <dir>]… [--only <id>]
+//                                               [--run-only]
 //                                               [--fault-inject <id>] [--jobs N]
 //                                               [--list] [--json <path>]
+// --run-only asks the narrower question the button itself raises: does the program
+// compile and run to the end in the browser's compiler? There is no native build,
+// so it needs no ./medaka. A program may stop with a runtime error whose code its
+// own page quotes. A doc set rendered with --no-run-links has no buttons, and is
+// not to be named.
+// --guide may be repeated, one per rendered doc set; ids then start with the set.
 // Defaults: --guide playground/site/guide, falling back to playground/site-guide.
 // Requires: playground/dist/playground.wasm (bash playground/build_playground_wasm.sh),
 //           ./medaka (make medaka), wasm-tools on PATH, node >= 24.
 
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { compile, loadCompiler } from './compile.mjs';
-import { withheldExterns, WASM_GAP_EXTERNS } from './medaka_host.mjs';
+import { browserSupport } from './browser_support.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 // ── args ─────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
-const opts = { guide: null, only: null, faultInject: null, jobs: 1, list: false, json: null };
+const opts = { guide: [], only: null, faultInject: null, jobs: 1, list: false, json: null, runOnly: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   const next = () => { const v = argv[++i]; if (v === undefined) die(`${a} needs a value`); return v; };
   switch (a) {
-    case '--guide': opts.guide = next(); break;
+    case '--guide': opts.guide.push(next()); break;
     case '--only': opts.only = next(); break;
     case '--fault-inject': opts.faultInject = next(); break;
     case '--jobs': opts.jobs = parseInt(next(), 10); break;
     case '--list': opts.list = true; break;
+    case '--run-only': opts.runOnly = true; break;
     case '--json': opts.json = next(); break;
     default: die(`unknown argument \`${a}\``);
   }
 }
 function die(msg) { console.error(`guide_wasm_differential: ${msg}`); process.exit(2); }
 
-const GUIDE_DIR = opts.guide
-  ? resolve(opts.guide)
-  : (existsSync(join(HERE, 'site', 'guide')) ? join(HERE, 'site', 'guide') : join(HERE, 'site-guide'));
+const GUIDE_DIRS = opts.guide.length
+  ? opts.guide.map((d) => resolve(d))
+  : [existsSync(join(HERE, 'site', 'guide')) ? join(HERE, 'site', 'guide') : join(HERE, 'site-guide')];
 
 // ── the runnability rule, restated INDEPENDENTLY of render_docs.mjs ───────────
-// The rule's conjuncts (fence label, grant in `main`, a top-level `main`, shipped
-// imports) are restated here rather than imported, so a change to one copy shows up
-// as a disagreement; keep them in sync with render_docs.mjs `classifyRunnable`. The
-// stubbed set is NOT independent: both copies derive it from the same
-// `withheldExterns('wasmgc/browser-worker')` plus WASM_GAP_EXTERNS in
-// playground/medaka_host.mjs.
-const STUBBED_CAPABILITY_RE = new RegExp(
-  `\\b(${[...withheldExterns('wasmgc/browser-worker'), ...WASM_GAP_EXTERNS].join('|')})\\b`);
+// The rule's conjuncts (fence label, a program the browser can run, a top-level
+// `main`, shipped imports) are restated here rather than imported, so a change to
+// one copy shows up as a disagreement; keep them in sync with render_docs.mjs
+// `classifyRunnable`. What a browser can run is NOT independent: both copies ask
+// browser_support.mjs.
+const browser = browserSupport(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 
 const KIND_MEDAKA_LABELS = new Set(['medaka', 'medaka-project', 'medaka-nocheck']);
 
@@ -136,8 +142,10 @@ function unshippedImports(source, shipped) {
 function ruleSaysRunnable(label, source, shipped) {
   if (label !== 'medaka') return { runnable: false, noted: label === 'medaka-project', reason: `fence label \`${label}\`` };
   if (!definesMain(source)) return { runnable: false, noted: false, reason: 'defines no top-level `main`' };
-  const m = source.match(STUBBED_CAPABILITY_RE);
-  if (m) return { runnable: false, noted: true, reason: `uses \`${m[1]}\` (playground stubs it)` };
+  const cannot = browser.explain(source);
+  if (cannot) {
+    return { runnable: false, noted: true, reason: cannot.name ? `uses \`${cannot.name}\`, ${cannot.why}` : `reads \`${cannot.path}\`` };
+  }
   const missing = unshippedImports(source, shipped);
   if (missing.length) {
     return { runnable: false, noted: true, reason: `imports \`${missing.join('`, `')}\` (playground/dist does not ship it)` };
@@ -151,7 +159,7 @@ const unescapeHtml = (s) => s
   .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
   .replace(/&amp;/g, '&');   // last: an escaped &amp;lt; must survive as &lt;
 
-function readBlocks(dir) {
+function readBlocks(dir, prefix) {
   if (!existsSync(dir)) die(`guide dir not found: ${dir}\n  build it: bash playground/build_site.sh (or build_guide.sh)`);
   const files = readdirSync(dir).filter((f) => f.endsWith('.html')).sort();
   if (files.length === 0) die(`no rendered pages in ${dir}`);
@@ -180,13 +188,14 @@ function readBlocks(dir) {
         prev.expect = unescapeHtml(rawSrc);
       }
       blocks.push({
-        id: `${file.replace(/\.html$/, '')}#${n}`,
+        id: `${prefix}${file.replace(/\.html$/, '')}#${n}`,
         file,
         label,
         fence,
         source: unescapeHtml(rawSrc),
         renderedRunnable: /<a class="pg-run"/.test(seg),
         renderedNote: /class="pg-not-runnable"/.test(seg),
+        quotedStops: new Set(html.match(/\bE-[A-Z][A-Z-]+/g) ?? []),
       });
     }
   }
@@ -198,7 +207,7 @@ function preflight() {
   const wasm = join(HERE, 'dist', 'playground.wasm');
   if (!existsSync(wasm)) die(`missing ${wasm}\n  build it: bash playground/build_playground_wasm.sh`);
   const medaka = join(ROOT, 'medaka');
-  if (!existsSync(medaka)) die(`missing ${medaka}\n  build it: make medaka`);
+  if (!opts.runOnly && !existsSync(medaka)) die(`missing ${medaka}\n  build it: make medaka`);
   const major = parseInt(process.versions.node.split('.')[0], 10);
   if (major < 24) die(`node >= 24 required for the finalized-WasmGC encoding (have ${process.version})`);
   try { execFileSync('wasm-tools', ['--version'], { stdio: 'ignore' }); }
@@ -253,12 +262,15 @@ async function checkExample(block, env, work) {
 
   // ORACLE — native compile + run. The entry is named as the playground names it
   // (compile.mjs USER_PATH): an abort's location carries the path the build was given.
-  const bin = join(dir, 'oracle');
-  const build = runCaptured(env.medaka, ['build', './main.mdk', '-o', bin], dir);
-  if (build.code !== 0) {
-    return fail(block, 'oracle-build', `${build.out}${build.err}`.trim());
+  let native = null;
+  if (!opts.runOnly) {
+    const bin = join(dir, 'oracle');
+    const build = runCaptured(env.medaka, ['build', './main.mdk', '-o', bin], dir);
+    if (build.code !== 0) {
+      return fail(block, 'oracle-build', `${build.out}${build.err}`.trim());
+    }
+    native = runCaptured(bin, [], dir);
   }
-  const native = runCaptured(bin, [], dir);
 
   // SUBJECT — the page's own compiler blob, through the page's own seam.
   let res;
@@ -286,6 +298,16 @@ async function checkExample(block, env, work) {
   if (validate.code !== 0) return fail(block, 'wasm-validate', validate.err.trim().slice(0, 600));
 
   const guest = runCaptured(process.execPath, [env.runjs, wasmPath], dir);
+
+  if (opts.runOnly) {
+    const stop = /\[(E-[A-Z-]+)\]/.exec(guest.err)?.[1];
+    if (guest.code !== 0 && !block.quotedStops.has(stop)) {
+      return fail(block, 'wasm-run', `exit ${guest.code}\n  ${guest.err.trim().slice(0, 400)}`);
+    }
+    const said = block.expect === undefined ? 'none' : block.expect.trim() === guest.out.trim() ? 'match' : 'MISMATCH';
+    return { block, status: 'ok', phase: guest.code === 0 ? 'ran' : `stopped with ${stop}, which its page quotes`,
+      detail: '', stdout: guest.out, documented: said };
+  }
 
   // Compare all three channels (#531).
   const diffs = [];
@@ -327,7 +349,7 @@ function fail(block, phase, detail) {
 
 // ── main ─────────────────────────────────────────────────────────────────────
 const env0 = preflight();
-const blocks = readBlocks(GUIDE_DIR);
+const blocks = GUIDE_DIRS.flatMap((d) => readBlocks(d, GUIDE_DIRS.length > 1 ? `${basename(d)}/` : ''));
 
 // The shipped-module set is now part of the RULE (conjunct 4), not just of the
 // per-block run, so it has to exist before the misclassification check — hence
@@ -348,7 +370,7 @@ for (const b of kindMedaka) {
 const runnable = kindMedaka.filter((b) => b.renderedRunnable);
 const notRunnable = kindMedaka.filter((b) => !b.renderedRunnable);
 
-console.log(`guide corpus: ${GUIDE_DIR}`);
+console.log(`guide corpus: ${GUIDE_DIRS.join(' ')}`);
 console.log(`  fenced blocks total : ${blocks.length}`);
 console.log(`  kind-medaka blocks  : ${kindMedaka.length}  (medaka ${kindMedaka.filter((b) => b.label === 'medaka').length}, medaka-project ${kindMedaka.filter((b) => b.label === 'medaka-project').length}, medaka-nocheck ${kindMedaka.filter((b) => b.label === 'medaka-nocheck').length})`);
 console.log(`  runnable partition  : ${runnable.length} runnable / ${notRunnable.length} not`);
@@ -412,7 +434,10 @@ const listPhases = (rs) => {
 
 console.log('');
 console.log(`RESULT over the ${targets.length}-block runnable partition:`);
-console.log(`  ${matched.length} matched          — the example SUCCEEDS natively (exit 0) and the browser's wasm path agrees on stdout, stderr and exit code`);
+console.log(opts.runOnly
+  ? `  ${matched.length} ran              — compiled and run by the browser's compiler (no native comparison)`
+  : `  ${matched.length} matched          — the example SUCCEEDS natively (exit 0) and the browser's wasm path agrees on stdout, stderr and exit code`);
+for (const r of matched.filter((r) => r.phase.startsWith('stopped'))) console.log(`    ${r.block.id} ${r.phase}`);
 console.log(`  ${failed.length} wasm divergence  — the example works natively and does NOT work on the wasm path`);
 if (failed.length) listPhases(failed);
 console.log(`  ${nativeFails.length} native failure   — both engines agree byte-for-byte, but the native oracle exits nonzero, so this is not a working example and is NOT counted as matched`);
@@ -437,7 +462,7 @@ for (const r of docMismatch) {
 
 if (opts.json) {
   writeFileSync(opts.json, JSON.stringify({
-    guideDir: GUIDE_DIR,
+    guideDirs: GUIDE_DIRS,
     totals: { blocks: blocks.length, kindMedaka: kindMedaka.length, runnable: runnable.length, notRunnable: notRunnable.length },
     misclassified: misclassified.map(({ b, rule }) => ({ id: b.id, rendered: b.renderedRunnable, rule })),
     results: results.map((r) => ({ id: r.block.id, status: r.status, phase: r.phase, detail: r.detail, stdout: r.stdout, source: r.block.source, expect: r.block.expect ?? null, documented: r.documented ?? null })),
