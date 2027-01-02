@@ -46,7 +46,7 @@ it is unset.
 Files are located through this rather than through the working
 directory, which a test does not control.
 
-[Source of `medakaRoot`](../../stdlib/test_process.mdk#L52)
+[Source of `medakaRoot`](../../stdlib/test_process.mdk#L53)
 
 ### `underRoot`
 
@@ -57,7 +57,7 @@ underRoot rel
 
 The path `rel`, relative to the tree root, resolved under `medakaRoot`.
 
-[Source of `underRoot`](../../stdlib/test_process.mdk#L57)
+[Source of `underRoot`](../../stdlib/test_process.mdk#L58)
 
 ### `medakaBin`
 
@@ -71,7 +71,7 @@ The Medaka binary to spawn: `MEDAKA`, or the binary named medaka in
 The default is a path, so an unset `MEDAKA` never resolves to another
 build on `PATH`.
 
-[Source of `medakaBin`](../../stdlib/test_process.mdk#L66)
+[Source of `medakaBin`](../../stdlib/test_process.mdk#L67)
 
 ## Spawning
 
@@ -86,7 +86,7 @@ The time limit `boundedVerb` puts on one spawn, in seconds.
 With a limit on each spawn, a subject that hangs fails its own row
 instead of the whole job.
 
-[Source of `spawnTimeoutSeconds`](../../stdlib/test_process.mdk#L76)
+[Source of `spawnTimeoutSeconds`](../../stdlib/test_process.mdk#L77)
 
 ### `boundedVerb`
 
@@ -107,7 +107,7 @@ A killed spawn is an ordinary nonzero exit, not an `Err`.
 Ok (3, "hi", "")
 ```
 
-[Source of `boundedVerb`](../../stdlib/test_process.mdk#L87)
+[Source of `boundedVerb`](../../stdlib/test_process.mdk#L88)
 
 ### `boundedVerbSeconds`
 
@@ -133,7 +133,7 @@ Ok (3, "hi", "")
 Ok (127, "", True)
 ```
 
-[Source of `boundedVerbSeconds`](../../stdlib/test_process.mdk#L105)
+[Source of `boundedVerbSeconds`](../../stdlib/test_process.mdk#L106)
 
 ### `buildWithGc`
 
@@ -157,7 +157,7 @@ sources and `-o` as they would to clang itself.
 Ok 0
 ```
 
-[Source of `buildWithGc`](../../stdlib/test_process.mdk#L131)
+[Source of `buildWithGc`](../../stdlib/test_process.mdk#L132)
 
 ### `scratchDir`
 
@@ -179,7 +179,7 @@ directory and removes it. Prefer `withScratchDir`, which removes it.
 Ok True
 ```
 
-[Source of `scratchDir`](../../stdlib/test_process.mdk#L165)
+[Source of `scratchDir`](../../stdlib/test_process.mdk#L166)
 
 ### `withScratchDir`
 
@@ -210,7 +210,7 @@ Pass "" ""
 Fail "boom" "1" "2"
 ```
 
-[Source of `withScratchDir`](../../stdlib/test_process.mdk#L186)
+[Source of `withScratchDir`](../../stdlib/test_process.mdk#L187)
 
 ## Staging a tree
 
@@ -246,7 +246,7 @@ Pass "" ""
 Pass "" ""
 ```
 
-[Source of `makeSymlink`](../../stdlib/test_process.mdk#L221)
+[Source of `makeSymlink`](../../stdlib/test_process.mdk#L222)
 
 ## Grading a spawn
 
@@ -271,7 +271,7 @@ Pass "exit 0" "exit 0"
 Fail "`false` exited 1: \"\"" "exit 0" "exit 1"
 ```
 
-[Source of `expectSpawnOk`](../../stdlib/test_process.mdk#L236)
+[Source of `expectSpawnOk`](../../stdlib/test_process.mdk#L237)
 
 ### `expectSpawnFails`
 
@@ -296,7 +296,7 @@ Pass "nonzero exit, output containing \"\"" "exit 3, output \"\""
 Fail "`true` exited 0, expected it to fail" "nonzero exit, output containing \"boom\"" "exit 0, output \"\""
 ```
 
-[Source of `expectSpawnFails`](../../stdlib/test_process.mdk#L263)
+[Source of `expectSpawnFails`](../../stdlib/test_process.mdk#L264)
 
 ### `expectSpawnFailsAll`
 
@@ -324,7 +324,7 @@ Fail "`sh -c printf alpha; exit 3` exited 3 but its output does not contain \"be
 Fail "`true` exited 0, expected it to fail" "nonzero exit, output containing [\"alpha\"]" "exit 0, output \"\""
 ```
 
-[Source of `expectSpawnFailsAll`](../../stdlib/test_process.mdk#L300)
+[Source of `expectSpawnFailsAll`](../../stdlib/test_process.mdk#L301)
 
 ### `expectSpawnOkLine`
 
@@ -349,7 +349,7 @@ Pass "exit 0, output with a line \"hi\"" "exit 0, output \"hi\\n\""
 Fail "`echo said hi` exited 0 but no output line equals \"hi\": \"said hi\\n\"" "exit 0, output with a line \"hi\"" "exit 0, output \"said hi\\n\""
 ```
 
-[Source of `expectSpawnOkLine`](../../stdlib/test_process.mdk#L334)
+[Source of `expectSpawnOkLine`](../../stdlib/test_process.mdk#L335)
 
 ## Grading a directory of suites
 
@@ -371,7 +371,7 @@ Some "expr_test"
 None
 ```
 
-[Source of `testFileStem`](../../stdlib/test_process.mdk#L368)
+[Source of `testFileStem`](../../stdlib/test_process.mdk#L369)
 
 ### `mdkModuleStem`
 
@@ -396,7 +396,7 @@ Some "set_test"
 None
 ```
 
-[Source of `mdkModuleStem`](../../stdlib/test_process.mdk#L384)
+[Source of `mdkModuleStem`](../../stdlib/test_process.mdk#L385)
 
 ### `expectFloor`
 
@@ -425,7 +425,7 @@ Fail "boom" ">= 3 assertions" "spawn/run/parse error"
 Fail "s/a.mdk — only 2 assertions ran, expected >= 3 (vacuous-green guard: discovery may have silently stopped finding tests)" ">= 3 assertions" "2 assertions"
 ```
 
-[Source of `expectFloor`](../../stdlib/test_process.mdk#L403)
+[Source of `expectFloor`](../../stdlib/test_process.mdk#L404)
 
 ### `testAssertionCount`
 
@@ -442,9 +442,10 @@ suite at `path`, or `Err` naming what went wrong.
 `extraArgs` are passed to `medaka test` before the path, so a suite that
 needs the compiled engine is spawned with `["--native"]`. A suite that
 exits nonzero is an `Err`, never a smaller count. The `Err` for a
-failing run carries the tail of its output.
+failing run names the rows that did not pass, then carries the tail of its
+output.
 
-[Source of `testAssertionCount`](../../stdlib/test_process.mdk#L452)
+[Source of `testAssertionCount`](../../stdlib/test_process.mdk#L534)
 
 ### `testAssertionCounts`
 
@@ -468,7 +469,7 @@ of available processors, or 4 when that cannot be read.
 True
 ```
 
-[Source of `testAssertionCounts`](../../stdlib/test_process.mdk#L471)
+[Source of `testAssertionCounts`](../../stdlib/test_process.mdk#L553)
 
 ### `testJobs`
 
@@ -488,7 +489,7 @@ that cannot be read.
 True
 ```
 
-[Source of `testJobs`](../../stdlib/test_process.mdk#L494)
+[Source of `testJobs`](../../stdlib/test_process.mdk#L576)
 
 ### `unrosteredUnits`
 
@@ -509,7 +510,7 @@ for an entry that is not a unit, which is skipped.
 ["b_test"]
 ```
 
-[Source of `unrosteredUnits`](../../stdlib/test_process.mdk#L552)
+[Source of `unrosteredUnits`](../../stdlib/test_process.mdk#L634)
 
 ### `missingUnits`
 
@@ -531,7 +532,7 @@ the entries.
 ["b_test"]
 ```
 
-[Source of `missingUnits`](../../stdlib/test_process.mdk#L568)
+[Source of `missingUnits`](../../stdlib/test_process.mdk#L650)
 
 ### `unrosteredTestFiles`
 
@@ -547,7 +548,7 @@ The `*_test.mdk` stems in `dir` that are absent from `known`.
 `known` is the roster plus any exemptions, so an empty result means every
 test file in `dir` is accounted for.
 
-[Source of `unrosteredTestFiles`](../../stdlib/test_process.mdk#L581)
+[Source of `unrosteredTestFiles`](../../stdlib/test_process.mdk#L663)
 
 ### `missingTestFiles`
 
@@ -562,7 +563,7 @@ The stems in `wanted` that name no `*_test.mdk` file in `dir`.
 
 Reports a roster row whose file is no longer present.
 
-[Source of `missingTestFiles`](../../stdlib/test_process.mdk#L592)
+[Source of `missingTestFiles`](../../stdlib/test_process.mdk#L674)
 
 ## Grading a floor roster against its own `test` blocks
 
@@ -589,7 +590,7 @@ roster comes before the scanned lines, as in `unrosteredUnits`.
 ["b"]
 ```
 
-[Source of `ungradedRosterRows`](../../stdlib/test_process.mdk#L674)
+[Source of `ungradedRosterRows`](../../stdlib/test_process.mdk#L756)
 
 ### `disagreeingFloorBlocks`
 
@@ -609,5 +610,5 @@ A block that grades nothing renders as `<titled> -> grades nothing`.
 ["a -> b"]
 ```
 
-[Source of `disagreeingFloorBlocks`](../../stdlib/test_process.mdk#L699)
+[Source of `disagreeingFloorBlocks`](../../stdlib/test_process.mdk#L781)
 

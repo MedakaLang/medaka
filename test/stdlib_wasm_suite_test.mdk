@@ -37,7 +37,7 @@
    units, stems spelled as the roster spells them (`set`, `set_test`,
    `crypto/hmac`); every row that grades units then passes with a message
    naming the selection when the selected units are clean. A stem that is no
-   roster row fails every such row naming it, spawning nothing. Unset or
+   roster row fails the first such row, naming it, and spawns nothing. Unset or
    blank, the whole roster runs. The closure rows spawn nothing and always
    run whole. Grading one unit:
 

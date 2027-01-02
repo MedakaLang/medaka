@@ -361,6 +361,20 @@ expectWithin expected actual eps =
   else
     Fail "expected \{a} within \{debug eps} of \{e}" e a
 
+-- The most characters of a searched text a failure message shows.
+searchedShown : Int
+searchedShown = 1000
+
+-- The text an assertion searched, rendered, from its start up to
+-- `searchedShown` characters.
+searched : String -> String
+searched text =
+  let extra = stringLength text - searchedShown
+  if extra <= 0 then
+    debug text
+  else
+    "\{debug (stringSlice 0 searchedShown text)} [\{intToString extra} later characters omitted]"
+
 missingTextNeedles : List String -> String -> List String
 missingTextNeedles needles actual =
   filter (needle => not (contains needle actual)) needles
@@ -368,20 +382,29 @@ missingTextNeedles needles actual =
 {- | Passes when `actual` contains every string in `needles`.
 
    An empty `needles` list passes. On failure the message names the first
-   missing string, and the operands are the full requirement and the text.
+   missing string and shows the text, cut when it is long, and the operands are
+   the full requirement and the whole text.
 
    > expectationTag (expectTextContainsAll ["alpha", "gamma"] "alpha beta gamma")
    "Pass"
    > expectationMessage (expectTextContainsAll ["alpha", "delta"] "alpha beta gamma")
-   "expected text containing \"delta\"" -}
+   "expected text containing \"delta\" but got \"alpha beta gamma\"" -}
 export
 expectTextContainsAll : List String -> String -> Expectation
 expectTextContainsAll needles actual =
   let expected = debug needles
   match missingTextNeedles needles actual
     [] => Pass expected actual
-    missing :: _ =>
-      Fail "expected text containing \{debug missing}" expected actual
+    missing :: _ => notContained missing expected actual
+
+-- The failure of a text that lacks `missing`, one string of the requirement
+-- `expected`.
+notContained : String -> String -> String -> Expectation
+notContained missing expected actual =
+  Fail
+    "expected text containing \{debug missing} but got \{searched actual}"
+    expected
+    actual
 
 lineContainsAll : List String -> String -> Bool
 lineContainsAll needles line = match missingTextNeedles needles line
@@ -392,12 +415,15 @@ lineContainsAll needles line = match missingTextNeedles needles line
 
    The strings must occur on the same line, in any order, so a source
    location and its diagnostic can be required together rather than found
-   in different parts of a report.
+   in different parts of a report. On failure the message shows the strings and
+   the text, cut when it is long.
 
    > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "error: file.mdk:3: bad type\nhelp")
    "Pass"
    > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "file.mdk:3:\nbad type")
-   "Fail" -}
+   "Fail"
+   > expectationMessage (expectLineContainsAll ["a", "b"] "a\nb")
+   "expected one line containing every string of [\"a\", \"b\"] but got \"a\\nb\"" -}
 export
 expectLineContainsAll : List String -> String -> Expectation
 expectLineContainsAll needles actual =
@@ -405,7 +431,10 @@ expectLineContainsAll needles actual =
   if any (lineContainsAll needles) (lines actual) then
     Pass expected actual
   else
-    Fail "expected one line containing every required string" expected actual
+    Fail
+      "expected one line containing every string of \{expected} but got \{searched actual}"
+      expected
+      actual
 
 {- | Passes when `actual` begins with `prefix` and contains every string in
    `needles`.
@@ -419,11 +448,13 @@ expectTextStartsWithAndContains : String -> List String -> String -> Expectation
 expectTextStartsWithAndContains prefix needles actual =
   let expected = "prefix \{debug prefix}, substrings \{debug needles}"
   if not (startsWith prefix actual) then
-    Fail "expected text starting with \{debug prefix}" expected actual
+    Fail
+      "expected text starting with \{debug prefix} but got \{searched actual}"
+      expected
+      actual
   else match missingTextNeedles needles actual
     [] => Pass expected actual
-    missing :: _ =>
-      Fail "expected text containing \{debug missing}" expected actual
+    missing :: _ => notContained missing expected actual
 
 -- Strips a trailing "()" suffix if present, else drops the last line when
 -- it is exactly "0" (the auto-printed Unit value or exit code a probe's last
