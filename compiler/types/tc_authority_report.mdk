@@ -8,12 +8,13 @@
 
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
-  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
-  refusalSubject, authorityTermTextIn, pathRefusalText, residualFailureMsg,
-  starSpelling
+  pastRootHelp, orderRefusal, orderRefusalMsg, namePatternRefusal,
+  namePatternRefusalMsg, refusalSubject, authorityTermTextIn, pathRefusalText,
+  residualFailureMsg, starSpelling
 }
 import types.tc_types.{ModuleCtx}
-import types.tc_diag.{pushTypeErrorAt}
+import types.tc_diag.{pushTypeErrorAt, pushTypeErrorBehind}
+import types.publish.{Behind(..)}
 import types.tc_param_kinds.{appliedKinds}
 import types.tc_whole_labels.{labelKeyName}
 import types.tc_decl_envs.{Kind(..)}
@@ -54,18 +55,15 @@ reportAuthorityFailure : ModuleCtx ->
   Authority ->
   Unit
 reportAuthorityFailure mctx loc origin lower upper =
-  pushTypeErrorAt
+  reportAuthorityPast
     mctx
-    TAuthority
     loc
-    (authorityFailureMsg
-      mctx
-      mctx.mcCells.currentFn.value
-      None
-      origin
-      lower
-      upper
-      (Some upper))
+    mctx.mcCells.currentFn.value
+    None
+    origin
+    lower
+    upper
+    (Some upper)
 
 -- Both halves of one index equality render the same message (the two terms
 -- in one order), so the second is the same (code, span, message) and is
@@ -96,22 +94,55 @@ reportIndexFailure mctx covering loc a b = pushTypeErrorAt
 -- [label]: the key of the label the obligation came from, when it came from
 -- a row's atom.
 export
-authorityFailureMsg : ModuleCtx ->
+reportAuthorityPast : ModuleCtx ->
+  Option Loc ->
   String ->
   Option String ->
   Option String ->
   Authority ->
   Authority ->
   Option Authority ->
-  String
-authorityFailureMsg mctx name label origin lower upper written =
+  Unit
+reportAuthorityPast mctx loc name label origin lower upper written =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
   let hi = ppAuthority ctx cnt (boundAsWritten upper written)
   match origin
-    Some callee => residualFailureMsg callee lo hi
-    None => boundFailureMsg mctx name label lower lo hi upper written
+    Some callee =>
+      pushTypeErrorAt mctx TAuthority loc (residualFailureMsg callee lo hi)
+    None if pastPatternBinder mctx upper =>
+      pushTypeErrorBehind
+        mctx
+        TAuthority
+        loc
+        "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses"
+        (pastRootHelp (patternExtendAdvice upper))
+        (pastRoots lower upper)
+    None =>
+      pushTypeErrorAt
+        mctx
+        TAuthority
+        loc
+        (boundFailureMsg mctx name label lower lo hi upper written)
+
+-- Whether the bound is one the caller chooses for a pattern-ranging binder, and nothing
+-- nearer explains the refusal.
+pastPatternBinder : ModuleCtx -> Authority -> Bool
+pastPatternBinder mctx upper =
+  authHasVars upper
+    && allList authvarIsPattern (authVars upper)
+    && not (mentionsOpened mctx upper)
+    && not (binderIn mctx.mcCells.displayHiddenBindersRef upper)
+
+-- The path binders a value of the whole domain is refused under: what a text built from
+-- one reaches where its bound is lost on the way.
+pastRoots : Authority -> Authority -> Behind
+pastRoots lower upper =
+  if authIsTop lower && orderKey (authDomainTop upper) == "path" then
+    TcPastRoots (filterMap authvarName (authVars upper))
+  else
+    TcAlone
 
 -- The bound a refusal prints.  [upper] may be a written text bound as a path
 -- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
@@ -157,8 +188,6 @@ boundFailureMsg mctx name label lower lo hi upper written =
   else if authHasVars upper
     && binderIn mctx.mcCells.displayHiddenBindersRef upper then
     "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
-  else if authHasVars upper && allList authvarIsPattern (authVars upper) then
-    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; \{patternExtendAdvice upper}, or widen the declared row to the label bare"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
   else if solvedUpper mctx written then match authorityPathRefusal lower upper

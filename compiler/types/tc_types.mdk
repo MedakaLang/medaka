@@ -673,12 +673,25 @@ public export data ModuleCells = ModuleCells {
 -- gone out of scope is absent, because the environment is restored on return.  Only
 -- `extendLocalVar` and `extendLocalVars` set it; a top-level binding, an interface method
 -- and a constructor are added by `extendVar` and `extendVars`.
+--
+-- [teCopiedBase] is the base of the nearest variant update around, where a dotted path in
+-- it made the parser write copies of the base.
 public export data TcEnv = TcEnv {
   teVars : OrdMap EnvBinding,
   teCtors : SpellingPop Scheme,
   teAlphaLets : List (String, AlphaBinder),
   teIsLocal : OrdMap Bool,
+  teCopiedBase : Option CopiedBase,
   teDyn : DynCtx,
+}
+
+-- The base of `C { base | a.b = e }`, whose expansion reads `base.a`.  The update takes only
+-- a base that holds a `C`, so a field of a copy of it is a field of `C`, whose name and
+-- record these are.
+public export data CopiedBase = CopiedBase {
+  cbBase : Expr,
+  cbCtor : String,
+  cbRecord : RecordInfo,
 }
 
 -- A chain lowered from a `do` block: the block's place, whether the block is a `defer`'s,

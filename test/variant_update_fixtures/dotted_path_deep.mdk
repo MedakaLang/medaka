@@ -1,0 +1,33 @@
+-- Several paths under one field, paths of three names, an update inside the value of
+-- another, and a constructor whose field of that name has another type.
+data Q = Q { k : Int, z : Int }
+data N = N { q : Q, m : Int }
+data S = S0 | S1 { value : N, r : N } | S2 { r : Int, value : Int }
+
+f : S -> S
+f s = match s
+  t@(S1 { ... }) => S1 { t | r.q.k = 4, r.q.z = 5, r.m = 6, value.q.z = 8 }
+  other => other
+
+g : S -> S
+g (s@(S1 { ... })) =
+  let inner = match s
+    u@(S1 { ... }) => S1 { u | r.m = 100 }
+    u => u
+  match inner
+    i@(S1 { ... }) => S1 { i | value.m = 200 }
+    i => i
+g s = s
+
+p : N -> String
+p n = "\{n.q.k} \{n.q.z} \{n.m}"
+
+show1 : S -> String
+show1 (S1 { value, r }) = "\{p value} / \{p r}"
+show1 _ = "-"
+
+main =
+  let n = N { q = Q { k = 1, z = 2 }, m = 3 }
+  println (show1 (f S1 { value = n, r = n }))
+  println (show1 (g S1 { value = n, r = n }))
+  println (show1 (f S0))

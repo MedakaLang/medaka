@@ -112,8 +112,8 @@ and `pushTypeErrorAt mctx TConflictingImpl loc msg` (`tc_global.mdk`).
 The mechanical loop:
 
 1. **Message builder** — write (or reuse) a `…Msg : … -> String` helper that formats
-   the message from the names + `Mono`s involved. Real examples: `effectLeakMsg`
-   (`tc_unify_rows.mdk`), `effectParamMsg` (`effect_param_decode.mdk`), `ambiguousImplMsg` (`tc_diag_text.mdk`; the
+   the message from the names + `Mono`s involved. Real examples: `rowLeakMsg`
+   (`tc_diag_text.mdk`), `effectParamMsg` (`effect_param_decode.mdk`), `ambiguousImplMsg` (`tc_diag_text.mdk`; the
    context-free message builders live there). Grep for an
    existing `Msg` builder near the error family you're adding and mirror it.
    **When a message names two or more types**, render them through one shared

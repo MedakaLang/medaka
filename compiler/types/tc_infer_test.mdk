@@ -53,7 +53,7 @@ import frontend.ast.{
   TyConOrigin(..)
 }
 import frontend.desugar.{desugar}
-import frontend.parser.{parse}
+import frontend.parser.{parseLocated}
 import list.{drop, unique, range, reverse, sort, zip}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.repr.{Mono(..), ppMono}
@@ -120,7 +120,7 @@ mainOf m src =
         (d => match d
           DFunDef _ name pats body _ _ => [(name, (pats, body))]
           _ => [])
-        (parse src |> desugar |> stamped))
+        (parseLocated src |> desugar |> stamped))
   let marked = markGroupClauses plainMarking (envFor m) ["main"] grouped
   match clausesOf "main" marked
     (_, body) :: _ => Some body
@@ -1659,6 +1659,41 @@ test "a blocked narrowing is reported at the receiver's type whatever an unrelat
 
 test "a field two records declare is narrowed to the record of a known receiver" =
   recShows plainOwners "main = (A1 { x = 1 }).x" "Int" []
+
+wideOrNone : String
+wideOrNone =
+  """
+data N = N { v : Int }
+data W = Wa { r : N, x : Int } | Wb { r : Int } | Wc
+"""
+
+test "the read a dotted path copies its base by is of the constructor the update writes" = expectAll
+  [
+    recShows
+      wideOrNone
+      "main = match Wa { r = N { v = 1 }, x = 2 }\n  w@(Wa { ... }) => Wa { w | r.v = 3 }\n  w => w"
+      "W"
+      [],
+    recShows
+      wideOrNone
+      "main = match Wa { r = N { v = 1 }, x = 2 }\n  w@(Wb { ... }) => Wb { w | r.v = 3 }\n  w => w"
+      "W"
+      ["T-UNKNOWN-FIELD"],
+  ]
+
+test "a read the program writes in an update is of every constructor still" = expectAll
+  [
+    recShows
+      wideOrNone
+      "main = match Wa { r = N { v = 1 }, x = 2 }\n  w@(Wa { ... }) => Wa { w | r = { w.r | v = 3 } }\n  w => w"
+      "W"
+      ["T-FIELD-NOT-IN-ALL-CTORS"],
+    recShows
+      wideOrNone
+      "main = match Wa { r = N { v = 1 }, x = 2 }\n  w@(Wa { ... }) => Wa { w | r.v = w.x }\n  w => w"
+      "W"
+      ["T-FIELD-NOT-IN-ALL-CTORS"],
+  ]
 
 test "an ambiguous field at an unknown receiver names the records that declare it" = recSays
   twoShared

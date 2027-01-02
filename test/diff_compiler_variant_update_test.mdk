@@ -8,8 +8,10 @@
 
    The corpus's own fixtures are programs `check` accepts, each pinned to what
    `medaka run` and the built binary print: the forms an as-pattern can take
-   (`bound_forms`), and a constructor spelled the same in another module,
-   where each update is of its own module's constructor
+   (`bound_forms`), a dotted path, whose copied base is read as the
+   constructor written (`dotted_path`, `dotted_path_deep`,
+   `dotted_path_parametric`), and a constructor spelled the same in another
+   module, where each update is of its own module's constructor
    (`same_name_other_module`).
 
    `refused/` holds programs `check` refuses, one per base that is not such a
@@ -43,7 +45,7 @@ corpus () = "\{medakaRoot ()}/test/variant_update_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 3
+declaredFixtureCount = 6
 
 rows : List (String, RuntimeOutcome)
 rows = [
@@ -52,6 +54,9 @@ rows = [
     "bound_forms",
     Prints "A 9 2\nB 4\nA 2 0\nA 3 5\nA 8 2\nA 1 20\nA 1 1\n7",
   ),
+  ("dotted_path", Prints "S1 9 4 5\nS2 1 40 41\nS3 7"),
+  ("dotted_path_deep", Prints "1 8 3 / 4 5 6\n1 2 200 / 1 2 100\n-"),
+  ("dotted_path_parametric", Prints "5 9 k\ns 8"),
   ("same_name_other_module", Prints "A 5 2\nU.A 9 7\nU.C 1"),
 ]
 
@@ -82,6 +87,14 @@ refused = [
   ("field_read_base", "9:14", notAName),
   ("after_output", "9:15", notBound "mkB"),
   ("dotted_call_base", "10:17", notAName),
+  ("dotted_parameter", "17:11", "`s` is not bound by a pattern of `S1`"),
+  ("dotted_other_constructor", "17:26", "`s` is bound by a pattern of `S2`"),
+  ("dotted_let_bound", "19:7", "`t` is not bound by a pattern of `S1`"),
+  (
+    "dotted_mixed_alternatives",
+    "17:39",
+    "`s` is not bound by a pattern of `S1`",
+  ),
   ("qualified_base", "5:19", notBound "S.spare"),
 ]
 

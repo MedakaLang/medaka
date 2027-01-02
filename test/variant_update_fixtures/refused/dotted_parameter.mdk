@@ -1,0 +1,18 @@
+-- The path does not say which constructor the parameter holds.
+data N = N { v : Int, w : Int }
+data S =
+  | S0
+  | S1 { a : Int, r : N }
+  | S2 { r : N, a : Int }
+  | S3 { r : Int }
+  | S4
+show1 : S -> String
+show1 s = match s
+  S1 { a, r } => "S1 \{a} \{r.v} \{r.w}"
+  S2 { r, a } => "S2 \{a} \{r.v} \{r.w}"
+  S3 { r } => "S3 \{r}"
+  _ => "-"
+
+f : S -> S
+f s = S1 { s | r.v = 4 }
+main = println (show1 (f S0))

@@ -1,0 +1,25 @@
+-- A dotted path in an update of one constructor: the copied base is read as that
+-- constructor, whatever the others declare under the field's name.
+data N = N { v : Int, w : Int }
+data S =
+  | S0
+  | S1 { a : Int, r : N }
+  | S2 { r : N, a : Int }
+  | S3 { r : Int }
+  | S4
+show1 : S -> String
+show1 s = match s
+  S1 { a, r } => "S1 \{a} \{r.v} \{r.w}"
+  S2 { r, a } => "S2 \{a} \{r.v} \{r.w}"
+  S3 { r } => "S3 \{r}"
+  _ => "-"
+
+f : S -> S
+f (s@(S1 { ... })) = S1 { s | r.v = 4, r.w = 5, a = 9 }
+f (s@(S2 { ... })) = S2 { s | r.v = 40, r.w = 41 }
+f s = s
+
+main =
+  println (show1 (f S1 { a = 1, r = N { v = 2, w = 3 } }))
+  println (show1 (f S2 { a = 1, r = N { v = 2, w = 3 } }))
+  println (show1 (f S3 { r = 7 }))
