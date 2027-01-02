@@ -92,7 +92,8 @@ implementation; no production compiler semantics are modeled.
 atomically with child creation. Use waitid(P_PIDFD, ..., WEXITED | WNOHANG) and
 pidfd_send_signal(..., SIGKILL). Never use a numeric-pid fallback. Fork followed
 by pidfd_open has a reaping/reuse gap. The probe additionally checks fork-like
-clone(CLONE_PIDFD), but production selects clone3. The raw clone child performs
+clone(CLONE_PIDFD), which production uses where clone3 answers ENOSYS, as it does
+under the default seccomp filter of a Docker container (below). The raw clone child performs
 only prepared async-signal-safe syscall operations and execve/_exit: no GC,
 allocation, stdio, locks or foreign pthread_atfork callbacks. Parent boxing
 remains permitted. GC/catalog integration must be tested against the real owner.
@@ -116,6 +117,18 @@ so it signals the child or nothing. The borrowed child obeys
 the same rule as the copied one and writes only its own stack; signal
 dispositions, descriptors and the working directory are not shared. The copying
 child remains where no stack can be mapped and off x86-64.
+
+**clone for clone3:** clone makes the same child. SIGCHLD is the low byte of its
+flags. CLONE_PIDFD is kept, with the same close-on-exec descriptor; clone stores
+it through its third argument. CLONE_VM | CLONE_VFORK are kept, and the stack is
+given by its end. clone refuses CLONE_PARENT_SETTID beside CLONE_PIDFD, so a
+borrowed child's id comes through CLONE_CHILD_SETTID: the child stores it in the
+kernel, before its first instruction and after its descriptor exists, in the
+memory both processes use, and a clone that fails stores nothing. For a copying
+child the thread that called clone stores the id when the call returns; an abort
+that comes before finds no id and asks again. CLONE_PIDFD is never silently ignored,
+because a kernel with close_range, which the capability check demands, has it.
+Only ENOSYS leads here. EPERM is a refusal and returns Unsupported.
 
 Missing or denied clone3, pidfd wait/signal or atomic descriptor facilities
 returns Unsupported, unwinding local resources. This is an explicit Linux

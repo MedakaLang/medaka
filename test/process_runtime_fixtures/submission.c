@@ -338,8 +338,21 @@ static void kernel_denial(int signal) {
   CHECK(kind(drain(denial.ticket,1))==3);empty();gate_close(&g);CHECK(fds()==baseline);
   printf("real kernel %s denial retains ownership until unrestricted cleanup passed\n",signal?"signal":"wait");
 }
+/* clone3 as a container's default filter answers it, for every thread made from
+   here on: the controls below then run on children made by clone. */
+static void without_clone3(void) {
+  struct sock_filter insns[]={
+    BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,nr)),
+    BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,SYS_clone3,0,1),
+    BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|ENOSYS),
+    BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ALLOW)};
+  struct sock_fprog filter={sizeof(insns)/sizeof(insns[0]),insns};
+  CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0 && prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&filter)==0);
+  CHECK(syscall(SYS_clone3,NULL,0)==-1 && errno==ENOSYS);
+}
 int mdk_program_main(int argc,char **argv) {
   alarm(30);
+  if (argc>1 && !strcmp(argv[1],"no-clone3")) without_clone3();
   if (getenv("MEDAKA_TEST_SUBMISSION_INIT_FAIL")) {
     CHECK(code(submit("/bin/true",nil(),nil()))==10);
     long long r=mdk_process_start(mdk_runtime_string("/bin/true"),nil(),mdk_runtime_string("/tmp"),nil(),1,1,1);
