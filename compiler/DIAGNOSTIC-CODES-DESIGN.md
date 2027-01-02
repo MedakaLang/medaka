@@ -193,7 +193,7 @@ itself; that test fails until it has one.
 | `R-EFFECT-LABEL-NO-MEMBERS` | live | an effect label imported with (..) has no constructors to bring |
 | `R-EXTERN-WITH-BODY` | live | resolve error `ExternWithBody` |
 | `R-FIELD-NOT-IN-RECORD` | live | resolve error `FieldNotInRecord` |
-| `R-FILE-NOT-FOUND` | live | the CLI target path could not be read |
+| `R-FILE-NOT-FOUND` | live | the CLI target path could not be read, or names a built program |
 | `R-FILE-NOT-UTF8` | live | the CLI target file is readable but its bytes are not valid UTF-8 |
 | `R-IMMUTABLE-ASSIGN` | live | resolve error `ReassignImmutable` |
 | `R-IMPORT-OWN-NAME` | live | resolve error `ImportOwnName`: an explicit import of a name the module declares at top level |
