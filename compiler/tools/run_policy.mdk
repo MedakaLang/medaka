@@ -52,6 +52,7 @@ import types.target_profile.{hostLabels}
 import support.display_text.{displayText}
 import support.char.{isHexDigit}
 import support.manifest.{tomlQuoted}
+import support.path.{canonicalOrSelf}
 import support.util.{typoWithin, lookupAssoc, endsWith, contains}
 import map as M
 
@@ -657,6 +658,56 @@ startedDirRemarks policy =
       "`FileRead` \{tomlQuoted read} names one file, and `FileWrite` \{tomlQuoted write} lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own",
     ]
     _ => []
+
+{- | `startedDirRemarks` for an exact `FileRead` element that is a link, or has one
+   on its way: the kernel's rule is that of the place it leads to, so that place is
+   compared with the write elements.  [absolute] is as for `policyRemarks`. -}
+export
+ledReadRemarks : (String -> String) -> RunPolicy -> <FileRead> List String
+ledReadRemarks absolute policy =
+  let elements label = optionOr [] (grantedPaths label policy)
+  let writes = elements "FileWrite"
+  let isPlain read =
+    not (endsWith "*" read) && not (any (pathWithin read) writes)
+  let replaced read =
+    let place = ledTo linksFollowed (absolute read)
+    map
+      (write => (read, place, write))
+      (find (write => pathWithin place (placed (absolute write))) writes)
+  let found =
+    if isSome (lookupAssoc "Exec" policy.grants) then
+      filterMap replaced (filter isPlain (elements "FileRead"))
+    else
+      []
+  match found
+    [] => []
+    (read, place, write) :: _ => [
+      "`FileRead` \{tomlQuoted read} leads to \{tomlQuoted place}, and `FileWrite` \{tomlQuoted write} lets the run put another file there: the kernel holds a started program to the directory of that file, so it can read every file there; read what the run rewrites from a directory of its own",
+    ]
+
+-- Where the absolute path [path] leads: the file it is, or, when it is a link to
+-- nothing, the place the link points at, through [left] links at most.
+ledTo : Int -> String -> <FileRead> String
+ledTo left path = match canonicalizePath path
+  Ok real => real
+  Err _ =>
+    let here = placed path
+    match readLink here
+      Ok target if left > 0 =>
+        ledTo (left - 1) (absoluteIn (parentDir here) target)
+      _ => here
+
+linksFollowed : Int
+linksFollowed = 40
+
+-- [path] with its directory as the system resolves it, and its last part, a name or
+-- a pattern, as it is.
+placed : String -> <FileRead> String
+placed path =
+  let dir = parentDir path
+  let real = if dir == "" then "" else canonicalOrSelf dir
+  let base = afterPrefix (stringLength dir + 1) path
+  if real == "/" then "/\{base}" else "\{real}/\{base}"
 
 -- An exact `FileWrite` element beside any `Exec` grant: the element bounds what
 -- the program writes, and the kernel holds a program it starts to the

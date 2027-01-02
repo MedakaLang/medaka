@@ -46,7 +46,7 @@ import tools.target_check.{
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
   RunPolicy, labelRemarks, readPolicy, policyFileBounds, policyRemarks,
-  loadedRemarks, machineRemarks, absoluteIn, policyProfile
+  ledReadRemarks, loadedRemarks, machineRemarks, absoluteIn, policyProfile
 }
 import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -450,6 +450,7 @@ remarkPolicy entry policy =
   each
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
     (policyRemarks absolute entry policy
+      ++ ledReadRemarks absolute policy
       ++ machineRemarks absolute (machinePlaces ()) policy)
 
 -- Prints what a run under [policy] would say of the policy's own text and of
@@ -464,7 +465,9 @@ remarkJudged entry modules policy =
     Err _ => path => path
   each
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
-    (policyRemarks absolute (Some entry) policy ++ labelRemarks modules policy)
+    (policyRemarks absolute (Some entry) policy
+      ++ ledReadRemarks absolute policy
+      ++ labelRemarks modules policy)
 
 -- Prints what `loadedRemarks` says about [paths], the files the program was
 -- loaded from, without its [entry], which `policyRemarks` speaks of.
