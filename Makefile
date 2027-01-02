@@ -435,7 +435,7 @@ inlang-backend-wasm-symbols-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_word_places_test.mdk compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_word_places_test.mdk compiler/backend/let_group_uses_test.mdk compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.
@@ -483,7 +483,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/source_read_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
+	./medaka test compiler/driver/clang_flags_test.mdk compiler/driver/manifest_keys_test.mdk compiler/frontend/resolved_check_test.mdk compiler/driver/source_read_test.mdk compiler/driver/find_libgc_test.mdk compiler/driver/scratch_dir_test.mdk compiler/driver/link_inputs_test.mdk compiler/driver/scratch_project_test.mdk compiler/driver/build_output_test.mdk compiler/driver/builder_probe_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/region_placement_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
@@ -561,7 +561,7 @@ inlang-compiler-cli-test-support:
 ## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
 ## outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-lint-parts-tests:
-	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
+	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_list_shape_test.mdk compiler/tools/lint_cli_test.mdk
 
 ## #2701 leg 3: compiler/tools/lint_test.mdk is outside every entry's
 ## import closure ([W-MODULE-BLIND]), so its renderer-parity property
@@ -578,7 +578,7 @@ inlang-tools-lint-native-tests:
 ## compiler/tools/lint_fix_test.mdk is a `*_test.mdk` sibling outside every
 ## entry's import closure ([W-MODULE-BLIND]): the span-edit fix driver.
 inlang-tools-lint-fix-test:
-	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lint_fix_test.mdk
+	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lsp_client_test.mdk compiler/tools/lint_fix_test.mdk
 
 ## The regex conformance table beside stdlib/regex.mdk, whose expected
 ## spans, captures, replacements and split pieces come from the published

@@ -23,8 +23,8 @@ descriptor now, and fails with `EMFILE` when there is none.
 
 A permission spelled through a link, such as `"current/config"` where `current`
 is a link, holds for the place the link led to when the permission came into
-force. If the link is changed after that to go through any other directory, the
-path is refused, also where that way comes back to the same file. A permission
+force. If the link is changed after that to go through any other directory or any
+other link, the path is refused, also where it ends at the same file. A permission
 for the directory the link is in still follows it to any place inside.
 
 An `Exec` permission spelled through such a link, or a program started through

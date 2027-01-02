@@ -13,6 +13,7 @@ so is one built with `--no-confine`: what waits in the buffer is lost.
 
 A program that is the first process of a container now ends on SIGTERM and on
 SIGINT, with its output written and status 143 or 130. Linux used to drop both
-signals there, so `docker stop` waited and then killed the container.
+signals there, so `docker stop` waited and then killed the container. The two
+kinds of binary named above still do not end there.
 
 A program that uses the `signal` module for these signals handles them as before.

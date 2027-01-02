@@ -45,12 +45,14 @@ lintRow name text expected =
 allowFault : Int -> Result KeyFault Bool
 allowFault n = Err (faultAt n (notABoolean "allow-internal"))
 
+-- TOML allows no form feed and no vertical tab around a value: such a line is not
+-- read, and the loader refuses the manifest at it.
 test "allow-internal is granted by the boolean true, declined by false, and any other value is a fault" = expectEach
   [
     allowRow "plain" "allow-internal = true" (Ok True),
     allowRow "a comment after it" "allow-internal = true # c" (Ok True),
-    allowRow "a trailing form feed" "allow-internal = true\u{0c}" (Ok True),
-    allowRow "a trailing vertical tab" "allow-internal = true\u{0b}" (Ok True),
+    allowRow "a trailing form feed" "allow-internal = true\u{0c}" (Ok False),
+    allowRow "a trailing vertical tab" "allow-internal = true\u{0b}" (Ok False),
     allowRow
       "a spaced and commented header"
       "[ package ] # c\nallow-internal = true"
@@ -111,15 +113,15 @@ test "lint internal is read in [lint] only, as a boolean" = expectEach [
     "a spaced and commented header"
     "[ lint ] # c\ninternal = true"
     (Ok True),
-  lintRow "a trailing form feed" "[lint]\ninternal = true\u{0c}" (Ok True),
+  lintRow "a trailing form feed" "[lint]\ninternal = true\u{0c}" (Ok False),
   lintRow
     "a comment after a form feed"
     "[lint]\ninternal = true\u{0c}# c"
-    (Ok True),
+    (Ok False),
   lintRow
     "a form feed before the equals sign"
     "[lint]\ninternal\u{0c}= true"
-    (Ok True),
+    (Ok False),
   lintRow
     "a byte order mark before the header"
     "\u{feff}[lint]\ninternal = true"
@@ -186,7 +188,7 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
   ),
   (
     "a trailing form feed",
-    expectEqual (Ok (Some "src")) (siteRootIn "site-root = \"src\"\u{0c}"),
+    expectEqual (Ok None) (siteRootIn "site-root = \"src\"\u{0c}"),
   ),
   (
     "a spaced header and a comment",
