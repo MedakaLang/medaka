@@ -291,20 +291,38 @@ rowsGiven t = match normalize t
 -- result of a local function is text the check does not see
 -- (`docs/spec/EFFECTS-SEMANTICS.md`, "An append is judged on the whole text its value
 -- shows"), and the calls a local function makes to itself share one type.
+--
+-- A function refused at its own text is told of there alone: what its uses reach follows.
 export
 localFunctionHelps : List Decl -> List TcDiag -> List TcDiag
 localFunctionHelps decls diags =
   if any (d => isNonEmptyL (rootsPassed d)) diags then
     let bodies = flatMap declBodies decls
-    map (localFunctionHelp bodies) diags
+    let explained = map (localFunctionHelp bodies) diags
+    let refused = filterMap refusedAtItself explained
+    map fst (filter (not << followsFrom refused) explained)
   else
     diags
+
+-- What an error says of the local function that lost a bound, and whether its place holds
+-- that function's own text.
+data Loss = Loss { loNote : String, loAtItself : Bool }
+
+refusedAtItself : (TcDiag, Option Loss) -> Option String
+refusedAtItself (_, Some loss)
+  | loss.loAtItself = Some loss.loNote
+refusedAtItself _ = None
+
+followsFrom : List String -> (TcDiag, Option Loss) -> Bool
+followsFrom refused (_, Some loss) =
+  not loss.loAtItself && contains loss.loNote refused
+followsFrom _ _ = False
 
 rootsPassed : TcDiag -> List String
 rootsPassed (TcDiag _ _ _ _ _ _ (TcPastRoots roots)) = roots
 rootsPassed _ = []
 
-localFunctionHelp : List DeclBody -> TcDiag -> TcDiag
+localFunctionHelp : List DeclBody -> TcDiag -> (TcDiag, Option Loss)
 localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
   let roots = rootsPassed d
   let explained =
@@ -314,13 +332,16 @@ localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
         at :: _ => lossIn roots body at)
       (if isNonEmptyL roots then bodies else [])
   match explained
-    None => d
-    Some (note, True) =>
-      TcDiag code sev (Some loc) msg (Some (pastRootHelp note)) fix behind
-    Some (note, False) =>
-      let both = option (pastRootHelp note) (h => "\{note}; \{h}") help
-      TcDiag code sev (Some loc) msg (Some both) fix behind
-localFunctionHelp _ d = d
+    None => (d, None)
+    Some (loss, onlyLocal) =>
+      let alone = pastRootHelp loss.loNote
+      let said =
+        if onlyLocal then
+          alone
+        else
+          option alone (h => "\{loss.loNote}; \{h}") help
+      (TcDiag code sev (Some loc) msg (Some said) fix behind, Some loss)
+localFunctionHelp _ d = (d, None)
 
 -- A function a body binds: each clause's parameters and body, and its written type.
 data LocalFunction = LocalFunction {
@@ -332,12 +353,25 @@ data LocalFunction = LocalFunction {
 
 -- What the place [at] of [body] says of the local function in it that lost the bound of one
 -- of [roots], and whether nothing else there extends a root in a way that loses it.
-lossIn : List String -> Expr -> Expr -> Option (String, Bool)
+lossIn : List String -> Expr -> Expr -> Option (Loss, Bool)
 lossIn roots body at =
   let locals = filter (f => holds (usesBinder f.lfBinder) at) (localsIn body)
-  let note = findMap (lossOf roots) locals
   let onlyLocal = not (holds (e => extendsRoot roots e == Some False) body)
-  map (n => (n, onlyLocal)) note
+  let loss f =
+    map
+      (note => (Loss { loNote = note, loAtItself = holdsText f at }, onlyLocal))
+      (lossOf roots f)
+  findMap loss locals
+
+-- Whether the text of [f] is inside [at].
+holdsText : LocalFunction -> Expr -> Bool
+holdsText f at = match exprSpanLoc at
+  None => False
+  Some outer =>
+    any
+      ((_, body) =>
+        option False (inner => locWithin outer inner) (exprSpanLoc body))
+      f.lfClauses
 
 lossOf : List String -> LocalFunction -> Option String
 lossOf roots f = match findMap (movedRoot f) (rootParams f)

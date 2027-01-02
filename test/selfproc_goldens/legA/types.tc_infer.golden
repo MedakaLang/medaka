@@ -9,6 +9,7 @@ clauseResult : Int -> (Option Loc, Mono) -> (Option Loc, Mono)
 curriedParams : TcEnv -> Option Mono -> List Pat -> List Pat
 flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Option Mono -> Unit
 flowTypedAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> (FieldAssign, Mono) -> Unit
+heldGroup : TcEnv -> List (LetBind, (String, BindingSummary)) -> Map Int (List AuthResidual) -> Map Int (List AuthResidual)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inDoChain : TcEnv -> Loc -> Expr -> TcEnv

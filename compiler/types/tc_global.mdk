@@ -107,8 +107,8 @@ import types.tc_bodies.{
   MethodBodyKind(..), ScopedImplMethod(..)
 }
 import types.tc_impl_env.{
-  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
-  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
+  ieRowIface, ieRowInst, ieRowLoc, ieRowsAll, ieRowsOwnedBy, ieRowTriple,
+  ieScopedFor, instRefMid, ieRowIfaceMatches
 }
 import types.tc_joins.{resolvePendingJoins}
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
@@ -143,6 +143,7 @@ import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.diag_codes.{DiagCode(..)}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
+  EffParamTy(..),
   implIfaceLoc,
   ImplSource(..),
   Constraint(..),
@@ -539,7 +540,7 @@ checkHeadIndexSlots mctx o n args =
     Some kinds =>
       fold
         (_ ka => match ka
-          (KAuth _ _, TyAuth ps loc) =>
+          (KAuth _ _, TyAuth ps loc) if not (standsForName ps) =>
             pushTypeErrorOncePerSite
               mctx
               TAuthorityKind
@@ -549,6 +550,13 @@ checkHeadIndexSlots mctx o n args =
         ()
         (zip kinds args)
     _ => ()
+
+-- Whether an index is a name given an alias's parameter, which the head writes as it
+-- would in the slot itself.
+standsForName : List EffParamTy -> Bool
+standsForName [EPArg _ _ _ (TyVar _)] = True
+standsForName [EPArg _ _ _ (TyAuth ps _)] = standsForName ps
+standsForName _ = False
 
 -- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
 -- reads through a qualifier, and the instance holds at the unqualified type,
@@ -619,10 +627,15 @@ cohImplOfRow mctx r = match ieRowTriple r
 
 -- The prelude is ordinal 0 on the Module arm, structurally: `buildDeclEnvs` builds
 -- `declEnvModulesFrom 0 (("core", coreDecls)::modules)`, so nothing else can be.
--- Coherence compares a program's impls with the prelude's (DICT-SEMANTICS §6.1), but
--- never the prelude's with itself: the prelude is trusted and cannot be edited.
 cohPreludeOrd : Int
 cohPreludeOrd = 0
+
+-- Coherence compares a program's impls with the prelude's (DICT-SEMANTICS §6.1), but
+-- never the prelude's with itself.  The prelude may be in the graph twice: at ordinal
+-- 0, and as a module of its own when its file is one of those checked.  Both have its
+-- id, which the loader gives to no other file (`driver.module_mint`).
+cohIsPreludeRow : ImplRow -> Bool
+cohIsPreludeRow r = instRefMid (ieRowInst r) == preludeModuleId
 
 -- the prelude's own rows: the second population of the per-module sweep.
 cohPreludeRows : ImplEnv -> List ImplRow
@@ -633,7 +646,7 @@ cohPreludeRows env = ieRowsOwnedBy cohPreludeOrd env
 -- prelude and reports with the impl's own span); the whole-graph sweep would report
 -- the same pair a second time, span-less.
 cohRowsOf : ImplEnv -> List ImplRow
-cohRowsOf env = filterList (r => ieRowOrd r /= cohPreludeOrd) (ieRowsAll env)
+cohRowsOf env = filterList (not << cohIsPreludeRow) (ieRowsAll env)
 
 -- the per-module sweep's own population.  The prelude module itself checks nothing:
 -- its rows are the second population, never the first.
@@ -1092,7 +1105,8 @@ pushCoherenceWarning mctx loc msg =
 -- impl as the first head, byte-identical.
 -- The input is `IE`'s rows for THIS module, not a decl list.
 -- [cur] is the reading module's ordinal.  Its own rows are paired with each other and
--- with the prelude's rows (`cohPreludeRows`), never prelude with prelude.
+-- with the prelude's rows (`cohPreludeRows`), never prelude with prelude
+-- (`cohIsPreludeRow`).
 --
 -- The rows are exactly the module's own desugared decls' impls: `ieRowsOwnedBy
 -- ordHere` returns the rows `implRowsOf` built from `demDecls` at that ordinal,
@@ -1103,7 +1117,7 @@ checkCoherence mctx env cur = match (cohScan
   CohSweepOwn
   (cohRanked mctx env)
   (reverse (map (cohImplOfRow mctx) own))
-  (map (cohImplOfRow mctx) (filterList sharesIface (cohPreludeRows env))))
+  (map (cohImplOfRow mctx) fixed))
   CohScan hard soft =>
     cohPushHard mctx hard
     cohPushSoft mctx soft
@@ -1111,6 +1125,11 @@ checkCoherence mctx env cur = match (cohScan
     own = cohRowsOwnedBy cur env
     ifaces = omFromNames (map (r => (ieRowIface r).irName) own) omEmpty
     sharesIface r = omHasKey (ieRowIface r).irName ifaces
+    fixed =
+      if any cohIsPreludeRow own then
+        []
+      else
+        filterList sharesIface (cohPreludeRows env)
 
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushHard _mctx None = ()

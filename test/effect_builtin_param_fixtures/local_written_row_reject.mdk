@@ -1,0 +1,65 @@
+-- A local function is held to the type it is written under, as a function with a
+-- signature is, though the function around it performs as much or more.
+import fs.{listDir}
+
+data Held (p : Authority FileRead) = Held (String @p)
+
+outside : Unit -> <FileRead> List String
+outside _ =
+  let g : (r : String @FileRead*) -> <FileRead r> List String =
+    r => resultOr [] (listDir "out")
+  g "in/"
+
+captured : (o : String) -> <FileRead> List String
+captured o =
+  let g : (r : String) -> <FileRead r> List String =
+    r => resultOr [] (listDir o)
+  g "in"
+
+index : String -> <FileRead> List String
+index o =
+  let g : Held p -> <FileRead p> List String = h => resultOr [] (listDir o)
+  g (Held "in")
+
+result : String -> <FileRead> List String
+result o =
+  let g : (r : String @FileRead) -> String @r = r => "out"
+  resultOr [] (listDir (g "in"))
+
+ownRow : (Unit -> <e> Int) -> <Stdout | e> Int
+ownRow f =
+  let g : (Unit -> <r> Int) -> <r> Int =
+    k =>
+      println "x"
+      k ()
+  g f
+
+labelledRow : (Unit -> <e> Int) -> <Stdout, FileRead | e> Int
+labelledRow f =
+  let g : (Unit -> <r> Int) -> <Stdout | r> Int =
+    k =>
+      let _ = listDir "a"
+      k ()
+  g f
+
+member : Unit -> <FileRead> List String
+member _ = go "in"
+  where
+    go =
+      (r =>
+        resultOr [] (listDir "out")) : (r : String) -> <FileRead r> List String
+
+toItself : Unit -> <FileRead> List String
+toItself _ = go "in/" 3
+  where
+    go =
+      (r n =>
+        if n == 0 then
+          resultOr [] (listDir r)
+        else
+          go
+            (r ++ "/a")
+            (n
+              - 1)) : (r : String @FileRead*) -> Int -> <FileRead r> List String
+
+main = println (length (outside ()))

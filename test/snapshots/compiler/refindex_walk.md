@@ -1,5 +1,5 @@
 # META
-source_lines=482
+source_lines=483
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex_walk.mdk — the uses in expressions, patterns and types, recorded
@@ -9,7 +9,7 @@ import frontend.ast.{
   patAnnotTys, Loc(..), Ty(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
   DoStmt(..), GuardArm(..), FunClause(..), LetBind(..), Expr(..),
   FieldAssign(..), EffAtomTy(..), EffParamTy(..), KindAnn(..), OpPlace(..),
-  Section(..)
+  Section(..), effParamNames
 }
 import frontend.ast_walk.{childExprs}
 import tools.refindex_context.{takesFields}
@@ -450,6 +450,7 @@ walkTerm : Walk -> EffParamTy -> Unit
 walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
 walkTerm w (EPIn l _ _) = recordLoose w (resolveIn w nsEffect l) l
 walkTerm w (EPName n) = recordInert w n
+walkTerm w (p@(EPArg _ _ _ _)) = each (recordInert w) (effParamNames p)
 walkTerm w (EPProduct axes) =
   each
     ((axis, value) =>
@@ -485,7 +486,7 @@ walkTys w curLoc xs0 = go xs0
       walkTy w curLoc t
       go rest
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "patAnnotTys" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "OpPlace" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patAnnotTys" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "OpPlace" true) (mem "Section" true) (mem "effParamNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("tools" "refindex_context") ((mem "takesFields" false))))
 (DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsVal" false) (mem "nsTy" false) (mem "nsCtor" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsEffect" false) (mem "mkKey" false) (mem "extKey" false))))
@@ -603,6 +604,7 @@ walkTys w curLoc xs0 = go xs0
 (DFunDef false "walkTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (ELit LUnit))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPIn" (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "l"))) (EVar "l")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "n")))
+(DFunDef false "walkTerm" ((PVar "w") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EVar "each") (EApp (EVar "recordInert") (EVar "w"))) (EApp (EVar "effParamNames") (EVar "p"))))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "axis") (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "axis"))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "value")))))) (EVar "axes")))
 (DTypeSig true "walkTyParams" (TyFun (TyCon "Walk") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "Unit")))))
 (DFunDef false "walkTyParams" ((PVar "w") (PVar "names") (PVar "kinds")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordInert") (EVar "w"))) (EVar "names"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "walkKind") (EVar "w"))) (EApp (EApp (EVar "flatMap") (EVar "toList")) (EVar "kinds"))))))
@@ -614,7 +616,7 @@ walkTys w curLoc xs0 = go xs0
 (DTypeSig true "walkTys" (TyFun (TyCon "Walk") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit")))))
 (DFunDef false "walkTys" ((PVar "w") (PVar "curLoc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "t") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "walkTy") (EVar "w")) (EVar "curLoc")) (EVar "t"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "patAnnotTys" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "OpPlace" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patAnnotTys" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "OpPlace" true) (mem "Section" true) (mem "effParamNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("tools" "refindex_context") ((mem "takesFields" false))))
 (DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsVal" false) (mem "nsTy" false) (mem "nsCtor" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsEffect" false) (mem "mkKey" false) (mem "extKey" false))))
@@ -732,6 +734,7 @@ walkTys w curLoc xs0 = go xs0
 (DFunDef false "walkTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (ELit LUnit))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPIn" (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "l"))) (EVar "l")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "n")))
+(DFunDef false "walkTerm" ((PVar "w") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EDictApp "each") (EApp (EVar "recordInert") (EVar "w"))) (EApp (EVar "effParamNames") (EVar "p"))))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "axis") (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "axis"))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "value")))))) (EVar "axes")))
 (DTypeSig true "walkTyParams" (TyFun (TyCon "Walk") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "Unit")))))
 (DFunDef false "walkTyParams" ((PVar "w") (PVar "names") (PVar "kinds")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordInert") (EVar "w"))) (EVar "names"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "walkKind") (EVar "w"))) (EApp (EApp (EDictApp "flatMap") (EMethodRef "toList")) (EVar "kinds"))))))

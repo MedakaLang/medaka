@@ -1,5 +1,5 @@
 # META
-source_lines=416
+source_lines=438
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_authority_report: the report of an authority a bound does not cover, or an index two uses
@@ -31,10 +31,10 @@ import types.effect_authority.{
   authOrder, authvarDomain, authvarId, authvarIsPattern, authvarBound,
   renderQualifierWith, authvarName, authVars
 }
-import types.effect_rows.{effLabelName}
+import types.effect_rows.{EffLabel(..), effLabelName}
 import types.repr.{noTypeNames, ppAuthority}
 import frontend.ast.{
-  EffAtomTy(..), authTermNames, EffParamTy(..), Loc(..), Ty(..)
+  EffAtomTy(..), authTermNames, writtenTerms, EffParamTy(..), Loc(..), Ty(..)
 }
 import map.{Map}
 import support.util.{
@@ -339,7 +339,8 @@ signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
 
 writtenIndexSlots : List Kind -> List Ty -> List Unit
 writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
-  if listLen (authTermNames ps) < listLen ps then
+  let terms = writtenTerms ps
+  if listLen (authTermNames terms) < listLen terms then
     () :: writtenIndexSlots ks as2
   else
     writtenIndexSlots ks as2
@@ -355,7 +356,9 @@ namedArgDomains (TyConstrained _ t) = namedArgDomains t
 namedArgDomains _ = []
 
 -- What [readSlots] reads off the argument list of every registered head, given its
--- declared kinds, and of every abstract head [scope] gives kinds to.
+-- declared kinds, and of every abstract head [scope] gives kinds to.  The argument of an
+-- alias's `Authority` parameter fills that parameter's slot, wherever the expansion
+-- put it.
 export
 authSlotNamesIn : ModuleCtx ->
   List (String, List Kind) ->
@@ -391,15 +394,34 @@ authSlotNamesIn mctx scope readSlots (TyFun a b) =
     ++ authSlotNamesIn mctx scope readSlots b
 authSlotNamesIn mctx scope readSlots (TyTuple ts) =
   flatMap (authSlotNamesIn mctx scope readSlots) ts
-authSlotNamesIn mctx scope readSlots (TyEffect _ _ t) =
-  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyEffect atoms _ t) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+    ++ authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyConstrained _ t) =
   authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyNamed _ t _) =
   authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn mctx scope readSlots (TyQual t _ _) =
-  authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+authSlotNamesIn mctx scope readSlots (TyQual t terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+    ++ authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyRow atoms _ _) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+authSlotNamesIn mctx scope readSlots (TyAuth terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _) = []
+
+-- What [readSlots] reads off the slot of each alias argument in a term.
+argumentSlotsIn : ModuleCtx ->
+  List (String, List Kind) ->
+  (List Kind -> List Ty -> List a) ->
+  EffParamTy ->
+  List a
+argumentSlotsIn mctx scope readSlots (EPArg l o pat arg) =
+  readSlots [KAuth (EffLabel l o) pat] [arg]
+    ++ authSlotNamesIn mctx scope readSlots arg
+argumentSlotsIn mctx scope readSlots (EPProduct axes) =
+  flatMap (snd >> argumentSlotsIn mctx scope readSlots) axes
+argumentSlotsIn _ _ _ (EPTop | EPLit _ | EPName _ | EPSet _ | EPIn _ _ _) = []
 
 -- What [readAtom] reads off every effect atom a written type holds.
 export
@@ -432,9 +454,9 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsTop" false) (mem "authOrder" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarBound" false) (mem "renderQualifierWith" false) (mem "authvarName" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "effLabelName" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "effLabelName" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "ppAuthority" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "authTermNames" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "Ty" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "authTermNames" false) (mem "writtenTerms" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "Ty" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -486,7 +508,7 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DTypeSig false "signatureWritesIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "signatureWritesIndex" ((PVar "mctx") (PVar "fn")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EListLit)) (EVar "writtenIndexSlots")) (EVar "ty")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "writtenIndexSlots" (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Unit")))))
-(DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EVar "listLen") (EVar "ps"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))
+(DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EBlock (DoLet false false (PVar "terms") (EApp (EVar "writtenTerms") (EVar "ps"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "terms"))) (EApp (EVar "listLen") (EVar "terms"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))))
 (DFunDef false "writtenIndexSlots" ((PCons PWild (PVar "ks")) (PCons PWild (PVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2")))
 (DFunDef false "writtenIndexSlots" (PWild PWild) (EListLit))
 (DTypeSig true "namedArgDomains" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "EffAtomTy"))))))
@@ -498,11 +520,17 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EMatch (EApp (EApp (EApp (EVar "appliedKinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "args")) (arm (PCon "Some" (PVar "kinds")) () (EBinOp "++" (EApp (EApp (EVar "readSlots") (EVar "kinds")) (EVar "args")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "args")))) (arm PWild () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b")))))) (arm (PTuple (PCon "TyVar" (PVar "h")) (PVar "args")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "h")) (EVar "scope")) (arm (PCon "Some" (PVar "kinds")) () (EBinOp "++" (EApp (EApp (EVar "readSlots") (EVar "kinds")) (EVar "args")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "args")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b")))))) (arm PWild () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b"))))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b"))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "ts")))
-(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "atom")) (EApp (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EFieldAccess (EVar "atom") "eatParam")))) (EVar "atoms")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t"))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
-(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
-(DFunDef false "authSlotNamesIn" ((PVar "_mctx") PWild PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyQual" (PVar "t") (PVar "terms") PWild)) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "terms")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t"))))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyRow" (PVar "atoms") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "atom")) (EApp (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EFieldAccess (EVar "atom") "eatParam")))) (EVar "atoms")))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyAuth" (PVar "terms") PWild)) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "terms")))
+(DFunDef false "authSlotNamesIn" ((PVar "_mctx") PWild PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild))) (EListLit))
+(DTypeSig false "argumentSlotsIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "argumentSlotsIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "EPArg" (PVar "l") (PVar "o") (PVar "pat") (PVar "arg"))) (EBinOp "++" (EApp (EApp (EVar "readSlots") (EListLit (EApp (EApp (EVar "KAuth") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o"))) (EVar "pat")))) (EListLit (EVar "arg"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "arg"))))
+(DFunDef false "argumentSlotsIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (EBinOp ">>" (EVar "snd") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")))) (EVar "axes")))
+(DFunDef false "argumentSlotsIn" (PWild PWild PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPName" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
 (DTypeSig true "atomBindersIn" (TyFun (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "atomBindersIn" (PWild (PCon "TyVar" PWild)) (EListLit))
 (DFunDef false "atomBindersIn" (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit))
@@ -529,9 +557,9 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "orderKey" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsTop" false) (mem "authOrder" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarBound" false) (mem "renderQualifierWith" false) (mem "authvarName" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "effLabelName" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "effLabelName" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "ppAuthority" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "authTermNames" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "Ty" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "authTermNames" false) (mem "writtenTerms" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "Ty" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -583,7 +611,7 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DTypeSig false "signatureWritesIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "signatureWritesIndex" ((PVar "mctx") (PVar "fn")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EListLit)) (EVar "writtenIndexSlots")) (EVar "ty")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "writtenIndexSlots" (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Unit")))))
-(DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EVar "listLen") (EVar "ps"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))
+(DFunDef false "writtenIndexSlots" ((PCons (PCon "KAuth" PWild PWild) (PVar "ks")) (PCons (PCon "TyAuth" (PVar "ps") PWild) (PVar "as2"))) (EBlock (DoLet false false (PVar "terms") (EApp (EVar "writtenTerms") (EVar "ps"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "listLen") (EApp (EVar "authTermNames") (EVar "terms"))) (EApp (EVar "listLen") (EVar "terms"))) (EBinOp "::" (ELit LUnit) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2"))))))
 (DFunDef false "writtenIndexSlots" ((PCons PWild (PVar "ks")) (PCons PWild (PVar "as2"))) (EApp (EApp (EVar "writtenIndexSlots") (EVar "ks")) (EVar "as2")))
 (DFunDef false "writtenIndexSlots" (PWild PWild) (EListLit))
 (DTypeSig true "namedArgDomains" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "EffAtomTy"))))))
@@ -595,11 +623,17 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EMatch (EApp (EApp (EApp (EVar "appliedKinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "args")) (arm (PCon "Some" (PVar "kinds")) () (EBinOp "++" (EApp (EApp (EVar "readSlots") (EVar "kinds")) (EVar "args")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "args")))) (arm PWild () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b")))))) (arm (PTuple (PCon "TyVar" (PVar "h")) (PVar "args")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "h")) (EVar "scope")) (arm (PCon "Some" (PVar "kinds")) () (EBinOp "++" (EApp (EApp (EVar "readSlots") (EVar "kinds")) (EVar "args")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "args")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b")))))) (arm PWild () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b"))))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "a")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "b"))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "ts")))
-(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "atom")) (EApp (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EFieldAccess (EVar "atom") "eatParam")))) (EVar "atoms")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t"))))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
 (DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
-(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t")))
-(DFunDef false "authSlotNamesIn" ((PVar "_mctx") PWild PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyQual" (PVar "t") (PVar "terms") PWild)) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "terms")) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "t"))))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyRow" (PVar "atoms") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "atom")) (EApp (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EFieldAccess (EVar "atom") "eatParam")))) (EVar "atoms")))
+(DFunDef false "authSlotNamesIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "TyAuth" (PVar "terms") PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots"))) (EVar "terms")))
+(DFunDef false "authSlotNamesIn" ((PVar "_mctx") PWild PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild))) (EListLit))
+(DTypeSig false "argumentSlotsIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "argumentSlotsIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "EPArg" (PVar "l") (PVar "o") (PVar "pat") (PVar "arg"))) (EBinOp "++" (EApp (EApp (EVar "readSlots") (EListLit (EApp (EApp (EVar "KAuth") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o"))) (EVar "pat")))) (EListLit (EVar "arg"))) (EApp (EApp (EApp (EApp (EVar "authSlotNamesIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")) (EVar "arg"))))
+(DFunDef false "argumentSlotsIn" ((PVar "mctx") (PVar "scope") (PVar "readSlots") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (EBinOp ">>" (EVar "snd") (EApp (EApp (EApp (EVar "argumentSlotsIn") (EVar "mctx")) (EVar "scope")) (EVar "readSlots")))) (EVar "axes")))
+(DFunDef false "argumentSlotsIn" (PWild PWild PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPName" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
 (DTypeSig true "atomBindersIn" (TyFun (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "atomBindersIn" (PWild (PCon "TyVar" PWild)) (EListLit))
 (DFunDef false "atomBindersIn" (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit))

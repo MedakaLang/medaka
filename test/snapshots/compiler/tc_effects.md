@@ -1,5 +1,5 @@
 # META
-source_lines=2077
+source_lines=2080
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -1337,6 +1337,7 @@ writesEffects mctx ty = match expandAliasHeadTy mctx ty
 
 -- the declared concrete effect set of a signature: labels on the first `<…>`
 -- reached walking down the return side of a `bodySpine`
+export
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffects gctx (TyFun _ ret) = declaredEffects gctx ret
 declaredEffects gctx (TyEffect effs _ _) = atomsOfWritten gctx effs
@@ -1348,6 +1349,7 @@ declaredEffects _gctx _ = []
 -- one (`<e>`, `<Stdout | e>`, `<Stdout | e | e2>`).  Arms mirror
 -- `declaredEffects` exactly, stopping at the same node, so the two always
 -- describe ONE row.
+export
 declaredEffectTail : Ty -> List String
 declaredEffectTail (TyFun _ ret) = declaredEffectTail ret
 declaredEffectTail (TyEffect _ tail _) = tail
@@ -1382,6 +1384,7 @@ declaredArgEffNames _mctx _ = []
 -- and the pre-existing escape rejection stands unchanged.
 -- A JOIN is open when SOME member is free of the argument side: that member
 -- alone already admits whatever the body performs.
+export
 declaredEffectsOpen : ModuleCtx -> Ty -> Bool
 declaredEffectsOpen mctx ty =
   let argNames = declaredArgEffNames mctx ty
@@ -2268,12 +2271,12 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "bodySpine" ((PVar "mctx") (PVar "arity") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t")))) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EBinOp "-" (EVar "arity") (ELit (LInt 1)))) (EVar "ret")))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t"))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm (POr (PCon "TyFun" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EApp (EVar "TyTuple") (EListLit)))))
 (DTypeSig false "writesEffects" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "writesEffects" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t"))) (arm (PCon "TyFun" PWild (PVar "ret")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "ret"))) (arm (PCon "TyEffect" (PVar "labels") PWild (PVar "t")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "labels")) (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t")))) (arm (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EVar "False"))))
-(DTypeSig false "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
+(DTypeSig true "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyFun" PWild (PVar "ret"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "ret")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyEffect" (PVar "effs") PWild PWild)) (EApp (EApp (EVar "atomsOfWritten") (EVar "gctx")) (EVar "effs")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "t")))
 (DFunDef false "declaredEffects" ((PVar "_gctx") PWild) (EListLit))
-(DTypeSig false "declaredEffectTail" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "declaredEffectTail" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredEffectTail" ((PCon "TyFun" PWild (PVar "ret"))) (EApp (EVar "declaredEffectTail") (EVar "ret")))
 (DFunDef false "declaredEffectTail" ((PCon "TyEffect" PWild (PVar "tail") PWild)) (EVar "tail"))
 (DFunDef false "declaredEffectTail" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "declaredEffectTail") (EVar "t")))
@@ -2282,7 +2285,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "declaredArgEffNames" ((PVar "mctx") (PCon "TyFun" (PVar "a") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "effTailNames") (EVar "a")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "a"))) (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "ret"))))
 (DFunDef false "declaredArgEffNames" ((PVar "mctx") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "t")))
 (DFunDef false "declaredArgEffNames" ((PVar "_mctx") PWild) (EListLit))
-(DTypeSig false "declaredEffectsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DTypeSig true "declaredEffectsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "declaredEffectsOpen" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "argNames") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "v")) (EVar "argNames"))))) (EApp (EVar "declaredEffectTail") (EVar "ty"))))))
 (DTypeSig false "mentionsEscaped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "mentionsEscaped" ((PVar "mctx") (PVar "q")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (EApp (EVar "authVars") (EVar "q"))))
@@ -2596,12 +2599,12 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "bodySpine" ((PVar "mctx") (PVar "arity") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t")))) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EBinOp "-" (EVar "arity") (ELit (LInt 1)))) (EVar "ret")))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t"))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm (POr (PCon "TyFun" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EApp (EVar "TyTuple") (EListLit)))))
 (DTypeSig false "writesEffects" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "writesEffects" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t"))) (arm (PCon "TyFun" PWild (PVar "ret")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "ret"))) (arm (PCon "TyEffect" (PVar "labels") PWild (PVar "t")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "labels")) (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t")))) (arm (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EVar "False"))))
-(DTypeSig false "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
+(DTypeSig true "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyFun" PWild (PVar "ret"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "ret")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyEffect" (PVar "effs") PWild PWild)) (EApp (EApp (EVar "atomsOfWritten") (EVar "gctx")) (EVar "effs")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "t")))
 (DFunDef false "declaredEffects" ((PVar "_gctx") PWild) (EListLit))
-(DTypeSig false "declaredEffectTail" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "declaredEffectTail" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredEffectTail" ((PCon "TyFun" PWild (PVar "ret"))) (EApp (EVar "declaredEffectTail") (EVar "ret")))
 (DFunDef false "declaredEffectTail" ((PCon "TyEffect" PWild (PVar "tail") PWild)) (EVar "tail"))
 (DFunDef false "declaredEffectTail" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "declaredEffectTail") (EVar "t")))
@@ -2610,7 +2613,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "declaredArgEffNames" ((PVar "mctx") (PCon "TyFun" (PVar "a") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "effTailNames") (EVar "a")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "a"))) (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "ret"))))
 (DFunDef false "declaredArgEffNames" ((PVar "mctx") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "t")))
 (DFunDef false "declaredArgEffNames" ((PVar "_mctx") PWild) (EListLit))
-(DTypeSig false "declaredEffectsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DTypeSig true "declaredEffectsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "declaredEffectsOpen" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "argNames") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "v")) (EVar "argNames"))))) (EApp (EVar "declaredEffectTail") (EVar "ty"))))))
 (DTypeSig false "mentionsEscaped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "mentionsEscaped" ((PVar "mctx") (PVar "q")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "escapedExistentialsRef") "value")))) (EApp (EVar "authVars") (EVar "q"))))

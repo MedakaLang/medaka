@@ -151,11 +151,35 @@ body; probe `/` and one other path to confirm the route table is what you meant.
 
 ## Limits and known gaps
 
-- **FFI is granted, bindings are not supplied.** `wasmgc/edge` grants the
-  `FFI` label, but the default `fetch` handler passes no `bindings`. A `bind js`
-  program passes `medaka check` and fails at the call with `CapabilityError: js
-  binding ... is not supplied by this host`. `run(opts)` forwards `opts.bindings`;
-  `fetch` has no source for them.
+- **FFI is granted, and the generated loader supplies no bindings.** `wasmgc/edge`
+  grants the `FFI` label, and the loader's `fetch` handler passes no `bindings`. A
+  program that calls a `bind js` extern passes `medaka check`; `medaka build` warns
+  (`W-BINDING-NOT-SUPPLIED`, exit status 0) and names the extern. Under the generated
+  loader the call fails with ``js binding `jsNow` is not supplied by this host`` and the
+  request gets a `500`. Write the entry by hand and pass the functions to `run`. For a
+  program `now.mdk` built with `-o now.wasm`, where `jsNow` is declared with
+  `bind js "jsNow"`:
+
+  ```js
+  // b.mjs: one export for each `bind js` name
+  export const jsNow = () => Date.now();
+  ```
+
+  ```js
+  // entry.mjs: `main` of wrangler.toml, beside now.mjs
+  import { run } from "./now.mjs";
+  import * as bindings from "./b.mjs";
+
+  export default {
+    async fetch(request) {
+      const { stdout, stderr, exitCode } = await run({ bindings });
+      if (stderr) console.error(stderr);
+      return new Response(stdout, { status: exitCode === 0 ? 200 : 500 });
+    },
+  };
+  ```
+
+  The build still warns, since it does not read the entry.
 - **Sockets are refused.** The `net` module's socket externs are refused by
   `medaka check` on the edge target; only `fetchText` does network I/O.
 - **Withheld or inert:** stdin, environment, files, argv and `exit` are withheld
@@ -179,6 +203,9 @@ Verified here:
 - `sh test/wasm/build_wasm_oracle.sh --modules-only`
 - `medaka build --target wasmgc/edge -o <dir>/hello.wasm hello.mdk` (the four files above)
 - `import('./hello.mjs')` then `run()` under Node 24
+- `import('./entry.mjs')` then `default.fetch(new Request(...))` under Node 24, with the
+  `now.mdk`, `b.mjs` and `entry.mjs` of § Limits and known gaps: `200` and the time.
+  The generated `now.mjs` answers the same request with `500`
 - `wrangler deploy --dry-run --outdir`, with the `import source` form kept
 - `wrangler dev --local --port 8790` plus `curl`
 - JSPI present across the compatibility dates listed above

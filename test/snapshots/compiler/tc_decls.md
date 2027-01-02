@@ -1,5 +1,5 @@
 # META
-source_lines=3136
+source_lines=3185
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -54,22 +54,22 @@ import types.tc_decl_envs.{
   ClassEnv(..), AliasTable, OverlayHit(..), AliasDecl(..), BuiltinClass(..),
   BuiltinClasses(..), DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..),
   DeclEnvs(..), DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityIndex,
-  PolarityTable, SigVars(..), DeclEnvModule(..), RecordInfo(..)
+  PolarityTable, SigVars(..), DeclEnvModule(..), RecordInfo(..),
+  AliasOccurrence(..), AuthorityParams
 }
 import types.tc_method_env.{methodEnvGo, methodSlotKey}
 import types.tc_decls_types.{
   atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
   binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
   namedArgTypes, namedAtomBinders, patternSlotNamesIn, payloadTypesE,
-  ScopedTy(..), aliasNode, aliasScopeE, qualifiedKindScope, recFieldMono,
-  checkAliasText, checkAliasKinds, checkBinderDomains, reportBinderDomains,
-  reported, reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn,
-  rowArgNames, sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
-  writtenBindingForce, reportMixedVariables, dedupByName
+  ScopedTy(..), readAliasArguments, aliasNode, aliasScopeE, qualifiedKindScope,
+  recFieldMono, checkAliasText, checkAliasKinds, checkBinderDomains,
+  reportBinderDomains, reported, reportUnboundAuthorityNames,
+  reportUnboundAuthorityNamesIn, rowArgNames, sigConstraintsOf, rowArgNamesIn,
+  sigVarsWithAuths, typeHeadsOf, writtenBindingForce, reportMixedVariables,
+  dedupByName
 }
-import types.tc_decls_alias.{
-  signatureSpine, signatureSpineIn, aliasExpansion, atomUnplaced
-}
+import types.tc_decls_alias.{signatureSpine, signatureSpineIn, aliasExpansion}
 import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
 import types.tc_mono.{
   applyParams, authvarIdOf, collectAuthvarIds, collectRowEffvarIds,
@@ -1123,6 +1123,16 @@ public export data ImplHeadVars = ImplHeadVars {
 export
 implHeadScope : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadScope mctx tys =
+  let (tvMap, vars) = ownScopeOf mctx tys
+  ImplHeadVars {
+    tvMap = tvMap,
+    vars = vars,
+    types = map (fromAstTypeE mctx vars tvMap) tys,
+  }
+
+-- The types [tys] in a scope of their own, where every name they write is a variable.
+ownScopeOf : ModuleCtx -> List Ty -> (List (String, Mono), SigVars)
+ownScopeOf mctx tys =
   let auths = dedupByName (flatMap (authArgBindersIn mctx []) tys) []
   let pats = flatMap (patternSlotNamesIn mctx []) tys
   let rows = dedup (flatMap (ty => effTailNames ty ++ rowArgNames mctx ty) tys)
@@ -1137,11 +1147,21 @@ implHeadScope mctx tys =
     svKinds = [],
     svAlias = None,
   }
-  ImplHeadVars {
-    tvMap = tvMap,
-    vars = etbl,
-    types = map (fromAstTypeE mctx etbl tvMap) tys,
-  }
+  (tvMap, etbl)
+
+-- What is wrong with the arguments this module gives an alias in an impl's head, a
+-- `requires` and an interface method's type.  Runs after the module's aliases are
+-- registered.
+export
+checkAliasOccurrences : ModuleCtx -> Unit
+checkAliasOccurrences mctx =
+  let module = mctx.mcCells.currentModuleRef.value
+  each
+    (given =>
+      let here = mctxAtIfSome (firstTyLoc given.aoWritten) mctx
+      let (tvMap, vars) = ownScopeOf here [given.aoWritten]
+      readAliasArguments here vars tvMap given)
+    (optionOr [] (omLookup module mctx.mcGraph.graphAliasOccurrences))
 
 -- The type a signature's body writes, then each type its `=>` context does.
 signatureTypes : Ty -> List Ty
@@ -2017,22 +2037,12 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
       Some (params, rhs) if listLen params == listLen args =>
         -- An atom of an alias of the module being read keeps its span, since
         -- what is wrong with it is reported at the alias.  One of another
-        -- module's alias has a span in another file, and one that holds a
-        -- parameter the expansion did not place is wrong by its argument: both
-        -- are placed where the alias is used.
+        -- module's alias has a span in another file, and is placed where the
+        -- alias is used.
         let own = isSome aliases.gaHome && tabKeyModule key == aliases.gaHome
         let written = if own then unlocatedTy rhs else spanlessTy rhs
-        let atomSpan atom = if atomUnplaced atom then None else atom.eatLoc
-        let expanded =
-          aliasExpansion
-            n
-            (optionOr [] (tabNameLookup aliases.gaLabels key))
-            (zipL params args)
-            written
-        Some (
-          key,
-          fst (mapTyFull (t => (mapRowAtomLocs atomSpan t, True)) expanded),
-        )
+        let auths = optionOr [] (tabNameLookup aliases.gaLabels key)
+        Some (key, aliasExpansion auths (zipL params args) written)
       _ => None
   _ => None
 
@@ -2589,13 +2599,12 @@ graphAliasRow _ = []
 
 -- The graph's aliases as an occurrence is expanded from them: each one's
 -- parameters and right-hand side, and for each `Authority` parameter its
--- label, which says how a literal argument is read where the right-hand side
--- names the parameter in a qualifier, and whether it is a pattern parameter
--- (`aliasExpansion`).
+-- label and whether it is a pattern parameter, which say how its argument is
+-- read (`aliasExpansion`).
 -- [gaHome] is the module whose declarations are being read, when one is.
 data GraphAliases = GraphAliases {
   gaTable : AliasTable,
-  gaLabels : OrdMap (List (TabKey, List (String, (EffLabel, Bool)))),
+  gaLabels : OrdMap (List (TabKey, AuthorityParams)),
   gaHome : Option String,
 }
 
@@ -2606,14 +2615,13 @@ graphAliases decls = GraphAliases {
   gaHome = None,
 }
 
-graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
+graphAliasLabels : Decl -> List (TabKey, AuthorityParams)
 graphAliasLabels (DAttrib _ d) = graphAliasLabels d
 graphAliasLabels (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = kinds, tyAliasOrigin = o }) =
   [(tyTabKey o n, flatMap authorityParamLabel (zipL ps kinds))]
 graphAliasLabels _ = []
 
-authorityParamLabel : (String, Option KindAnn) ->
-  List (String, (EffLabel, Bool))
+authorityParamLabel : (String, Option KindAnn) -> AuthorityParams
 authorityParamLabel (p, Some (KindAuthority l o pat _)) =
   [(p, (EffLabel l o, pat))]
 authorityParamLabel _ = []
@@ -2640,6 +2648,39 @@ aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
 aliasNormalMethod aliases (IfaceMethod name ty body loc) =
   IfaceMethod name (tyAliasNormalForm aliases [] ty) body loc
 
+-- The alias occurrences with arguments that `aliasNormalDecl` expands in [d], the
+-- outermost ones: an occurrence inside an argument is read with the argument.
+aliasOccurrencesOf : GraphAliases -> Decl -> List AliasOccurrence
+aliasOccurrencesOf aliases (DAttrib _ d) = aliasOccurrencesOf aliases d
+aliasOccurrencesOf aliases (DImpl { tys = tys, reqs = reqs }) =
+  flatMap
+    (aliasOccurrencesIn aliases True)
+    (tys ++ flatMap (r => r.requireArgs) reqs)
+aliasOccurrencesOf aliases (DInterface { methods = methods }) =
+  flatMap
+    ((IfaceMethod _ ty _ _) => aliasOccurrencesIn aliases False ty)
+    methods
+aliasOccurrencesOf _ _ = []
+
+-- Those of [ty], which is a head's or a predicate's whole argument when [whole].
+aliasOccurrencesIn : GraphAliases -> Bool -> Ty -> List AliasOccurrence
+aliasOccurrencesIn aliases whole ty = match (aliasExpansionStep aliases ty, ty)
+  (Some _, TyApp _ _) => [AliasOccurrence { aoWritten = ty, aoWhole = whole }]
+  (_, TyApp _ _) => match tyAppSpine ty
+    (TyCon {}, args) => flatMap (aliasOccurrencesIn aliases False) args
+    (hd, args) => flatMap (aliasOccurrencesIn aliases False) (hd :: args)
+  (_, TyFun a b) =>
+    aliasOccurrencesIn aliases False a ++ aliasOccurrencesIn aliases False b
+  (_, TyTuple ts) => flatMap (aliasOccurrencesIn aliases False) ts
+  (_, TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) =>
+    aliasOccurrencesIn aliases False t
+  (_, TyConstrained cs t) =>
+    flatMap
+        (aliasOccurrencesIn aliases True)
+        (flatMap (c => c.constraintArgs) cs)
+      ++ aliasOccurrencesIn aliases whole t
+  (_, TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) => []
+
 -- The graph every Module-mode driver typechecks: type-constructor identity
 -- acquired over the whole graph (`stampGraphTyOrigins`), then every impl head and
 -- context and every interface method's type in alias normal form
@@ -2657,21 +2698,29 @@ aliasNormalMethod aliases (IfaceMethod name ty body loc) =
 -- label and interface occurrence is stamped from and the strip reads, and which
 -- an alias-qualified constructor or head the strip shortens is stamped with, from
 -- the same answer at `NsCtor`.  A drive whose inputs carry no answers is refused
--- (`driveScopeAnswers`).
+-- (`driveScopeAnswers`).  The inputs come back with the alias occurrences the normal
+-- form replaced, which the module that wrote each judges (`checkAliasOccurrences`).
 export
 stampGraphDecls : DriveInputs ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
+  (DriveInputs, List Decl, List (String, List Decl))
 stampGraphDecls inputs coreDecls0 modules0 =
   let answers = driveScopeAnswers inputs.diScopeAnswers
   let (coreDecls, modules) =
     stampGraphTyOrigins answers.saNamespace coreDecls0 modules0
   let aliases = graphAliases (coreDecls ++ flatMap snd modules)
   if isEmptyL aliases.gaTable.atRows then
-    (coreDecls, modules)
+    (inputs, coreDecls, modules)
   else
+    let occurrences =
+      omFromPairs
+        (map
+          ((mid, decls) => (mid, flatMap (aliasOccurrencesOf aliases) decls))
+          modules)
+        omEmpty
     (
+      { inputs | diAliasOccurrences = occurrences },
       map (aliasNormalDecl aliases) coreDecls,
       map
         ((mid, decls) =>
@@ -3152,10 +3201,10 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "MethodPredicateTemplate" true) (mem "MethodSchemeRow" true) (mem "PredicateSlot" true))))
 (DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "padAnns" false) (mem "declGradedScope" false) (mem "declKindEntriesIn" false) (mem "declKindsReadKnown" false) (mem "declKindEntriesPublicIn" false) (mem "declKindsIn" false) (mem "declParamKinds" false) (mem "kindHasArrow" false))))
 (DUse false (UseGroup ("types" "tc_class_env") ((mem "buildClassEnvGo" false) (mem "ceRowDoneKey" false) (mem "ceRowSupers" false) (mem "classEnvFinish" false))))
-(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "AliasTable" false) (mem "OverlayHit" true) (mem "AliasDecl" true) (mem "BuiltinClass" true) (mem "BuiltinClasses" true) (mem "DataEnv" true) (mem "DataTypeDecl" true) (mem "DeclEnvAcc" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "Kind" true) (mem "Polarity" true) (mem "PolarityIndex" false) (mem "PolarityTable" false) (mem "SigVars" true) (mem "DeclEnvModule" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "AliasTable" false) (mem "OverlayHit" true) (mem "AliasDecl" true) (mem "BuiltinClass" true) (mem "BuiltinClasses" true) (mem "DataEnv" true) (mem "DataTypeDecl" true) (mem "DeclEnvAcc" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "Kind" true) (mem "Polarity" true) (mem "PolarityIndex" false) (mem "PolarityTable" false) (mem "SigVars" true) (mem "DeclEnvModule" true) (mem "RecordInfo" true) (mem "AliasOccurrence" true) (mem "AuthorityParams" false))))
 (DUse false (UseGroup ("types" "tc_method_env") ((mem "methodEnvGo" false) (mem "methodSlotKey" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "authArgBindersIn" false) (mem "authorityBinderBound" false) (mem "authorityNamesWritten" false) (mem "binderDomainsIn" false) (mem "writtenBinderBounds" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "namedArgTypes" false) (mem "namedAtomBinders" false) (mem "patternSlotNamesIn" false) (mem "payloadTypesE" false) (mem "ScopedTy" true) (mem "aliasNode" false) (mem "aliasScopeE" false) (mem "qualifiedKindScope" false) (mem "recFieldMono" false) (mem "checkAliasText" false) (mem "checkAliasKinds" false) (mem "checkBinderDomains" false) (mem "reportBinderDomains" false) (mem "reported" false) (mem "reportUnboundAuthorityNames" false) (mem "reportUnboundAuthorityNamesIn" false) (mem "rowArgNames" false) (mem "sigConstraintsOf" false) (mem "rowArgNamesIn" false) (mem "sigVarsWithAuths" false) (mem "typeHeadsOf" false) (mem "writtenBindingForce" false) (mem "reportMixedVariables" false) (mem "dedupByName" false))))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "signatureSpine" false) (mem "signatureSpineIn" false) (mem "aliasExpansion" false) (mem "atomUnplaced" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "authArgBindersIn" false) (mem "authorityBinderBound" false) (mem "authorityNamesWritten" false) (mem "binderDomainsIn" false) (mem "writtenBinderBounds" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "namedArgTypes" false) (mem "namedAtomBinders" false) (mem "patternSlotNamesIn" false) (mem "payloadTypesE" false) (mem "ScopedTy" true) (mem "readAliasArguments" false) (mem "aliasNode" false) (mem "aliasScopeE" false) (mem "qualifiedKindScope" false) (mem "recFieldMono" false) (mem "checkAliasText" false) (mem "checkAliasKinds" false) (mem "checkBinderDomains" false) (mem "reportBinderDomains" false) (mem "reported" false) (mem "reportUnboundAuthorityNames" false) (mem "reportUnboundAuthorityNamesIn" false) (mem "rowArgNames" false) (mem "sigConstraintsOf" false) (mem "rowArgNamesIn" false) (mem "sigVarsWithAuths" false) (mem "typeHeadsOf" false) (mem "writtenBindingForce" false) (mem "reportMixedVariables" false) (mem "dedupByName" false))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "signatureSpine" false) (mem "signatureSpineIn" false) (mem "aliasExpansion" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptyBuiltinClasses" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "applyParams" false) (mem "authvarIdOf" false) (mem "collectAuthvarIds" false) (mem "collectRowEffvarIds" false) (mem "collectTyIds" false) (mem "effvarIdOf" false) (mem "foldrFun" false) (mem "isUnboundTvar" false) (mem "monoTyvarId" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "boundsOf" false) (mem "tconFrom" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false))))
@@ -3323,7 +3372,11 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "sigToSchemeTvsIn" ((PVar "outer") (PVar "scope") (PVar "ty")) (EApp (EApp (EApp (EVar "atSignature") (EVar "outer")) (EVar "ty")) (ELam ((PVar "mctx")) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EApp (EVar "qualifiedKindScope") (EVar "mctx")) (EVar "scope")) (EVar "ty"))) (DoLet false false (PTuple (PVar "tyVars") (PVar "rows") (PVar "auths")) (EApp (EApp (EApp (EVar "signatureNames") (EVar "mctx")) (EVar "kinds")) (EVar "ty"))) (DoLet false false (PVar "tvs") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EVar "tyVars"))) (DoLet false false (PVar "etbl") (EApp (EApp (EApp (EApp (EApp (EVar "sigVarsForWith") (EVar "mctx")) (EVar "kinds")) (EVar "ty")) (EVar "rows")) (EVar "auths"))) (DoLet false false (PTuple (PVar "written") (PVar "quantified")) (EApp (EApp (EApp (EVar "recoveredScope") (EVar "mctx")) (EVar "tvs")) (EVar "ty"))) (DoLet false false (PVar "force") (EApp (EApp (EApp (EApp (EVar "bindingForceFromAst") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty"))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "quantified")) (EVar "written"))) (DoLet false false (PVar "binders") (EApp (EVar "IdMap.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "authvarIdOf") (EVar "b")) (EApp (EVar "snd") (EVar "b"))))) (EFieldAccess (EVar "etbl") "svAuths")))) (DoLet false false (PVar "scheme") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "snd") (EVar "monoTyvarId"))) (EVar "quantified"))) (EApp (EApp (EVar "map") (EVar "effvarIdOf")) (EFieldAccess (EVar "etbl") "svRows"))) (EApp (EApp (EVar "map") (EVar "authvarIdOf")) (EFieldAccess (EVar "etbl") "svAuths"))) (EBinOp "++" (EApp (EApp (EApp (EVar "sourcesBeside") (EVar "force")) (EVar "body")) (EVar "binders")) (EApp (EVar "boundsOf") (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "etbl") "svAuths"))))) (EVar "force")) (EVar "body"))) (DoExpr (ERecordCreate "SigScheme" ((fa "ssScheme" (EVar "scheme")) (fa "ssVars" (EVar "tvs")) (fa "ssSigVars" (EVar "etbl")))))))))
 (DData Public "ImplHeadVars" () ((variant "ImplHeadVars" (ConNamed (field "tvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "vars" (TyCon "SigVars")) (field "types" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DTypeSig true "implHeadScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplHeadVars"))))
-(DFunDef false "implHeadScope" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PVar "auths") (EApp (EApp (EVar "dedupByName") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "authArgBindersIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (EListLit))) (DoLet false false (PVar "pats") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "patternSlotNamesIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (DoLet false false (PVar "rows") (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (ELam ((PVar "ty")) (EBinOp "++" (EApp (EVar "effTailNames") (EVar "ty")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "ty"))))) (EVar "tys")))) (DoLet false false (PVar "tvMap") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EApp (EApp (EVar "removeAllS") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "auths")) (EVar "rows"))) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (EVar "tyVarNames")) (EVar "tys")))))) (DoLet false false (PVar "etbl") (ERecordCreate "SigVars" ((fa "svRows" (EApp (EApp (EVar "freshEffMap") (EVar "mctx")) (EVar "rows"))) (fa "svAuths" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "freshAuthBinderRanged") (EVar "mctx")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "b"))) (EVar "pats"))) (EVar "b")))) (EVar "auths"))) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None"))))) (DoExpr (ERecordCreate "ImplHeadVars" ((fa "tvMap" (EVar "tvMap")) (fa "vars" (EVar "etbl")) (fa "types" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "tvMap"))) (EVar "tys"))))))))
+(DFunDef false "implHeadScope" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PTuple (PVar "tvMap") (PVar "vars")) (EApp (EApp (EVar "ownScopeOf") (EVar "mctx")) (EVar "tys"))) (DoExpr (ERecordCreate "ImplHeadVars" ((fa "tvMap" (EVar "tvMap")) (fa "vars" (EVar "vars")) (fa "types" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "vars")) (EVar "tvMap"))) (EVar "tys"))))))))
+(DTypeSig false "ownScopeOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars")))))
+(DFunDef false "ownScopeOf" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PVar "auths") (EApp (EApp (EVar "dedupByName") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "authArgBindersIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (EListLit))) (DoLet false false (PVar "pats") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "patternSlotNamesIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (DoLet false false (PVar "rows") (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (ELam ((PVar "ty")) (EBinOp "++" (EApp (EVar "effTailNames") (EVar "ty")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "ty"))))) (EVar "tys")))) (DoLet false false (PVar "tvMap") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EApp (EApp (EVar "removeAllS") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "auths")) (EVar "rows"))) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (EVar "tyVarNames")) (EVar "tys")))))) (DoLet false false (PVar "etbl") (ERecordCreate "SigVars" ((fa "svRows" (EApp (EApp (EVar "freshEffMap") (EVar "mctx")) (EVar "rows"))) (fa "svAuths" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "freshAuthBinderRanged") (EVar "mctx")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "b"))) (EVar "pats"))) (EVar "b")))) (EVar "auths"))) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None"))))) (DoExpr (ETuple (EVar "tvMap") (EVar "etbl")))))
+(DTypeSig true "checkAliasOccurrences" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "checkAliasOccurrences" ((PVar "mctx")) (EBlock (DoLet false false (PVar "module") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "given")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "mctxAtIfSome") (EApp (EVar "firstTyLoc") (EFieldAccess (EVar "given") "aoWritten"))) (EVar "mctx"))) (DoLet false false (PTuple (PVar "tvMap") (PVar "vars")) (EApp (EApp (EVar "ownScopeOf") (EVar "here")) (EListLit (EFieldAccess (EVar "given") "aoWritten")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "readAliasArguments") (EVar "here")) (EVar "vars")) (EVar "tvMap")) (EVar "given")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "module")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphAliasOccurrences")))))))
 (DTypeSig false "signatureTypes" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "signatureTypes" ((PVar "ty")) (EBinOp "::" (EVar "ty") (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EApp (EVar "sigConstraintsOf") (EVar "ty")))))
 (DTypeSig true "signatureNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))))))
@@ -3462,7 +3515,7 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DTypeSig false "constraintAliasNormalForm" (TyFun (TyCon "GraphAliases") (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Constraint") (TyCon "Constraint")))))
 (DFunDef false "constraintAliasNormalForm" ((PVar "aliases") (PVar "seen") (PAs "c" (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false))) (EVariantUpdate "Constraint" (EVar "c") ((fa "constraintArgs" (EApp (EApp (EVar "map") (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EVar "seen"))) (EVar "args"))))))
 (DTypeSig false "aliasExpansionStep" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyCon "Ty"))))))
-(DFunDef false "aliasExpansionStep" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EVar "aliases") "gaTable")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EBlock (DoLet false false (PVar "own") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "aliases") "gaHome")) (EBinOp "==" (EApp (EVar "tabKeyModule") (EVar "key")) (EFieldAccess (EVar "aliases") "gaHome")))) (DoLet false false (PVar "written") (EIf (EVar "own") (EApp (EVar "unlocatedTy") (EVar "rhs")) (EApp (EVar "spanlessTy") (EVar "rhs")))) (DoLet false true (PVar "atomSpan") (ELam ((PVar "atom")) (EIf (EApp (EVar "atomUnplaced") (EVar "atom")) (EVar "None") (EFieldAccess (EVar "atom") "eatLoc")))) (DoLet false false (PVar "expanded") (EApp (EApp (EApp (EApp (EVar "aliasExpansion") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EVar "aliases") "gaLabels")) (EVar "key")))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "written"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EApp (EVar "mapRowAtomLocs") (EVar "atomSpan")) (EVar "t")) (EVar "True")))) (EVar "expanded")))))))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))
+(DFunDef false "aliasExpansionStep" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EVar "aliases") "gaTable")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EBlock (DoLet false false (PVar "own") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "aliases") "gaHome")) (EBinOp "==" (EApp (EVar "tabKeyModule") (EVar "key")) (EFieldAccess (EVar "aliases") "gaHome")))) (DoLet false false (PVar "written") (EIf (EVar "own") (EApp (EVar "unlocatedTy") (EVar "rhs")) (EApp (EVar "spanlessTy") (EVar "rhs")))) (DoLet false false (PVar "auths") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EVar "aliases") "gaLabels")) (EVar "key")))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EApp (EApp (EVar "aliasExpansion") (EVar "auths")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "written"))))))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "unlocatedTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "unlocatedTy" () (EApp (EVar "mapTyLocs") (ELam (PWild) (EVar "None"))))
 (DTypeSig false "spanlessTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
@@ -3564,14 +3617,14 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "graphAliasRow" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "graphAliasRow") (EVar "d")))
 (DFunDef false "graphAliasRow" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs")))))
 (DFunDef false "graphAliasRow" (PWild) (EListLit))
-(DData Private "GraphAliases" () ((variant "GraphAliases" (ConNamed (field "gaTable" (TyCon "AliasTable")) (field "gaLabels" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))))) (field "gaHome" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Private "GraphAliases" () ((variant "GraphAliases" (ConNamed (field "gaTable" (TyCon "AliasTable")) (field "gaLabels" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AuthorityParams"))))) (field "gaHome" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "graphAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GraphAliases")))
 (DFunDef false "graphAliases" ((PVar "decls")) (ERecordCreate "GraphAliases" ((fa "gaTable" (EApp (EVar "aliasTable") (EApp (EApp (EVar "flatMap") (EVar "graphAliasRow")) (EVar "decls")))) (fa "gaLabels" (EApp (EVar "tabNameIndex") (EApp (EApp (EVar "flatMap") (EVar "graphAliasLabels")) (EVar "decls")))) (fa "gaHome" (EVar "None")))))
-(DTypeSig false "graphAliasLabels" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool"))))))))
+(DTypeSig false "graphAliasLabels" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AuthorityParams")))))
 (DFunDef false "graphAliasLabels" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "graphAliasLabels") (EVar "d")))
 (DFunDef false "graphAliasLabels" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "kinds")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EVar "flatMap") (EVar "authorityParamLabel")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))))
 (DFunDef false "graphAliasLabels" (PWild) (EListLit))
-(DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool"))))))
+(DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "AuthorityParams")))
 (DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") (PVar "pat") PWild)))) (EListLit (ETuple (EVar "p") (ETuple (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")) (EVar "pat")))))
 (DFunDef false "authorityParamLabel" (PWild) (EListLit))
 (DTypeSig false "aliasNormalDecl" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -3583,8 +3636,15 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "aliasNormalRequire" ((PVar "aliases") (PAs "r" (PRec "Require" ((rf "requireArgs" (PVar "args"))) false))) (EVariantUpdate "Require" (EVar "r") ((fa "requireArgs" (EApp (EApp (EVar "map") (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EListLit))) (EVar "args"))))))
 (DTypeSig false "aliasNormalMethod" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "aliasNormalMethod" ((PVar "aliases") (PCon "IfaceMethod" (PVar "name") (PVar "ty") (PVar "body") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EApp (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EListLit)) (EVar "ty"))) (EVar "body")) (EVar "loc")))
-(DTypeSig true "stampGraphDecls" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "stampGraphDecls" ((PVar "inputs") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "answers") (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphTyOrigins") (EFieldAccess (EVar "answers") "saNamespace")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PVar "aliases") (EApp (EVar "graphAliases") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EFieldAccess (EVar "aliases") "gaTable") "atRows")) (ETuple (EVar "coreDecls") (EVar "modules")) (ETuple (EApp (EApp (EVar "map") (EApp (EVar "aliasNormalDecl") (EVar "aliases"))) (EVar "coreDecls")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EVar "map") (EApp (EVar "aliasNormalDecl") (ERecordUpdate (EVar "aliases") ((fa "gaHome" (EApp (EVar "Some") (EVar "mid"))))))) (EVar "decls"))))) (EVar "modules")))))))
+(DTypeSig false "aliasOccurrencesOf" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "AliasOccurrence")))))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "aliasOccurrencesOf") (EVar "aliases")) (EVar "d")))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PRec "DImpl" ((rf "tys" (PVar "tys")) (rf "reqs" (PVar "reqs"))) false)) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "True"))) (EBinOp "++" (EVar "tys") (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "requireArgs"))) (EVar "reqs")))))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PRec "DInterface" ((rf "methods" (PVar "methods"))) false)) (EApp (EApp (EVar "flatMap") (ELam ((PCon "IfaceMethod" PWild (PVar "ty") PWild PWild)) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "ty")))) (EVar "methods")))
+(DFunDef false "aliasOccurrencesOf" (PWild PWild) (EListLit))
+(DTypeSig false "aliasOccurrencesIn" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Bool") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "AliasOccurrence"))))))
+(DFunDef false "aliasOccurrencesIn" ((PVar "aliases") (PVar "whole") (PVar "ty")) (EMatch (ETuple (EApp (EApp (EVar "aliasExpansionStep") (EVar "aliases")) (EVar "ty")) (EVar "ty")) (arm (PTuple (PCon "Some" PWild) (PCon "TyApp" PWild PWild)) () (EListLit (ERecordCreate "AliasOccurrence" ((fa "aoWritten" (EVar "ty")) (fa "aoWhole" (EVar "whole")))))) (arm (PTuple PWild (PCon "TyApp" PWild PWild)) () (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" () false) (PVar "args")) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EVar "args"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EBinOp "::" (EVar "hd") (EVar "args")))))) (arm (PTuple PWild (PCon "TyFun" (PVar "a") (PVar "b"))) () (EBinOp "++" (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "a")) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "b")))) (arm (PTuple PWild (PCon "TyTuple" (PVar "ts"))) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EVar "ts"))) (arm (PTuple PWild (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) () (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "t"))) (arm (PTuple PWild (PCon "TyConstrained" (PVar "cs") (PVar "t"))) () (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "True"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EVar "cs"))) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "whole")) (EVar "t")))) (arm (PTuple PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) () (EListLit))))
+(DTypeSig true "stampGraphDecls" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DFunDef false "stampGraphDecls" ((PVar "inputs") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "answers") (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphTyOrigins") (EFieldAccess (EVar "answers") "saNamespace")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PVar "aliases") (EApp (EVar "graphAliases") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EFieldAccess (EVar "aliases") "gaTable") "atRows")) (ETuple (EVar "inputs") (EVar "coreDecls") (EVar "modules")) (EBlock (DoLet false false (PVar "occurrences") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EVar "flatMap") (EApp (EVar "aliasOccurrencesOf") (EVar "aliases"))) (EVar "decls"))))) (EVar "modules"))) (EVar "omEmpty"))) (DoExpr (ETuple (ERecordUpdate (EVar "inputs") ((fa "diAliasOccurrences" (EVar "occurrences")))) (EApp (EApp (EVar "map") (EApp (EVar "aliasNormalDecl") (EVar "aliases"))) (EVar "coreDecls")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EVar "map") (EApp (EVar "aliasNormalDecl") (ERecordUpdate (EVar "aliases") ((fa "gaHome" (EApp (EVar "Some") (EVar "mid"))))))) (EVar "decls"))))) (EVar "modules")))))))))
 (DTypeSig true "declEnvModulesFrom" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))
 (DFunDef false "declEnvModulesFrom" ((PVar "gctx") (PVar "k") (PVar "mods")) (EApp (EApp (EVar "withSiblingOrd") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EApp (EApp (EApp (EVar "declEnvRowsFrom") (EVar "gctx")) (EVar "k")) (EVar "mods"))))
 (DTypeSig true "declEnvModule" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "DeclEnvModule"))))))
@@ -3680,10 +3740,10 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "MethodPredicateTemplate" true) (mem "MethodSchemeRow" true) (mem "PredicateSlot" true))))
 (DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "padAnns" false) (mem "declGradedScope" false) (mem "declKindEntriesIn" false) (mem "declKindsReadKnown" false) (mem "declKindEntriesPublicIn" false) (mem "declKindsIn" false) (mem "declParamKinds" false) (mem "kindHasArrow" false))))
 (DUse false (UseGroup ("types" "tc_class_env") ((mem "buildClassEnvGo" false) (mem "ceRowDoneKey" false) (mem "ceRowSupers" false) (mem "classEnvFinish" false))))
-(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "AliasTable" false) (mem "OverlayHit" true) (mem "AliasDecl" true) (mem "BuiltinClass" true) (mem "BuiltinClasses" true) (mem "DataEnv" true) (mem "DataTypeDecl" true) (mem "DeclEnvAcc" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "Kind" true) (mem "Polarity" true) (mem "PolarityIndex" false) (mem "PolarityTable" false) (mem "SigVars" true) (mem "DeclEnvModule" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ClassEnv" true) (mem "AliasTable" false) (mem "OverlayHit" true) (mem "AliasDecl" true) (mem "BuiltinClass" true) (mem "BuiltinClasses" true) (mem "DataEnv" true) (mem "DataTypeDecl" true) (mem "DeclEnvAcc" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "Kind" true) (mem "Polarity" true) (mem "PolarityIndex" false) (mem "PolarityTable" false) (mem "SigVars" true) (mem "DeclEnvModule" true) (mem "RecordInfo" true) (mem "AliasOccurrence" true) (mem "AuthorityParams" false))))
 (DUse false (UseGroup ("types" "tc_method_env") ((mem "methodEnvGo" false) (mem "methodSlotKey" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "authArgBindersIn" false) (mem "authorityBinderBound" false) (mem "authorityNamesWritten" false) (mem "binderDomainsIn" false) (mem "writtenBinderBounds" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "namedArgTypes" false) (mem "namedAtomBinders" false) (mem "patternSlotNamesIn" false) (mem "payloadTypesE" false) (mem "ScopedTy" true) (mem "aliasNode" false) (mem "aliasScopeE" false) (mem "qualifiedKindScope" false) (mem "recFieldMono" false) (mem "checkAliasText" false) (mem "checkAliasKinds" false) (mem "checkBinderDomains" false) (mem "reportBinderDomains" false) (mem "reported" false) (mem "reportUnboundAuthorityNames" false) (mem "reportUnboundAuthorityNamesIn" false) (mem "rowArgNames" false) (mem "sigConstraintsOf" false) (mem "rowArgNamesIn" false) (mem "sigVarsWithAuths" false) (mem "typeHeadsOf" false) (mem "writtenBindingForce" false) (mem "reportMixedVariables" false) (mem "dedupByName" false))))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "signatureSpine" false) (mem "signatureSpineIn" false) (mem "aliasExpansion" false) (mem "atomUnplaced" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "authArgBindersIn" false) (mem "authorityBinderBound" false) (mem "authorityNamesWritten" false) (mem "binderDomainsIn" false) (mem "writtenBinderBounds" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "namedArgTypes" false) (mem "namedAtomBinders" false) (mem "patternSlotNamesIn" false) (mem "payloadTypesE" false) (mem "ScopedTy" true) (mem "readAliasArguments" false) (mem "aliasNode" false) (mem "aliasScopeE" false) (mem "qualifiedKindScope" false) (mem "recFieldMono" false) (mem "checkAliasText" false) (mem "checkAliasKinds" false) (mem "checkBinderDomains" false) (mem "reportBinderDomains" false) (mem "reported" false) (mem "reportUnboundAuthorityNames" false) (mem "reportUnboundAuthorityNamesIn" false) (mem "rowArgNames" false) (mem "sigConstraintsOf" false) (mem "rowArgNamesIn" false) (mem "sigVarsWithAuths" false) (mem "typeHeadsOf" false) (mem "writtenBindingForce" false) (mem "reportMixedVariables" false) (mem "dedupByName" false))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "signatureSpine" false) (mem "signatureSpineIn" false) (mem "aliasExpansion" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptyBuiltinClasses" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "applyParams" false) (mem "authvarIdOf" false) (mem "collectAuthvarIds" false) (mem "collectRowEffvarIds" false) (mem "collectTyIds" false) (mem "effvarIdOf" false) (mem "foldrFun" false) (mem "isUnboundTvar" false) (mem "monoTyvarId" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "boundsOf" false) (mem "tconFrom" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false))))
@@ -3851,7 +3911,11 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "sigToSchemeTvsIn" ((PVar "outer") (PVar "scope") (PVar "ty")) (EApp (EApp (EApp (EVar "atSignature") (EVar "outer")) (EVar "ty")) (ELam ((PVar "mctx")) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EApp (EVar "qualifiedKindScope") (EVar "mctx")) (EVar "scope")) (EVar "ty"))) (DoLet false false (PTuple (PVar "tyVars") (PVar "rows") (PVar "auths")) (EApp (EApp (EApp (EVar "signatureNames") (EVar "mctx")) (EVar "kinds")) (EVar "ty"))) (DoLet false false (PVar "tvs") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EVar "tyVars"))) (DoLet false false (PVar "etbl") (EApp (EApp (EApp (EApp (EApp (EVar "sigVarsForWith") (EVar "mctx")) (EVar "kinds")) (EVar "ty")) (EVar "rows")) (EVar "auths"))) (DoLet false false (PTuple (PVar "written") (PVar "quantified")) (EApp (EApp (EApp (EVar "recoveredScope") (EVar "mctx")) (EVar "tvs")) (EVar "ty"))) (DoLet false false (PVar "force") (EApp (EApp (EApp (EApp (EVar "bindingForceFromAst") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty"))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "quantified")) (EVar "written"))) (DoLet false false (PVar "binders") (EApp (EVar "IdMap.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "authvarIdOf") (EVar "b")) (EApp (EVar "snd") (EVar "b"))))) (EFieldAccess (EVar "etbl") "svAuths")))) (DoLet false false (PVar "scheme") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "snd") (EVar "monoTyvarId"))) (EVar "quantified"))) (EApp (EApp (EMethodRef "map") (EVar "effvarIdOf")) (EFieldAccess (EVar "etbl") "svRows"))) (EApp (EApp (EMethodRef "map") (EVar "authvarIdOf")) (EFieldAccess (EVar "etbl") "svAuths"))) (EBinOp "++" (EApp (EApp (EApp (EVar "sourcesBeside") (EVar "force")) (EVar "body")) (EVar "binders")) (EApp (EVar "boundsOf") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "etbl") "svAuths"))))) (EVar "force")) (EVar "body"))) (DoExpr (ERecordCreate "SigScheme" ((fa "ssScheme" (EVar "scheme")) (fa "ssVars" (EVar "tvs")) (fa "ssSigVars" (EVar "etbl")))))))))
 (DData Public "ImplHeadVars" () ((variant "ImplHeadVars" (ConNamed (field "tvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "vars" (TyCon "SigVars")) (field "types" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DTypeSig true "implHeadScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplHeadVars"))))
-(DFunDef false "implHeadScope" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PVar "auths") (EApp (EApp (EVar "dedupByName") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "authArgBindersIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (EListLit))) (DoLet false false (PVar "pats") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "patternSlotNamesIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (DoLet false false (PVar "rows") (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ty")) (EBinOp "++" (EApp (EVar "effTailNames") (EVar "ty")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "ty"))))) (EVar "tys")))) (DoLet false false (PVar "tvMap") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EApp (EApp (EVar "removeAllS") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "auths")) (EVar "rows"))) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (EVar "tyVarNames")) (EVar "tys")))))) (DoLet false false (PVar "etbl") (ERecordCreate "SigVars" ((fa "svRows" (EApp (EApp (EVar "freshEffMap") (EVar "mctx")) (EVar "rows"))) (fa "svAuths" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "freshAuthBinderRanged") (EVar "mctx")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "b"))) (EVar "pats"))) (EVar "b")))) (EVar "auths"))) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None"))))) (DoExpr (ERecordCreate "ImplHeadVars" ((fa "tvMap" (EVar "tvMap")) (fa "vars" (EVar "etbl")) (fa "types" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "etbl")) (EVar "tvMap"))) (EVar "tys"))))))))
+(DFunDef false "implHeadScope" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PTuple (PVar "tvMap") (PVar "vars")) (EApp (EApp (EVar "ownScopeOf") (EVar "mctx")) (EVar "tys"))) (DoExpr (ERecordCreate "ImplHeadVars" ((fa "tvMap" (EVar "tvMap")) (fa "vars" (EVar "vars")) (fa "types" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "vars")) (EVar "tvMap"))) (EVar "tys"))))))))
+(DTypeSig false "ownScopeOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars")))))
+(DFunDef false "ownScopeOf" ((PVar "mctx") (PVar "tys")) (EBlock (DoLet false false (PVar "auths") (EApp (EApp (EVar "dedupByName") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "authArgBindersIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (EListLit))) (DoLet false false (PVar "pats") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "patternSlotNamesIn") (EVar "mctx")) (EListLit))) (EVar "tys"))) (DoLet false false (PVar "rows") (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ty")) (EBinOp "++" (EApp (EVar "effTailNames") (EVar "ty")) (EApp (EApp (EVar "rowArgNames") (EVar "mctx")) (EVar "ty"))))) (EVar "tys")))) (DoLet false false (PVar "tvMap") (EApp (EApp (EVar "freshTvMap") (EVar "mctx")) (EApp (EApp (EVar "removeAllS") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "auths")) (EVar "rows"))) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (EVar "tyVarNames")) (EVar "tys")))))) (DoLet false false (PVar "etbl") (ERecordCreate "SigVars" ((fa "svRows" (EApp (EApp (EVar "freshEffMap") (EVar "mctx")) (EVar "rows"))) (fa "svAuths" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "freshAuthBinderRanged") (EVar "mctx")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "b"))) (EVar "pats"))) (EVar "b")))) (EVar "auths"))) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None"))))) (DoExpr (ETuple (EVar "tvMap") (EVar "etbl")))))
+(DTypeSig true "checkAliasOccurrences" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "checkAliasOccurrences" ((PVar "mctx")) (EBlock (DoLet false false (PVar "module") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "given")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "mctxAtIfSome") (EApp (EVar "firstTyLoc") (EFieldAccess (EVar "given") "aoWritten"))) (EVar "mctx"))) (DoLet false false (PTuple (PVar "tvMap") (PVar "vars")) (EApp (EApp (EVar "ownScopeOf") (EVar "here")) (EListLit (EFieldAccess (EVar "given") "aoWritten")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "readAliasArguments") (EVar "here")) (EVar "vars")) (EVar "tvMap")) (EVar "given")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "module")) (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphAliasOccurrences")))))))
 (DTypeSig false "signatureTypes" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "signatureTypes" ((PVar "ty")) (EBinOp "::" (EVar "ty") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EApp (EVar "sigConstraintsOf") (EVar "ty")))))
 (DTypeSig true "signatureNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))))))
@@ -3990,7 +4054,7 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DTypeSig false "constraintAliasNormalForm" (TyFun (TyCon "GraphAliases") (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Constraint") (TyCon "Constraint")))))
 (DFunDef false "constraintAliasNormalForm" ((PVar "aliases") (PVar "seen") (PAs "c" (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false))) (EVariantUpdate "Constraint" (EVar "c") ((fa "constraintArgs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EVar "seen"))) (EVar "args"))))))
 (DTypeSig false "aliasExpansionStep" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyCon "Ty"))))))
-(DFunDef false "aliasExpansionStep" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EVar "aliases") "gaTable")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EBlock (DoLet false false (PVar "own") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "aliases") "gaHome")) (EBinOp "==" (EApp (EVar "tabKeyModule") (EVar "key")) (EFieldAccess (EVar "aliases") "gaHome")))) (DoLet false false (PVar "written") (EIf (EVar "own") (EApp (EVar "unlocatedTy") (EVar "rhs")) (EApp (EVar "spanlessTy") (EVar "rhs")))) (DoLet false true (PVar "atomSpan") (ELam ((PVar "atom")) (EIf (EApp (EVar "atomUnplaced") (EVar "atom")) (EVar "None") (EFieldAccess (EVar "atom") "eatLoc")))) (DoLet false false (PVar "expanded") (EApp (EApp (EApp (EApp (EVar "aliasExpansion") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EVar "aliases") "gaLabels")) (EVar "key")))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "written"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EApp (EVar "mapRowAtomLocs") (EVar "atomSpan")) (EVar "t")) (EVar "True")))) (EVar "expanded")))))))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))
+(DFunDef false "aliasExpansionStep" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EVar "aliases") "gaTable")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EBlock (DoLet false false (PVar "own") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "aliases") "gaHome")) (EBinOp "==" (EApp (EVar "tabKeyModule") (EVar "key")) (EFieldAccess (EVar "aliases") "gaHome")))) (DoLet false false (PVar "written") (EIf (EVar "own") (EApp (EVar "unlocatedTy") (EVar "rhs")) (EApp (EVar "spanlessTy") (EVar "rhs")))) (DoLet false false (PVar "auths") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EVar "aliases") "gaLabels")) (EVar "key")))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EApp (EApp (EVar "aliasExpansion") (EVar "auths")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "written"))))))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "unlocatedTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "unlocatedTy" () (EApp (EVar "mapTyLocs") (ELam (PWild) (EVar "None"))))
 (DTypeSig false "spanlessTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
@@ -4092,14 +4156,14 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "graphAliasRow" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "graphAliasRow") (EVar "d")))
 (DFunDef false "graphAliasRow" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs")))))
 (DFunDef false "graphAliasRow" (PWild) (EListLit))
-(DData Private "GraphAliases" () ((variant "GraphAliases" (ConNamed (field "gaTable" (TyCon "AliasTable")) (field "gaLabels" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))))))) (field "gaHome" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Private "GraphAliases" () ((variant "GraphAliases" (ConNamed (field "gaTable" (TyCon "AliasTable")) (field "gaLabels" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AuthorityParams"))))) (field "gaHome" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "graphAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GraphAliases")))
 (DFunDef false "graphAliases" ((PVar "decls")) (ERecordCreate "GraphAliases" ((fa "gaTable" (EApp (EVar "aliasTable") (EApp (EApp (EDictApp "flatMap") (EVar "graphAliasRow")) (EVar "decls")))) (fa "gaLabels" (EApp (EVar "tabNameIndex") (EApp (EApp (EDictApp "flatMap") (EVar "graphAliasLabels")) (EVar "decls")))) (fa "gaHome" (EVar "None")))))
-(DTypeSig false "graphAliasLabels" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool"))))))))
+(DTypeSig false "graphAliasLabels" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AuthorityParams")))))
 (DFunDef false "graphAliasLabels" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "graphAliasLabels") (EVar "d")))
 (DFunDef false "graphAliasLabels" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "kinds")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EDictApp "flatMap") (EVar "authorityParamLabel")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))))
 (DFunDef false "graphAliasLabels" (PWild) (EListLit))
-(DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool"))))))
+(DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "AuthorityParams")))
 (DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") (PVar "pat") PWild)))) (EListLit (ETuple (EVar "p") (ETuple (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")) (EVar "pat")))))
 (DFunDef false "authorityParamLabel" (PWild) (EListLit))
 (DTypeSig false "aliasNormalDecl" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -4111,8 +4175,15 @@ moduleBindingsUnder dictionaries view fns prog bindings =
 (DFunDef false "aliasNormalRequire" ((PVar "aliases") (PAs "r" (PRec "Require" ((rf "requireArgs" (PVar "args"))) false))) (EVariantUpdate "Require" (EVar "r") ((fa "requireArgs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EListLit))) (EVar "args"))))))
 (DTypeSig false "aliasNormalMethod" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "aliasNormalMethod" ((PVar "aliases") (PCon "IfaceMethod" (PVar "name") (PVar "ty") (PVar "body") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EApp (EApp (EApp (EVar "tyAliasNormalForm") (EVar "aliases")) (EListLit)) (EVar "ty"))) (EVar "body")) (EVar "loc")))
-(DTypeSig true "stampGraphDecls" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "stampGraphDecls" ((PVar "inputs") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "answers") (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphTyOrigins") (EFieldAccess (EVar "answers") "saNamespace")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PVar "aliases") (EApp (EVar "graphAliases") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EFieldAccess (EVar "aliases") "gaTable") "atRows")) (ETuple (EVar "coreDecls") (EVar "modules")) (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "aliasNormalDecl") (EVar "aliases"))) (EVar "coreDecls")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EMethodRef "map") (EApp (EVar "aliasNormalDecl") (ERecordUpdate (EVar "aliases") ((fa "gaHome" (EApp (EVar "Some") (EVar "mid"))))))) (EVar "decls"))))) (EVar "modules")))))))
+(DTypeSig false "aliasOccurrencesOf" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "AliasOccurrence")))))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "aliasOccurrencesOf") (EVar "aliases")) (EVar "d")))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PRec "DImpl" ((rf "tys" (PVar "tys")) (rf "reqs" (PVar "reqs"))) false)) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "True"))) (EBinOp "++" (EVar "tys") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "requireArgs"))) (EVar "reqs")))))
+(DFunDef false "aliasOccurrencesOf" ((PVar "aliases") (PRec "DInterface" ((rf "methods" (PVar "methods"))) false)) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "IfaceMethod" PWild (PVar "ty") PWild PWild)) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "ty")))) (EVar "methods")))
+(DFunDef false "aliasOccurrencesOf" (PWild PWild) (EListLit))
+(DTypeSig false "aliasOccurrencesIn" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Bool") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "AliasOccurrence"))))))
+(DFunDef false "aliasOccurrencesIn" ((PVar "aliases") (PVar "whole") (PVar "ty")) (EMatch (ETuple (EApp (EApp (EVar "aliasExpansionStep") (EVar "aliases")) (EVar "ty")) (EVar "ty")) (arm (PTuple (PCon "Some" PWild) (PCon "TyApp" PWild PWild)) () (EListLit (ERecordCreate "AliasOccurrence" ((fa "aoWritten" (EVar "ty")) (fa "aoWhole" (EVar "whole")))))) (arm (PTuple PWild (PCon "TyApp" PWild PWild)) () (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" () false) (PVar "args")) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EVar "args"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EBinOp "::" (EVar "hd") (EVar "args")))))) (arm (PTuple PWild (PCon "TyFun" (PVar "a") (PVar "b"))) () (EBinOp "++" (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "a")) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "b")))) (arm (PTuple PWild (PCon "TyTuple" (PVar "ts"))) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False"))) (EVar "ts"))) (arm (PTuple PWild (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) () (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "False")) (EVar "t"))) (arm (PTuple PWild (PCon "TyConstrained" (PVar "cs") (PVar "t"))) () (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "True"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EVar "cs"))) (EApp (EApp (EApp (EVar "aliasOccurrencesIn") (EVar "aliases")) (EVar "whole")) (EVar "t")))) (arm (PTuple PWild (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) () (EListLit))))
+(DTypeSig true "stampGraphDecls" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DFunDef false "stampGraphDecls" ((PVar "inputs") (PVar "coreDecls0") (PVar "modules0")) (EBlock (DoLet false false (PVar "answers") (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers"))) (DoLet false false (PTuple (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EVar "stampGraphTyOrigins") (EFieldAccess (EVar "answers") "saNamespace")) (EVar "coreDecls0")) (EVar "modules0"))) (DoLet false false (PVar "aliases") (EApp (EVar "graphAliases") (EBinOp "++" (EVar "coreDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EFieldAccess (EVar "aliases") "gaTable") "atRows")) (ETuple (EVar "inputs") (EVar "coreDecls") (EVar "modules")) (EBlock (DoLet false false (PVar "occurrences") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "aliasOccurrencesOf") (EVar "aliases"))) (EVar "decls"))))) (EVar "modules"))) (EVar "omEmpty"))) (DoExpr (ETuple (ERecordUpdate (EVar "inputs") ((fa "diAliasOccurrences" (EVar "occurrences")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "aliasNormalDecl") (EVar "aliases"))) (EVar "coreDecls")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EMethodRef "map") (EApp (EVar "aliasNormalDecl") (ERecordUpdate (EVar "aliases") ((fa "gaHome" (EApp (EVar "Some") (EVar "mid"))))))) (EVar "decls"))))) (EVar "modules")))))))))
 (DTypeSig true "declEnvModulesFrom" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))
 (DFunDef false "declEnvModulesFrom" ((PVar "gctx") (PVar "k") (PVar "mods")) (EApp (EApp (EVar "withSiblingOrd") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EApp (EApp (EApp (EVar "declEnvRowsFrom") (EVar "gctx")) (EVar "k")) (EVar "mods"))))
 (DTypeSig true "declEnvModule" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "DeclEnvModule"))))))

@@ -89,21 +89,14 @@ data Expect =
   | Refused Int (List String)
   | NoAssertions
 
--- The text the Wasm target reports for a runtime extern it does not lower.
+-- What the refusal of a built-in the Wasm host does not provide says of it.  Of the
+-- built-ins lacked for one reason it names the first, and the rest when they are at
+-- most two.
 externNeedle : String -> String
-externNeedle name = "extern '\{name}' is not available on the wasm backend"
+externNeedle name = "`\{name}`"
 
 externs : List String -> List String
-externs names = map externNeedle names
-
-{- | Why the `fs` and `test` doctests that print an I/O error fail on Wasm
-   only: the error text after the code token is Node's by rule. -}
-nodeErrorText : String
-nodeErrorText =
-  "the error text after the code token is Node's, not the C library's (docs/spec/WASM-SEMANTICS.md:291-293: \"The error texts are Node's, as on `run.js` ... Native prints the C library's text\")"
-
-ledger : String -> LedgerRow
-ledger input = LedgerRow Doctest input nodeErrorText
+externs names = "[T-TARGET-NOT-PROVIDED]" :: map externNeedle names
 
 {- | Why the tests that read the mode of a copy fail on Wasm only: the Wasm
    lowering of `copyFile` writes the bytes through the host's file-write
@@ -194,18 +187,9 @@ roster = [
   ("file_mode", Runs 3),
   (
     "file_test",
-    Refused
-      0
-      (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw"]),
+    Refused 0 (externs ["fileOpenReadRaw"]),
   ),
-  (
-    "fs",
-    Ledgered 31 [
-      ledger "fixtureFiles \"no-such-dir\"",
-      ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
-      ledger "fixtureDirs \"no-such-dir\"",
-    ],
-  ),
+  ("fs", Runs 34),
   (
     "file_content_test",
     Refused 0 (externs ["fileOpenReadRaw", "fileReadRaw", "fileCloseReadRaw"]),
@@ -277,7 +261,7 @@ roster = [
   ("net_async", NoAssertions),
   (
     "net_async_cancel_test",
-    Refused 0 (externs ["netTcpListen", "netTcpConnect"]),
+    Refused 0 (externs ["netTcpConnect"]),
   ),
   ("non_empty", Runs 18),
   ("non_empty_test", Runs 8),
@@ -291,13 +275,11 @@ roster = [
   ("process_async", NoAssertions),
   (
     "process_async_test",
-    Refused
-      0
-      (externs ["processSubmitRaw", "processPollExitRaw", "processDisposeRaw"]),
+    Refused 0 (externs ["processSubmitRaw"]),
   ),
   (
     "process_test",
-    Refused 0 (externs ["processStartRaw", "processPollExitRaw"]),
+    Refused 0 (externs ["processStartRaw", "currentDir"]),
   ),
   ("random", Runs 16),
   ("random/generator", Runs 15),
@@ -325,13 +307,7 @@ roster = [
   ("term/style_test", Runs 18),
   ("term_system_test", Refused 0 (externs ["runCommand"])),
   ("term_test", Runs 6),
-  (
-    "test",
-    Ledgered 76 [
-      ledger
-        "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
-    ],
-  ),
+  ("test", Runs 77),
   ("test_test", Runs 5),
   (
     "test_process",

@@ -238,6 +238,7 @@ public export data DiagCode =
   | TVariantUpdateBase
   | TWrittenKindMismatch
   | WAuthorityWholeLabel
+  | WBindingNotSupplied
   | WFfiLibDirUnused
   | WGuardInexhaustive
   | WIncomparableImpls
@@ -466,6 +467,7 @@ codeText TUnroutedDispatch = "T-UNROUTED-DISPATCH"
 codeText TUpdateMultiCtor = "T-UPDATE-MULTI-CTOR"
 codeText TVariantUpdateBase = "T-VARIANT-UPDATE-BASE"
 codeText TWrittenKindMismatch = "T-WRITTEN-KIND-MISMATCH"
+codeText WBindingNotSupplied = "W-BINDING-NOT-SUPPLIED"
 codeText WFfiLibDirUnused = "W-FFI-LIB-DIR-UNUSED"
 codeText WGuardInexhaustive = "W-GUARD-INEXHAUSTIVE"
 codeText WIncomparableImpls = "W-INCOMPARABLE-IMPLS"
@@ -560,10 +562,11 @@ allDiagCodes = [
   TTargetNoBinding, TTargetNotProvided, TToplevelEffect, TTypeMismatch,
   TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField, TUnknownRecord,
   TUnroutedDispatch, TUpdateMultiCtor, TVariantUpdateBase, TWrittenKindMismatch,
-  WAuthorityWholeLabel, WFfiLibDirUnused, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WRegionSiteUnknown, WUnreachableAlt, WUnreachableArm, WUnreachableClause
+  WAuthorityWholeLabel, WBindingNotSupplied, WFfiLibDirUnused,
+  WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed, WMainMissing,
+  WMainShape, WNonexhaustive, WNonexhaustiveClauses, WPackageOverride,
+  WPreludeMethodShadow, WRegionSiteUnknown, WUnreachableAlt, WUnreachableArm,
+  WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

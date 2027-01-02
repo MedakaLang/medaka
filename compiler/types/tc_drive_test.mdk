@@ -54,6 +54,7 @@ sampleInputs driver = DriveInputs {
   diPreludeKey = None,
   diSibling = [],
   diRejected = [],
+  diAliasOccurrences = omEmpty,
   diScopeAnswers = None,
 }
 

@@ -12,6 +12,8 @@ aliasNodes : Decl -> List AliasNode
 aliasNormalDecl : GraphAliases -> Decl -> Decl
 aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
 aliasNormalRequire : GraphAliases -> Require -> Require
+aliasOccurrencesIn : GraphAliases -> Bool -> Ty -> List AliasOccurrence
+aliasOccurrencesOf : GraphAliases -> Decl -> List AliasOccurrence
 aliasSeedChain : List DeclEnvModule -> List (TabKey, AliasDecl) -> Map String AliasTable
 aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
@@ -27,6 +29,7 @@ buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule ->
 builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClasses
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
+checkAliasOccurrences : ModuleCtx -> Unit
 constraintAliasNormalForm : GraphAliases -> List TabKey -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
@@ -116,6 +119,7 @@ overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map 
 overlayIndexRow : Map String (List OverlayHit) -> DeclEnvModule -> Map String (List OverlayHit)
 overlayNamesOf : Decl -> List String
 overlayUnattributed : Decl -> Decl
+ownScopeOf : ModuleCtx -> List Ty -> (List (String, Mono), SigVars)
 padCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 paramEtbl : List String -> List Kind -> List Mono -> SigVars
 paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (Option (List Atom)))
@@ -166,7 +170,7 @@ signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, Li
 signatureTypes : Ty -> List Ty
 slotAtoms : List String -> List Atom -> List (Option (List Atom)) -> List (String, List Atom)
 spanlessTy : Ty -> Ty
-stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (DriveInputs, List Decl, List (String, List Decl))
 standingSpine : ModuleCtx -> Ty -> Ty
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)

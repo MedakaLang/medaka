@@ -655,7 +655,9 @@ inputsFor graph = { defaultDriveInputs |
 
 -- [graph] stamped as a drive of it stamps it.
 stampedGraph : List (String, List Decl) -> (List Decl, List (String, List Decl))
-stampedGraph graph = stampGraphDecls (inputsFor graph) [] graph
+stampedGraph graph =
+  let (_, core, mods) = stampGraphDecls (inputsFor graph) [] graph
+  (core, mods)
 
 test "an impl head that names an alias is rewritten to the type the alias stands for" =
   let (_, mods) = stampedGraph [

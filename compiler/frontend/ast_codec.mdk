@@ -388,6 +388,8 @@ tagEPProduct : Unit -> Int
 tagEPProduct () = 4
 tagEPIn : Unit -> Int
 tagEPIn () = 5
+tagEPArg : Unit -> Int
+tagEPArg () = 6
 
 -- KindAnn
 tagKindType : Unit -> Int
@@ -740,6 +742,13 @@ sexpEffParamTy (EPIn a0 a1 a2) = SList [
   sexpString a0,
   sexpTyConOrigin a1,
   sexpString a2,
+]
+sexpEffParamTy (EPArg a0 a1 a2 a3) = SList [
+  tagAtom (tagEPArg ()),
+  sexpString a0,
+  sexpTyConOrigin a1,
+  sexpBool a2,
+  sexpTy a3,
 ]
 
 sexpConstraint : Constraint -> SExp
@@ -1436,6 +1445,12 @@ readEffParamTyTagged t cur
     let a1 = readTyConOrigin cur
     let a2 = readString cur
     EPIn a0 a1 a2
+  | t == tagEPArg () =
+    let a0 = readString cur
+    let a1 = readTyConOrigin cur
+    let a2 = readBool cur
+    let a3 = readTy cur
+    EPArg a0 a1 a2 a3
   | otherwise = cursorFail cur dfltEffParamTy
 
 readSetElement : SexpCursor -> String

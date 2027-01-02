@@ -2260,7 +2260,7 @@ pkg_build() {
     return 1
   fi
   if ! abi_matches "$_pk_dir/package"; then
-    echo "package IR does not match runtime ABI $ABI_VERSION" > "$_pk_dir/error"
+    echo "package IR does not match runtime ABI $ABI_VERSION; $ABI_RAISE_HELP" > "$_pk_dir/error"
     return 1
   fi
   # Compared before it is compiled: text that differs is compiled by the two-stage
@@ -2294,6 +2294,10 @@ trim_unit() {
 abi_matches() {
   [ "$(head -n 1 "$1")" = "; mdk-abi-version $ABI_VERSION" ]
 }
+
+# What to do about IR of another ABI that this tree's own emitter prints: its
+# abiVersion and the C header differ, or the seed is of neither.
+ABI_RAISE_HELP="if this tree raises the runtime ABI version (abiVersion, compiler/backend/runtime_layout.mdk), run: sh test/refresh_seed.sh --raise-abi"
 
 # The existing $EMITTER can be too old to parse current source after a parser
 # change (it crashes with "parse error" re-emitting the graph).  The gzipped seed
@@ -2506,7 +2510,7 @@ emit_graph() {
   echo "  retrying emit with the seed-bootstrapped emitter ..."
   MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" || return 1
   if ! abi_matches "$out_ll"; then
-    echo "seed-bootstrapped emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
+    echo "seed-bootstrapped emitter IR does not match runtime ABI $ABI_VERSION; $ABI_RAISE_HELP" >> "$err_file"
     return 1
   fi
 }

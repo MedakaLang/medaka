@@ -1,5 +1,5 @@
 # META
-source_lines=267
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- The one table of target profiles: a profile is a backend, the host ABI that
@@ -48,6 +48,12 @@ profileHostRuns (TargetProfile _ _ _ r _) = r
 export
 profileGrants : TargetProfile -> List (String, EffParamTy)
 profileGrants (TargetProfile _ _ _ _ g) = g
+
+-- Whether a build for the profile writes the program's entry beside its module
+-- (`backend.wasm_loader`), where every other host starts the program itself.
+export
+writesLoader : TargetProfile -> Bool
+writesLoader p = profileName p == "wasmgc/edge"
 
 -- The host a foreign call is bound to under the profile, as an extern's bind
 -- clause names it: `c` on llvm, `js` on wasmgc.  The interpreter binds foreign
@@ -293,6 +299,8 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "profileHostRuns" ((PCon "TargetProfile" PWild PWild PWild (PVar "r") PWild)) (EVar "r"))
 (DTypeSig true "profileGrants" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild PWild (PVar "g"))) (EVar "g"))
+(DTypeSig true "writesLoader" (TyFun (TyCon "TargetProfile") (TyCon "Bool")))
+(DFunDef false "writesLoader" ((PVar "p")) (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (ELit (LString "wasmgc/edge"))))
 (DTypeSig true "profileBindingHost" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -372,6 +380,8 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "profileHostRuns" ((PCon "TargetProfile" PWild PWild PWild (PVar "r") PWild)) (EVar "r"))
 (DTypeSig true "profileGrants" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild PWild (PVar "g"))) (EVar "g"))
+(DTypeSig true "writesLoader" (TyFun (TyCon "TargetProfile") (TyCon "Bool")))
+(DFunDef false "writesLoader" ((PVar "p")) (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (ELit (LString "wasmgc/edge"))))
 (DTypeSig true "profileBindingHost" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))

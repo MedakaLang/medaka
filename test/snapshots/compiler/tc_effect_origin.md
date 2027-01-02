@@ -1,5 +1,5 @@
 # META
-source_lines=504
+source_lines=538
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effect_origin: what an effect report says of where its label comes from.
@@ -295,20 +295,38 @@ rowsGiven t = match normalize t
 -- result of a local function is text the check does not see
 -- (`docs/spec/EFFECTS-SEMANTICS.md`, "An append is judged on the whole text its value
 -- shows"), and the calls a local function makes to itself share one type.
+--
+-- A function refused at its own text is told of there alone: what its uses reach follows.
 export
 localFunctionHelps : List Decl -> List TcDiag -> List TcDiag
 localFunctionHelps decls diags =
   if any (d => isNonEmptyL (rootsPassed d)) diags then
     let bodies = flatMap declBodies decls
-    map (localFunctionHelp bodies) diags
+    let explained = map (localFunctionHelp bodies) diags
+    let refused = filterMap refusedAtItself explained
+    map fst (filter (not << followsFrom refused) explained)
   else
     diags
+
+-- What an error says of the local function that lost a bound, and whether its place holds
+-- that function's own text.
+data Loss = Loss { loNote : String, loAtItself : Bool }
+
+refusedAtItself : (TcDiag, Option Loss) -> Option String
+refusedAtItself (_, Some loss)
+  | loss.loAtItself = Some loss.loNote
+refusedAtItself _ = None
+
+followsFrom : List String -> (TcDiag, Option Loss) -> Bool
+followsFrom refused (_, Some loss) =
+  not loss.loAtItself && contains loss.loNote refused
+followsFrom _ _ = False
 
 rootsPassed : TcDiag -> List String
 rootsPassed (TcDiag _ _ _ _ _ _ (TcPastRoots roots)) = roots
 rootsPassed _ = []
 
-localFunctionHelp : List DeclBody -> TcDiag -> TcDiag
+localFunctionHelp : List DeclBody -> TcDiag -> (TcDiag, Option Loss)
 localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
   let roots = rootsPassed d
   let explained =
@@ -318,13 +336,16 @@ localFunctionHelp bodies (d@(TcDiag code sev (Some loc) msg help fix behind)) =
         at :: _ => lossIn roots body at)
       (if isNonEmptyL roots then bodies else [])
   match explained
-    None => d
-    Some (note, True) =>
-      TcDiag code sev (Some loc) msg (Some (pastRootHelp note)) fix behind
-    Some (note, False) =>
-      let both = option (pastRootHelp note) (h => "\{note}; \{h}") help
-      TcDiag code sev (Some loc) msg (Some both) fix behind
-localFunctionHelp _ d = d
+    None => (d, None)
+    Some (loss, onlyLocal) =>
+      let alone = pastRootHelp loss.loNote
+      let said =
+        if onlyLocal then
+          alone
+        else
+          option alone (h => "\{loss.loNote}; \{h}") help
+      (TcDiag code sev (Some loc) msg (Some said) fix behind, Some loss)
+localFunctionHelp _ d = (d, None)
 
 -- A function a body binds: each clause's parameters and body, and its written type.
 data LocalFunction = LocalFunction {
@@ -336,12 +357,25 @@ data LocalFunction = LocalFunction {
 
 -- What the place [at] of [body] says of the local function in it that lost the bound of one
 -- of [roots], and whether nothing else there extends a root in a way that loses it.
-lossIn : List String -> Expr -> Expr -> Option (String, Bool)
+lossIn : List String -> Expr -> Expr -> Option (Loss, Bool)
 lossIn roots body at =
   let locals = filter (f => holds (usesBinder f.lfBinder) at) (localsIn body)
-  let note = findMap (lossOf roots) locals
   let onlyLocal = not (holds (e => extendsRoot roots e == Some False) body)
-  map (n => (n, onlyLocal)) note
+  let loss f =
+    map
+      (note => (Loss { loNote = note, loAtItself = holdsText f at }, onlyLocal))
+      (lossOf roots f)
+  findMap loss locals
+
+-- Whether the text of [f] is inside [at].
+holdsText : LocalFunction -> Expr -> Bool
+holdsText f at = match exprSpanLoc at
+  None => False
+  Some outer =>
+    any
+      ((_, body) =>
+        option False (inner => locWithin outer inner) (exprSpanLoc body))
+      f.lfClauses
 
 lossOf : List String -> LocalFunction -> Option String
 lossOf roots f = match findMap (movedRoot f) (rootParams f)
@@ -573,16 +607,25 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DTypeSig false "rowsGiven" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "EffRow"))))
 (DFunDef false "rowsGiven" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBinOp "::" (EVar "row") (EApp (EVar "rowsGiven") (EVar "result")))) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EBinOp "++" (EApp (EVar "rowsGiven") (EVar "f")) (EApp (EVar "rowsGiven") (EVar "x")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "rowsGiven") (EVar "inner"))) (arm (PCon "TEff" (PVar "row")) () (EListLit (EVar "row"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EListLit))))
 (DTypeSig true "localFunctionHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
-(DFunDef false "localFunctionHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "rootsPassed") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "bodies") (EApp (EApp (EVar "flatMap") (EVar "declBodies")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "localFunctionHelp") (EVar "bodies"))) (EVar "diags")))) (EVar "diags")))
+(DFunDef false "localFunctionHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "rootsPassed") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "bodies") (EApp (EApp (EVar "flatMap") (EVar "declBodies")) (EVar "decls"))) (DoLet false false (PVar "explained") (EApp (EApp (EVar "map") (EApp (EVar "localFunctionHelp") (EVar "bodies"))) (EVar "diags"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterMap") (EVar "refusedAtItself")) (EVar "explained"))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (EBinOp "<<" (EVar "not") (EApp (EVar "followsFrom") (EVar "refused")))) (EVar "explained"))))) (EVar "diags")))
+(DData Private "Loss" () ((variant "Loss" (ConNamed (field "loNote" (TyCon "String")) (field "loAtItself" (TyCon "Bool"))))) ())
+(DTypeSig false "refusedAtItself" (TyFun (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "refusedAtItself" ((PTuple PWild (PCon "Some" (PVar "loss")))) (EIf (EFieldAccess (EVar "loss") "loAtItself") (EApp (EVar "Some") (EFieldAccess (EVar "loss") "loNote")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "refusedAtItself" (PWild) (EVar "None"))
+(DTypeSig false "followsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))) (TyCon "Bool"))))
+(DFunDef false "followsFrom" ((PVar "refused") (PTuple PWild (PCon "Some" (PVar "loss")))) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "loss") "loAtItself")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "loss") "loNote")) (EVar "refused"))))
+(DFunDef false "followsFrom" (PWild PWild) (EVar "False"))
 (DTypeSig false "rootsPassed" (TyFun (TyCon "TcDiag") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rootsPassed" ((PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcPastRoots" (PVar "roots")))) (EVar "roots"))
 (DFunDef false "rootsPassed" (PWild) (EListLit))
-(DTypeSig false "localFunctionHelp" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
-(DFunDef false "localFunctionHelp" ((PVar "bodies") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "roots") (EApp (EVar "rootsPassed") (EVar "d"))) (DoLet false false (PVar "explained") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") PWild) () (EApp (EApp (EApp (EVar "lossIn") (EVar "roots")) (EVar "body")) (EVar "at")))))) (EIf (EApp (EVar "isNonEmptyL") (EVar "roots")) (EVar "bodies") (EListLit)))) (DoExpr (EMatch (EVar "explained") (arm (PCon "None") () (EVar "d")) (arm (PCon "Some" (PTuple (PVar "note") (PCon "True"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EApp (EVar "pastRootHelp") (EVar "note")))) (EVar "fix")) (EVar "behind"))) (arm (PCon "Some" (PTuple (PVar "note") (PCon "False"))) () (EBlock (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EApp (EVar "pastRootHelp") (EVar "note"))) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EVar "help"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
-(DFunDef false "localFunctionHelp" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig false "localFunctionHelp" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyCon "TcDiag") (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))))))
+(DFunDef false "localFunctionHelp" ((PVar "bodies") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "roots") (EApp (EVar "rootsPassed") (EVar "d"))) (DoLet false false (PVar "explained") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") PWild) () (EApp (EApp (EApp (EVar "lossIn") (EVar "roots")) (EVar "body")) (EVar "at")))))) (EIf (EApp (EVar "isNonEmptyL") (EVar "roots")) (EVar "bodies") (EListLit)))) (DoExpr (EMatch (EVar "explained") (arm (PCon "None") () (ETuple (EVar "d") (EVar "None"))) (arm (PCon "Some" (PTuple (PVar "loss") (PVar "onlyLocal"))) () (EBlock (DoLet false false (PVar "alone") (EApp (EVar "pastRootHelp") (EFieldAccess (EVar "loss") "loNote"))) (DoLet false false (PVar "said") (EIf (EVar "onlyLocal") (EVar "alone") (EApp (EApp (EApp (EVar "option") (EVar "alone")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "loss") "loNote"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EVar "help")))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "said"))) (EVar "fix")) (EVar "behind")) (EApp (EVar "Some") (EVar "loss"))))))))))
+(DFunDef false "localFunctionHelp" (PWild (PVar "d")) (ETuple (EVar "d") (EVar "None")))
 (DData Private "LocalFunction" () ((variant "LocalFunction" (ConNamed (field "lfName" (TyCon "String")) (field "lfBinder" (TyCon "BinderId")) (field "lfClauses" (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (field "lfType" (TyApp (TyCon "Option") (TyCon "Ty")))))) ())
-(DTypeSig false "lossIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))))
-(DFunDef false "lossIn" ((PVar "roots") (PVar "body") (PVar "at")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EApp (EVar "holds") (EApp (EVar "usesBinder") (EFieldAccess (EVar "f") "lfBinder"))) (EVar "at")))) (EApp (EVar "localsIn") (EVar "body")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "findMap") (EApp (EVar "lossOf") (EVar "roots"))) (EVar "locals"))) (DoLet false false (PVar "onlyLocal") (EApp (EVar "not") (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "roots")) (EVar "e")) (EApp (EVar "Some") (EVar "False"))))) (EVar "body")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "onlyLocal")))) (EVar "note")))))
+(DTypeSig false "lossIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "Loss") (TyCon "Bool")))))))
+(DFunDef false "lossIn" ((PVar "roots") (PVar "body") (PVar "at")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EApp (EVar "holds") (EApp (EVar "usesBinder") (EFieldAccess (EVar "f") "lfBinder"))) (EVar "at")))) (EApp (EVar "localsIn") (EVar "body")))) (DoLet false false (PVar "onlyLocal") (EApp (EVar "not") (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "roots")) (EVar "e")) (EApp (EVar "Some") (EVar "False"))))) (EVar "body")))) (DoLet false true (PVar "loss") (ELam ((PVar "f")) (EApp (EApp (EVar "map") (ELam ((PVar "note")) (ETuple (ERecordCreate "Loss" ((fa "loNote" (EVar "note")) (fa "loAtItself" (EApp (EApp (EVar "holdsText") (EVar "f")) (EVar "at"))))) (EVar "onlyLocal")))) (EApp (EApp (EVar "lossOf") (EVar "roots")) (EVar "f"))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "loss")) (EVar "locals")))))
+(DTypeSig false "holdsText" (TyFun (TyCon "LocalFunction") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "holdsText" ((PVar "f") (PVar "at")) (EMatch (EApp (EVar "exprSpanLoc") (EVar "at")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "outer")) () (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EApp (EVar "option") (EVar "False")) (ELam ((PVar "inner")) (EApp (EApp (EVar "locWithin") (EVar "outer")) (EVar "inner")))) (EApp (EVar "exprSpanLoc") (EVar "body"))))) (EFieldAccess (EVar "f") "lfClauses")))))
 (DTypeSig false "lossOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LocalFunction") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lossOf" ((PVar "roots") (PVar "f")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "movedRoot") (EVar "f"))) (EApp (EVar "rootParams") (EVar "f"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "selfCallNote") (EApp (EVar "writtenNames") (EFieldAccess (EVar "f") "lfName"))) (EApp (EVar "writtenNames") (EVar "r"))))) (arm (PCon "None") () (EBlock (DoLet false true (PVar "builds") (ELam ((PTuple (PVar "ps") (PVar "body"))) (EBlock (DoLet false false (PVar "known") (EBinOp "++" (EVar "roots") (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EVar "ps")))) (DoExpr (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "known")) (EVar "e")) (EApp (EVar "Some") (EVar "True"))))) (EVar "body")))))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EApp (EVar "rootParams") (EVar "f"))) (EApp (EApp (EVar "any") (EVar "builds")) (EFieldAccess (EVar "f") "lfClauses"))) (EApp (EVar "Some") (EApp (EApp (EVar "unreadResultNote") (EApp (EVar "writtenNames") (EFieldAccess (EVar "f") "lfName"))) (EApp (EApp (EVar "joinWith") (ELit (LString "`, `"))) (EVar "roots")))) (EVar "None")))))))
 (DTypeSig false "rootParams" (TyFun (TyCon "LocalFunction") (TyApp (TyCon "List") (TyCon "Int"))))
@@ -696,16 +739,25 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DTypeSig false "rowsGiven" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "EffRow"))))
 (DFunDef false "rowsGiven" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBinOp "::" (EVar "row") (EApp (EVar "rowsGiven") (EVar "result")))) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EBinOp "++" (EApp (EVar "rowsGiven") (EVar "f")) (EApp (EVar "rowsGiven") (EVar "x")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "rowsGiven") (EVar "inner"))) (arm (PCon "TEff" (PVar "row")) () (EListLit (EVar "row"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TAuth" PWild)) () (EListLit))))
 (DTypeSig true "localFunctionHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
-(DFunDef false "localFunctionHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "rootsPassed") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "bodies") (EApp (EApp (EDictApp "flatMap") (EVar "declBodies")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "localFunctionHelp") (EVar "bodies"))) (EVar "diags")))) (EVar "diags")))
+(DFunDef false "localFunctionHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "rootsPassed") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "bodies") (EApp (EApp (EDictApp "flatMap") (EVar "declBodies")) (EVar "decls"))) (DoLet false false (PVar "explained") (EApp (EApp (EMethodRef "map") (EApp (EVar "localFunctionHelp") (EVar "bodies"))) (EVar "diags"))) (DoLet false false (PVar "refused") (EApp (EApp (EMethodRef "filterMap") (EVar "refusedAtItself")) (EVar "explained"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (EBinOp "<<" (EVar "not") (EApp (EVar "followsFrom") (EVar "refused")))) (EVar "explained"))))) (EVar "diags")))
+(DData Private "Loss" () ((variant "Loss" (ConNamed (field "loNote" (TyCon "String")) (field "loAtItself" (TyCon "Bool"))))) ())
+(DTypeSig false "refusedAtItself" (TyFun (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "refusedAtItself" ((PTuple PWild (PCon "Some" (PVar "loss")))) (EIf (EFieldAccess (EVar "loss") "loAtItself") (EApp (EVar "Some") (EFieldAccess (EVar "loss") "loNote")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "refusedAtItself" (PWild) (EVar "None"))
+(DTypeSig false "followsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))) (TyCon "Bool"))))
+(DFunDef false "followsFrom" ((PVar "refused") (PTuple PWild (PCon "Some" (PVar "loss")))) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "loss") "loAtItself")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "loss") "loNote")) (EVar "refused"))))
+(DFunDef false "followsFrom" (PWild PWild) (EVar "False"))
 (DTypeSig false "rootsPassed" (TyFun (TyCon "TcDiag") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rootsPassed" ((PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcPastRoots" (PVar "roots")))) (EVar "roots"))
 (DFunDef false "rootsPassed" (PWild) (EListLit))
-(DTypeSig false "localFunctionHelp" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
-(DFunDef false "localFunctionHelp" ((PVar "bodies") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "roots") (EApp (EVar "rootsPassed") (EVar "d"))) (DoLet false false (PVar "explained") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") PWild) () (EApp (EApp (EApp (EVar "lossIn") (EVar "roots")) (EVar "body")) (EVar "at")))))) (EIf (EApp (EVar "isNonEmptyL") (EVar "roots")) (EVar "bodies") (EListLit)))) (DoExpr (EMatch (EVar "explained") (arm (PCon "None") () (EVar "d")) (arm (PCon "Some" (PTuple (PVar "note") (PCon "True"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EApp (EVar "pastRootHelp") (EVar "note")))) (EVar "fix")) (EVar "behind"))) (arm (PCon "Some" (PTuple (PVar "note") (PCon "False"))) () (EBlock (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EApp (EVar "pastRootHelp") (EVar "note"))) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EVar "help"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
-(DFunDef false "localFunctionHelp" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig false "localFunctionHelp" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyCon "TcDiag") (TyTuple (TyCon "TcDiag") (TyApp (TyCon "Option") (TyCon "Loss"))))))
+(DFunDef false "localFunctionHelp" ((PVar "bodies") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "roots") (EApp (EVar "rootsPassed") (EVar "d"))) (DoLet false false (PVar "explained") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") PWild) () (EApp (EApp (EApp (EVar "lossIn") (EVar "roots")) (EVar "body")) (EVar "at")))))) (EIf (EApp (EVar "isNonEmptyL") (EVar "roots")) (EVar "bodies") (EListLit)))) (DoExpr (EMatch (EVar "explained") (arm (PCon "None") () (ETuple (EVar "d") (EVar "None"))) (arm (PCon "Some" (PTuple (PVar "loss") (PVar "onlyLocal"))) () (EBlock (DoLet false false (PVar "alone") (EApp (EVar "pastRootHelp") (EFieldAccess (EVar "loss") "loNote"))) (DoLet false false (PVar "said") (EIf (EVar "onlyLocal") (EVar "alone") (EApp (EApp (EApp (EVar "option") (EVar "alone")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "loss") "loNote"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EVar "help")))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "said"))) (EVar "fix")) (EVar "behind")) (EApp (EVar "Some") (EVar "loss"))))))))))
+(DFunDef false "localFunctionHelp" (PWild (PVar "d")) (ETuple (EVar "d") (EVar "None")))
 (DData Private "LocalFunction" () ((variant "LocalFunction" (ConNamed (field "lfName" (TyCon "String")) (field "lfBinder" (TyCon "BinderId")) (field "lfClauses" (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (field "lfType" (TyApp (TyCon "Option") (TyCon "Ty")))))) ())
-(DTypeSig false "lossIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))))
-(DFunDef false "lossIn" ((PVar "roots") (PVar "body") (PVar "at")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EApp (EVar "holds") (EApp (EVar "usesBinder") (EFieldAccess (EVar "f") "lfBinder"))) (EVar "at")))) (EApp (EVar "localsIn") (EVar "body")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "findMap") (EApp (EVar "lossOf") (EVar "roots"))) (EVar "locals"))) (DoLet false false (PVar "onlyLocal") (EApp (EVar "not") (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "roots")) (EVar "e")) (EApp (EVar "Some") (EVar "False"))))) (EVar "body")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "onlyLocal")))) (EVar "note")))))
+(DTypeSig false "lossIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "Loss") (TyCon "Bool")))))))
+(DFunDef false "lossIn" ((PVar "roots") (PVar "body") (PVar "at")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EApp (EVar "holds") (EApp (EVar "usesBinder") (EFieldAccess (EVar "f") "lfBinder"))) (EVar "at")))) (EApp (EVar "localsIn") (EVar "body")))) (DoLet false false (PVar "onlyLocal") (EApp (EVar "not") (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "roots")) (EVar "e")) (EApp (EVar "Some") (EVar "False"))))) (EVar "body")))) (DoLet false true (PVar "loss") (ELam ((PVar "f")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "note")) (ETuple (ERecordCreate "Loss" ((fa "loNote" (EVar "note")) (fa "loAtItself" (EApp (EApp (EVar "holdsText") (EVar "f")) (EVar "at"))))) (EVar "onlyLocal")))) (EApp (EApp (EVar "lossOf") (EVar "roots")) (EVar "f"))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "loss")) (EVar "locals")))))
+(DTypeSig false "holdsText" (TyFun (TyCon "LocalFunction") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "holdsText" ((PVar "f") (PVar "at")) (EMatch (EApp (EVar "exprSpanLoc") (EVar "at")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "outer")) () (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "body"))) (EApp (EApp (EApp (EVar "option") (EVar "False")) (ELam ((PVar "inner")) (EApp (EApp (EVar "locWithin") (EVar "outer")) (EVar "inner")))) (EApp (EVar "exprSpanLoc") (EVar "body"))))) (EFieldAccess (EVar "f") "lfClauses")))))
 (DTypeSig false "lossOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LocalFunction") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lossOf" ((PVar "roots") (PVar "f")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "movedRoot") (EVar "f"))) (EApp (EVar "rootParams") (EVar "f"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "selfCallNote") (EApp (EVar "writtenNames") (EFieldAccess (EVar "f") "lfName"))) (EApp (EVar "writtenNames") (EVar "r"))))) (arm (PCon "None") () (EBlock (DoLet false true (PVar "builds") (ELam ((PTuple (PVar "ps") (PVar "body"))) (EBlock (DoLet false false (PVar "known") (EBinOp "++" (EVar "roots") (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EVar "ps")))) (DoExpr (EApp (EApp (EVar "holds") (ELam ((PVar "e")) (EBinOp "==" (EApp (EApp (EVar "extendsRoot") (EVar "known")) (EVar "e")) (EApp (EVar "Some") (EVar "True"))))) (EVar "body")))))) (DoExpr (EIf (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EApp (EVar "rootParams") (EVar "f"))) (EApp (EApp (EDictApp "any") (EVar "builds")) (EFieldAccess (EVar "f") "lfClauses"))) (EApp (EVar "Some") (EApp (EApp (EVar "unreadResultNote") (EApp (EVar "writtenNames") (EFieldAccess (EVar "f") "lfName"))) (EApp (EApp (EVar "joinWith") (ELit (LString "`, `"))) (EVar "roots")))) (EVar "None")))))))
 (DTypeSig false "rootParams" (TyFun (TyCon "LocalFunction") (TyApp (TyCon "List") (TyCon "Int"))))

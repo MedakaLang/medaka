@@ -1,6 +1,7 @@
 clearLoadedSourceRecords : Unit -> Unit
 idAndDecls : LoadedDecls -> (String, List Decl)
 idAndPath : LoadedDecls -> (String, String)
+loadedDigests : Unit -> List (String, String)
 loadedHomeOf : String -> Option (String, String)
 loadedHomes : List LoadedDecls -> List (String, (String, String))
 loadedPairs : List LoadedDecls -> List (String, LoadedText)

@@ -461,7 +461,7 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
       treeUse = TreesAsWritten,
       examples = [],
       stdlibTrees = FromSource,
-      held = False,
+      held = _ => False,
     }
     match prepared
       Err err => evalWorkerDie (gateRefusal target err)
@@ -510,7 +510,7 @@ exampleTrees prelude target examples
         treeUse = TreesWithExamples,
         examples = examples,
         stdlibTrees = FromShippedFiles,
-        held = False,
+        held = _ => False,
       })
   | otherwise =
     let (batch, program) = singleExamplesResolved prelude target examples
