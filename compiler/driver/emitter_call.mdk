@@ -82,12 +82,6 @@ withUnitEmit dir prog args =
       ++ args,
   )
 
--- The same idiom for a child that must refuse to run when its own binary is stale
--- (`boStrictEmit`).
-export
-withStrictEmit : String -> List String -> (String, List String)
-withStrictEmit prog args = ("env", ["MEDAKA_STRICT=1", prog] ++ args)
-
 -- The same idiom for the native emitter's compiler identity
 -- (`preludeCompilerEnv`): the child takes the prelude's shipped trees only under
 -- it.  A binary with no identity of its own hands none over.

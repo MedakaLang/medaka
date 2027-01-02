@@ -4113,7 +4113,7 @@ test "medaka check --changed asks the projects inside a repository of its own" =
     ++ r#") && printf '[package]\nname = "app"\n' > medaka.toml && git add -A 2>/dev/null && git -c user.email=a@b.c -c user.name=a commit -q -m a && printf '\n[dependencies]\nshared = "../s1"\n' >> deps/kern/medaka.toml"#)
   [
     "Changed: deps/kern/medaka.toml\n",
-    "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: tools/medaka.toml.",
+    "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: tools/medaka.toml.",
     "dependency `shared` names two directories",
     "exit 1",
   ]

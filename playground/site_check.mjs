@@ -88,9 +88,9 @@ function navFaults(html, navLabels) {
   const wrong = navs.map(([, nav]) => [...nav.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]))
     .filter((labels) => labels.join() !== navLabels.join()).map((labels) => `has the site navigation ${labels.join(', ')}`);
   if (navs.length !== 2) wrong.push(`has ${navs.length} copies of the site navigation, not 2`);
-  // The search form, in the header and in the menu, each field with its own label.
+  // The search form, once, in the header row at every width, with its own label.
   const forms = [...html.matchAll(/<form class="site-search" role="search" action="(?:\.\.)?\/search" method="get">\n<label [^>]*for="([^"]+)">[^<]+<\/label>\n<input type="search" id="([^"]+)" name="q"/g)];
-  if (forms.length !== 2 || !forms.every(([, label, id]) => label === id)) wrong.push(`has ${forms.length} labelled search form(s), not 2`);
+  if (forms.length !== 1 || !forms.every(([, label, id]) => label === id)) wrong.push(`has ${forms.length} labelled search form(s), not 1`);
   return wrong;
 }
 

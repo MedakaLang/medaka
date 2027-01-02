@@ -1,0 +1,129 @@
+-- Where the arguments of a native (tailcc) function travel. None is passed on the
+-- stack.
+--
+-- LLVM's code for a tailcc tail call that involves stack arguments is not
+-- dependable. clang 22 for x86-64 takes every `musttail` one for a call whose stack
+-- arguments are already in place: it never writes them, and the callee pops a
+-- different amount than the caller's caller pushed. Around such a call several
+-- versions also adjust the stack wrongly where a function has an exit that needs no
+-- frame, and AArch64 where a caller reloads a spilled value.
+--
+-- x86-64 passes six integer arguments and eight `double`s in registers, AArch64
+-- eight of each. So a word past the sixth travels as a `double` of the same bits,
+-- and what the registers cannot hold travels in a heap cell, whose word takes the
+-- sixth integer register. Both halves of the rule are here: the define and each
+-- call of it must place the same types alike.
+
+import backend.llvm_symbols.{LlvmParam(..)}
+import list.{zip}
+
+public export data WordPlace =
+  | OwnRegister  -- the register LLVM gives the argument's own type
+  | FloatRegister  -- an `i64` in a floating-point register
+  | SpillCell Int  -- the field of the spill cell, from 1: the header is at 0
+  deriving (Eq, Debug)
+
+-- The registers still free, and the next field of the spill cell. A type that can
+-- only travel in its own kind of register has its share set aside: `narrows` are the
+-- integer registers kept for integers other than `i64`, `doubles` the
+-- floating-point ones kept for `double`s.
+data Free = Free {
+  words : Int,
+  narrows : Int,
+  moved : Int,
+  doubles : Int,
+  field : Int,
+}
+
+integerRegisters : Int
+integerRegisters = 6
+
+floatRegisters : Int
+floatRegisters = 8
+
+-- The place of each argument of the LLVM types [types].
+export
+placeWords : List String -> List WordPlace
+placeWords types =
+  let places = placeWithin integerRegisters types
+  if spills places then placeWithin (integerRegisters - 1) types else places
+
+-- Whether a call with these places passes a spill cell, as its last argument.
+export
+spills : List WordPlace -> Bool
+spills = any inCell
+  where
+    inCell (SpillCell _) = True
+    inCell _ = False
+
+placeWithin : Int -> List String -> List WordPlace
+placeWithin integers types =
+  let doubles = min floatRegisters (count (== "double") types)
+  let narrows = min integers (count isNarrow types)
+  placeEach
+    Free {
+      words = integers - narrows,
+      narrows = narrows,
+      moved = floatRegisters - doubles,
+      doubles = doubles,
+      field = 1,
+    }
+    types
+
+isNarrow : String -> Bool
+isNarrow ty = ty /= "double" && ty /= "i64"
+
+placeEach : Free -> List String -> List WordPlace
+placeEach _ [] = []
+placeEach free (ty :: rest)
+  | ty == "double" && free.doubles > 0 =
+    OwnRegister :: placeEach { free | doubles = free.doubles - 1 } rest
+  | isNarrow ty && free.narrows > 0 =
+    OwnRegister :: placeEach { free | narrows = free.narrows - 1 } rest
+  | ty == "i64" && free.words > 0 =
+    OwnRegister :: placeEach { free | words = free.words - 1 } rest
+  | ty == "i64" && free.moved > 0 =
+    FloatRegister :: placeEach { free | moved = free.moved - 1 } rest
+  | otherwise =
+    SpillCell free.field :: placeEach { free | field = free.field + 1 } rest
+
+-- The parameters a define of [params] is written with, and the lines its entry
+-- block starts with, which give each parameter's name its own value again. A moved
+-- word goes through memory and not through a bitcast: at -O0 LLVM looks past a
+-- bitcast of a double when it forms an address, and then uses the number of the
+-- floating-point register for an integer one.
+export
+placedParams : List LlvmParam -> (List LlvmParam, List String)
+placedParams params =
+  let places = placeWords (map ((LlvmParam ty _) => ty) params)
+  let placed = map placedParam (zip params places)
+  let kept = flatMap fst placed
+  let restored = flatMap snd placed
+  if spills places then
+    (
+      kept ++ [LlvmParam "i64" spillName],
+      "  \{spillName}.at = inttoptr i64 \{spillName} to ptr" :: restored,
+    )
+  else
+    (kept, restored)
+
+placedParam : (LlvmParam, WordPlace) -> (List LlvmParam, List String)
+placedParam (param, OwnRegister) = ([param], [])
+placedParam (LlvmParam ty name, FloatRegister) = (
+  [LlvmParam "double" "\{name}.moved"],
+  [
+    "  \{name}.at = alloca double",
+    "  store double \{name}.moved, ptr \{name}.at",
+    "  \{name} = load \{ty}, ptr \{name}.at",
+  ],
+)
+placedParam (LlvmParam ty name, SpillCell field) = (
+  [],
+  [
+    "  \{name}.at = getelementptr i64, ptr \{spillName}.at, i64 \{intToString field}",
+    "  \{name} = load \{ty}, ptr \{name}.at",
+  ],
+)
+
+spillName : String
+spillName = "%spilled"

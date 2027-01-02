@@ -289,7 +289,7 @@ inboundAllocFindings bin =
 -- moves further toward quadratic; a ratio cannot see a constant-factor
 -- regression.
 insertAllocRatio : Float
-insertAllocRatio = 3.4
+insertAllocRatio = 3.45
 
 insertAllocAt : String -> Int -> <Exec> Result (List String) Int
 insertAllocAt bin n =

@@ -328,6 +328,9 @@ public export data GraphRun = GraphRun {
   -- the counter for the same reason: an instantiation checks that such an id
   -- still has its cell (`freshInferenceAuthvar`).
   patternAuthIdsRef : Ref (Map Int Unit),
+  -- The aliases whose own right-hand side was refused, by `aliasNode`: `judgeAliases`
+  -- adds a module's, and a use of one says nothing of what is inside it.
+  refusedAliasesRef : Ref (OrdMap Unit),
   -- set once any constructor with an existential binder is registered, so a
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,
@@ -679,12 +682,13 @@ public export data TcEnv = TcEnv {
 }
 
 -- A chain lowered from a `do` block: the block's place, whether the block is a `defer`'s,
--- and whether each of the block's two reports was made, so that a later mismatch
+-- the chain itself, and whether each of the block's two reports was made, so that a later mismatch
 -- in the same chain is reported plainly.  The `EDoOrigin` arm mints it, and a nested chain
 -- mints its own.
 public export data DoCtx = DoCtx {
   doLoc : Loc,
   doDeferred : Bool,
+  doChain : Expr,
   doReported : Ref Bool,
   doUnitReported : Ref Bool,  -- whether a `Unit` statement of the block was reported
 }
@@ -724,9 +728,12 @@ public export data PinWatch = PinWatch {
 -- What is unified against the type a parameter declares: a whole argument, with its
 -- application, the slot's type and the argument's, all of which a mismatch inside them
 -- names; or a part of an argument that builds a value, before the argument has a type.
+-- Or what is unified against the type its place declares for a value returned there: that
+-- type and the value's.
 public export data ArgumentRead =
   | WholeArgument Expr Mono Mono
   | PartOfArgument Mono
+  | ReturnedValue Mono Mono
 
 -- The dynamic context of one inference walk: what the construct being checked
 -- tells the checks below it.  A nested walk is handed an updated copy, so the
@@ -745,7 +752,8 @@ public export data ArgumentRead =
 --     spelling of the application's head when that head is not a body-local
 --     binder; a mismatch there can name a selectively imported head as the cause.
 --   dcArgument — while unifying one argument of an application with the slot it
---     fills, or a part of one with the slot of that part (`ArgumentRead`).
+--     fills, a part of one with the slot of that part, or a returned value with the type
+--     declared for it (`ArgumentRead`).
 --   dcBuilding — while reading an argument that builds a value against the type
 --     its parameter declares: the application's head, as `dcCallee` has it, and
 --     that type.

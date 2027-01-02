@@ -13,10 +13,13 @@ import types.tc_diag_text.{
   appSpineName, calleeSpelling, containerArgHint, containerArgMsg,
   doBindArgHint, doBindArgMsg, thenableArgHint, thenableArgMsg,
   lambdaCallMeantHelp, notAFunctionHint, wordOperatorHint, notAFunctionMsg,
-  notAFunctionMsgFor, overAppliedMsg, renderCallArgs
+  notAFunctionMsgFor, joinedStatementText, overAppliedMsg, plainDoHelp,
+  renderCallArgs
 }
 import types.tc_unify.{bindFrom, unifyIn}
-import types.tc_types.{ArgumentRead(..), DynCtx(..), TcEnv(..), ModuleCtx}
+import types.tc_types.{
+  ArgumentRead(..), DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx
+}
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
   pushTypeErrorHelpFixAt, ppTypeHere
@@ -27,7 +30,7 @@ import types.tc_groups.{exprLoc}
 import types.tc_state.{callUOblsWindow, envAtIfSome, mctxAt}
 import types.tc_mono.{
   containerParamScalarArg, monoUnboundIds, containsI, domainIsTupleOfArity,
-  funArity, headTyconNameMono, schemeMono
+  funArity, headTyconNameMono, resultAfterArrows, schemeMono
 }
 import types.tc_expr_shape.{calleeName, appArgExpr, appCalleeExpr}
 import types.tc_vars.{freshVar, openRow, poisonMismatchVars}
@@ -303,7 +306,14 @@ refuseScalarArgument env appExpr ft xt scalarTy =
   let (msg, hint) =
     if isDoBind then
       let isDeferred = doChainIsDeferred appExpr
-      (doBindArgMsg isDeferred scalarTy, doBindArgHint isDeferred scalarTy)
+      let hint =
+        if isUnitDo
+          && not isDeferred
+          && any (isPlainChain env) env.teDyn.dcDo then
+          plainDoHelp
+        else
+          doBindArgHint isDeferred scalarTy
+      (doBindArgMsg isDeferred scalarTy, hint)
     else if containerParamIsThenable env ft then
       (thenableArgMsg callee scalarTy, thenableArgHint scalarTy)
     else
@@ -320,6 +330,30 @@ refuseScalarArgument env appExpr ft xt scalarTy =
       None
   if isUnitDo then each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
   poisonMismatchVars mctx ft xt
+
+-- No statement of the block [doCtx] is a `Thenable`, as far as the calls it is made of
+-- tell without inference: each calls a function whose result is a type without
+-- arguments.
+isPlainChain : TcEnv -> DoCtx -> Bool
+isPlainChain env doCtx = go doCtx.doChain
+  where
+    go (ELoc _ e) = go e
+    go (EDoOrigin _ e) = go e
+    go (ELet _ _ _ _ rest) = go rest
+    go (EApp (EApp bind statement) (ELam [PWild] rest))
+      | isDoLoweredAndThenCalleeExpr bind = plainCall statement && go rest
+    go e = plainCall e
+    plainCall e = match appSpineName e
+      None => False
+      Some name => match lookupVar env name
+        Some scheme =>
+          isPlainResult (appSpineArgCount e) (normalize (schemeMono scheme))
+        None => False
+
+isPlainResult : Int -> Mono -> Bool
+isPlainResult applied fn = match map normalize (resultAfterArrows applied fn)
+  Some (TCon _ _) => True
+  _ => False
 
 -- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
 export
@@ -392,10 +426,11 @@ inferAppNotFunction mctx appExpr ft xt r =
   match map calleeSpelling (appSpineName appExpr)
     Some name =>
       if takes >= 1 then
-        pushTypeError
-          (mctxAt loc mctx)
-          TNotAFunction
-          (overAppliedMsg name takes applied)
+        let msg = overAppliedMsg name takes applied
+        match joinedStatementHelp appExpr
+          None => pushTypeError (mctxAt loc mctx) TNotAFunction msg
+          Some help =>
+            pushTypeErrorHelpFixAt mctx TNotAFunction loc msg help None
       else
         pushTypeErrorHelpFixAt
           mctx
@@ -415,6 +450,19 @@ inferAppNotFunction mctx appExpr ft xt r =
         None
   poisonMismatchVars mctx r xt
   r
+
+-- The help where the first argument [app] has too many is a name that begins a later
+-- line, no deeper than the call: a statement that layout did not end the call before.
+joinedStatementHelp : Expr -> Option String
+joinedStatementHelp app = match stripLocE app
+  EApp f x => match (appSpineName x, exprSpanLoc f, exprSpanLoc x)
+    (Some name, Some (Loc _ _ calleeCol endLine _), Some (Loc _ line col _ _)) if line
+        > endLine
+      && col <= calleeCol
+      && appSpineArgCount x == 0 =>
+      Some (joinedStatementText (calleeSpelling name) line)
+    _ => None
+  _ => None
 
 -- The help for `a and b`, which is `a` applied to the function `and`.
 wordOperatorOf : Expr -> Option String

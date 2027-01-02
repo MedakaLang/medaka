@@ -6,11 +6,14 @@ funDomain : ModuleCtx -> Mono -> Mono
 givesSlots : Mono -> Bool
 inArgumentBuilt : TcEnv -> TcEnv
 isApplied : Mono -> Bool
-isArrow : Mono -> Bool
+joinDeclared : DynCtx -> JoinContext -> Option Mono -> List (Option Loc, Mono) -> Mono
 meetsBuilt : Mono -> Mono -> Bool
+ofAnotherType : Mono -> List Mono -> Bool
 parameterSlot : Mono -> Option Mono -> Mono -> Option Mono
 partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+refuseReturned : DynCtx -> Mono -> Mono -> Unit
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
+returnedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 returningAtSlots : Option Mono -> Mono -> Mono -> Mono
 storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
 storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit

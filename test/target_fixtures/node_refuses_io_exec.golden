@@ -5,4 +5,4 @@ error: <fixtures>/io_exec.mdk:5:28: performs <Exec "ls"> where only <Clock, Env,
   |
 5 | listDir _ = runCommand "ls" []
   |                             ^
-  help: `listDir`'s signature declares <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>, and a signature names every effect its body performs
+  help: `listDir`'s signature declares <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>, and a signature names every effect its body performs; `Exec` comes from `runCommand`

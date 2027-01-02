@@ -30,13 +30,14 @@ a:hover { color: var(--accent-bright); text-decoration: underline; }
 .site-nav li a[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
 /* Pushed to the right edge. */
 .site-nav-tools { margin-left: auto; display: flex; align-items: center; gap: .6rem; }
-#theme-select, .site-nav-menu summary, [role=search] input, [role=search] button {
+.theme-control select, .site-nav-menu summary, [role=search] input, [role=search] button {
   font: 500 .85rem var(--ui); color: var(--ink); background: var(--bg);
   border: 1px solid var(--control-line); border-radius: 6px; padding: .3rem .55rem; cursor: pointer; }
 [role=search] input { cursor: text; min-width: 0; }
 .site-search { display: flex; gap: .35rem; }
 .site-search input { width: 11rem; }
-.site-menu-panel .site-search { display: none; }
+[role=search] input::placeholder { color: var(--muted); opacity: 1; }
+.site-menu-panel .theme-control { display: none; }
 .site-nav-menu { display: none; position: relative; }
 .site-nav-menu summary { list-style: none; }
 .site-nav-menu summary::-webkit-details-marker { display: none; }
@@ -51,12 +52,16 @@ a:hover { color: var(--accent-bright); text-decoration: underline; }
   .site-nav-links { display: none; }
   .site-nav-menu { display: block; }
   /* iOS Safari zooms the page when a focused control's text is under 16px. */
-  #theme-select, [role=search] input { font-size: 16px; }
+  .theme-control select, [role=search] input { font-size: 16px; }
 }
-/* No room for the field beside the theme control, so it heads the menu. */
+/* The search field takes the room of the row, and the theme control moves into
+   the menu. */
 @media (max-width: 44em) {
-  .site-nav-tools > .site-search { display: none; }
-  .site-menu-panel .site-search { display: flex; margin-bottom: .6rem; }
+  .site-nav-tools { flex: 1; min-width: 0; justify-content: flex-end; }
+  .site-search { flex: 1; min-width: 0; }
+  .site-search input { width: 100%; }
+  .site-nav-tools > .theme-control { display: none; }
+  .site-menu-panel .theme-control { display: block; margin-top: .6rem; }
 }
 @media (max-width: 22em) {
   .site-home span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -66,7 +71,7 @@ a:hover { color: var(--accent-bright); text-decoration: underline; }
   .site-nav { position: static; }
   html { scroll-padding-top: .5rem; }
 }
-#theme-select:hover, .site-nav-menu summary:hover, [role=search] button:hover { border-color: var(--accent); }
+.theme-control select:hover, .site-nav-menu summary:hover, [role=search] button:hover { border-color: var(--accent); }
 
 /* ── footer ─────────────────────────────────────────────────────────────── */
 .site-footer { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted);

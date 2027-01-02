@@ -2,6 +2,7 @@ alreadyReportedAt : ModuleCtx -> String -> Option Loc -> Bool
 boundaryOwnsOpen : ModuleCtx -> Map String Unit -> Int -> Bool
 deferredTwin : ModuleCtx -> IfaceRef -> List Mono -> Option String
 erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
+findsErrors : ModuleCtx -> (Unit -> Unit) -> Bool
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
@@ -49,6 +50,7 @@ reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
 sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, String)
 sitesOf : ModuleCtx -> String -> ReportSites
 stdlibOwnsModule : GraphCtx -> String -> Bool
+takingErrors : ModuleCtx -> (Unit -> a) -> (a, List TcDiag)
 tracedError : ModuleCtx -> TcDiag -> (String, String)
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool
@@ -57,4 +59,5 @@ typeScopeIn : GraphCtx -> String -> TypeScope
 typesHere : ModuleCtx -> List Mono -> List Mono
 unimportedImplHint : ModuleCtx -> String -> String -> Option String
 wholeExprOf : ModuleCtx -> Loc -> Loc
+withoutErrors : ModuleCtx -> (Unit -> a) -> a
 writtenIfaceHere : ModuleCtx -> IfaceRef -> WrittenIface

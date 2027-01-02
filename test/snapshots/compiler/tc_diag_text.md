@@ -1,5 +1,5 @@
 # META
-source_lines=2737
+source_lines=2786
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -30,6 +30,7 @@ import types.tc_mono.{
 import types.tc_bodies.{MethodBodyKind(..)}
 import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
+  isPreludeSpelling,
   authTermsSurface,
   EffAtomTy(..),
   EffParamTy(..),
@@ -739,6 +740,17 @@ constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
   "`\{app}` is a value whose type implements \{names}, and `\{plain}` is not"
 
+-- The help where a function given to [callee] returns `Unit` and the prelude has another
+-- function for that.
+export
+unitTwinText : String -> Option String
+unitTwinText callee =
+  if isPreludeSpelling "forEach" callee then
+    Some
+      "`forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`"
+  else
+    None
+
 -- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
 -- carries two conflicting module identities — i.e. exactly the mismatch this
@@ -779,6 +791,18 @@ exportedIntHelp n mid =
   let file = optionOr mid (last (split "/" mid))
   let bare = optionOr n (last (split "." n))
   "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
+
+-- The help for a call of [callee] whose function argument and the value beside it are in
+-- each other's place, [functionFirst] where the function belongs first.
+export
+swappedArgumentsHelp : Option String -> Bool -> String
+swappedArgumentsHelp callee functionFirst =
+  let order =
+    if functionFirst then
+      "the function before the value"
+    else
+      "the value before the function"
+  "\{option "this call" (n => "`\{n}`") callee} takes \{order}: these two arguments are in each other's place"
 
 -- The help for a clash at a use of the local [n], which keeps one type because
 -- evaluating its right-hand side performs.
@@ -838,6 +862,7 @@ arrayListHint a b
   | otherwise = None
 
 -- [t] is headed by the language's own type [name].
+export
 builtinHeadIs : String -> Mono -> Bool
 builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
 
@@ -1648,6 +1673,11 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+export
+joinedStatementText : String -> Int -> String
+joinedStatementText name line =
+  "`\{name}` on line \{intToString line} is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own"
+
 -- A callee name as a message spells it: a generated name is rendered by its role
 -- (the write behind `:=` is `setRef`), since the generated name itself is
 -- unspellable in source and so names nothing a reader can look up.
@@ -1711,6 +1741,12 @@ doBindArgHint True "Unit" =
 doBindArgHint False "Unit" =
   "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint _ argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
+
+-- The help where no statement of a `do` block is a `Thenable`.
+export
+plainDoHelp : String
+plainDoHelp =
+  "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
 -- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
@@ -2253,22 +2289,35 @@ effectEscapeMsg here name declared tail extras =
 -- The `help:` line of an effect that a binding performs beyond the closed
 -- row of its own signature.  [passed] is the row variable its arguments
 -- carry, which the written row must keep open for an argument the body runs.
+-- [indexed] is the type the signature returns where that type holds a row of its own,
+-- by its head and the row: labels written there are performed by running the value
+-- returned, not by the call that makes it.
 export
 signatureRowHelp : String ->
   String ->
   List Atom ->
   List Atom ->
   Option String ->
+  Option (String, String) ->
   String
-signatureRowHelp _ name [] extras None =
+signatureRowHelp _ name [] extras None (Some (head, row)) =
+  "`\{name}`'s signature declares no effects before its result: `\{row}` is what running the `\{head}` performs, and `<\{renderAtoms (atomsAsWritten extras)}>` is performed while making it; write `<\{renderAtoms (atomsAsWritten extras)}>` before the result type, or \{insideText head}, or leave the signature off"
+signatureRowHelp _ name [] extras None None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)}>` before its result type, or leave the signature off"
-signatureRowHelp _ name [] extras (Some row) =
+signatureRowHelp _ name [] extras (Some row) _ =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
-signatureRowHelp here name declared extras _ = match sharedLabel extras declared
-  Some (_, y) =>
-    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
-  None =>
-    "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+signatureRowHelp here name declared extras _ _ =
+  match sharedLabel extras declared
+    Some (_, y) =>
+      "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
+    None =>
+      "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
+-- How to perform an effect as part of the value returned, a [head].
+insideText : String -> String
+insideText "Async" =
+  "make the call a step of the `Async`, as in `liftIO (_ => ...)`"
+insideText head = "make the call inside the `\{head}`"
 
 -- What to do when a body performs the whole of a label that [declared] bounds: the
 -- value a call was given is one whose bound its type does not carry.
@@ -2746,7 +2795,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "isPreludeSpelling" false) (mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
@@ -2943,6 +2992,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "interpolateHelp" () (ELit (LString "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
+(DTypeSig true "unitTwinText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unitTwinText" ((PVar "callee")) (EIf (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "forEach"))) (EVar "callee")) (EApp (EVar "Some") (ELit (LString "`forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`"))) (EVar "None")))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EVar "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadClash")))))
@@ -2951,6 +3002,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
 (DTypeSig true "exportedIntHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exportedIntHelp" ((PVar "n") (PVar "mid")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "mid"))))) (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an `Int` in `"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "`, as a whole number declared with no type is; write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString " : Float` there, or `intToFloat "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` here"))))))
+(DTypeSig true "swappedArgumentsHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyCon "String"))))
+(DFunDef false "swappedArgumentsHelp" ((PVar "callee") (PVar "functionFirst")) (EBlock (DoLet false false (PVar "order") (EIf (EVar "functionFirst") (ELit (LString "the function before the value")) (ELit (LString "the value before the function")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "option") (ELit (LString "this call"))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))) (EVar "callee")))) (ELit (LString " takes "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString ": these two arguments are in each other's place"))))))
 (DTypeSig true "performingLocalHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "performingLocalHelp" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` keeps one type for all its uses, because its right-hand side performs effects and is evaluated once; a function, `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " () = ...`, is evaluated at each call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ()` and may have another type at each"))))
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -2965,7 +3018,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EBinOp "&&" (EApp (EApp (EVar "preludeHeadIs") (ELit (LString "Option"))) (EVar "h")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "arrayListHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "arrayListHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DTypeSig true "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "builtinHeadIs" ((PVar "name") (PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "name")))))
 (DTypeSig true "shapeMismatchHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "shapeMismatchHint" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "findMap") (ELam ((PVar "hint")) (EApp (EApp (EVar "hint") (EVar "a")) (EVar "b")))) (EListLit (EVar "optionOfOtherHint") (EVar "optionResultHint") (EVar "stringContainerHint") (EVar "arrayListHint") (EVar "intFloatHint") (EVar "charHint") (EVar "refHint"))))
@@ -3184,6 +3237,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig true "joinedStatementText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "joinedStatementText" ((PVar "name") (PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` on line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own"))))
 (DTypeSig true "calleeSpelling" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "calleeSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (ELit (LString "setRef")) (EVar "n")))
 (DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -3204,6 +3259,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "doBindArgHint" ((PCon "True") (PLit (LString "Unit"))) (ELit (LString "in an `Async` block, `liftIO (() => …)` of `async` makes a statement of an action that returns `Unit`; in any `defer` block it can be written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PCon "False") (PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
+(DTypeSig true "plainDoHelp" (TyCon "String"))
+(DFunDef false "plainDoHelp" () (ELit (LString "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`")))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
@@ -3357,10 +3414,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "effVarLaunderMsg" ((PVar "subject") (PVar "evar") (PVar "escaping")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " launders an effect: the body performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> inside the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at a position whose declared row does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> at that position, or perform it through an argument"))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))
 (DFunDef false "effectEscapeMsg" ((PVar "here") (PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "declared")))) (ELit (LString ""))))
-(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before its result type, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" ((PVar "here") (PVar "name") (PVar "declared") (PVar "extras") PWild) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "extras")) (EVar "declared")) (arm (PCon "Some" (PTuple PWild (PVar "y"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature is the one from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString "; leave the signature off, or move `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` to a module where `"))) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` is the performed one")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None") (PCon "Some" (PTuple (PVar "head") (PVar "row")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects before its result: `"))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` is what running the `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` performs, and `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` is performed while making it; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before the result type, or "))) (EApp (EVar "$core.display") (EApp (EVar "insideText") (EVar "head")))) (ELit (LString ", or leave the signature off"))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row")) PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "here") (PVar "name") (PVar "declared") (PVar "extras") PWild PWild) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "extras")) (EVar "declared")) (arm (PCon "Some" (PTuple PWild (PVar "y"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature is the one from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString "; leave the signature off, or move `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` to a module where `"))) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` is the performed one")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))))
+(DTypeSig false "insideText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "insideText" ((PLit (LString "Async"))) (ELit (LString "make the call a step of the `Async`, as in `liftIO (_ => ...)`")))
+(DFunDef false "insideText" ((PVar "head")) (EBinOp "++" (EBinOp "++" (ELit (LString "make the call inside the `")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))))
 (DTypeSig true "unknownValueClause" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "unknownValueClause" ((PVar "extras") (PVar "declared")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "filterList") (EBinOp "<<" (EVar "authIsTop") (EVar "atomAuth"))) (EVar "extras"))) (DoLet false false (PVar "bounded") (EApp (EApp (EVar "find") (ELam ((PVar "y")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "y")))) (EApp (EApp (EVar "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "atomKey") (EVar "y"))))) (EVar "whole"))))) (EVar "declared"))) (DoExpr (EMatch (EVar "bounded") (arm (PCon "Some" (PVar "y")) () (EBlock (DoLet false false (PVar "atom") (EApp (EVar "renderAtoms") (EListLit (EVar "y")))) (DoLet false false (PVar "example") (EIf (EApp (EApp (EVar "S.contains") (ELit (LString ", "))) (EVar "atom")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", as in `name : String @(")) (EApp (EVar "$core.display") (EVar "atom"))) (ELit (LString ")`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "")))))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig true "hostLabelHiddenHelp" (TyFun (TyCon "String") (TyCon "String")))
@@ -3522,7 +3583,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "isPreludeSpelling" false) (mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
@@ -3719,6 +3780,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "interpolateHelp" () (ELit (LString "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
+(DTypeSig true "unitTwinText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unitTwinText" ((PVar "callee")) (EIf (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "forEach"))) (EVar "callee")) (EApp (EVar "Some") (ELit (LString "`forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`"))) (EVar "None")))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadClash")))))
@@ -3727,6 +3790,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
 (DTypeSig true "exportedIntHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exportedIntHelp" ((PVar "n") (PVar "mid")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "mid"))))) (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an `Int` in `"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "`, as a whole number declared with no type is; write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString " : Float` there, or `intToFloat "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` here"))))))
+(DTypeSig true "swappedArgumentsHelp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyCon "String"))))
+(DFunDef false "swappedArgumentsHelp" ((PVar "callee") (PVar "functionFirst")) (EBlock (DoLet false false (PVar "order") (EIf (EVar "functionFirst") (ELit (LString "the function before the value")) (ELit (LString "the value before the function")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "option") (ELit (LString "this call"))) (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))) (EVar "callee")))) (ELit (LString " takes "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString ": these two arguments are in each other's place"))))))
 (DTypeSig true "performingLocalHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "performingLocalHelp" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` keeps one type for all its uses, because its right-hand side performs effects and is evaluated once; a function, `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " () = ...`, is evaluated at each call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ()` and may have another type at each"))))
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -3741,7 +3806,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "isOptionOf" ((PVar "opt") (PVar "plain")) (EMatch (EApp (EVar "normalize") (EVar "opt")) (arm (PCon "TApp" (PVar "h") (PVar "x")) () (EBinOp "&&" (EApp (EApp (EVar "preludeHeadIs") (ELit (LString "Option"))) (EVar "h")) (EBinOp "==" (EApp (EVar "ppMono") (EVar "x")) (EApp (EVar "ppMono") (EVar "plain"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "arrayListHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "arrayListHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Array"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DTypeSig true "builtinHeadIs" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "builtinHeadIs" ((PVar "name") (PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "name")))))
 (DTypeSig true "shapeMismatchHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "shapeMismatchHint" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "findMap") (ELam ((PVar "hint")) (EApp (EApp (EVar "hint") (EVar "a")) (EVar "b")))) (EListLit (EVar "optionOfOtherHint") (EVar "optionResultHint") (EVar "stringContainerHint") (EVar "arrayListHint") (EVar "intFloatHint") (EVar "charHint") (EVar "refHint"))))
@@ -3960,6 +4025,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "notAFunctionHint" ((PCon "None")) (ELit (LString "this is a value, not a function; remove the argument")))
 (DTypeSig true "overAppliedMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "overAppliedMsg" ((PVar "name") (PVar "takes") (PVar "applied")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "applied")))) (ELit (LString ""))))
+(DTypeSig true "joinedStatementText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "joinedStatementText" ((PVar "name") (PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` on line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own"))))
 (DTypeSig true "calleeSpelling" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "calleeSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (ELit (LString "setRef")) (EVar "n")))
 (DTypeSig false "calleeLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -3980,6 +4047,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "doBindArgHint" ((PCon "True") (PLit (LString "Unit"))) (ELit (LString "in an `Async` block, `liftIO (() => …)` of `async` makes a statement of an action that returns `Unit`; in any `defer` block it can be written `let _ = …`")))
 (DFunDef false "doBindArgHint" ((PCon "False") (PLit (LString "Unit"))) (ELit (LString "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`")))
 (DFunDef false "doBindArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "bind a plain `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` with `let` instead of `<-`"))))
+(DTypeSig true "plainDoHelp" (TyCon "String"))
+(DFunDef false "plainDoHelp" () (ELit (LString "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`")))
 (DTypeSig true "thenableArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "thenableArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " needs a `Thenable` value here, such as an action, `Option` or `Result`, but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`"))))
 (DTypeSig true "thenableArgHint" (TyFun (TyCon "String") (TyCon "String")))
@@ -4133,10 +4202,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "effVarLaunderMsg" ((PVar "subject") (PVar "evar") (PVar "escaping")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " launders an effect: the body performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> inside the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at a position whose declared row does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> at that position, or perform it through an argument"))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))
 (DFunDef false "effectEscapeMsg" ((PVar "here") (PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "declared")))) (ELit (LString ""))))
-(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before its result type, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
-(DFunDef false "signatureRowHelp" ((PVar "here") (PVar "name") (PVar "declared") (PVar "extras") PWild) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "extras")) (EVar "declared")) (arm (PCon "Some" (PTuple PWild (PVar "y"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature is the one from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString "; leave the signature off, or move `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` to a module where `"))) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` is the performed one")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))))
+(DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None") (PCon "Some" (PTuple (PVar "head") (PVar "row")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects before its result: `"))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` is what running the `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` performs, and `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` is performed while making it; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before the result type, or "))) (EApp (EVar "$core.display") (EApp (EVar "insideText") (EVar "head")))) (ELit (LString ", or leave the signature off"))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "None") (PCon "None")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString ">` before its result type, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" (PWild (PVar "name") (PList) (PVar "extras") (PCon "Some" (PVar "row")) PWild) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares no effects; write `<"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EApp (EVar "atomsAsWritten") (EVar "extras"))))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString ">` before its result type, `| "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString "` for what an argument it runs performs, or leave the signature off"))))
+(DFunDef false "signatureRowHelp" ((PVar "here") (PVar "name") (PVar "declared") (PVar "extras") PWild PWild) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "extras")) (EVar "declared")) (arm (PCon "Some" (PTuple PWild (PVar "y"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature is the one from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString "; leave the signature off, or move `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` to a module where `"))) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "y")))) (ELit (LString "` is the performed one")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`'s signature declares <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">, and a signature names every effect its body performs"))))))
+(DTypeSig false "insideText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "insideText" ((PLit (LString "Async"))) (ELit (LString "make the call a step of the `Async`, as in `liftIO (_ => ...)`")))
+(DFunDef false "insideText" ((PVar "head")) (EBinOp "++" (EBinOp "++" (ELit (LString "make the call inside the `")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`"))))
 (DTypeSig true "unknownValueClause" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "unknownValueClause" ((PVar "extras") (PVar "declared")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "filterList") (EBinOp "<<" (EVar "authIsTop") (EVar "atomAuth"))) (EVar "extras"))) (DoLet false false (PVar "bounded") (EApp (EApp (EDictApp "find") (ELam ((PVar "y")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "y")))) (EApp (EApp (EDictApp "any") (ELam ((PVar "x")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "atomKey") (EVar "y"))))) (EVar "whole"))))) (EVar "declared"))) (DoExpr (EMatch (EVar "bounded") (arm (PCon "Some" (PVar "y")) () (EBlock (DoLet false false (PVar "atom") (EApp (EVar "renderAtoms") (EListLit (EVar "y")))) (DoLet false false (PVar "example") (EIf (EApp (EApp (EVar "S.contains") (ELit (LString ", "))) (EVar "atom")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", as in `name : String @(")) (EApp (EVar "$core.display") (EVar "atom"))) (ELit (LString ")`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "; a bound is kept only where the value is known: write it as a literal in the call, or sign the name that holds it")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "")))))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig true "hostLabelHiddenHelp" (TyFun (TyCon "String") (TyCon "String")))

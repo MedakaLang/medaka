@@ -1,5 +1,5 @@
 # META
-source_lines=437
+source_lines=436
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -249,8 +249,7 @@ buildMerged (ProbeSubject backend target tsrc) nonce sections tmpDir outPath =
       Ok _ => match writeFile entryPath (mergedSource nonce tsrc sections)
         Err _ => False
         Ok _ =>
-          -- The same build every per-arm probe makes, boStrictEmit included
-          -- (#2679).
+          -- The same build every per-arm probe makes.
           let paths = probeBuildPaths entryPath outPath
           let options = { probeBuildOptions |
             boExtraRoots =

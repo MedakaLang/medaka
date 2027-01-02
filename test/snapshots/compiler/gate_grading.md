@@ -1,5 +1,5 @@
 # META
-source_lines=727
+source_lines=783
 stages=DESUGAR,MARK
 # SOURCE
 -- Whether a native gate reads the exit code and output of every process it starts, judged
@@ -11,7 +11,7 @@ import driver.import_spelling.{moduleFileOf}
 import driver.project_manifest.{readDeps}
 import array.{sliceClamped}
 import int.{parse as parseInt}
-import list.{reverse}
+import list.{reverse, zip}
 import tools.gate_registry.{
   Gate,
 }
@@ -33,6 +33,7 @@ import string.{
   contains as strContains,
   fromChars,
   split as strSplit,
+  trim,
   words,
 }
 import char.{isAlphaAscii, isDigit, isLowerAscii}
@@ -180,19 +181,74 @@ afterIntLiteral cs n i0 = go i0
 {- | Does `text` take a spawn's result apart under some name for the exit code,
    and compare or interpolate that name? The binding is the first component of
    the tuple in `Ok (rc, ...) =>`, `f (Ok (rc, ...)) =` or `(rc, ...) <-`; the
-   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc` or `rc}` inside an
-   interpolation. Binding the name alone, or passing it on, grades nothing.
+   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc`, `rc}` inside an
+   interpolation, or `expectEqual (<int>, …) (rc, …)` with the two in the same
+   place. Binding the name alone, or passing it on, grades nothing.
 
    > gradesExitName "  Ok (rc, out, _) => expectEqual 0 rc"
    True
    > gradesExitName "  (st, _, _) <- run ()\n  if st /= 0 then fail out else pass"
    True
    > gradesExitName "  Ok (rc, out, err) => Ok (rc, out, err)"
+   False
+   > gradesExitName "  Ok (rc, out, _) => expectEqual (\"x\", 0) (out, rc)"
+   True
+   > gradesExitName "  Ok (rc, out, _) => expectEqual (rc, \"x\") (rc, out)"
    False -}
 gradesExitName : String -> Bool
 gradesExitName text =
   let cs = stringToChars text
-  anyList (comparesName cs) (exitNames cs)
+  let inTuples = namesComparedInTuples cs
+  anyList
+    (name => contains name inTuples || comparesName cs name)
+    (exitNames cs)
+
+-- What `expectEqual (…, <int>, …) (…, x, …)` compares with an integer literal:
+-- the text of each such `x`.
+namesComparedInTuples : Array Char -> List String
+namesComparedInTuples cs = go 0
+  where
+    n = arrayLength cs
+    verb = "expectEqual"
+    go i
+      | i >= n = []
+      | arrayGetUnsafe i cs == '"' = go (skipStrLit cs n (i + 1))
+      | arrayGetUnsafe i cs == 'e' && textAt cs i (stringLength verb) == verb =
+        let after = i + stringLength verb
+        literalPartners cs n (skipLayout cs n after) ++ go after
+      | otherwise = go (i + 1)
+
+-- The components of the tuple after the one at [i] that stand where that one
+-- holds an integer literal.
+literalPartners : Array Char -> Int -> Int -> List String
+literalPartners cs n i
+  | charAtOr cs n i /= '(' = []
+  | otherwise =
+    let close = closeParen cs n (i + 1) 0
+    let j = skipLayout cs n close
+    if charAtOr cs n j /= '(' then
+      []
+    else
+      zip
+          (tupleParts cs (i + 1) (close - 1))
+          (tupleParts cs (j + 1) (closeParen cs n (j + 1) 0 - 1))
+        |> filterList ((expected, _) => isSome (parseInt expected))
+        |> map snd
+
+-- The text between [from] and [stop] cut at the commas no bracket or string
+-- holds, each part trimmed.
+tupleParts : Array Char -> Int -> Int -> List String
+tupleParts cs from stop = go from from 0
+  where
+    part start i = trim (textAt cs start (i - start))
+    go start i depth
+      | i >= stop = [part start stop]
+      | otherwise = match arrayGetUnsafe i cs
+        '"' => go start (skipStrLit cs stop (i + 1)) depth
+        '(' | '[' | '{' => go start (i + 1) (depth + 1)
+        ')' | ']' | '}' => go start (i + 1) (depth - 1)
+        ',' if depth == 0 => part start i :: go (i + 1) (i + 1) 0
+        _ => go start (i + 1) depth
 
 -- Each lowercase name a tuple pattern of [cs] gives its first component, once.
 exitNames : Array Char -> List String
@@ -570,7 +626,7 @@ namesOther a b = match b.callName
 
 siteError : String -> GateChunk -> String
 siteError name c =
-  "\{name}: \{c.file}:\{intToString c.line}: `\{c.name}` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"
+  "\{name}: \{c.file}:\{intToString c.line}: `\{c.name}` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine, or by comparing the code where it is bound: with `Ok (code, out, _)`, write `expectEqual 0 code`, `expectEqual (0, want) (code, out)`, `code == 0` or `\\{code}` in a compared text, or match `Ok (0, out, _) =>`. A caller or callee one step away counts; one further off does not"
 
 -- ── following a gate module's helper imports ────────────────────────────────
 
@@ -737,13 +793,13 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("int") ((mem "parse" false "parseInt"))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false))))
 (DUse false (UseGroup ("tools" "gate_source") ((mem "charAtOr" false) (mem "importedModules" false) (mem "stripComments" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "words" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "trim" false) (mem "words" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false) (mem "isLowerAscii" false))))
 (DTypeSig false "rawSpawnMarkers" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "rawSpawnMarkers" () (EListLit (ELit (LString "runVerb")) (ELit (LString "runCommandOk")) (ELit (LString "boundedVerb")) (ELit (LString "boundedVerbSeconds")) (ELit (LString "boundedInTree")) (ELit (LString "runMedaka")) (ELit (LString "checkRunBuild"))))
@@ -770,7 +826,13 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DTypeSig false "afterIntLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "afterIntLiteral" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ",")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "gradesExitName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "gradesExitName" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoExpr (EApp (EApp (EVar "anyList") (EApp (EVar "comparesName") (EVar "cs"))) (EApp (EVar "exitNames") (EVar "cs"))))))
+(DFunDef false "gradesExitName" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoLet false false (PVar "inTuples") (EApp (EVar "namesComparedInTuples") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "inTuples")) (EApp (EApp (EVar "comparesName") (EVar "cs")) (EVar "name"))))) (EApp (EVar "exitNames") (EVar "cs"))))))
+(DTypeSig false "namesComparedInTuples" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "namesComparedInTuples" ((PVar "cs")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "verb" (clause () (ELit (LString "expectEqual")))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "e"))) (EBinOp "==" (EApp (EApp (EApp (EVar "textAt") (EVar "cs")) (EVar "i")) (EApp (EVar "stringLength") (EVar "verb"))) (EVar "verb"))) (EBlock (DoLet false false (PVar "after") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "verb")))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "literalPartners") (EVar "cs")) (EVar "n")) (EApp (EApp (EApp (EVar "skipLayout") (EVar "cs")) (EVar "n")) (EVar "after"))) (EApp (EVar "go") (EVar "after"))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "literalPartners" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "literalPartners" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EVar "i")) (ELit (LChar "("))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "close") (EApp (EApp (EApp (EApp (EVar "closeParen") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "skipLayout") (EVar "cs")) (EVar "n")) (EVar "close"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EVar "j")) (ELit (LChar "("))) (EListLit) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EApp (EApp (EApp (EVar "tupleParts") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "close") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "tupleParts") (EVar "cs")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EApp (EApp (EVar "closeParen") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 1))))) (EApp (EVar "filterList") (ELam ((PTuple (PVar "expected") PWild)) (EApp (EVar "isSome") (EApp (EVar "parseInt") (EVar "expected")))))) (EApp (EVar "map") (EVar "snd")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "tupleParts" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "tupleParts" ((PVar "cs") (PVar "from") (PVar "stop")) (ELetGroup ((lgb "part" (clause ((PVar "start") (PVar "i")) (EApp (EVar "trim") (EApp (EApp (EApp (EVar "textAt") (EVar "cs")) (EVar "start")) (EBinOp "-" (EVar "i") (EVar "start")))))) (lgb "go" (clause ((PVar "start") (PVar "i") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "stop")) (EListLit (EApp (EApp (EVar "part") (EVar "start")) (EVar "stop"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (arm (PLit (LChar "\"")) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "stop")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "depth"))) (arm (POr (PLit (LChar "(")) (PLit (LChar "[")) (PLit (LChar "{"))) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (arm (POr (PLit (LChar ")")) (PLit (LChar "]")) (PLit (LChar "}"))) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar ",")) ((GBool (EBinOp "==" (EVar "depth") (ELit (LInt 0))))) (EBinOp "::" (EApp (EApp (EVar "part") (EVar "start")) (EVar "i")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 0))))) (arm PWild () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "from")) (EVar "from")) (ELit (LInt 0)))))
 (DTypeSig false "exitNames" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "exitNames" ((PVar "cs")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "go" (clause ((PVar "i") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "seen") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "seen")) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "("))) (EMatch (EApp (EApp (EApp (EVar "exitNameAt") (EVar "cs")) (EVar "n")) (EVar "i")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "seen")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "seen")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "omEmpty")))))
 (DTypeSig false "exitNameAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -842,7 +904,7 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DTypeSig false "namesOther" (TyFun (TyCon "GateChunk") (TyFun (TyCon "GateChunk") (TyCon "Bool"))))
 (DFunDef false "namesOther" ((PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "callName") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "nm")) () (EApp (EApp (EVar "containsWord") (EVar "nm")) (EFieldAccess (EVar "a") "text")))))
 (DTypeSig false "siteError" (TyFun (TyCon "String") (TyFun (TyCon "GateChunk") (TyCon "String"))))
-(DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
+(DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine, or by comparing the code where it is bound: with `Ok (code, out, _)`, write `expectEqual 0 code`, `expectEqual (0, want) (code, out)`, `code == 0` or `\\{code}` in a compared text, or match `Ok (0, out, _) =>`. A caller or callee one step away counts; one further off does not"))))
 (DData Private "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
 (DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
 (DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "gateChunks") (EVar "file")) (EVar "ls")) (EVar "helperChunks"))))))
@@ -870,13 +932,13 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("int") ((mem "parse" false "parseInt"))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false))))
 (DUse false (UseGroup ("tools" "gate_source") ((mem "charAtOr" false) (mem "importedModules" false) (mem "stripComments" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "words" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "trim" false) (mem "words" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false) (mem "isLowerAscii" false))))
 (DTypeSig false "rawSpawnMarkers" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "rawSpawnMarkers" () (EListLit (ELit (LString "runVerb")) (ELit (LString "runCommandOk")) (ELit (LString "boundedVerb")) (ELit (LString "boundedVerbSeconds")) (ELit (LString "boundedInTree")) (ELit (LString "runMedaka")) (ELit (LString "checkRunBuild"))))
@@ -903,7 +965,13 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DTypeSig false "afterIntLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "afterIntLiteral" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ",")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "gradesExitName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "gradesExitName" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoExpr (EApp (EApp (EVar "anyList") (EApp (EVar "comparesName") (EVar "cs"))) (EApp (EVar "exitNames") (EVar "cs"))))))
+(DFunDef false "gradesExitName" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoLet false false (PVar "inTuples") (EApp (EVar "namesComparedInTuples") (EVar "cs"))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "name")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "inTuples")) (EApp (EApp (EVar "comparesName") (EVar "cs")) (EVar "name"))))) (EApp (EVar "exitNames") (EVar "cs"))))))
+(DTypeSig false "namesComparedInTuples" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "namesComparedInTuples" ((PVar "cs")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "verb" (clause () (ELit (LString "expectEqual")))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "e"))) (EBinOp "==" (EApp (EApp (EApp (EVar "textAt") (EVar "cs")) (EVar "i")) (EApp (EVar "stringLength") (EVar "verb"))) (EVar "verb"))) (EBlock (DoLet false false (PVar "after") (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "verb")))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "literalPartners") (EVar "cs")) (EVar "n")) (EApp (EApp (EApp (EVar "skipLayout") (EVar "cs")) (EVar "n")) (EVar "after"))) (EApp (EVar "go") (EVar "after"))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "literalPartners" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "literalPartners" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EVar "i")) (ELit (LChar "("))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "close") (EApp (EApp (EApp (EApp (EVar "closeParen") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "skipLayout") (EVar "cs")) (EVar "n")) (EVar "close"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EVar "j")) (ELit (LChar "("))) (EListLit) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EApp (EApp (EApp (EVar "tupleParts") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "close") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "tupleParts") (EVar "cs")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EApp (EApp (EVar "closeParen") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (ELit (LInt 0))) (ELit (LInt 1))))) (EApp (EVar "filterList") (ELam ((PTuple (PVar "expected") PWild)) (EApp (EVar "isSome") (EApp (EVar "parseInt") (EVar "expected")))))) (EApp (EMethodRef "map") (EVar "snd")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "tupleParts" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "tupleParts" ((PVar "cs") (PVar "from") (PVar "stop")) (ELetGroup ((lgb "part" (clause ((PVar "start") (PVar "i")) (EApp (EVar "trim") (EApp (EApp (EApp (EVar "textAt") (EVar "cs")) (EVar "start")) (EBinOp "-" (EVar "i") (EVar "start")))))) (lgb "go" (clause ((PVar "start") (PVar "i") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "stop")) (EListLit (EApp (EApp (EVar "part") (EVar "start")) (EVar "stop"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (arm (PLit (LChar "\"")) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "stop")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "depth"))) (arm (POr (PLit (LChar "(")) (PLit (LChar "[")) (PLit (LChar "{"))) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (arm (POr (PLit (LChar ")")) (PLit (LChar "]")) (PLit (LChar "}"))) () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (arm (PLit (LChar ",")) ((GBool (EBinOp "==" (EVar "depth") (ELit (LInt 0))))) (EBinOp "::" (EApp (EApp (EVar "part") (EVar "start")) (EVar "i")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 0))))) (arm PWild () (EApp (EApp (EApp (EVar "go") (EVar "start")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "from")) (EVar "from")) (ELit (LInt 0)))))
 (DTypeSig false "exitNames" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "exitNames" ((PVar "cs")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "cs")))) (lgb "go" (clause ((PVar "i") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "seen") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "skipStrLit") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "seen")) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "("))) (EMatch (EApp (EApp (EApp (EVar "exitNameAt") (EVar "cs")) (EVar "n")) (EVar "i")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "seen")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "seen")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "omKeys") (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "omEmpty")))))
 (DTypeSig false "exitNameAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -975,7 +1043,7 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 (DTypeSig false "namesOther" (TyFun (TyCon "GateChunk") (TyFun (TyCon "GateChunk") (TyCon "Bool"))))
 (DFunDef false "namesOther" ((PVar "a") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "callName") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "nm")) () (EApp (EApp (EVar "containsWord") (EVar "nm")) (EFieldAccess (EVar "a") "text")))))
 (DTypeSig false "siteError" (TyFun (TyCon "String") (TyFun (TyCon "GateChunk") (TyCon "String"))))
-(DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
+(DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine, or by comparing the code where it is bound: with `Ok (code, out, _)`, write `expectEqual 0 code`, `expectEqual (0, want) (code, out)`, `code == 0` or `\\{code}` in a compared text, or match `Ok (0, out, _) =>`. A caller or callee one step away counts; one further off does not"))))
 (DData Private "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
 (DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
 (DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "gateChunks") (EVar "file")) (EVar "ls")) (EVar "helperChunks"))))))

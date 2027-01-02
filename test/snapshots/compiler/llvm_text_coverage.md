@@ -1,5 +1,5 @@
 # META
-source_lines=1574
+source_lines=1522
 stages=DESUGAR,MARK
 # SOURCE
 -- Receipts are reusable values: their presence in a buffer, rather than the
@@ -1356,58 +1356,6 @@ retuneReceipt fast r = match (r.sym, r.shape)
     }
   _ => r
 
--- ── functions LLVM may not shrink-wrap ──────────────────────────────────────
-
--- LLVM may move a function's prologue off the exits that need no frame ("shrink
--- wrapping"). Two backends then adjust the stack wrongly under `tailcc`:
---
---   * X86ExpandPseudo adds the function's `TCReturnAddrDelta` to the stack pointer
---     at every tail call, whether or not the prologue subtracted it there. The
---     delta is not zero when some tail call passes more stack words than the
---     function was given.
---   * AArch64FrameLowering pops the function's own stack arguments in its epilogue
---     only, so an exit without one leaves them.
---
--- The names of the `tailcc` functions defined here that either may reach. They
--- take `unwrappedAttribute`, which turns shrink wrapping off and, with no
--- ThreadSanitizer pass, does nothing else to the code. LLVM never inlines a
--- function that has it into one that does not, so a function left out of this
--- list gains no such tail call by inlining. `fastcc` functions pop nothing and
--- make no tail call that needs more stack than they were given.
-export
-unwrappedDefines : SymbolRegistry -> CallCoverage -> List String
-unwrappedDefines reg (CallCoverage _ entries _) =
-  let wide =
-    omFromNames
-      (map (r => r.caller) (filter isWideTail (values entries)))
-      omEmpty
-  flatMap (unwrapped wide) (declarations reg)
-  where
-    unwrapped wide (SymbolDeclaration (Generated name) (FuncProto TailCC _ ps _) SymbolDefined _) =
-      if omHasKey name wide
-        || stackWords 8 (map ((LlvmParam t _) => t) ps) > 0 then
-        [name]
-      else
-        []
-    unwrapped _ _ = []
-
--- Whether LLVM may make [r] a tail call that passes arguments on the stack. One
--- word takes the padding every `tailcc` callee pops on x86-64, so only a second
--- one makes the area larger.
-isWideTail : Receipt -> Bool
-isWideTail r = match r.shape
-  CallShape TailCC _ operands =>
-    r.modifier /= NoTailCall
-      && (stackWords 6 operands > 1 || stackWords 8 operands > 0)
-  _ => False
-
--- The arguments of these LLVM types past [words] integer registers and the eight
--- floating-point ones, which x86-64 and AArch64 both have.
-stackWords : Int -> List String -> Int
-stackWords words operands =
-  let doubles = count (== "double") operands
-  max 0 (doubles - 8) + max 0 (length operands - doubles - words)
-
 -- ── self-calls LLVM may not turn into a loop ────────────────────────────────
 
 -- LLVM's tail recursion elimination turns `r = f(…); ret (r + x)` in `f` into a
@@ -1825,12 +1773,6 @@ receiptKey line = do
 (DFunDef false "retuneCoverage" ((PVar "fast") (PCon "CallCoverage" (PVar "next") (PVar "entries") (PVar "caller"))) (EApp (EApp (EApp (EVar "CallCoverage") (EVar "next")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "retuneReceipt") (EVar "fast"))) (EVar "entries"))) (EVar "caller")))
 (DTypeSig false "retuneReceipt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Receipt") (TyCon "Receipt"))))
 (DFunDef false "retuneReceipt" ((PVar "fast") (PVar "r")) (EMatch (ETuple (EFieldAccess (EVar "r") "sym") (EFieldAccess (EVar "r") "shape")) (arm (PTuple (PCon "Some" (PCon "Generated" (PVar "name"))) (PCon "CallShape" (PCon "TailCC") (PVar "ret") (PVar "operands"))) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "fast")))) (EBlock (DoLet false false (PVar "before") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "modifierText") (EFieldAccess (EVar "r") "modifier")))) (ELit (LString "call tailcc ")))) (DoExpr (ERecordUpdate (EVar "r") ((fa "output" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "modifierText") (EFieldAccess (EVar "r") "modifier")))) (ELit (LString "call fastcc "))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EVar "stringByteLength") (EVar "before"))) (EApp (EVar "stringByteLength") (EFieldAccess (EVar "r") "text"))) (EFieldAccess (EVar "r") "text")))) (fa "shape" (EApp (EApp (EApp (EVar "CallShape") (EVar "FastCC")) (EVar "ret")) (EVar "operands")))))))) (arm PWild () (EVar "r"))))
-(DTypeSig true "unwrappedDefines" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "CallCoverage") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "unwrappedDefines" ((PVar "reg") (PCon "CallCoverage" PWild (PVar "entries") PWild)) (ELetGroup ((lgb "unwrapped" (clause ((PVar "wide") (PCon "SymbolDeclaration" (PCon "Generated" (PVar "name")) (PCon "FuncProto" (PCon "TailCC") PWild (PVar "ps") PWild) (PCon "SymbolDefined") PWild)) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "wide")) (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 8))) (EApp (EApp (EVar "map") (ELam ((PCon "LlvmParam" (PVar "t") PWild)) (EVar "t"))) (EVar "ps"))) (ELit (LInt 0)))) (EListLit (EVar "name")) (EListLit))) (clause (PWild PWild) (EListLit)))) (EBlock (DoLet false false (PVar "wide") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "caller"))) (EApp (EApp (EVar "filter") (EVar "isWideTail")) (EApp (EVar "values") (EVar "entries"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "unwrapped") (EVar "wide"))) (EApp (EVar "declarations") (EVar "reg")))))))
-(DTypeSig false "isWideTail" (TyFun (TyCon "Receipt") (TyCon "Bool")))
-(DFunDef false "isWideTail" ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "shape") (arm (PCon "CallShape" (PCon "TailCC") PWild (PVar "operands")) () (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")) (EBinOp "||" (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 6))) (EVar "operands")) (ELit (LInt 1))) (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 8))) (EVar "operands")) (ELit (LInt 0)))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "stackWords" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
-(DFunDef false "stackWords" ((PVar "words") (PVar "operands")) (EBlock (DoLet false false (PVar "doubles") (EApp (EApp (EVar "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "double"))))) (EVar "operands"))) (DoExpr (EBinOp "+" (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EVar "doubles") (ELit (LInt 8)))) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EBinOp "-" (EApp (EVar "length") (EVar "operands")) (EVar "doubles")) (EVar "words")))))))
 (DTypeSig true "anchorCalls" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallCoverage") (TyTuple (TyCon "CallCoverage") (TyCon "Bool"))))))))
 (DFunDef false "anchorCalls" ((PVar "callsBack") (PVar "reg") (PVar "internal") (PVar "lines") (PCon "CallCoverage" (PVar "next") (PVar "entries") (PVar "caller"))) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "definedName")) (EApp (EVar "declarations") (EVar "reg")))) (EVar "omEmpty"))) (DoLet false false (PVar "calls") (EApp (EApp (EApp (EVar "graphCalls") (EVar "callsBack")) (EVar "defined")) (EVar "entries"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EApp (EVar "callGraph") (EVar "reg")) (EVar "internal")) (EVar "defined")) (EVar "calls"))) (DoLet false false (PVar "candidates") (EApp (EApp (EVar "filterMap") (ELam ((PVar "call")) (EIf (EApp (EApp (EVar "onCycle") (EVar "graph")) (EVar "call")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "call") "key") (EFieldAccess (EVar "call") "receipt"))) (EVar "None")))) (EVar "calls"))) (DoLet false false (PVar "strict") (EIf (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "r"))) (EBinOp "/=" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")))) (EVar "candidates")) (EApp (EApp (EVar "returnedReceipts") (EVar "lines")) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "chosen") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "key") (PVar "r"))) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "strict")))))) (EVar "candidates"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "CallCoverage") (EVar "next")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "r"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EVar "anchored") (EVar "r"))) (EVar "acc")))) (EVar "entries")) (EVar "chosen"))) (EVar "caller")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "chosen")))))))
 (DTypeSig false "anchored" (TyFun (TyCon "Receipt") (TyCon "Receipt")))
@@ -2104,12 +2046,6 @@ receiptKey line = do
 (DFunDef false "retuneCoverage" ((PVar "fast") (PCon "CallCoverage" (PVar "next") (PVar "entries") (PVar "caller"))) (EApp (EApp (EApp (EVar "CallCoverage") (EVar "next")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "retuneReceipt") (EVar "fast"))) (EVar "entries"))) (EVar "caller")))
 (DTypeSig false "retuneReceipt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Receipt") (TyCon "Receipt"))))
 (DFunDef false "retuneReceipt" ((PVar "fast") (PVar "r")) (EMatch (ETuple (EFieldAccess (EVar "r") "sym") (EFieldAccess (EVar "r") "shape")) (arm (PTuple (PCon "Some" (PCon "Generated" (PVar "name"))) (PCon "CallShape" (PCon "TailCC") (PVar "ret") (PVar "operands"))) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "fast")))) (EBlock (DoLet false false (PVar "before") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "modifierText") (EFieldAccess (EVar "r") "modifier")))) (ELit (LString "call tailcc ")))) (DoExpr (ERecordUpdate (EVar "r") ((fa "output" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "modifierText") (EFieldAccess (EVar "r") "modifier")))) (ELit (LString "call fastcc "))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EVar "stringByteLength") (EVar "before"))) (EApp (EVar "stringByteLength") (EFieldAccess (EVar "r") "text"))) (EFieldAccess (EVar "r") "text")))) (fa "shape" (EApp (EApp (EApp (EVar "CallShape") (EVar "FastCC")) (EVar "ret")) (EVar "operands")))))))) (arm PWild () (EVar "r"))))
-(DTypeSig true "unwrappedDefines" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "CallCoverage") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "unwrappedDefines" ((PVar "reg") (PCon "CallCoverage" PWild (PVar "entries") PWild)) (ELetGroup ((lgb "unwrapped" (clause ((PVar "wide") (PCon "SymbolDeclaration" (PCon "Generated" (PVar "name")) (PCon "FuncProto" (PCon "TailCC") PWild (PVar "ps") PWild) (PCon "SymbolDefined") PWild)) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "wide")) (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 8))) (EApp (EApp (EMethodRef "map") (ELam ((PCon "LlvmParam" (PVar "t") PWild)) (EVar "t"))) (EVar "ps"))) (ELit (LInt 0)))) (EListLit (EVar "name")) (EListLit))) (clause (PWild PWild) (EListLit)))) (EBlock (DoLet false false (PVar "wide") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "caller"))) (EApp (EApp (EMethodRef "filter") (EVar "isWideTail")) (EApp (EVar "values") (EVar "entries"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unwrapped") (EVar "wide"))) (EApp (EVar "declarations") (EVar "reg")))))))
-(DTypeSig false "isWideTail" (TyFun (TyCon "Receipt") (TyCon "Bool")))
-(DFunDef false "isWideTail" ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "shape") (arm (PCon "CallShape" (PCon "TailCC") PWild (PVar "operands")) () (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")) (EBinOp "||" (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 6))) (EVar "operands")) (ELit (LInt 1))) (EBinOp ">" (EApp (EApp (EVar "stackWords") (ELit (LInt 8))) (EVar "operands")) (ELit (LInt 0)))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "stackWords" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
-(DFunDef false "stackWords" ((PVar "words") (PVar "operands")) (EBlock (DoLet false false (PVar "doubles") (EApp (EApp (EDictApp "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "double"))))) (EVar "operands"))) (DoExpr (EBinOp "+" (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EVar "doubles") (ELit (LInt 8)))) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EBinOp "-" (EApp (EMethodRef "length") (EVar "operands")) (EVar "doubles")) (EVar "words")))))))
 (DTypeSig true "anchorCalls" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallCoverage") (TyTuple (TyCon "CallCoverage") (TyCon "Bool"))))))))
 (DFunDef false "anchorCalls" ((PVar "callsBack") (PVar "reg") (PVar "internal") (PVar "lines") (PCon "CallCoverage" (PVar "next") (PVar "entries") (PVar "caller"))) (EBlock (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "definedName")) (EApp (EVar "declarations") (EVar "reg")))) (EVar "omEmpty"))) (DoLet false false (PVar "calls") (EApp (EApp (EApp (EVar "graphCalls") (EVar "callsBack")) (EVar "defined")) (EVar "entries"))) (DoLet false false (PVar "graph") (EApp (EApp (EApp (EApp (EVar "callGraph") (EVar "reg")) (EVar "internal")) (EVar "defined")) (EVar "calls"))) (DoLet false false (PVar "candidates") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "call")) (EIf (EApp (EApp (EVar "onCycle") (EVar "graph")) (EVar "call")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "call") "key") (EFieldAccess (EVar "call") "receipt"))) (EVar "None")))) (EVar "calls"))) (DoLet false false (PVar "strict") (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "r"))) (EBinOp "/=" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")))) (EVar "candidates")) (EApp (EApp (EVar "returnedReceipts") (EVar "lines")) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "chosen") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "key") (PVar "r"))) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "r") "modifier") (EVar "NoTailCall")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "strict")))))) (EVar "candidates"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "CallCoverage") (EVar "next")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "key") (PVar "r"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EVar "anchored") (EVar "r"))) (EVar "acc")))) (EVar "entries")) (EVar "chosen"))) (EVar "caller")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "chosen")))))))
 (DTypeSig false "anchored" (TyFun (TyCon "Receipt") (TyCon "Receipt")))

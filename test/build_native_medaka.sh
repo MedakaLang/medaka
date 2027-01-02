@@ -176,6 +176,28 @@ PKG_KEEP_DIR="$ROOT/.medaka/package"
 # CODE GENERATOR IN ONE STAGE).
 PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
 
+# Never link an older emitter's closure layout against the current runtime.
+ABI_VERSION="$(awk '
+  /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
+    count++
+    if ($0 ~ /^#define MDK_ABI_VERSION [0-9]+$/) version = $3
+    else invalid = 1
+  }
+  END { if (count == 1 && !invalid) print version }
+' "$ROOT/runtime/medaka_abi.h")"
+case "$ABI_VERSION" in ''|*[!0-9]*) echo "FAIL: invalid runtime ABI version"; exit 1 ;; esac
+
+# A kept package of another runtime ABI links with nothing this tree builds. It goes
+# before a builder is looked for, and the kept builder with it: a builder that is
+# taken brings its own package, and a tree that keeps one takes none.
+drop_foreign_package() {
+  _dp_abi="$(grep -aoE 'mdk_runtime_abi_[0-9]+' "$PKG_KEEP_DIR/package.o" 2>/dev/null | sort -u)"
+  [ -n "$_dp_abi" ] && [ "$_dp_abi" != "mdk_runtime_abi_$ABI_VERSION" ] || return 0
+  echo "package: the kept stdlib package is of another runtime ABI than this tree's ($ABI_VERSION), so it is not used."
+  rm -f "$PKG_KEEP_DIR/package.o" "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME" "$BUILDER"
+}
+drop_foreign_package
+
 # ---- PARALLEL CODEGEN: ThinLTO on BOTH links (issues #2681, #2725) --------------
 # ON BY DEFAULT where the LLVM tools it needs are actually present, and used for
 # BOTH links this script performs: stage A's emitter and stage B's ./medaka CLI.
@@ -2269,16 +2291,6 @@ trim_unit() {
   fi
 }
 
-# Never link an older emitter's closure layout against the current runtime.
-ABI_VERSION="$(awk '
-  /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
-    count++
-    if ($0 ~ /^#define MDK_ABI_VERSION [0-9]+$/) version = $3
-    else invalid = 1
-  }
-  END { if (count == 1 && !invalid) print version }
-' "$ROOT/runtime/medaka_abi.h")"
-case "$ABI_VERSION" in ''|*[!0-9]*) echo "FAIL: invalid runtime ABI version"; exit 1 ;; esac
 abi_matches() {
   [ "$(head -n 1 "$1")" = "; mdk-abi-version $ABI_VERSION" ]
 }

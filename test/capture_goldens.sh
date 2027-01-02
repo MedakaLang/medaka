@@ -81,7 +81,7 @@
 #   sh test/capture_goldens.sh --check    DON'T write; re-derive to a temp and diff
 #                                         vs committed goldens (determinism / drift
 #                                         check).  Non-zero exit on any mismatch.
-#   sh test/capture_goldens.sh --frozen <tag> --only <fixture-or-glob>
+#   sh test/capture_goldens.sh --frozen <tag> --only <name-or-glob>
 #                                         narrow a `--frozen` regen to ONE fixture
 #                                         (or a shell-glob-matching subset) inside
 #                                         that family, instead of rewriting the
@@ -180,20 +180,26 @@ case "${1:-}" in
   --frozen)
     FROZEN_TAG="${2:-}"
     [ -n "$FROZEN_TAG" ] || {
-      echo "usage: sh test/capture_goldens.sh --frozen <fmt|lextok|lint|lint_fix|boot_typecheck|selfproc_legA|llvm_eval|build_construct|native_cli|references_correctness|test> [--only <fixture-or-glob>]"
+      echo "usage: sh test/capture_goldens.sh --frozen <fmt|lextok|lint|lint_fix|boot_typecheck|selfproc_legA|llvm_eval|build_construct|native_cli|references_correctness|test> [--only <name-or-glob>]"
       exit 2
     }
     case "${3:-}" in
       --only)
         ONLY_FILTER="${4:-}"
         [ -n "$ONLY_FILTER" ] || {
-          echo "usage: sh test/capture_goldens.sh --frozen <tag> --only <fixture-or-glob>"
+          echo "usage: sh test/capture_goldens.sh --frozen <tag> --only <name-or-glob>"
           exit 2
         }
+        case "$ONLY_FILTER" in
+          */* | *.mdk | *.golden)
+            echo "--only '$ONLY_FILTER' matches nothing: give a fixture's name without directory or extension, such as 'core' for stdlib/core.mdk, or a glob of names"
+            exit 2
+            ;;
+        esac
         ;;
       "") ;;
       *)
-        echo "usage: sh test/capture_goldens.sh --frozen <tag> [--only <fixture-or-glob>]"
+        echo "usage: sh test/capture_goldens.sh --frozen <tag> [--only <name-or-glob>]"
         exit 2
         ;;
     esac

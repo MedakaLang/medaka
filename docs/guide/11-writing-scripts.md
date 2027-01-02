@@ -734,7 +734,7 @@ most of them; the aim here is to save the round trip.
 Statements in `main` are lines of an indented block. `do` is for chaining `Option`
 and `Result` values, not for sequencing output; used for output it gives
 `` this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit` ``,
-with the help `` a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …` ``.
+with the help `` no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do` ``.
 
 ```medaka
 main =

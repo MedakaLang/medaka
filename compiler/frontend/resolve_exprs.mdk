@@ -20,8 +20,10 @@ import frontend.resolve_definitions.{
 import frontend.resolve_env.{
   Env(..), ownersOf, Scope(..), scopeExtend, scopeAdd, lookupValue
 }
-import frontend.resolve_error.{CtorPlace(..), ResError(..)}
-import frontend.resolve_refs.{ctorOccurrenceErrs, checkVar, readsTypeAsModule}
+import frontend.resolve_error.{CtorPlace(..), ErrorContext(..), ResError(..)}
+import frontend.resolve_refs.{
+  ctorOccurrenceErrs, checkVar, readsTypeAsModule, receiverError
+}
 import frontend.resolve_suggest.{nearestAmong}
 import frontend.resolve_types.{checkType}
 
@@ -213,6 +215,10 @@ checkExpr cur env scope (EInfix op a b) =
 checkExpr cur env scope (EFieldAccess e0 member _) = match stripLocE e0
   EVar q if readsTypeAsModule env scope q member =>
     [TypeAsQualifier q member False (orElseLoc (firstExprLoc e0) cur)]
+  EVar _ =>
+    map
+      (receiverError env scope member << underItsAlias env member)
+      (checkExpr cur env scope e0)
   _ => map (underItsAlias env member) (checkExpr cur env scope e0)
 -- EMapLit/ESetLit are lowered to `fromEntries …` by desugar's
 -- lowerContainerLiterals BEFORE resolve runs, so these arms are unreachable.
@@ -320,6 +326,11 @@ checkLet site cur env scope _ pat e1 e2 =
 rewriteNonRec : List String -> ResError -> ResError
 rewriteNonRec bound (UnboundVariable n l s) =
   if contains n bound then NonRecursiveValueLet n l else UnboundVariable n l s
+rewriteNonRec bound (Within c (UnboundVariable n l s)) =
+  if contains n bound then
+    NonRecursiveValueLet n l
+  else
+    Within c (UnboundVariable n l s)
 rewriteNonRec _ e = e
 
 -- where-group: all group names are in scope for every clause body + the result
@@ -436,22 +447,23 @@ isNumber e = match stripLocE e
 -- [err], an error of the function [f] applied to [x], or what the call was to
 -- be in another language: a prefix on a string, or a type called to convert.
 foreignCallOf : Expr -> Expr -> ResError -> ResError
-foreignCallOf f x (err@(UnboundVariable n l _)) = match lastInCall f
-  EVar called if called == n => match lookupAssoc n conversionNotes
-    Some note =>
-      ForeignCall
-        n
-        True
-        "unbound variable `\{n}`: `\{n}` is a type, not a function; \{note}"
-        l
-    None =>
-      if contains n stringPrefixes
-        && isString x
-        && touching l (firstExprLoc x) then
-        ForeignCall n True "unbound variable `\{n}`: \{stringPrefixNote n}" l
-      else
-        err
-  _ => err
+foreignCallOf f x (err@(UnboundVariable n l _ | TypeAsValue n _ l)) =
+  match lastInCall f
+    EVar called if called == n => match lookupAssoc n conversionNotes
+      Some note =>
+        ForeignCall
+          n
+          True
+          "unbound variable `\{n}`: `\{n}` is a type, not a function; \{note}"
+          l
+      None =>
+        if contains n stringPrefixes
+          && isString x
+          && touching l (firstExprLoc x) then
+          ForeignCall n True "unbound variable `\{n}`: \{stringPrefixNote n}" l
+        else
+          err
+    _ => err
 foreignCallOf _ _ err = err
 
 -- What stands just before the next argument of the call [f]: `f` in
@@ -504,7 +516,7 @@ conversionNotes = [
 -- [err], an unbound qualifier before `.member`, or the alias that the file's
 -- import of that module gave it.
 underItsAlias : Env -> String -> ResError -> ResError
-underItsAlias env member (err@(UnboundVariable q l _)) =
+underItsAlias env member (err@(UnboundVariable q l _ | TypeAsValue q _ l)) =
   match find (row => moduleQualifier (snd row) == q) env.aliasModules
     Some (alias, mid) =>
       ForeignCall

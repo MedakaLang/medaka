@@ -5,3 +5,4 @@ error: <fixtures>/io_extern.mdk:5:26: performs <Clock, Env, Exec, FileLink, File
   |
 5 | main = assertSnapshot "a" "b"
   |                           ^
+  help: these effects come from `assertSnapshot`

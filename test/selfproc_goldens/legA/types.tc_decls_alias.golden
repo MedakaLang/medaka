@@ -15,6 +15,7 @@ qualifierTermsAt : List (String, EffLabel) -> List (String, Ty) -> List EffParam
 refuseUnplacedParams : ModuleCtx -> Ty -> Unit
 renameAuthorityNames : List (String, String) -> Ty -> Ty
 signatureSpine : ModuleCtx -> Ty -> Ty
+signatureSpineIn : ModuleCtx -> AliasTable -> Ty -> Ty
 signatureSpineWith : (Ty -> Ty) -> Ty -> Ty
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
 substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty

@@ -318,6 +318,7 @@ error: poly.mdk:3:25: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK]
   |
 3 |   slot := () => putStrLn "smuggled"
   |                          ^
+  help: `Stdout` comes from `putStrLn`
 ```
 
 The cell was created holding a pure function, so its type is

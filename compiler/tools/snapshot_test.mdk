@@ -3,7 +3,7 @@ import string as S
 import frontend.desugar.{desugar, desugarPrelude}
 import support.util.{preludeModuleId}
 import frontend.parser.{parse}
-import tools.snapshot.{normalizeText, typesOf}
+import tools.snapshot.{deadWorkerText, normalizeText, typesOf}
 
 -- A run-section line with ordinary periods: a range, a decimal, a dotted name.
 runLine : String
@@ -30,6 +30,16 @@ test "a relative or empty root never acts as a replace-all needle" = expectAll [
   expectEqual runLine (normalizeText "a" runLine),
   expectEqual runLine (normalizeText "/" runLine),
 ]
+
+test "a worker that stops before its first fixture is reported with its own error" = expectAll
+  [
+    expectEqual
+      "ERROR the snapshot worker stopped before this fixture (exit 1): cannot read r/stdlib/core.mdk"
+      (deadWorkerText 1 "cannot read r/stdlib/core.mdk\n"),
+    expectEqual
+      "ERROR the snapshot worker stopped before this fixture (exit 139): it printed nothing on standard error"
+      (deadWorkerText 139 ""),
+  ]
 
 -- The prelude is its own prelude: rendered under its module id, it stamps its own
 -- constructors in the prelude-free `# TYPES` section.

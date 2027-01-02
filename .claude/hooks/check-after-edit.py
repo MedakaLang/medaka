@@ -7,12 +7,17 @@ stderr and the exit code is 2, which Claude Code hands to the model. The
 settings run it with `asyncRewake`, so the edit does not wait for the check.
 
 A check is of the file and what it imports, not of the files that depend on
-it: those are `medaka_check`'s, or `medaka check --changed`.
+it: those are `medaka_check`'s, or `medaka check --changed`. A file outside
+every checkout is not checked. A fixture (a file under `test/` that is not a
+`*_test.mdk`) may be one its gate builds with `--allow-internal`, and nothing in
+it says so: when its check complains of an internal-only primitive it is checked
+again with that flag, and the second report is the one given.
 
 An edit that follows takes over. The check under way is stopped, and the next
 one covers the files of both, so a change made in two files is judged once it
-is whole. At most SLOTS checks run at a time for one user, whatever the number
-of sessions.
+is whole. That is so within one session, or one subagent of it: an agent hears
+of no other's edits. At most SLOTS checks run at a time for one user, whatever
+the number of sessions.
 
 `MEDAKA_NO_EDIT_CHECK=1` turns it off. `MEDAKA_EDIT_CHECK_SLOTS` sets the
 number of checks at a time (default: a quarter of the cores), and
@@ -43,6 +48,8 @@ BUDGET = 90.0
 SLOTS = max(1, int(os.environ.get("MEDAKA_EDIT_CHECK_SLOTS") or (os.cpu_count() or 4) // 4))
 # The characters handed to the model. Claude Code cuts a hook's text at 10,000.
 MOST_TEXT = 6000
+# What `medaka check` says of a primitive that only `--allow-internal` admits.
+INTERNAL_ONLY = "is an internal-only primitive"
 POLL = 0.2
 
 
@@ -61,13 +68,16 @@ def main():
     if not os.path.isfile(path):
         return 0
     began = time.time()
+    checkout = checkout_of(os.path.dirname(path))
+    if checkout is None:
+        return 0
     root = checkout_with_compiler(
-        [os.path.dirname(path), event.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR")]
+        [checkout, event.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR")]
     )
     if root is None:
         record("", path, began, "no-compiler", 0)
         return 0
-    state = state_dir(root)
+    state = state_dir(root, "%s/%s" % (event.get("session_id") or "", event.get("agent_id") or ""))
     token = "%d %r" % (os.getpid(), time.time())
     with locked(state):
         pending = read_lines(os.path.join(state, "pending"))
@@ -152,22 +162,31 @@ def record(root, path, began, outcome, errors):
         pass
 
 
+def is_checkout(directory):
+    # A linked worktree's `.git` is a file. A directory with no HEAD is no
+    # repository, to git either.
+    git = os.path.join(directory, ".git")
+    return os.path.isfile(git) or os.path.isfile(os.path.join(git, "HEAD"))
+
+
+def checkout_of(start):
+    """The checkout [start] is in, or None."""
+    directory = os.path.abspath(start)
+    while not is_checkout(directory):
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return None
+        directory = parent
+    return directory
+
+
 def checkout_with_compiler(starts):
     """The first checkout above one of [starts] that has a built compiler."""
     for start in starts:
-        if not start:
-            continue
-        directory = os.path.abspath(start)
-        while True:
-            if os.path.exists(os.path.join(directory, ".git")):
-                compiler = os.path.join(directory, "medaka")
-                if os.path.isfile(compiler) and os.access(compiler, os.X_OK):
-                    return directory
-                break
-            parent = os.path.dirname(directory)
-            if parent == directory:
-                break
-            directory = parent
+        directory = checkout_of(start) if start else None
+        compiler = os.path.join(directory, "medaka") if directory else ""
+        if os.path.isfile(compiler) and os.access(compiler, os.X_OK):
+            return directory
     return None
 
 
@@ -178,15 +197,17 @@ def base_dir():
     return os.path.join(tempfile.gettempdir(), "medaka-edit-check-%d" % os.getuid())
 
 
-def state_dir(root):
-    name = hashlib.sha256(os.path.realpath(root).encode()).hexdigest()[:16]
+def state_dir(root, agent):
+    """Where [agent]'s edits of files of [root] wait to be checked."""
+    key = "%s\n%s" % (os.path.realpath(root), agent)
+    name = hashlib.sha256(key.encode()).hexdigest()[:16]
     directory = os.path.join(base_dir(), name)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     return directory
 
 
 class locked:
-    """The state of one checkout, held by one hook at a time."""
+    """One agent's state for one checkout, held by one hook at a time."""
 
     def __init__(self, state):
         self.path = os.path.join(state, "lock")
@@ -242,13 +263,25 @@ def take_slot(superseded, deadline):
 def check(root, file, superseded, deadline):
     """What `medaka check` says of [file] when it finds an error, "" when it finds
     none, and None when the check was stopped."""
+    text = check_with([], root, file, superseded, deadline)
+    if text and INTERNAL_ONLY in text and is_fixture(root, file):
+        return check_with(["--allow-internal"], root, file, superseded, deadline)
+    return text
+
+
+def is_fixture(root, file):
+    within = os.path.relpath(file, root).split(os.sep)
+    return "test" in within[:-1] and not file.endswith("_test.mdk")
+
+
+def check_with(flags, root, file, superseded, deadline):
     env = dict(os.environ)
     # A compiler is older than its own sources whenever those are being edited, and
     # the check of them is still the one wanted.
     env.pop("MEDAKA_STRICT", None)
     try:
         process = subprocess.Popen(
-            [os.path.join(root, "medaka"), "check", file],
+            [os.path.join(root, "medaka"), "check", *flags, file],
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -304,7 +337,7 @@ def worded(root, edited, files, reports):
 
 
 def is_staleness(line):
-    return line.startswith("warning: this ") and "was built from compiler source" in line
+    return line.startswith("warning: this ") and "was built from compiler" in line
 
 
 if __name__ == "__main__":

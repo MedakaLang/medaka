@@ -58,7 +58,9 @@ import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import types.publish.{Behind(..), Clash(..), frozenClash}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
+import support.util.{
+  anyList, dedup, filterList, isNonEmptyL, listLen, preludeModuleId
+}
 import types.registry.{HeadKey(..)}
 import types.report_sites.{
   ReportSite, ReportSites, addSite, noSites, sharesSite
@@ -157,6 +159,41 @@ indexTypeError mctx (TcDiag _ _ at msg help _ _) =
 export
 leavingSaidErrors : ModuleCtx -> (Unit -> a) -> a
 leavingSaidErrors mctx k =
+  let said = mctx.mcGraph.typeErrorsStickyDiags.value
+  let isSaid d = any ((_, e) => tcCode e == tcCode d && tcMsg e == tcMsg d) said
+  let (result, errors) = takingErrors mctx k
+  each (recordTypeError mctx) (filter (d => not (isSaid d)) errors)
+  result
+
+-- What [k] gives, read for its result alone: none of its errors is recorded.
+export
+withoutErrors : ModuleCtx -> (Unit -> a) -> a
+withoutErrors mctx k = fst (takingErrors mctx k)
+
+-- Runs [k], a judgement of its own, as if nothing had been reported before it, records
+-- the errors it finds and says whether there were any.  The helpers that report a message
+-- once would otherwise keep silent on an error another judgement has reported.
+export
+findsErrors : ModuleCtx -> (Unit -> Unit) -> Bool
+findsErrors mctx k =
+  let cells = mctx.mcCells
+  let msgs = cells.typeErrorMsgSetRef.value
+  let sites = cells.typeErrorSitesRef.value
+  let keys = cells.typeErrorKeySetRef.value
+  cells.typeErrorMsgSetRef := omEmpty
+  cells.typeErrorSitesRef := omEmpty
+  cells.typeErrorKeySetRef := omEmpty
+  let (_, errors) = takingErrors mctx k
+  cells.typeErrorMsgSetRef := msgs
+  cells.typeErrorSitesRef := sites
+  cells.typeErrorKeySetRef := keys
+  each (recordTypeError mctx) errors
+  isNonEmptyL errors
+
+-- [k]'s result and the errors it recorded, oldest first, with every cell that
+-- `recordTypeError` and `recordOncePerBinding` write put back as it was.
+takingErrors : ModuleCtx -> (Unit -> a) -> (a, List TcDiag)
+takingErrors mctx k =
   let cells = mctx.mcCells
   let w = cells.typeErrors
   let items = w.items.value
@@ -169,7 +206,7 @@ leavingSaidErrors mctx k =
   let keys = cells.typeErrorKeySetRef.value
   let result = k ()
   match wWindow w mark
-    [] => result
+    [] => (result, [])
     added =>
       w.items := items
       w.n := mark
@@ -179,10 +216,7 @@ leavingSaidErrors mctx k =
       cells.typeErrorMsgSetRef := msgs
       cells.typeErrorSitesRef := sites
       cells.typeErrorKeySetRef := keys
-      let isSaid d =
-        any ((_, e) => tcCode e == tcCode d && tcMsg e == tcMsg d) stickyDiags
-      each (recordTypeError mctx) (filter (d => not (isSaid d)) (reverse added))
-      result
+      (result, reverse added)
 
 -- Where the text [key] (`helpedKey`) was reported.
 sitesOf : ModuleCtx -> String -> ReportSites

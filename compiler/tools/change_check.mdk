@@ -173,6 +173,7 @@ graphOf stdlibDir snap =
 importedBy : HashMap String (List String) -> String -> List String
 importedBy table x = optionOr [] (hmGet x table)
 
+export
 firstSegment : String -> String
 firstSegment spelling = optionOr spelling (head (split "." spelling))
 
@@ -218,12 +219,13 @@ fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"
 
 -- [f], which computes each answer once.
-remembered : (String -> a) -> String -> a
+export
+remembered : (String -> <e> a) -> String -> <e> a
 remembered f =
   let table = hmNew ()
   x => rememberedIn table x (() => f x)
 
-rememberedIn : HashMap String a -> String -> (Unit -> a) -> a
+rememberedIn : HashMap String a -> String -> (Unit -> <e> a) -> <e> a
 rememberedIn table key make = match hmGet key table
   Some held => held
   None =>
@@ -489,6 +491,7 @@ coverWithin : Chosen -> Entry -> Unit
 coverWithin state e =
   if brings state e && e.enWeight <= !state.chLeft then choose state e
 
+export
 setOf : List String -> HashMap String Unit
 setOf xs =
   let table = hmNew ()

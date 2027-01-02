@@ -426,11 +426,12 @@ public export data SigVars = SigVars {
   svAlias : Option AliasUse,
 }
 
--- An alias where it is used: its name, the place, the label of each of its `Authority`
+-- An alias where it is used: its name and identity, the place, the label of each of its `Authority`
 -- parameters, the type each parameter is given, and the alias whose right-hand side the
--- use is in.  A report reads it; no judgment does.
+-- use is in.  Reports read it, and whether one is made; no judgment does.
 public export data AliasUse = AliasUse {
   auName : String,
+  auKey : TabKey,
   auLoc : Option Loc,
   auLabels : List (String, EffLabel),
   auGiven : List (String, Ty),

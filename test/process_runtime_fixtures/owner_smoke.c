@@ -104,6 +104,20 @@ int mdk_program_main(int argc, char **argv) {
     CHECK(mdk_process_test_roots()==0);
     printf("sigpipe: %d checks passed\n",checks); return 0;
   }
+  /* clone3 as a container's default filter answers it: every check below then
+     runs on children made by clone. */
+  if (argc > 1 && !strcmp(argv[1], "no-clone3")) {
+    struct sock_filter insns[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+    };
+    struct sock_fprog filter={sizeof(insns)/sizeof(insns[0]),insns};
+    CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0);
+    CHECK(prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&filter)==0);
+    CHECK(syscall(SYS_clone3,NULL,0)==-1 && errno==ENOSYS);
+  }
   if (argc > 1 && !strncmp(argv[1], "deny-", 5)) {
     int denied = !strcmp(argv[1], "deny-clone") ? SYS_clone3 :
                  !strcmp(argv[1], "deny-signal") ? SYS_pidfd_send_signal :

@@ -122,7 +122,7 @@ import { fileURLToPath } from 'node:url';
 
 import { Marked, marked } from './vendor/marked/marked.js';
 import { highlightMedaka } from './highlight_medaka.mjs';
-import { withheldExterns, WASM_GAP_EXTERNS } from './medaka_host.mjs';
+import { browserSupport } from './browser_support.mjs';
 import { BUILT_FROM, REPO, buildStamp, escapeHtml, headLinks, siteFooter, siteHeader } from './site_shell.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -142,6 +142,34 @@ const KNOWN_FENCES = {
   '': 'plain',                   // an unlabelled fence (shell transcripts, trees)
 };
 
+// A `medaka-nocheck` block whose note is a diagnostic code, or says that the
+// program is refused or stopped, is meant to fail. What happens to it, for the
+// reader, or null for a fragment. A `W-MAIN-` program passes `check` and is
+// refused by `run` and `build`.
+export function failureLabel(info) {
+  const note = /^medaka-nocheck:\s*(.*)$/.exec(info)?.[1];
+  if (note === undefined) return null;
+  const code = /^[LPRTWE]-[A-Z0-9-]+$/.exec(note)?.[0];
+  if (code?.startsWith('W-MAIN-')) return 'Does not run';
+  if (code?.startsWith('W-')) return 'Compiles with a warning';
+  if (code?.startsWith('E-') || /program is stopped at run time/.test(note)) return 'Fails when run';
+  if (code || /program is refused|^intentionally invalid/.test(note)) return 'Does not compile';
+  return null;
+}
+
+// A compiler's message, a transcript and a program's output wrap where they are
+// too long for the block. A line of source quoted by a message, and the line of
+// carets under it, must stay in columns, so those lines are left to scroll. A
+// plain block that draws a diagram or a tree of files is left alone.
+const DRAWING = /[├└│┌┐┘─]|[|+]--/;
+const QUOTED = /^\s*\d*\s*\||^\s*\^/;
+
+export function wrapLines(text) {
+  const lines = text.split('\n');
+  return lines.map((line, i) => (line === '' || QUOTED.test(line) || /^\s*\^/.test(lines[i + 1] ?? '')
+    ? escapeHtml(line) : `<span class="wrap">${escapeHtml(line)}</span>`)).join('\n');
+}
+
 // The longest line, in characters, that fits a code block at the narrowest window
 // the site supports: 320px less the page's and the block's padding, over the
 // width of one character at the code size.
@@ -153,13 +181,10 @@ const SCROLLS_OVER = 28;
 //      multi-file, the playground has one buffer; not `medaka-nocheck` — a
 //      fragment never meant to stand alone; and not `medaka-expect`/`toml`/an
 //      unlabelled fence, none of which are Medaka source to run at all), AND
-//   2. its source names no extern of a slice the playground's runner withholds
-//      (playground/medaka_host.mjs `withheldExterns('wasmgc/browser-worker')`:
-//      getEnv, args, exit and the stdin family), nor one no wasm build lowers
-//      (`WASM_GAP_EXTERNS` there, empty while every such extern has a lowering).
-//      A program reaching one is refused by the compiler or throws a
-//      `CapabilityError` at run time instead of producing the documented
-//      output, which is worse than no link.
+//   2. it can run in a browser (browser_support.mjs): it mentions no function
+//      that reaches something the browser target does not grant or lower, and
+//      it reads no file that it did not write. The compiler refuses the first
+//      kind and the second ends in an error, so neither gets a link.
 //   3. it defines a top-level `main`. A block without one is not a program:
 //      natively `medaka run`/`build` refuse it with one located error
 //      (W-MAIN-MISSING), and the browser answers the same code. The ▶ button would open a guaranteed
@@ -181,8 +206,8 @@ const SCROLLS_OVER = 28;
 // constant cannot disagree with itself, and the differential's job is to catch
 // the render and the rule drifting apart — so a change here needs the mirror
 // there.
-const UNSUPPORTED_CALL_RE = new RegExp(
-  `\\b(${[...withheldExterns('wasmgc/browser-worker'), ...WASM_GAP_EXTERNS].join('|')})\\b`);
+let support = null;
+const browser = () => (support ??= browserSupport(resolve(HERE, '..')));
 
 // Conjunct 3. A top-level `main` binding starts a line, so anchor to one.
 const definesMain = (text) => /^main\b/m.test(text);
@@ -219,8 +244,11 @@ export function classifyRunnable(label, text, shipped) {
   const code = (name) => `<code>${escapeHtml(name)}</code>`;
   if (label === 'medaka-project') return not('This example has several files, and the playground runs one.');
   if (label === 'medaka-nocheck' || !definesMain(text)) return not(null);
-  const m = text.match(UNSUPPORTED_CALL_RE);
-  if (m) return not(`This example uses ${code(m[1])}, which does not work in the browser.`);
+  const cannot = browser().explain(text);
+  if (cannot?.name) {
+    return not(`This example uses ${code(cannot.name)}, ${cannot.why}, so it does not run in the browser.`);
+  }
+  if (cannot) return not(`This example reads ${code(cannot.path)}, a file the playground does not have.`);
   const missing = shipped ? unshippedImports(text, shipped) : [];
   if (missing.length) {
     return not(`This example imports ${missing.map(code).join(', ')}, which the playground does not include.`);
@@ -593,12 +621,14 @@ function renderPage(set, page) {
         const footer = kind === 'medaka' && !isDoctest && set.runLinks
           ? runnableFooter(classifyRunnable(label, text, set.shipped), text, set.rootUrl, called)
           : '';
+        const failure = failureLabel(info);
         return `<div class="codeblock kind-${kind}"`
           + ` data-lang="${escapeHtml(label || 'plain')}"`
           + ` data-fence="${escapeHtml(info)}"`
           + ` data-source="${escapeHtml(text)}"`
           + (copied ? ` data-copy="${escapeHtml(called)}"` : '') + '>'
           + (kind === 'output' ? '<p class="codeblock-caption">Output</p>' : '')
+          + (failure ? `<p class="codeblock-caption codeblock-failure">${failure}</p>` : '')
           + `<pre${scrollAttrs('group', scrollLabel, wide)}><code class="language-${escapeHtml(label || 'plain')}">`
           // Only real Medaka source is highlighted. `kind === 'medaka'` covers
           // `medaka`/`medaka-project`/`medaka-nocheck` (KNOWN_FENCES above);
@@ -607,7 +637,9 @@ function renderPage(set, page) {
           // `data-source` attribute above is ALWAYS `escapeHtml(text)`, never
           // highlighted: it is what the playground round-trip and the wasm
           // differential read back as the block's source.
-          + `${kind === 'medaka' ? highlightMedaka(text) : escapeHtml(text)}</code></pre>${footer}</div>\n`;
+          + `${kind === 'medaka' ? highlightMedaka(text)
+            : kind === 'output' || (kind === 'plain' && !DRAWING.test(text)) ? wrapLines(text)
+              : escapeHtml(text)}</code></pre>${footer}</div>\n`;
       },
 
       table(token) {
@@ -758,6 +790,10 @@ function markdownCopy(set, page) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null;
     } else if (mark) {
       flush();
+      // The fence's note is no prose, so the copy says what the page says.
+      const [, prefix, info] = line.match(/^(\s*(?:>\s?)*)(?:```+|~~~+)(.*)$/);
+      const failure = failureLabel(info.trim());
+      if (failure) out.push(`${prefix}${failure}:`, prefix.trimEnd());
       out.push(line);
       fence = mark;
     } else chunk.push(line);
@@ -933,11 +969,13 @@ export const TEMPLATES = {
   '404.html': (repoRoot) => ({
     '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
     '<!-- site-header -->': siteHeader({ root: '/', repoRoot }),
+    '<!-- site-footer -->': siteFooter({ stamp: buildStamp(repoRoot), about: BUILT_FROM }),
   }),
   // The page is a search field, so its header has none.
   'search.html': (repoRoot) => ({
     '<!-- site-head -->': headLinks('/', '/guide/guide.css'),
     '<!-- site-header -->': siteHeader({ root: '/', repoRoot, search: false }),
+    '<!-- site-footer -->': siteFooter({ stamp: buildStamp(repoRoot), about: BUILT_FROM }),
   }),
 };
 

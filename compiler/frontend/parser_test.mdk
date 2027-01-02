@@ -407,11 +407,11 @@ test "guards written under a match arm are told a match arm takes `if`" =
 """,
     ]
 
-test "match advice requires a parenthesized arrow island and a following arm" =
+test "match advice requires a line with no arrow and a following arm" =
   expectEqual
     [
       "expected `=>` after the match pattern or guard",
-      "expected a match arm (`pattern => body`); if this line continues the scrutinee, wrap the whole scrutinee in parentheses",
+      matchContinuationMsg,
       "expected a match arm (`pattern => body`)",
     ]
     [
@@ -431,6 +431,44 @@ test "match advice requires a parenthesized arrow island and a following arm" =
     k = a => a
 """,
     ]
+
+matchContinuationMsg : String
+matchContinuationMsg =
+  "expected a match arm (`pattern => body`); the scrutinee ends at the end of the `match` line, so if this line continues it, wrap the whole scrutinee in parentheses or bind it with `let` first"
+
+test "a scrutinee that goes on below the `match` line is told where it ended" =
+  expectEach
+    (map
+      ((src, at) => (
+        src,
+        expectEqual
+          (Some (fst at, snd at, matchContinuationMsg))
+          (parseVerdict src),
+      ))
+      [
+        ("main =\n  match run\n    (prog 1)\n    n => println n\n", (3, 4)),
+        ("main =\n  match g 1\n    2\n    n => println n\n", (3, 4)),
+        (
+          "main =\n  match g 1\n      [|1|]\n    Some n => 1\n    None => 0\n",
+          (3, 6),
+        ),
+        ("main = match g\n  x\n  \"a\"\n  n => println n\n", (2, 2)),
+      ])
+
+test "an arm with no arrow keeps its own message" =
+  expectEach
+    (map
+      (src => (
+        src,
+        expectEqual
+          "expected `=>` after the match pattern or guard"
+          (parseMsg src),
+      ))
+      [
+        "main =\n  match x\n    Some n\n    None => 0\n",
+        "main =\n  match x\n    1 -> 0\n    _ => 0\n",
+        "main =\n  match x\n    y\n",
+      ])
 
 test "match advice suppresses tabs and root type arrows" =
   expectEqual
@@ -510,7 +548,7 @@ test "match hint fallback retains diagnostic location" =
       Some (
         3,
         6,
-        "expected a match arm (`pattern => body`); if this line continues the scrutinee, wrap the whole scrutinee in parentheses",
+        matchContinuationMsg,
       ),
     ]
     (map parseVerdict [

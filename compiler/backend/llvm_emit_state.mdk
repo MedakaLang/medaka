@@ -183,7 +183,7 @@ public export data Emit = Emit {
   -- each top-level value binding's stamped type, by name
   globalTys : OrdMap LTy,
   lams : Ref (List String),
-  entryAllocas : Ref (List String),
+  entryLines : Ref (List String),
   implEntries : Ref (List CImplEntry),
   implGroups : Ref (List ImplGroup),
   -- the defined arity of every top-level binding, constructor and impl entry of

@@ -1,5 +1,5 @@
 # META
-source_lines=2354
+source_lines=2356
 stages=DESUGAR,MARK
 # SOURCE
 import types.tc_drive.{
@@ -419,6 +419,8 @@ checkedGuardWarnings resErrs oracleDecls checked =
 
 -- The spelling of the constructor occurrence [e] rejects.
 rejectedCtorSpelling : ResError -> List String
+rejectedCtorSpelling (Within _ e) = rejectedCtorSpelling e
+rejectedCtorSpelling (TypeAsValue n _ _) = [n]
 rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
@@ -2452,6 +2454,8 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExhaustWarning"))))))
 (DFunDef false "checkedGuardWarnings" ((PVar "resErrs") (PVar "oracleDecls") (PVar "checked")) (EBlock (DoLet false false (PVar "rejected") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "rejectedCtorSpelling")) (EVar "resErrs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "rejected")))) (EVar "oracleDecls")) (EVar "checked")))))
 (DTypeSig false "rejectedCtorSpelling" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "rejectedCtorSpelling" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "rejectedCtorSpelling") (EVar "e")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "TypeAsValue" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
@@ -2824,6 +2828,8 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExhaustWarning"))))))
 (DFunDef false "checkedGuardWarnings" ((PVar "resErrs") (PVar "oracleDecls") (PVar "checked")) (EBlock (DoLet false false (PVar "rejected") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "rejectedCtorSpelling")) (EVar "resErrs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "rejected")))) (EVar "oracleDecls")) (EVar "checked")))))
 (DTypeSig false "rejectedCtorSpelling" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "rejectedCtorSpelling" ((PCon "Within" PWild (PVar "e"))) (EApp (EVar "rejectedCtorSpelling") (EVar "e")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "TypeAsValue" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))

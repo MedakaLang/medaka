@@ -63,14 +63,23 @@ export function siteHeader({ root, repoRoot, here = null, search = true }) {
     return `<li><a href="${escapeHtml(item.url ?? root + item.path)}"${current}>${item.label}</a></li>`;
   }).join('\n');
   // An ordinary form that requests /search?q=…; it needs no script here.
-  const searchForm = (id) => (!search ? '' : `<form class="site-search" role="search" action="${root}search" method="get">
-<label class="visually-hidden" for="${id}">Search the documentation</label>
-<input type="search" id="${id}" name="q" autocomplete="off" autocapitalize="none" spellcheck="false">
+  const searchForm = !search ? '' : `<form class="site-search" role="search" action="${root}search" method="get">
+<label class="visually-hidden" for="site-search">Search the documentation</label>
+<input type="search" id="site-search" name="q" autocomplete="off" autocapitalize="none" spellcheck="false">
 <button type="submit">Search</button>
 </form>
-`);
-  // The list and the form are there twice, in the row and in a menu, and the
-  // stylesheet shows one of each: a closed <details> cannot be opened from a stylesheet.
+`;
+  const themeControl = (id) => `<div class="theme-control" hidden>
+<label class="visually-hidden" for="${id}">Theme</label>
+<select id="${id}">
+<option value="system">System theme</option>
+<option value="light">Light theme</option>
+<option value="dark">Dark theme</option>
+</select>
+</div>`;
+  // The list and the theme control are there twice, in the row and in a menu, and
+  // the stylesheet shows one of each: a closed <details> cannot be opened from a
+  // stylesheet.
   return `<header class="site-nav">
 <a class="site-home" href="${root}"><img src="${root}favicon.svg" alt="" width="24" height="24"><span>Medaka</span></a>
 <nav class="site-nav-links" aria-label="Site">
@@ -79,22 +88,16 @@ ${items}
 </ul>
 </nav>
 <div class="site-nav-tools">
-${searchForm('site-search')}<div class="theme-control" hidden>
-<label class="visually-hidden" for="theme-select">Theme</label>
-<select id="theme-select">
-<option value="system">System theme</option>
-<option value="light">Light theme</option>
-<option value="dark">Dark theme</option>
-</select>
-</div>
+${searchForm}${themeControl('theme-select')}
 <details class="site-nav-menu">
 <summary>Menu</summary>
 <div class="site-menu-panel">
-${searchForm('site-search-menu')}<nav aria-label="Site">
+<nav aria-label="Site">
 <ul>
 ${items}
 </ul>
 </nav>
+${themeControl('theme-select-menu')}
 </div>
 </details>
 </div>
@@ -128,11 +131,13 @@ export function siteFooter({ stamp, sourceUrl, markdownHref, about = 'Medaka is 
   const links = [
     sourceUrl && `<a href="${escapeHtml(sourceUrl)}">View source on GitHub</a>`,
     markdownHref && `<a href="${escapeHtml(markdownHref)}">Read as Markdown</a>`,
+    `<a href="${REPO}/blob/main/LICENSE">Apache-2.0 license</a>`,
+    `<a href="${REPO}/issues/new">Report a problem</a>`,
   ].filter(Boolean);
   const built = !stamp ? '' :
     `<p>${about} version ${escapeHtml(stamp.version)} at commit `
     + `<a href="${REPO}/commit/${stamp.commit}"><code>${stamp.commit.slice(0, 10)}</code></a>, `
     + `<time datetime="${stamp.date}">${longDate(stamp.date)}</time>.</p>\n`;
   return `<footer class="site-footer">\n<div>\n${built}`
-    + (links.length ? `<p>${links.join(' · ')}</p>\n` : '') + `</div>\n</footer>`;
+    + `<p>${links.join(' · ')}</p>\n</div>\n</footer>`;
 }

@@ -1,4 +1,6 @@
-import frontend.lex_token.{Token(..), isBracketCloseTok, isLayoutTok, peekTok}
+import frontend.lex_token.{
+  Token(..), isCloseDelim, isLayoutTok, isOpenDelim, peekTok
+}
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
 import support.source_index.{offsetToLineColFast}
 
@@ -7,10 +9,11 @@ data HintInput = {
   hintOffsets : Array (Int, Int),
   hintLines : Array Int,
 }
-data HintEnv = { hintInput : HintInput, hintAnchor : Int, hintColumn : Int }
-data IslandEvidence = NoIsland | IslandNoArrow | IslandArrow
 
--- A bounded evidence scan for a conditional diagnostic, never a grammar.
+-- Whether the lines from the arm at [armPos] continue the scrutinee of the `match` at
+-- [matchPos], by what a token scan can show: the arm's line has no arrow, and a later
+-- line, no deeper than it and still under the `match`, is an arm.  A bounded evidence
+-- scan for a conditional diagnostic, never a grammar.
 export
 matchContinuationHint : Array Token ->
   Array (Int, Int) ->
@@ -33,9 +36,18 @@ matchContinuationHint toks offs lines matchPos armPos =
       HintInput { hintTokens = toks, hintOffsets = offs, hintLines = lines }
     let (header, left) = matchHeaderStart input lineStart matchPos 4088
     let anchor = matchHeaderAnchor input header matchPos matchCol
-    do
-      col <- anchor
-      matchCandidate input armPos col left
+    let armCol = columnAt input armPos
+    if armAfterScrutinee input anchor armCol armPos left then
+      Some MatchContinuationHint
+    else
+      None
+
+columnAt : HintInput -> Int -> Int
+columnAt input i =
+  arrayGetUnsafe i input.hintOffsets
+    |> fst
+    |> offsetToLineColFast input.hintLines
+    |> snd
 
 matchHeaderStart : HintInput -> Int -> Int -> Int -> (Int, Int)
 matchHeaderStart input start i0 left0 = go i0 left0
@@ -47,13 +59,16 @@ matchHeaderStart input start i0 left0 = go i0 left0
       | isLayoutTok (peekTok input.hintTokens (i - 1)) = (i, left - 1)
       | otherwise = go (i - 1) (left - 1)
 
-matchHeaderAnchor : HintInput -> Int -> Int -> Int -> Option Int
-matchHeaderAnchor input header matchPos matchCol =
-  if header == matchPos then
-    Some matchCol
-  else match peekTok input.hintTokens header
-    TLet => matchHeaderBinding input (header + 1) matchPos
-    _ => None
+-- The column every arm of the `match` stands right of: that of the name a `let` on
+-- its line binds to it, else that of the line.
+matchHeaderAnchor : HintInput -> Int -> Int -> Int -> Int
+matchHeaderAnchor input header matchPos matchCol
+  | header == matchPos = matchCol
+  | peekTok input.hintTokens header == TLet =
+    optionOrElse
+      (_ => columnAt input header)
+      (matchHeaderBinding input (header + 1) matchPos)
+  | otherwise = columnAt input header
 
 matchHeaderBinding : HintInput -> Int -> Int -> Option Int
 matchHeaderBinding input i matchPos =
@@ -62,151 +77,49 @@ matchHeaderBinding input i matchPos =
     TIdent _ =>
       if namePos + 2 == matchPos
         && peekTok input.hintTokens (namePos + 1) == TEqual then
-        arrayGetUnsafe namePos input.hintOffsets
-          |> fst
-          |> offsetToLineColFast input.hintLines
-          |> snd
-          |> Some
+        Some (columnAt input namePos)
       else
         None
     _ => None
 
-matchCandidate : HintInput -> Int -> Int -> Int -> Option ParseDiagnosticKind
-matchCandidate input i anchor left =
-  let (_, col) =
-    offsetToLineColFast
-      input.hintLines
-      (fst (arrayGetUnsafe i input.hintOffsets))
-  let env = HintEnv { hintInput = input, hintAnchor = anchor, hintColumn = col }
-  matchCandidateGo env i left [] 0 NoIsland
+-- Walks the logical lines from [start], [onArm] while it is on the first of them.
+-- Layout inside brackets separates no lines of the `match`.
+armAfterScrutinee : HintInput -> Int -> Int -> Int -> Int -> Bool
+armAfterScrutinee input anchor armCol start left0 = go start left0 [] True
+  where
+    toks = input.hintTokens
+    go i left stack onArm
+      | left <= 0
+        || i >= arrayLength toks
+        || i >= arrayLength input.hintOffsets = False
+      | otherwise = match (stack, peekTok toks i)
+        (_, TEof | TLexError _) => False
+        ([], t) if isLayoutTok t =>
+          let next = i + 1
+          isLayoutTok (peekTok toks next) && go next (left - 1) [] onArm
+            || not (isLayoutTok (peekTok toks next))
+              && continuesMatch next
+              && go next (left - 1) [] False
+        ([], TFatArrow) => not onArm
+        ([], TArrow | TEqual | TLArrow) => False
+        ([], TPipe) if onArm => False
+        (_, t) if isOpenDelim t => go (i + 1) (left - 1) (t :: stack) onArm
+        (_, t) if isCloseDelim t => match stack
+          open :: rest if closes open t => go (i + 1) (left - 1) rest onArm
+          _ => False
+        _ => go (i + 1) (left - 1) stack onArm
+    -- A line that starts with a guard, an alternative or the arrow belongs to the
+    -- pattern above it, which has messages of its own.
+    continuesMatch i =
+      i < arrayLength input.hintOffsets
+        && not (elem (peekTok toks i) [TPipe, TIf, TFatArrow])
+        && columnAt input i > anchor
+        && columnAt input i <= armCol
 
-matchCandidateGo : HintEnv ->
-  Int ->
-  Int ->
-  List Token ->
-  Int ->
-  IslandEvidence ->
-  Option ParseDiagnosticKind
-matchCandidateGo env i left stack depth evidence
-  | left <= 0 || i >= arrayLength env.hintInput.hintTokens = None
-  | otherwise =
-    let raw = peekTok env.hintInput.hintTokens i
-    let t = if raw == TLBracketTight then TLBracket else raw
-    match (stack, t)
-      ([], TDedent) =>
-        if depth == 0
-          && (match evidence
-            IslandArrow => True
-            _ => False) then
-          matchFollowing env (i + 1) (left - 1)
-        else
-          None
-      ([], TLParen) =>
-        let next = match evidence
-          NoIsland => IslandNoArrow
-          _ => evidence
-        matchCandidateGo env (i + 1) (left - 1) [TRParen] depth next
-      ([], TNewline) =>
-        matchCandidateGo env (i + 1) (left - 1) [] depth evidence
-      ([], _) => None
-      (_, TEof) => None
-      (_, TLexError _) => None
-      (_, TLArray) => None
-      (_, TRArray) => None
-      (_, TDotLBrace) => None
-      (_, TIndent) =>
-        matchCandidateGo env (i + 1) (left - 1) stack (depth + 1) evidence
-      (_, TDedent) =>
-        if depth <= 0 then
-          None
-        else
-          matchCandidateGo env (i + 1) (left - 1) stack (depth - 1) evidence
-      (_, TLParen) =>
-        matchCandidateGo
-          env
-          (i + 1)
-          (left - 1)
-          (TRParen :: stack)
-          depth
-          evidence
-      (_, TLBracket) =>
-        matchCandidateGo
-          env
-          (i + 1)
-          (left - 1)
-          (TRBracket :: stack)
-          depth
-          evidence
-      (_, TLBrace) =>
-        matchCandidateGo
-          env
-          (i + 1)
-          (left - 1)
-          (TRBrace :: stack)
-          depth
-          evidence
-      (top :: rest, _) if isBracketCloseTok t =>
-        if top == t then
-          matchCandidateGo env (i + 1) (left - 1) rest depth evidence
-        else
-          None
-      (_, _) =>
-        let next =
-          if t == TFatArrow || t == TArrow then IslandArrow else evidence
-        matchCandidateGo env (i + 1) (left - 1) stack depth next
-
-matchFollowing : HintEnv -> Int -> Int -> Option ParseDiagnosticKind
-matchFollowing env i left =
-  let input = env.hintInput
-  if left <= 0
-    || i >= arrayLength input.hintTokens
-    || i >= arrayLength input.hintOffsets then
-    None
-  else if peekTok input.hintTokens i == TNewline then
-    matchFollowing env (i + 1) (left - 1)
-  else
-    let (_, nextCol) =
-      offsetToLineColFast
-        input.hintLines
-        (fst (arrayGetUnsafe i input.hintOffsets))
-    if nextCol <= env.hintAnchor
-      || nextCol >= env.hintColumn
-      || peekTok input.hintTokens i == TFatArrow then
-      None
-    else
-      matchFollowingGo input.hintTokens i left []
-
-matchFollowingGo : Array Token ->
-  Int ->
-  Int ->
-  List Token ->
-  Option ParseDiagnosticKind
-matchFollowingGo toks i left stack =
-  if left <= 0 || i >= arrayLength toks then
-    None
-  else
-    let raw = peekTok toks i
-    let t = if raw == TLBracketTight then TLBracket else raw
-    match (stack, t)
-      ([], TFatArrow) => Some MatchContinuationHint
-      ([], TEqual) => None
-      ([], TLArrow) => None
-      ([], TArrow) => None
-      ([], TNewline) => None
-      ([], TDedent) => None
-      ([], TIndent) => None
-      (_, TEof) => None
-      (_, TLexError _) => None
-      (_, TLArray) => None
-      (_, TRArray) => None
-      (_, TDotLBrace) => None
-      (_, TLParen) =>
-        matchFollowingGo toks (i + 1) (left - 1) (TRParen :: stack)
-      (_, TLBracket) =>
-        matchFollowingGo toks (i + 1) (left - 1) (TRBracket :: stack)
-      (_, TLBrace) =>
-        matchFollowingGo toks (i + 1) (left - 1) (TRBrace :: stack)
-      (top :: rest, _) if isBracketCloseTok t =>
-        if top == t then matchFollowingGo toks (i + 1) (left - 1) rest else None
-      ([], _) if isBracketCloseTok t => None
-      (_, _) => matchFollowingGo toks (i + 1) (left - 1) stack
+closes : Token -> Token -> Bool
+closes TLParen TRParen = True
+closes TLBracket TRBracket = True
+closes TLBracketTight TRBracket = True
+closes TLArray TRArray = True
+closes TLBrace TRBrace = True
+closes _ _ = False

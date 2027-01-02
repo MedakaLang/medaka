@@ -35,7 +35,6 @@ public export data BuildPaths = BuildPaths {
 --              wasm target has no such object and ignores it.
 --   boExtraRoots = search roots after the entry's own; the engine entries only
 --              (`runBuildNativeRoots`, `runBuildWasmRoots`).
---   boStrictEmit = `MEDAKA_STRICT=1` for the emitter child; the engine entries only.
 --   boProfile = which clang flags the link takes; native only.
 --   boRealTarget = the sibling target a synthesized test entry drives, handed to the emitter
 --              child; the engine entries only.
@@ -56,7 +55,6 @@ public export data BuildOptions = BuildOptions {
   boQuietEmit : Bool,
   boStamp : Bool,
   boExtraRoots : List String,
-  boStrictEmit : Bool,
   boProfile : BuildProfile,
   boRealTarget : Option String,
   boStandIns : Option String,
@@ -82,7 +80,6 @@ defaultBuildOptions = BuildOptions {
   boQuietEmit = False,
   boStamp = False,
   boExtraRoots = [],
-  boStrictEmit = False,
   boProfile = BuildNormal,
   boRealTarget = None,
   boStandIns = None,
@@ -105,11 +102,7 @@ probeBuildPaths input out =
     bpOut = out,
   }
 
--- What `medaka test`'s compiled engines ask for: a probe link, with the child's
--- staleness check strict.
+-- What `medaka test`'s compiled engines ask for: a probe link.
 export
 probeBuildOptions : BuildOptions
-probeBuildOptions = { defaultBuildOptions |
-  boStrictEmit = True,
-  boProfile = BuildProbe,
-}
+probeBuildOptions = { defaultBuildOptions | boProfile = BuildProbe }

@@ -1,5 +1,5 @@
 # META
-source_lines=2523
+source_lines=2548
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -102,6 +102,7 @@ import support.util.{
   lenKey,
   listLen,
   isEmptyL,
+  isNonEmptyL,
   minI,
   orElseOpt,
   reverseL,
@@ -538,6 +539,30 @@ spineArgs t = go t []
     go m acc = match peelQual m
       TApp f a => go f (a :: acc)
       _ => acc
+
+-- The pairs of types, one of a place in [a] and one of the same place in [b], at which
+-- the two differ whatever their variables become: two heads that clash, found through
+-- arrows and through the arguments of one head.  Rows and authorities are not compared.
+export
+clashes : Mono -> Mono -> List (Mono, Mono)
+clashes a b = match (peelQual a, peelQual b)
+  (TFun d1 _ r1, TFun d2 _ r2) => clashes d1 d2 ++ clashes r1 r2
+  (x, y) =>
+    if headsClash x y then
+      [(x, y)]
+    else if isSome (concreteSpineHead x) && isSome (concreteSpineHead y) then
+      let (xs, ys) = (spineArgs x, spineArgs y)
+      if listLen xs == listLen ys then
+        flatMap ((s, t) => clashes s t) (zip xs ys)
+      else
+        []
+    else
+      []
+
+-- Whether nothing makes the two types one.
+export
+typesClash : Mono -> Mono -> Bool
+typesClash a b = isNonEmptyL (clashes a b)
 
 concreteSpineHead : Mono -> Option Mono
 concreteSpineHead m = match peelQual m
@@ -2541,7 +2566,7 @@ rowKeyNaming nameOf row =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "eqStr" false) (mem "filterList" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "isEmptyL" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "eqStr" false) (mem "filterList" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyIdent" false) (mem "headKeyOfCon" false) (mem "headKeyTag" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "funHeadTag" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "authorityParamSubst" false))))
@@ -2654,6 +2679,10 @@ rowKeyNaming nameOf row =
 (DFunDef false "headsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "False")) (arm (POr (PTuple (PCon "TFun" PWild PWild PWild) (PVar "other")) (PTuple (PVar "other") (PCon "TFun" PWild PWild PWild))) () (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "other")))) (arm PWild () (EApp (EApp (EVar "spineHeadsClash") (EVar "a")) (EVar "b")))))
 (DTypeSig true "spineArgs" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono"))))
 (DFunDef false "spineArgs" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "m") (PVar "acc")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "go") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "acc")))) (arm PWild () (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
+(DTypeSig true "clashes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))))))
+(DFunDef false "clashes" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TFun" (PVar "d1") PWild (PVar "r1")) (PCon "TFun" (PVar "d2") PWild (PVar "r2"))) () (EBinOp "++" (EApp (EApp (EVar "clashes") (EVar "d1")) (EVar "d2")) (EApp (EApp (EVar "clashes") (EVar "r1")) (EVar "r2")))) (arm (PTuple (PVar "x") (PVar "y")) () (EIf (EApp (EApp (EVar "headsClash") (EVar "x")) (EVar "y")) (EListLit (ETuple (EVar "x") (EVar "y"))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "x"))) (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "y")))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (ETuple (EApp (EVar "spineArgs") (EVar "x")) (EApp (EVar "spineArgs") (EVar "y")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "s") (PVar "t"))) (EApp (EApp (EVar "clashes") (EVar "s")) (EVar "t")))) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))) (EListLit)))) (EListLit))))))
+(DTypeSig true "typesClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "typesClash" ((PVar "a") (PVar "b")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "clashes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
 (DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PAs "head" (PCon "TCon" PWild PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm (PAs "head" (PCon "TRigid" PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))
@@ -3188,7 +3217,7 @@ rowKeyNaming nameOf row =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "eqStr" false) (mem "filterList" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "isEmptyL" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "eqStr" false) (mem "filterList" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "minI" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyIdent" false) (mem "headKeyOfCon" false) (mem "headKeyTag" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "funHeadTag" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "authorityParamSubst" false))))
@@ -3301,6 +3330,10 @@ rowKeyNaming nameOf row =
 (DFunDef false "headsClash" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "False")) (arm (POr (PTuple (PCon "TFun" PWild PWild PWild) (PVar "other")) (PTuple (PVar "other") (PCon "TFun" PWild PWild PWild))) () (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "other")))) (arm PWild () (EApp (EApp (EVar "spineHeadsClash") (EVar "a")) (EVar "b")))))
 (DTypeSig true "spineArgs" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono"))))
 (DFunDef false "spineArgs" ((PVar "t")) (ELetGroup ((lgb "go" (clause ((PVar "m") (PVar "acc")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "go") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "acc")))) (arm PWild () (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "t")) (EListLit))))
+(DTypeSig true "clashes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))))))
+(DFunDef false "clashes" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "a")) (EApp (EVar "peelQual") (EVar "b"))) (arm (PTuple (PCon "TFun" (PVar "d1") PWild (PVar "r1")) (PCon "TFun" (PVar "d2") PWild (PVar "r2"))) () (EBinOp "++" (EApp (EApp (EVar "clashes") (EVar "d1")) (EVar "d2")) (EApp (EApp (EVar "clashes") (EVar "r1")) (EVar "r2")))) (arm (PTuple (PVar "x") (PVar "y")) () (EIf (EApp (EApp (EVar "headsClash") (EVar "x")) (EVar "y")) (EListLit (ETuple (EVar "x") (EVar "y"))) (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "x"))) (EApp (EVar "isSome") (EApp (EVar "concreteSpineHead") (EVar "y")))) (EBlock (DoLet false false (PTuple (PVar "xs") (PVar "ys")) (ETuple (EApp (EVar "spineArgs") (EVar "x")) (EApp (EVar "spineArgs") (EVar "y")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "s") (PVar "t"))) (EApp (EApp (EVar "clashes") (EVar "s")) (EVar "t")))) (EApp (EApp (EVar "zip") (EVar "xs")) (EVar "ys"))) (EListLit)))) (EListLit))))))
+(DTypeSig true "typesClash" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "typesClash" ((PVar "a") (PVar "b")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "clashes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "concreteSpineHead" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
 (DFunDef false "concreteSpineHead" ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "f") PWild) () (EApp (EVar "concreteSpineHead") (EVar "f"))) (arm (PAs "head" (PCon "TCon" PWild PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm (PAs "head" (PCon "TRigid" PWild)) () (EApp (EVar "Some") (EVar "head"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "rigidOrConName" (TyFun (TyCon "Mono") (TyCon "String")))

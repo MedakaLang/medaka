@@ -631,12 +631,17 @@ have completed and its remaining arguments exactly fill a native closure.
 C-only vectors, older images and calls with pending representation conversions
 retain their ordinary call behavior.
 
-Non-tail native calls with more than eight operands use an internal, typed C-ABI
-bridge marked `noinline`. LLVM's AArch64 backend can reload caller spills before
-correcting the callee-pop stack adjustment of a wide `tailcc` call. The bridge has
-no live work after its native call except returning the result, and the surrounding
-caller uses ordinary C stack cleanup. The shared runtime vector adapters are also
-non-inlined direct-return bridges. Exact `musttail` transfers do not need this path.
+No native call passes an argument on the stack (`compiler/backend/llvm_word_places.mdk`).
+The first six integer words keep their registers, the next ones travel as `double`s of
+the same bits in the eight floating-point registers, and what is left travels in a heap
+cell whose word takes the sixth integer register. LLVM's code for `tailcc` calls with
+stack arguments is not dependable: clang 22 for x86-64 treats every `musttail` one as a
+sibling call, so it neither writes the callee's stack arguments nor corrects the amount
+the callee pops, and the AArch64 backend can reload caller spills before correcting that
+amount after a call that is not a tail call. This placement is between native code
+only, and the vector entries the C runtime calls do not change with it. It is part of
+the ABI version all the same (6; earlier versions passed stack arguments), because an
+object of one placement must not link with an object of another. The shared runtime vector adapters are non-inlined direct-return bridges.
 
 Versioned runtime and
 program symbols make the compatibility check bidirectional: new code rejects an

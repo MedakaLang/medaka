@@ -1,5 +1,5 @@
 # META
-source_lines=2424
+source_lines=2442
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_exprs.mdk - the grammar of expressions, statements,
@@ -31,7 +31,7 @@ import frontend.ast.{
 import frontend.lexer.{Token(..), isThenTok}
 import frontend.lex_token.{
   isBracketCloseTok, isBracketOpenTok, isCloseDelim, isDeferTok, isEqualTok,
-  isLineEndTok
+  isLayoutTok, isLineEndTok, isTUpperTok
 }
 import support.util.{reverseL, joinWith}
 import list.{last}
@@ -1640,23 +1640,41 @@ armsAfterFirst matchPos = defer
 
 parseArm : Int -> Parser Arm
 parseArm matchPos = ParserE (ctx pos => match runPWith ctx parseArmPat pos
-  POk pat q => runPWith ctx (parseArmRest pos pat) q
+  POk pat q => match runPWith ctx (parseArmRest pos pat) q
+    PFatal (FailProblem ExpectedMatchArrow) at =>
+      let hint =
+        if isAppliedCtorAt (contextTokens ctx) pos then
+          None
+        else
+          scrutineeHint ctx matchPos pos
+      match hint
+        Some kind => PFatal (FailProblem kind) pos
+        None => PFatal (FailProblem ExpectedMatchArrow) at
+    r => r
   PFatal f q => PFatal f q
   PErr _ _ =>
-    let hint =
-      if contextHasTab ctx then
-        None
-      else
-        matchContinuationHint
-          (contextTokens ctx)
-          (contextOffsets ctx)
-          (contextLineStarts ctx)
-          matchPos
-          pos
     let kind = match peekTok (contextTokens ctx) pos
       TLBrace => GenericParse recordNeedsCtorMsg
-      _ => optionOr ExpectedMatchArm hint
+      _ => optionOr ExpectedMatchArm (scrutineeHint ctx matchPos pos)
     PFatal (FailProblem kind) pos)
+
+scrutineeHint : ParseContext -> Int -> Int -> Option ParseDiagnosticKind
+scrutineeHint ctx matchPos pos =
+  if contextHasTab ctx then
+    None
+  else
+    matchContinuationHint
+      (contextTokens ctx)
+      (contextOffsets ctx)
+      (contextLineStarts ctx)
+      matchPos
+      pos
+
+-- `Some n` with no arrow after it is an arm that lacks one.  As an argument of the
+-- scrutinee it would be in parentheses.
+isAppliedCtorAt : Array Token -> Int -> Bool
+isAppliedCtorAt toks pos =
+  isTUpperTok (peekTok toks pos) && not (isLayoutTok (peekTok toks (pos + 1)))
 
 parseArmRest : Int -> Pat -> Parser Arm
 parseArmRest p pat = defer
@@ -2436,7 +2454,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLayoutTok" false) (mem "isLineEndTok" false) (mem "isTUpperTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
@@ -2941,7 +2959,11 @@ fieldPathExtend None _ = None
 (DTypeSig false "armsAfterFirst" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Arm")))))
 (DFunDef false "armsAfterFirst" ((PVar "matchPos")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (EVar "TWhere")) (EApp (EVar "deferPure") (EListLit)) (EApp (EVar "armsLoop") (EVar "matchPos"))))))
 (DTypeSig false "parseArm" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyCon "Arm"))))
-(DFunDef false "parseArm" ((PVar "matchPos")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseArmPat")) (EVar "pos")) (arm (PCon "POk" (PVar "pat") (PVar "q")) () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseArmRest") (EVar "pos")) (EVar "pat"))) (EVar "q"))) (arm (PCon "PFatal" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PCon "PErr" PWild PWild) () (EBlock (DoLet false false (PVar "hint") (EIf (EApp (EVar "contextHasTab") (EVar "ctx")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "matchContinuationHint") (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EVar "matchPos")) (EVar "pos")))) (DoLet false false (PVar "kind") (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TLBrace") () (EApp (EVar "GenericParse") (EVar "recordNeedsCtorMsg"))) (arm PWild () (EApp (EApp (EVar "optionOr") (EVar "ExpectedMatchArm")) (EVar "hint"))))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos")))))))))
+(DFunDef false "parseArm" ((PVar "matchPos")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseArmPat")) (EVar "pos")) (arm (PCon "POk" (PVar "pat") (PVar "q")) () (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseArmRest") (EVar "pos")) (EVar "pat"))) (EVar "q")) (arm (PCon "PFatal" (PCon "FailProblem" (PCon "ExpectedMatchArrow")) (PVar "at")) () (EBlock (DoLet false false (PVar "hint") (EIf (EApp (EApp (EVar "isAppliedCtorAt") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (EVar "None") (EApp (EApp (EApp (EVar "scrutineeHint") (EVar "ctx")) (EVar "matchPos")) (EVar "pos")))) (DoExpr (EMatch (EVar "hint") (arm (PCon "Some" (PVar "kind")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos"))) (arm (PCon "None") () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "ExpectedMatchArrow"))) (EVar "at"))))))) (arm (PVar "r") () (EVar "r")))) (arm (PCon "PFatal" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PCon "PErr" PWild PWild) () (EBlock (DoLet false false (PVar "kind") (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TLBrace") () (EApp (EVar "GenericParse") (EVar "recordNeedsCtorMsg"))) (arm PWild () (EApp (EApp (EVar "optionOr") (EVar "ExpectedMatchArm")) (EApp (EApp (EApp (EVar "scrutineeHint") (EVar "ctx")) (EVar "matchPos")) (EVar "pos")))))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos")))))))))
+(DTypeSig false "scrutineeHint" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))
+(DFunDef false "scrutineeHint" ((PVar "ctx") (PVar "matchPos") (PVar "pos")) (EIf (EApp (EVar "contextHasTab") (EVar "ctx")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "matchContinuationHint") (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EVar "matchPos")) (EVar "pos"))))
+(DTypeSig false "isAppliedCtorAt" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "isAppliedCtorAt" ((PVar "toks") (PVar "pos")) (EBinOp "&&" (EApp (EVar "isTUpperTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos"))) (EApp (EVar "not") (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))))
 (DTypeSig false "parseArmRest" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Arm")))))
 (DFunDef false "parseArmRest" ((PVar "p") (PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EVar "armGuardOpt")) (ELam ((PVar "guards")) (EApp (EApp (EVar "$core.deferThen") (EVar "matchArrow")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "matchBody")) (ELam ((PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 0))) (EVar "p"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EVar "guards")) (EVar "body"))))))))))))
 (DTypeSig false "matchArrow" (TyApp (TyCon "Parser") (TyCon "Unit")))
@@ -3166,7 +3188,7 @@ fieldPathExtend None _ = None
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLayoutTok" false) (mem "isLineEndTok" false) (mem "isTUpperTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
@@ -3671,7 +3693,11 @@ fieldPathExtend None _ = None
 (DTypeSig false "armsAfterFirst" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Arm")))))
 (DFunDef false "armsAfterFirst" ((PVar "matchPos")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EIf (EBinOp "==" (EVar "t") (EVar "TWhere")) (EApp (EMethodRef "deferPure") (EListLit)) (EApp (EVar "armsLoop") (EVar "matchPos"))))))
 (DTypeSig false "parseArm" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyCon "Arm"))))
-(DFunDef false "parseArm" ((PVar "matchPos")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseArmPat")) (EVar "pos")) (arm (PCon "POk" (PVar "pat") (PVar "q")) () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseArmRest") (EVar "pos")) (EVar "pat"))) (EVar "q"))) (arm (PCon "PFatal" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PCon "PErr" PWild PWild) () (EBlock (DoLet false false (PVar "hint") (EIf (EApp (EVar "contextHasTab") (EVar "ctx")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "matchContinuationHint") (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EVar "matchPos")) (EVar "pos")))) (DoLet false false (PVar "kind") (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TLBrace") () (EApp (EVar "GenericParse") (EVar "recordNeedsCtorMsg"))) (arm PWild () (EApp (EApp (EVar "optionOr") (EVar "ExpectedMatchArm")) (EVar "hint"))))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos")))))))))
+(DFunDef false "parseArm" ((PVar "matchPos")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseArmPat")) (EVar "pos")) (arm (PCon "POk" (PVar "pat") (PVar "q")) () (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseArmRest") (EVar "pos")) (EVar "pat"))) (EVar "q")) (arm (PCon "PFatal" (PCon "FailProblem" (PCon "ExpectedMatchArrow")) (PVar "at")) () (EBlock (DoLet false false (PVar "hint") (EIf (EApp (EApp (EVar "isAppliedCtorAt") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (EVar "None") (EApp (EApp (EApp (EVar "scrutineeHint") (EVar "ctx")) (EVar "matchPos")) (EVar "pos")))) (DoExpr (EMatch (EVar "hint") (arm (PCon "Some" (PVar "kind")) () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos"))) (arm (PCon "None") () (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "ExpectedMatchArrow"))) (EVar "at"))))))) (arm (PVar "r") () (EVar "r")))) (arm (PCon "PFatal" (PVar "f") (PVar "q")) () (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "q"))) (arm (PCon "PErr" PWild PWild) () (EBlock (DoLet false false (PVar "kind") (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TLBrace") () (EApp (EVar "GenericParse") (EVar "recordNeedsCtorMsg"))) (arm PWild () (EApp (EApp (EVar "optionOr") (EVar "ExpectedMatchArm")) (EApp (EApp (EApp (EVar "scrutineeHint") (EVar "ctx")) (EVar "matchPos")) (EVar "pos")))))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "FailProblem") (EVar "kind"))) (EVar "pos")))))))))
+(DTypeSig false "scrutineeHint" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ParseDiagnosticKind"))))))
+(DFunDef false "scrutineeHint" ((PVar "ctx") (PVar "matchPos") (PVar "pos")) (EIf (EApp (EVar "contextHasTab") (EVar "ctx")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "matchContinuationHint") (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EVar "matchPos")) (EVar "pos"))))
+(DTypeSig false "isAppliedCtorAt" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "isAppliedCtorAt" ((PVar "toks") (PVar "pos")) (EBinOp "&&" (EApp (EVar "isTUpperTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos"))) (EApp (EVar "not") (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))))
 (DTypeSig false "parseArmRest" (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Arm")))))
 (DFunDef false "parseArmRest" ((PVar "p") (PVar "pat")) (EApp (EApp (EVar "$core.deferThen") (EVar "armGuardOpt")) (ELam ((PVar "guards")) (EApp (EApp (EVar "$core.deferThen") (EVar "matchArrow")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "matchBody")) (ELam ((PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 0))) (EVar "p"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EVar "guards")) (EVar "body"))))))))))))
 (DTypeSig false "matchArrow" (TyApp (TyCon "Parser") (TyCon "Unit")))

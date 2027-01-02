@@ -1,5 +1,5 @@
 # META
-source_lines=72
+source_lines=71
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-double-reverse: `reverse (reverse x)` is `x`. Drop the double reversal.
@@ -58,8 +58,7 @@ rule =
 
 -- ── rule: double-reverse ──────────────────────────────────────────────────────
 -- `reverse (reverse x)` → `x` (`reverse` is an involution).  Both `reverse`
--- heads must be `list`'s: another `reverse` need not be an involution, and its fix is
--- withheld.
+-- heads must be `list`'s: another `reverse` need not be an involution.
 export
 hintRows : List HintRow
 hintRows = [

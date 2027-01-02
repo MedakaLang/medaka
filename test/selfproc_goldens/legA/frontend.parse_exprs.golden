@@ -107,6 +107,7 @@ interpOpenFor : Token -> ParserE <> String
 interpOpenStr : ParserE <> String
 interpRest : ParserE <> (List InterpPart)
 interpRestFor : Expr -> Token -> ParserE <> (List InterpPart)
+isAppliedCtorAt : Array Token -> Int -> Bool
 isFatArrowTok : Token -> Bool
 isLArrowTok : Token -> Bool
 isNestTooDeep : PFail -> Bool
@@ -230,6 +231,7 @@ recordFieldValue : Loc -> String -> List String -> Token -> ParserE <> Expr
 recordUpdateBar : Token -> ParserE <> Unit
 recordUpdateText : String -> List String -> String
 repeatedFieldMsg : String -> String
+scrutineeHint : ParseContext -> Int -> Int -> Option ParseDiagnosticKind
 sectionOpStr : Token -> Option String
 sectionTail : String -> Loc -> Token -> ParserE <> Expr
 sliceHi : Expr -> Expr -> Bool -> ParserE <> Expr

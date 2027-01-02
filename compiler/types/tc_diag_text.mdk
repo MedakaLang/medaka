@@ -26,6 +26,7 @@ import types.tc_mono.{
 import types.tc_bodies.{MethodBodyKind(..)}
 import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
+  isPreludeSpelling,
   authTermsSurface,
   EffAtomTy(..),
   EffParamTy(..),
@@ -735,6 +736,17 @@ constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
   "`\{app}` is a value whose type implements \{names}, and `\{plain}` is not"
 
+-- The help where a function given to [callee] returns `Unit` and the prelude has another
+-- function for that.
+export
+unitTwinText : String -> Option String
+unitTwinText callee =
+  if isPreludeSpelling "forEach" callee then
+    Some
+      "`forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`"
+  else
+    None
+
 -- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
 -- carries two conflicting module identities — i.e. exactly the mismatch this
@@ -775,6 +787,18 @@ exportedIntHelp n mid =
   let file = optionOr mid (last (split "/" mid))
   let bare = optionOr n (last (split "." n))
   "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
+
+-- The help for a call of [callee] whose function argument and the value beside it are in
+-- each other's place, [functionFirst] where the function belongs first.
+export
+swappedArgumentsHelp : Option String -> Bool -> String
+swappedArgumentsHelp callee functionFirst =
+  let order =
+    if functionFirst then
+      "the function before the value"
+    else
+      "the value before the function"
+  "\{option "this call" (n => "`\{n}`") callee} takes \{order}: these two arguments are in each other's place"
 
 -- The help for a clash at a use of the local [n], which keeps one type because
 -- evaluating its right-hand side performs.
@@ -834,6 +858,7 @@ arrayListHint a b
   | otherwise = None
 
 -- [t] is headed by the language's own type [name].
+export
 builtinHeadIs : String -> Mono -> Bool
 builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
 
@@ -1644,6 +1669,11 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+export
+joinedStatementText : String -> Int -> String
+joinedStatementText name line =
+  "`\{name}` on line \{intToString line} is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own"
+
 -- A callee name as a message spells it: a generated name is rendered by its role
 -- (the write behind `:=` is `setRef`), since the generated name itself is
 -- unspellable in source and so names nothing a reader can look up.
@@ -1707,6 +1737,12 @@ doBindArgHint True "Unit" =
 doBindArgHint False "Unit" =
   "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint _ argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
+
+-- The help where no statement of a `do` block is a `Thenable`.
+export
+plainDoHelp : String
+plainDoHelp =
+  "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
 -- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
@@ -2249,22 +2285,35 @@ effectEscapeMsg here name declared tail extras =
 -- The `help:` line of an effect that a binding performs beyond the closed
 -- row of its own signature.  [passed] is the row variable its arguments
 -- carry, which the written row must keep open for an argument the body runs.
+-- [indexed] is the type the signature returns where that type holds a row of its own,
+-- by its head and the row: labels written there are performed by running the value
+-- returned, not by the call that makes it.
 export
 signatureRowHelp : String ->
   String ->
   List Atom ->
   List Atom ->
   Option String ->
+  Option (String, String) ->
   String
-signatureRowHelp _ name [] extras None =
+signatureRowHelp _ name [] extras None (Some (head, row)) =
+  "`\{name}`'s signature declares no effects before its result: `\{row}` is what running the `\{head}` performs, and `<\{renderAtoms (atomsAsWritten extras)}>` is performed while making it; write `<\{renderAtoms (atomsAsWritten extras)}>` before the result type, or \{insideText head}, or leave the signature off"
+signatureRowHelp _ name [] extras None None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)}>` before its result type, or leave the signature off"
-signatureRowHelp _ name [] extras (Some row) =
+signatureRowHelp _ name [] extras (Some row) _ =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
-signatureRowHelp here name declared extras _ = match sharedLabel extras declared
-  Some (_, y) =>
-    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
-  None =>
-    "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+signatureRowHelp here name declared extras _ _ =
+  match sharedLabel extras declared
+    Some (_, y) =>
+      "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
+    None =>
+      "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
+-- How to perform an effect as part of the value returned, a [head].
+insideText : String -> String
+insideText "Async" =
+  "make the call a step of the `Async`, as in `liftIO (_ => ...)`"
+insideText head = "make the call inside the `\{head}`"
 
 -- What to do when a body performs the whole of a label that [declared] bounds: the
 -- value a call was given is one whose bound its type does not carry.

@@ -295,8 +295,8 @@ $ MEDAKA_PERF=1 medaka run --json panic2.mdk 2>&1 >/dev/null
 {"files":[{"file":"panic2.mdk","diagnostics":[{"code":"E-DIV-ZERO", … }]}]}
 
 $ MEDAKA_ROOT=/var/tmp/fakeroot medaka run --json panic2.mdk 2>&1 >/dev/null
-warning: this ./medaka was built from compiler source that differs from
-/var/tmp/fakeroot/compiler; rebuild with `make medaka`
+warning: this ./medaka was built from compiler or stdlib source that differs from
+/var/tmp/fakeroot; rebuild with `make medaka`
 {"files":[{"file":"panic2.mdk","diagnostics":[{"code":"E-DIV-ZERO", … }]}]}
 ```
 
@@ -313,7 +313,7 @@ $ MEDAKA_PERF=1 medaka run --json panic2.mdk 2>&1 >/dev/null
 {"files":[{"file":"panic2.mdk","diagnostics":[{"code":"E-DIV-ZERO", …}]}],"perf":["[perf] load\t0.036s\tpanic2.mdk","[perf] check\t0.065s\tpanic2.mdk"]}
 
 $ MEDAKA_ROOT=/tmp/fakeroot medaka run --json panic2.mdk 2>&1 >/dev/null
-{"files":[{"file":"panic2.mdk","diagnostics":[{"code":"E-DIV-ZERO", …}]}],"staleBinary":"warning: this ./medaka was built from compiler source that differs from /tmp/fakeroot/compiler; rebuild with `make medaka`"}
+{"files":[{"file":"panic2.mdk","diagnostics":[{"code":"E-DIV-ZERO", …}]}],"staleBinary":"warning: this ./medaka was built from compiler or stdlib source that differs from /tmp/fakeroot; rebuild with `make medaka`"}
 ```
 
 stderr now carries exactly one JSON document on both paths. (`MEDAKA_STRICT=1` combined with

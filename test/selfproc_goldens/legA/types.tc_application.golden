@@ -16,6 +16,9 @@ inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 isDoBindMethod : String -> Bool
 isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
+isPlainChain : TcEnv -> DoCtx -> Bool
+isPlainResult : Int -> Mono -> Bool
+joinedStatementHelp : Expr -> Option String
 noteDoStatement : DynCtx -> Unit
 plainParameters : List Pat -> Option (List String)
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit

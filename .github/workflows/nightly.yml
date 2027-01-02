@@ -4,8 +4,8 @@ name: Nightly
 # test/CI-COVERAGE-EXCEPTIONS.txt for the retired ledger entries this workflow
 # replaces — workstream item T-4, .claude/workstreams/TESTING.md).
 #
-#   check_removed_constructs  ~17 min tree-wide scan. Correct, just too
-#                              slow for every push. Here it is a NORMAL pass/fail
+#   check_removed_constructs  tree-wide scan of every tracked `.mdk` file, about
+#                              half a minute. Here it is a NORMAL pass/fail
 #                              job — a red run is a genuine regression.
 #
 #   fuzz_diff                 a FUZZER. It must NOT be a pass/fail PR gate: a green
@@ -460,6 +460,14 @@ jobs:
       # a missing module or a missing guide page, so a broken site cannot look green.
       - name: Assemble the deployable site (playground/site/, incl. the rendered guide)
         run: bash playground/build_site.sh --preview
+
+      # Every program with an "Open in Playground" button, compiled and run by the
+      # same compiler the page loads. About three minutes; the site is already built.
+      - name: Every Open in Playground program runs
+        run: >-
+          node playground/guide_wasm_differential.mjs --run-only
+          --guide playground/site/guide --guide playground/site/advanced
+          --guide playground/site/stdlib
 
       # S4 (#2442, epic #2036 visitor-wait-time arm) — F6's analyze() latency
       # ceiling (test/gates.toml `wasm/diff_visitor_analyze_latency`, nightly

@@ -274,7 +274,7 @@ a claim shipping its own derivation is only honest if someone ran it.
 
 - For LSP-surfaced errors, run `./medaka gate run diff_compiler_lsp` and
   `test/lsp_harness_test.mdk`.
-- For multi-module bugs, run `bash test/diff_compiler_check_test.mdk` and
+- For multi-module bugs, run `./medaka gate run diff_compiler_check` and
   `./medaka gate run diff_compiler_eval` (the `eval_modules_main` rows) to isolate
   the loader path.
 - Before blaming the compiler, run `gh issue list --label known-red` — one issue

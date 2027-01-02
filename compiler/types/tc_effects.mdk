@@ -96,7 +96,7 @@ import types.effect_rows.{
 }
 import types.repr.{
   AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..), TypeNames,
-  typeNamesOf, effvarNameKey
+  typeNamesOf, effvarNameKey, ppTy
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -571,6 +571,15 @@ failureBound failure = match failure.esfAuthority
     label <- failure.esfLabel
     map atomAuth (findAtom label (fst (rowFlat failure.esfUpper)))
 
+-- What a report says of the signature a leak exceeds: the row it declares, the one row
+-- variable of its arguments (`passedRow`) and the row in the type it returns
+-- (`indexedResult`).
+data SignatureRow = SignatureRow {
+  srDeclared : List Atom,
+  srPassed : Option String,
+  srIndexed : Option (String, String),
+}
+
 -- The row [fn]'s signature declares, when [escaping] beyond the bound
 -- [upper] is that signature exceeded by [fn]'s own body.  The bound alone
 -- does not say so: a callback slot, a constructor field or an index can
@@ -590,7 +599,7 @@ signatureRow : ModuleCtx ->
   String ->
   List Atom ->
   List Atom ->
-  Option (List Atom, Option String)
+  Option SignatureRow
 signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
@@ -610,9 +619,27 @@ signatureRow mctx group fn escaping upper = do
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
     && isEmptyL (atomsEscape mctx.mcGraph declared upper)
     && (isNonEmptyL declared || not (writesEffects mctx written)) then
-    Some (declared, passedRow mctx spine)
+    Some SignatureRow {
+      srDeclared = declared,
+      srPassed = passedRow mctx spine,
+      srIndexed = indexedResult mctx written,
+    }
   else
     None
+
+-- The head of the type a signature returns and the first row among its arguments that
+-- writes a label, as written: `Async` and `<Clock | e>` of `Unit -> Async <Clock | e> a`.
+indexedResult : ModuleCtx -> Ty -> Option (String, String)
+indexedResult mctx ty = match expandAliasHeadTy mctx ty
+  TyConstrained _ t => indexedResult mctx t
+  TyFun _ ret => indexedResult mctx ret
+  TyEffect _ _ t => indexedResult mctx t
+  applied => match tyAppSpine applied
+    (TyCon { tyConName = head }, args) => findMap (writtenRow head) args
+    _ => None
+  where
+    writtenRow head (row@(TyRow (_ :: _) _ _)) = Some (head, ppTy row)
+    writtenRow _ _ = None
 
 -- The one row variable a closed signature's arguments carry, if there is
 -- exactly one.
@@ -649,9 +676,9 @@ reportRowLeak : ModuleCtx ->
   Unit
 reportRowLeak mctx group fn escaping upper =
   match signatureRow mctx group fn escaping upper
-    Some (declared, passed) =>
+    Some (SignatureRow { srDeclared = declared, srPassed, srIndexed }) =>
       let here = mctx.mcCells.currentModuleRef.value
-      let help = signatureRowHelp here fn declared escaping passed
+      let help = signatureRowHelp here fn declared escaping srPassed srIndexed
       let cause = wholeLabelCause mctx fn escaping
       let leak = effectLeakMsg mctx upper escaping
       let both =

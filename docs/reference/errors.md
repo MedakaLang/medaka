@@ -93,6 +93,13 @@ main =
   println r"C:\docs"
 ```
 
+The code also covers `\"` where a string is to begin. A string inside `\{…}` has
+plain quotes:
+
+```medaka
+main = println "sizes: \{debug ["S", "M"]}"
+```
+
 ### `L-BAD-UNICODE-ESCAPE`
 
 The digits inside `\u{...}` do not name a character. They must be one or more
@@ -454,8 +461,8 @@ string. A space separates the two: `p.r "x"`.
 ### `R-UNBOUND`
 
 Nothing in scope has this name. It may be misspelled, defined inside another
-function, or exported by a library module that the file does not import. Only
-[`core`](../stdlib/core.md) is available without an import.
+function, or exported by a library module that the file does not import. Only the names of
+[`core`](../stdlib/core.md) and [`runtime`](../stdlib/runtime.md) need no import.
 
 ```medaka-nocheck: R-UNBOUND
 main = println (reverse [1, 2, 3])
@@ -514,7 +521,8 @@ main = println (sort [3, 1, 2])
 `medaka` cannot read the file it was given. Usually there is no such file: the path is
 taken relative to the current directory, so the command may have been started somewhere
 else. A pipe is refused too, except by `medaka run -`. Save the program to a file
-first.
+first. A program that `medaka build` made is refused as well: give the source file it
+was built from.
 
 ### `R-FILE-NOT-UTF8`
 

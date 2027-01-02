@@ -6,9 +6,10 @@ import support.diag_codes.{DiagCode(..)}
 import string as S
 import support.foreign_names.{
   foreignCtorAliases, foreignValueAliases, haskellCtorAliases,
-  haskellTypeAliases, haskellValueAliases
+  haskellTypeAliases, haskellValueAliases, suggestionNote
 }
-import frontend.ast.{locLine, Loc(..)}
+import frontend.ast.{locLine, Loc(..), Ns(..)}
+import frontend.name_scope.{spellingNs}
 import list.{take, unique}
 import support.util.{
   contains, listLen, joinWith, lookupAssoc, reverseL, filterList, anyList,
@@ -18,8 +19,9 @@ import frontend.visibility.{TypeDeclKind(..)}
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.resolve_builtins.{builtInEffects, builtinTypeNames}
 import frontend.resolve_error.{
-  AmbigDecl(..), ResError(..), OwnDecl(..), resErrorDidYouMean, resErrorName,
-  mistakeOf, resErrorLoc, ContextPlace(..), locKey
+  AmbigDecl(..), ErrorContext(..), ModuleMember(..), ResError(..), OwnDecl(..),
+  resErrorDidYouMean, resErrorName, mistakeOf, resErrorLoc, ContextPlace(..),
+  locKey
 }
 import frontend.resolve_trust.{TrustClass(..)}
 
@@ -32,7 +34,15 @@ export
 resErrorHelp : ResError -> Option String
 resErrorHelp e = match resErrorDidYouMean e
   Some (bad, sug) =>
-    Some ("did you mean `\{sug}`?" ++ resSuggestionAdvice (mistakeOf e) bad sug)
+    let advice = resSuggestionAdvice (mistakeOf e) bad sug
+    let separator = if advice == "" then " " else "; "
+    let note =
+      optionOr
+        ""
+        (map
+          (separator ++ _)
+          (suggestionNote (dottedBare bad) (dottedBare sug)))
+    Some "did you mean `\{sug}`?\{advice}\{note}"
   None => resImportHelp e
 
 -- The imports that would bind a name a module the file does not import
@@ -45,6 +55,8 @@ resImportHelp (Repeated (first@(UnboundVariableExported n ms _)) others) =
 resImportHelp (Repeated (first@(UnknownTypeExported n ms _)) others) =
   importHelp (n :: otherNames first others) ms
 resImportHelp (Repeated e _) = resImportHelp e
+resImportHelp (Within (CalledElsewhere call) _) = Some call
+resImportHelp (Within _ e) = resImportHelp e
 resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
   [] => None
   importable =>
@@ -112,7 +124,12 @@ resErrorText e = match resErrorHelp e
 
 resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
-  optionOr "" (map (" add " ++ _) (importChoices sug ms))
+  let choices =
+    if spellingNs sug == NsCtor || S.contains "." sug then
+      moduleImportChoices ms
+    else
+      importChoices sug ms
+  optionOr "" (map (" add " ++ _) choices)
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
@@ -278,6 +295,12 @@ resErrorDedupKey e =
 backticked : String -> String
 backticked s = "`" ++ s ++ "`"
 
+-- The imports of the modules [ms] whole, which bind their qualifiers.
+moduleImportChoices : List String -> Option String
+moduleImportChoices ms = match filter isImportSpelling ms
+  [] => None
+  importable => Some (orChoices (map (m => "`import \{m}`") importable))
+
 -- None when no import can write any of the modules.
 importChoices : String -> List String -> Option String
 importChoices n ms = match filter isImportSpelling ms
@@ -297,6 +320,7 @@ export
 spellImports : (String -> String) -> ResError -> ResError
 spellImports spellingOf (UnboundVariableExported n ms l) =
   UnboundVariableExported n (map spellingOf ms) l
+spellImports spellingOf (Within c e) = Within c (spellImports spellingOf e)
 spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
   UnboundVariableRenamed n sug (map spellingOf ms) l
 spellImports spellingOf (UnknownTypeExported n ms l) =
@@ -371,12 +395,27 @@ ppResError (UnboundVariable n _ s) = match s
   None => match lookupAssoc n foreignKeywordNotes
     Some note => "unbound variable `\{n}`: \{note}"
     None => "unbound variable `\{n}`"
+ppResError (Within InLibrary e) =
+  optionOrElse (_ => ppResError e) (libraryError e)
+ppResError (Within _ e) = ppResError e
+ppResError (TypeAsValue n inPattern _) =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  let spelling = if n == "Unit" then "; its value is written `()`" else ""
+  "\{what} `\{n}`: `\{n}` is a type, not a value\{spelling}"
 ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
-ppResError (UnboundVariableIsModule n _) =
-  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+ppResError (UnboundVariableIsModule n member _) =
+  let advice = match member
+    QualifiedMember name | ScopedMember name => "write `\{name}`"
+    NoMember =>
+      "a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; \{advice}"
 ppResError (UnboundVariableIsField n _ _) = "unbound variable `\{n}`"
-ppResError (UnboundVariableIsUnimportedModule n ms _) =
+ppResError (UnboundVariableIsUnimportedModule n _ (ScopedMember name) _) =
+  "unbound variable `\{n}`: `\{n}` is a module, not a value, and does not define `\{name}`; write `\{name}` alone"
+ppResError (UnboundVariableIsUnimportedModule n _ (QualifiedMember name) _) =
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{name}`, or `import \{n}.{\{dottedBare name}}` to bind the name alone"
+ppResError (UnboundVariableIsUnimportedModule n ms NoMember _) =
   let valueNote = match ms
     [] => ""
     _ =>
@@ -578,6 +617,28 @@ ppResError (AssignUnbound n _) =
   "no `\{n}` is defined here to assign to; a definition inside a block starts with `let`, as in `let \{n} = ...`"
 ppResError (ForeignCall _ _ message _) = message
 
+-- The message of an error about a type that a library module exports abstractly.  Its
+-- declaration is not the program's to change.
+libraryError : ResError -> Option String
+libraryError (AbstractCtorUnbound n m _) =
+  Some
+    "unknown constructor `\{n}`: `\{dottedBare n}` is exported abstractly by `\{m}`, so \{throughModule m}"
+libraryError (AbstractCtorImport n t m _) =
+  Some
+    "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly, so \{throughModule m}"
+libraryError (AbstractFieldUse n t m _) =
+  Some
+    "`\{n}` is a field of `\{t}`, which module `\{m}` exports abstractly, so \{throughModule m}"
+libraryError (NoExportedConstructors n m _ (Some (_, DeclAbstractData))) =
+  Some
+    "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)`"
+-- lint-disable-next-line rule-walker-wildcard
+libraryError _ = None
+
+throughModule : String -> String
+throughModule m =
+  "a value of it is made and read by the functions of `\{m}` alone"
+
 -- Where else the mistake that [e] reports shows: the lines of the same name, then the
 -- other names, each with its first line.
 export
@@ -637,9 +698,12 @@ resErrorCode : ResError -> DiagCode
 resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
 resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
-resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsModule _ _ _) = RUnbound
+resErrorCode (Within _ e) = resErrorCode e
+resErrorCode (TypeAsValue _ inPattern _) =
+  if inPattern then RUnknownCtor else RUnbound
 resErrorCode (UnboundVariableIsField _ _ _) = RUnbound
-resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
+resErrorCode (UnboundVariableIsUnimportedModule _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (TypeAsQualifier _ _ inPattern _) =

@@ -28,6 +28,9 @@ main { grid-area: main; min-width: 0; max-width: 44rem; }
 .chapters li a[aria-current] { border-left: 3px solid var(--accent); margin-left: -.75rem; padding-left: calc(.75rem - 3px); }
 .toc { font-size: .88rem; }
 .toc .toc-h3 { padding-left: 1rem; }
+/* A bar and a heavier weight: the mark does not rest on colour. */
+.toc-side a[aria-current] { color: var(--ink); font-weight: 600; border-left: 3px solid var(--accent);
+  margin-left: -.75rem; padding-left: calc(.75rem - 3px); }
 .toc-group > summary { cursor: pointer; padding: .25rem 0; color: var(--muted); }
 .toc-group > ul { padding-left: 1rem; overflow-wrap: anywhere; }
 details.toc { border: 1px solid var(--line); background: var(--panel); border-radius: 8px;
@@ -37,7 +40,7 @@ details.toc ul { padding-bottom: .7rem; }
 @media (min-width: 75em) {
   .layout.has-toc { grid-template-columns: 13rem minmax(0, 1fr) 13rem; grid-template-areas: "pages main toc"; }
   .toc-side { display: block; grid-area: toc; position: sticky; top: 4.5rem; align-self: start;
-    max-height: calc(100vh - 6rem); overflow-y: auto; }
+    max-height: calc(100vh - 6rem); overflow-y: auto; padding-left: .75rem; }
   details.toc { display: none; }
 }
 @media (max-width: 52em) {
@@ -80,9 +83,12 @@ blockquote > :last-child { margin-bottom: 0; }
   background: var(--code-bg); }
 .codeblock pre { margin: 0; padding: .9rem 1.1rem; overflow-x: auto; color: var(--ink); }
 .codeblock pre:focus-visible { outline-offset: -2px; }
+.codeblock .wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .codeblock.kind-output { background: var(--panel-2); }
 .codeblock-caption { margin: 0; padding: .45rem 1.1rem 0; font: 600 .78rem var(--ui); color: var(--muted); }
 .kind-output pre { padding-top: .35rem; }
+.codeblock-failure { color: var(--err); }
+.codeblock-failure + pre { padding-top: .35rem; }
 /* One rule per class medaka_tokenizer.js returns; highlight_medaka.mjs refuses a
    class it does not know, and a class with no rule here shows as plain text. */
 .tok-keyword { color: var(--tok-keyword); }

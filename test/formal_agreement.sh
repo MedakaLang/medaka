@@ -126,7 +126,7 @@ else
   trap 'rm -rf "$WORK"' EXIT
 fi
 
-if ! (cd "$DIR" && "$LAKE" build effectgen) >"$WORK/build.log" 2>&1; then
+if ! (cd "$DIR" && "$LAKE" build effectgen EffectCore.Variance) >"$WORK/build.log" 2>&1; then
   cat "$WORK/build.log"
   echo "formal_agreement: FAIL: \`lake build effectgen\` in formal/effect-core did not succeed."
   exit 1

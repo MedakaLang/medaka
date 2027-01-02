@@ -1,5 +1,5 @@
 # META
-source_lines=569
+source_lines=572
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_imports.mdk - what a module's import lines bind and
@@ -26,8 +26,8 @@ import frontend.visibility.{
   singleImportName, useBaseName, filterNsInSetFor, boundIn, Spelling(..),
   spBindsCtor
 }
-import frontend.resolve_error.{ResError(..), withResErrorLoc}
-import frontend.resolve_refs.{matchesExport}
+import frontend.resolve_error.{ErrorContext(..), ResError(..), withResErrorLoc}
+import frontend.resolve_refs.{matchesExport, withCallElsewhere}
 import frontend.resolve_suggest.{suggestExportName}
 import list.{last}
 
@@ -119,7 +119,10 @@ notExported exp n loc =
   if contains n (exp.unexportedNames ()) then
     UnexportedName n exp.modId loc
   else
-    PrivateNameAccess n exp.modId loc (suggestExportName exp n)
+    withCallElsewhere
+      exp.modId
+      n
+      (PrivateNameAccess n exp.modId loc (suggestExportName exp n))
 
 -- Like pubErr but carries the offending member's own source Loc (from a
 -- UseGroup member) so the diagnostic squiggles just that name, not the whole
@@ -577,8 +580,8 @@ ownValueNames prog =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ctorNames" false) (mem "useModId" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "ctorHomesOn" false) (mem "hiddenCtors" false) (mem "newtypeTypeOfCtor" false) (mem "isLabelOnly" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "expandMemberNames" false) (mem "nsValues" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "boundIn" false) (mem "Spelling" true) (mem "spBindsCtor" false))))
-(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "withResErrorLoc" false))))
-(DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ErrorContext" true) (mem "ResError" true) (mem "withResErrorLoc" false))))
+(DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false) (mem "withCallElsewhere" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "suggestExportName" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeSig true "useStubNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
@@ -606,7 +609,7 @@ ownValueNames prog =
 (DTypeSig false "pubErr" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErr" ((PVar "exp") (PVar "n")) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EVar "None")))))
 (DTypeSig false "notExported" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))
-(DFunDef false "notExported" ((PVar "exp") (PVar "n") (PVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n")))))
+(DFunDef false "notExported" ((PVar "exp") (PVar "n") (PVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EApp (EVar "withCallElsewhere") (EFieldAccess (EVar "exp") "modId")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EApp (EVar "Some") (EVar "loc"))))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -702,8 +705,8 @@ ownValueNames prog =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ctorNames" false) (mem "useModId" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "ctorHomesOn" false) (mem "hiddenCtors" false) (mem "newtypeTypeOfCtor" false) (mem "isLabelOnly" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "expandMemberNames" false) (mem "nsValues" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "boundIn" false) (mem "Spelling" true) (mem "spBindsCtor" false))))
-(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "withResErrorLoc" false))))
-(DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ErrorContext" true) (mem "ResError" true) (mem "withResErrorLoc" false))))
+(DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false) (mem "withCallElsewhere" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "suggestExportName" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeSig true "useStubNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
@@ -731,7 +734,7 @@ ownValueNames prog =
 (DTypeSig false "pubErr" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErr" ((PVar "exp") (PVar "n")) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EVar "None")))))
 (DTypeSig false "notExported" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "ResError")))))
-(DFunDef false "notExported" ((PVar "exp") (PVar "n") (PVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n")))))
+(DFunDef false "notExported" ((PVar "exp") (PVar "n") (PVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EFieldAccess (EVar "exp") "unexportedNames") (ELit LUnit))) (EApp (EApp (EApp (EVar "UnexportedName") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EApp (EVar "withCallElsewhere") (EFieldAccess (EVar "exp") "modId")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "loc")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "notExported") (EVar "exp")) (EVar "n")) (EApp (EVar "Some") (EVar "loc"))))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ModuleExports"))) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError"))))))

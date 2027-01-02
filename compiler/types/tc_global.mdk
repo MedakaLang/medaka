@@ -45,7 +45,8 @@ import types.tc_goals.{
   MethodInstantiationSubst, Provenance(..), UObligation(..), PendingDictApp
 }
 import types.tc_types.{
-  PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx, ModuleCtx, siteFor
+  ArgumentRead(..), PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx,
+  ModuleCtx, siteFor
 }
 import types.tc_diag.{
   erredDuring, pushNamingIface, pushTypeError, pushTypeErrorAt,
@@ -2552,7 +2553,9 @@ checkMethodBodyAgainst env kind mname mty gscope inst pats body =
       let valueDyn = dynAtIfSome (valueSpanLoc body) bodyDyn
       let unifyDyn = match kind
         DefaultBody => valueDyn
-        ImplBody _ => dynAtIfSome performedAt valueDyn
+        ImplBody _ => { dynAtIfSome performedAt valueDyn |
+          dcArgument = Some (ReturnedValue inst.mbiExpected actual),
+        }
       let unifyErred =
         fst
           (erredDuring env.teDyn.dcModule (_ =>
