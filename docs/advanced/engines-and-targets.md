@@ -332,7 +332,7 @@ is built separately from the source tree:
 
 ```
 $ medaka build --target wasm echo.mdk
-error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path
+error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to the path of test/bin/wasm_emit_modules_main
 ```
 
 [`docs/ops/EDGE-DEPLOY.md`](../ops/EDGE-DEPLOY.md) walks through building the

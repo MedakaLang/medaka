@@ -1014,14 +1014,8 @@ runChunk root mode outDir sel pending0 = go pending0
             -- the child died: the last BEGIN with no END names the killer.
 
             None =>
-              banked
-                ++ map
-                  (f => (
-                    f,
-                    "ERROR worker died with no BEGIN (exit \{intToString code})",
-                    False,
-                  ))
-                  missing
+              let why = deadWorkerText code err
+              banked ++ map (f => (f, why, False)) missing
             Some victim =>
               -- the victim's own snapshot = whatever it streamed before dying + its stderr.
               -- `# CRASH` is a stderr dump, so it is diagnostic BY CONSTRUCTION — which makes
@@ -1032,6 +1026,14 @@ runChunk root mode outDir sel pending0 = go pending0
               let (_, v, _) = settle root mode outDir sel (victim, crashSecs)
               let remaining = afterFirst victim pending
               banked ++ [(victim, v, True)] ++ go remaining
+
+-- A worker that stopped before its first fixture, with what it said of it.
+deadWorkerText : Int -> String -> String
+deadWorkerText code err =
+  let said = match trimRight err
+    "" => "it printed nothing on standard error"
+    text => text
+  "ERROR the snapshot worker stopped before this fixture (exit \{intToString code}): \{said}"
 
 workerArgv : String -> List String -> List String -> List String
 workerArgv root [] files = ["snapshot", "--worker", "--root", root] ++ files

@@ -429,16 +429,17 @@ Types: [`Expectation`](#expectation)
 Passes when `actual` contains every string in `needles`.
 
 An empty `needles` list passes. On failure the message names the first
-missing string, and the operands are the full requirement and the text.
+missing string and shows the text, cut when it is long, and the operands are
+the full requirement and the whole text.
 
 ```medaka
 > expectationTag (expectTextContainsAll ["alpha", "gamma"] "alpha beta gamma")
 "Pass"
 > expectationMessage (expectTextContainsAll ["alpha", "delta"] "alpha beta gamma")
-"expected text containing \"delta\""
+"expected text containing \"delta\" but got \"alpha beta gamma\""
 ```
 
-[Source of `expectTextContainsAll`](../../stdlib/test.mdk#L377)
+[Source of `expectTextContainsAll`](../../stdlib/test.mdk#L392)
 
 ### `expectLineContainsAll`
 
@@ -453,16 +454,19 @@ Passes when one line of `actual` contains every string in `needles`.
 
 The strings must occur on the same line, in any order, so a source
 location and its diagnostic can be required together rather than found
-in different parts of a report.
+in different parts of a report. On failure the message shows the strings and
+the text, cut when it is long.
 
 ```medaka
 > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "error: file.mdk:3: bad type\nhelp")
 "Pass"
 > expectationTag (expectLineContainsAll ["file.mdk:3:", "bad type"] "file.mdk:3:\nbad type")
 "Fail"
+> expectationMessage (expectLineContainsAll ["a", "b"] "a\nb")
+"expected one line containing every string of [\"a\", \"b\"] but got \"a\\nb\""
 ```
 
-[Source of `expectLineContainsAll`](../../stdlib/test.mdk#L401)
+[Source of `expectLineContainsAll`](../../stdlib/test.mdk#L427)
 
 ### `expectTextStartsWithAndContains`
 
@@ -483,7 +487,7 @@ Passes when `actual` begins with `prefix` and contains every string in
 "Fail"
 ```
 
-[Source of `expectTextStartsWithAndContains`](../../stdlib/test.mdk#L417)
+[Source of `expectTextStartsWithAndContains`](../../stdlib/test.mdk#L446)
 
 ### `expectEqualText`
 
@@ -513,7 +517,7 @@ Pass "result" "result"
 Fail "line 1: expected \"value: 10\" but got \"value: 1\"" "value: 10" "value: 1"
 ```
 
-[Source of `expectEqualText`](../../stdlib/test.mdk#L478)
+[Source of `expectEqualText`](../../stdlib/test.mdk#L509)
 
 ### `expectEqualLines`
 
@@ -540,7 +544,7 @@ Fail "line 2: expected \"b\" but got \"c\"" "a\nb" "a\nc"
 Fail "line 2: expected nothing but got \"b\" (1 line remaining)" "a" "a\nb"
 ```
 
-[Source of `expectEqualLines`](../../stdlib/test.mdk#L498)
+[Source of `expectEqualLines`](../../stdlib/test.mdk#L529)
 
 ### `expectAll`
 
@@ -566,7 +570,7 @@ Fail "member 2 of 3: oops" "" ""
 Fail "member 2 of 3: expected 2 but got 3" "2" "3"
 ```
 
-[Source of `expectAll`](../../stdlib/test.mdk#L526)
+[Source of `expectAll`](../../stdlib/test.mdk#L557)
 
 ### `labelFail`
 
@@ -590,7 +594,7 @@ Pass "" ""
 Fail "t1: mismatch" "" ""
 ```
 
-[Source of `labelFail`](../../stdlib/test.mdk#L545)
+[Source of `labelFail`](../../stdlib/test.mdk#L576)
 
 ### `expectEach`
 
@@ -614,7 +618,7 @@ Pass "" ""
 Fail "b: oops" "" ""
 ```
 
-[Source of `expectEach`](../../stdlib/test.mdk#L560)
+[Source of `expectEach`](../../stdlib/test.mdk#L591)
 
 ## Grading a check's findings
 
@@ -643,7 +647,7 @@ Fail "hardening:\n  pds.service: no MemoryDenyWriteExecute\n" "no findings" "1 f
 Fail "hardening: could not read pds.service" "no findings" "the check could not run"
 ```
 
-[Source of `expectNoFindings`](../../stdlib/test.mdk#L586)
+[Source of `expectNoFindings`](../../stdlib/test.mdk#L617)
 
 ### `expectFindings`
 
@@ -669,7 +673,7 @@ Fail "injected secret: nothing was reported" "a finding" "no findings"
 Fail "injected secret: could not read shell.mdk" "a finding" "the check could not run"
 ```
 
-[Source of `expectFindings`](../../stdlib/test.mdk#L609)
+[Source of `expectFindings`](../../stdlib/test.mdk#L640)
 
 ## Reading an expectation
 
@@ -701,7 +705,7 @@ True
 False
 ```
 
-[Source of `holds`](../../stdlib/test.mdk#L641)
+[Source of `holds`](../../stdlib/test.mdk#L672)
 
 ### `expectationTag`
 
@@ -720,7 +724,7 @@ The name of the outcome's constructor, `"Pass"` or `"Fail"`.
 "Fail"
 ```
 
-[Source of `expectationTag`](../../stdlib/test.mdk#L652)
+[Source of `expectationTag`](../../stdlib/test.mdk#L683)
 
 ### `expectationMessage`
 
@@ -739,7 +743,7 @@ The failure message, empty for a `Pass`.
 ""
 ```
 
-[Source of `expectationMessage`](../../stdlib/test.mdk#L663)
+[Source of `expectationMessage`](../../stdlib/test.mdk#L694)
 
 ### `expectationExpected`
 
@@ -756,7 +760,7 @@ The expected operand as the assertion rendered it.
 "1"
 ```
 
-[Source of `expectationExpected`](../../stdlib/test.mdk#L672)
+[Source of `expectationExpected`](../../stdlib/test.mdk#L703)
 
 ### `expectationActual`
 
@@ -773,7 +777,7 @@ The actual operand as the assertion rendered it.
 "2"
 ```
 
-[Source of `expectationActual`](../../stdlib/test.mdk#L681)
+[Source of `expectationActual`](../../stdlib/test.mdk#L712)
 
 ## Running tests
 
@@ -803,7 +807,7 @@ main =
   exit (if passed then 0 else 1)
 ```
 
-[Source of `run`](../../stdlib/test.mdk#L716)
+[Source of `run`](../../stdlib/test.mdk#L747)
 
 ## Golden files
 
@@ -827,5 +831,5 @@ that does not exist yet, is a `Fail` naming the path.
 Fail "expected golden: ENOENT: stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello"
 ```
 
-[Source of `expectGolden`](../../stdlib/test.mdk#L730)
+[Source of `expectGolden`](../../stdlib/test.mdk#L761)
 

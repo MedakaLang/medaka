@@ -67,7 +67,7 @@ error: probe.mdk:3:10: performs <Stdout> where only <> is allowed [T-EFFECT-LEAK
   |
 3 |   println "doubling"
   |           ^
-  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off
+  help: `double`'s signature declares no effects; write `<Stdout>` before its result type, or leave the signature off; `Stdout` comes from `println`
 ```
 
 So a signature tells you whether a function can touch the outside world, and the
@@ -150,7 +150,7 @@ error: probe.mdk:3:4: this `do` block needs a `Thenable` value here, such as `Op
   |
 3 |     println "step one"
   |     ^
-  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`
+  help: no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`
 ```
 
 > ⚠️ **`<-` only works inside `do`.** It is the piece of `do` syntax that most often

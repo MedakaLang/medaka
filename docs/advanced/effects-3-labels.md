@@ -45,7 +45,7 @@ error: labels.mdk:8:8: performs <Audit> where only <Stdout> is allowed [T-EFFECT
   |
 8 |   audit "transfer \{amount}"
   |         ^
-  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs
+  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs; `Audit` comes from `audit`
 ```
 
 and so is a row that mentions a label nobody declared:

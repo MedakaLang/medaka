@@ -114,8 +114,8 @@ Then:
 ```sh
 ./medaka test stdlib/core.mdk   # and list/string/array
 make preflight                  # derives the gate set from your diff
-bash test/diff_compiler_check_test.mdk
-bash test/diff_compiler_eval.sh
+./medaka test --native test/diff_compiler_check_test.mdk
+./medaka gate run diff_compiler_eval
 ```
 
 Two blast-radius warnings:

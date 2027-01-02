@@ -1,6 +1,7 @@
 aliasArgBindings : ModuleCtx -> SigVars -> List (String, Mono) -> List String -> List Kind -> List Ty -> (SigVars, List (String, Mono))
 aliasArgScope : ModuleCtx -> SigVars -> List (String, Mono) -> TabKey -> AliasUse -> List String -> List Ty -> (SigVars, List (String, Mono))
 aliasDepth : Option AliasUse -> Int
+aliasNode : TabKey -> String
 aliasPartE : ModuleCtx -> SigVars -> List (String, Mono) -> AliasUse -> Ty -> Mono
 aliasPlace : AliasUse -> RowPlace
 aliasRowParamCell : GraphCtx -> EffRow -> Ref Effvar
@@ -30,7 +31,9 @@ binderBoundOf : Ty -> Option (List EffParamTy)
 binderDomainsIn : GraphCtx -> Ty -> List (String, Param)
 bindingForceFromAst : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
 boundOnLastText : Ty -> List EffParamTy -> Option Ty
+checkAliasKinds : ModuleCtx -> KindScope -> Decl -> Unit
 checkAliasPatternSlots : ModuleCtx -> List (String, Option KindAnn) -> Ty -> Unit
+checkAliasText : ModuleCtx -> Decl -> Unit
 checkAuthorityBinder : ModuleCtx -> String -> Ty -> Ty -> Unit
 checkAuthorityKindLabel : ModuleCtx -> KindAnn -> Unit
 checkAuthorityKindLabels : ModuleCtx -> List (Option KindAnn) -> Unit
@@ -65,6 +68,7 @@ dedupByName : List (String, a) -> List (String, a) -> List (String, a)
 domainClashMsg : String -> Param -> Param -> String
 domainParam : Option String -> Param
 domainParamWith : Option String -> List (String, String) -> Param
+entersRefused : ModuleCtx -> Int -> Option AliasUse -> Bool
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
 firstIfaceMethodLoc : List IfaceMethod -> Option Loc
 foldAppFallback : ModuleCtx -> SigVars -> List (String, Mono) -> Mono -> List Ty -> Mono
@@ -149,6 +153,8 @@ substAuthVars : GraphCtx -> List (String, Mono) -> List (String, Ref Authvar)
 substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
+throughAlias : ModuleCtx -> SigVars -> SigVars -> (Unit -> a) -> a
+throughUses : ModuleCtx -> Option AliasUse -> Option AliasUse -> (Unit -> a) -> a
 tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool

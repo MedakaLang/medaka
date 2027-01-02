@@ -23,8 +23,8 @@ import driver.builder_probe.{
 }
 import driver.emitter_call.{
   askedEnvelope, stripTrailingUnit, underNoProfile, dropTrailingNewline,
-  forwardEmitterStderr, withEmitHalf, withUnitEmit, withStrictEmit,
-  withPreludeCompiler, runEmitterFor
+  forwardEmitterStderr, withEmitHalf, withUnitEmit, withPreludeCompiler,
+  runEmitterFor
 }
 import driver.prelude_object.{preludeObjOf}
 import driver.clang_link.{LinkJob(..), clangLink}
@@ -144,8 +144,7 @@ runBuildNativeIn run =
 
 -- A native build whose caller sets every option: `medaka test`'s native engines, which build an
 -- entry they wrote in the scratch directory [tmpDir].  Nothing above that entry leads to the
--- real project, so `boExtraRoots` gives its search roots.  `boStrictEmit` makes the emitter
--- child refuse to run when its own binary is stale.
+-- real project, so `boExtraRoots` gives its search roots.
 --
 -- No front gate is chosen here, and none is a field of `BuildOptions`: `runBuild` supplies the
 -- one there is.
@@ -216,28 +215,23 @@ runBuildNativeRootsGo run builder =
     else
       withEmitHalf "program" emitProg0 emitArgs0
   let (emitProg2, emitArgs2) =
-    if options.boStrictEmit then
-      withStrictEmit emitProg1 emitArgs1
+    if useNative && isNone builder then
+      withPreludeCompiler emitProg1 emitArgs1
     else
       (emitProg1, emitArgs1)
-  let (emitProg3, emitArgs3) =
-    if useNative && isNone builder then
-      withPreludeCompiler emitProg2 emitArgs2
-    else
-      (emitProg2, emitArgs2)
   -- A prebuilt prelude object and units are two ways to split the program, and
   -- the object wins: its link line names no unit.
-  let (emitProg4, emitArgs4) =
+  let (emitProg3, emitArgs3) =
     if (isSome builder || envOr "MEDAKA_BUILD_UNITS" "" == "1")
       && preludeObjOf () == "" then
-      withUnitEmit (joinPath tmpDir "units") emitProg3 emitArgs3
+      withUnitEmit (joinPath tmpDir "units") emitProg2 emitArgs2
     else
-      (emitProg3, emitArgs3)
+      (emitProg2, emitArgs2)
   -- Innermost, so what the builder is given stands over what the steps above
   -- set for this compiler's own emitter.
   let (emitProg, emitArgs) = match builder
-    Some probe => ("env", probe.bbEnv ++ [emitProg4] ++ emitArgs4)
-    None => (emitProg4, emitArgs4)
+    Some probe => ("env", probe.bbEnv ++ [emitProg3] ++ emitArgs3)
+    None => (emitProg3, emitArgs3)
   -- The build's packages and the libraries they declare are judged before the
   -- emitter runs, so a fault in them prints alone.
   let place = EntryPlace {

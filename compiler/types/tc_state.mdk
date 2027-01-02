@@ -784,6 +784,7 @@ freshGraphRun _ = GraphRun {
   effvarCounter = Ref 0,
   ctorExistentialsRef = Ref Map.empty,
   patternAuthIdsRef = Ref Map.empty,
+  refusedAliasesRef = Ref omEmpty,
   anyExistentialsRef = Ref False,
   goals = Ref [],
   numlitRefs = Ref [],

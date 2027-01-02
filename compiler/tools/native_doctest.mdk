@@ -306,8 +306,6 @@ buildAndRun probe source mayRetry synthResults =
   -- exact case Stage 0 added that parameter for.  The compiler and stdlib roots are
   -- appended by `runBuildNativeRoots` itself.
   let extraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target
-  -- boStrictEmit = True: same reason as the `test` probe's, same seam (#2679) —
-  -- see runBuildNativeRoots.
   let options = { probeBuildOptions |
     boExtraRoots = extraRoots,
     boRealTarget = Some target,

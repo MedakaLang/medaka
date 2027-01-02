@@ -509,8 +509,10 @@ fi
 #         git-relative path with `case`) — every dead reference found while
 #         scanning a MATCHING file is excused. Use for whole historical docs.
 #   REF   pattern is an exact resolved target path (root-relative, as this
-#         gate normalizes it) — every citation of that exact dead target, in
-#         any file, is excused. Use for one-off stale paths in living docs.
+#         gate normalizes it) — every citation of that exact dead target is
+#         excused, in any file but a skill's. Use for one-off stale paths in
+#         living docs. A skill is run as it is written, so a path in one that
+#         does not exist is a broken step, whatever history the path has.
 : > "$WORK/exc_file.tsv"
 : > "$WORK/exc_ref.tsv"
 if [ -f "$EXC" ]; then
@@ -553,6 +555,13 @@ is_file_excused() {
   return 1
 }
 
+is_skill() {
+  case "$1" in
+    .claude/skills/*) return 0 ;;
+  esac
+  return 1
+}
+
 is_ref_excused() {
   # $1 = resolved target path. Prints "<pattern>\t<reason>" and returns 0 if excused.
   awk -F '\t' -v want="$1" '$1 == want { print $1 "\t" $2; found=1; exit } END { exit !found }' "$WORK/exc_ref.tsv"
@@ -577,7 +586,7 @@ while IFS="$(printf '\t')" read -r fname lineno kind target resolved alt; do
   hit=""
   if hit="$(is_file_excused "$fname")"; then
     hitkind=FILE
-  elif hit="$(is_ref_excused "$resolved")"; then
+  elif ! is_skill "$fname" && hit="$(is_ref_excused "$resolved")"; then
     hitkind=REF
   else
     hit=""
@@ -597,6 +606,23 @@ while IFS="$(printf '\t')" read -r fname lineno kind target resolved alt; do
   DEAD=$((DEAD + 1))
   echo "$fname:$lineno: DEAD -> $resolved (cited as \`$target\`)"
 done < "$WORK/refs.tsv"
+
+# ── 4b. A skill's command names a program that can read its file. ───────────
+# `bash test/foo_test.mdk` names a file that exists and fails on its first line.
+# The probe holds one such command, so a pattern that stopped matching fails.
+SHELLED='(^|[^A-Za-z0-9_./-])(ba|da)?sh +[^ ]+\.mdk([^A-Za-z0-9_]|$)'
+printf 'bash test/a_test.mdk   # a comment\n' > "$WORK/shelled_probe.md"
+if ! grep -Eq "$SHELLED" "$WORK/shelled_probe.md"; then
+  echo "FAIL: the shell-of-a-Medaka-file control came out clean"
+  exit 1
+fi
+repo_files '.claude/skills/*.md' | while IFS= read -r skill; do
+  grep -En "$SHELLED" "$skill" | sed "s|^|$skill:|"
+done > "$WORK/shelled.txt"
+while IFS= read -r hit; do
+  DEAD=$((DEAD + 1))
+  echo "$hit: a shell cannot run a Medaka file; use \`./medaka test\` or \`./medaka gate run\`"
+done < "$WORK/shelled.txt"
 
 # ── 5. Ratchet: a stale exception is an ERROR, not a free pass forever. ─────
 STALE=0
@@ -679,13 +705,18 @@ fi
 
 # ── 5c. Control: an untracked page is read, an ignored one is not. ──────────
 # This script over a scratch repository whose only dead references are in an
-# uncommitted page and an ignored one.
+# uncommitted page, an ignored one and a skill.
 if [ -z "${DOC_LINKS_IN_CONTROL:-}" ]; then
   CTL="$WORK/control"
   mkdir -p "$CTL/test" "$CTL/docs"
   cp "$ROOT/test/check_doc_links.sh" "$CTL/test/check_doc_links.sh"
   printf 'IGNORED.md\n' > "$CTL/.gitignore"
   printf '[a page](docs/NEW.md)\n' > "$CTL/README.md"
+  # A REF exception excuses a page, and not a skill.
+  mkdir -p "$CTL/.claude/skills/a"
+  printf 'REF\ttest/gone.sh\thistory\n' > "$CTL/test/DOC-LINK-EXCEPTIONS.txt"
+  printf 'Once `test/gone.sh`.\n' > "$CTL/docs/OLD.md"
+  printf 'sh test/gone.sh\n' > "$CTL/.claude/skills/a/SKILL.md"
   # The bare-name control of step 2b counts on run_gates.sh being a real script.
   : > "$CTL/test/gates.toml"; : > "$CTL/test/run_gates.sh"
   git -C "$CTL" init -q && git -C "$CTL" add .gitignore README.md || exit 2
@@ -694,8 +725,10 @@ if [ -z "${DOC_LINKS_IN_CONTROL:-}" ]; then
   DOC_LINKS_IN_CONTROL=1 sh "$CTL/test/check_doc_links.sh" > "$WORK/control.out" 2>&1
   CTL_RC=$?
   if [ "$CTL_RC" -ne 1 ] || ! grep -q '^docs/NEW.md:1: DEAD -> docs/absent.md ' "$WORK/control.out" \
+    || ! grep -q '^.claude/skills/a/SKILL.md:1: DEAD -> test/gone.sh ' "$WORK/control.out" \
+    || grep -q 'OLD.md:' "$WORK/control.out" \
     || grep -q 'IGNORED.md:' "$WORK/control.out"; then
-    echo "FAIL: control — an untracked page's dead reference must be reported and an ignored page's not (exit $CTL_RC):"
+    echo "FAIL: control — an untracked page's dead reference must be reported and an ignored page's not, and a REF exception must excuse a page and not a skill (exit $CTL_RC):"
     sed 's/^/    /' "$WORK/control.out"
     exit 1
   fi

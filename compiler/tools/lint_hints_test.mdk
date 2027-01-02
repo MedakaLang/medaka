@@ -2,8 +2,8 @@
 -- an error, and the matcher's metavariable, side-condition and nesting rules.
 
 import test.{
-  expectSatisfies, Expectation, expectEach, expectEqual, expectNone, expectErr,
-  expectFalse, expectOk, expectTrue
+  expectSome, expectSatisfies, Expectation, expectEach, expectEqual, expectNone,
+  expectErr, expectFalse, expectOk, expectTrue
 }
 import frontend.ast.{Decl(..), Expr}
 import frontend.parser.{parseResult}
@@ -166,7 +166,11 @@ test "nested matches are each reported" =
     (length
       (findingsOf
         DoubleReverse.rule
-        "x xs = reverse (reverse (reverse (reverse xs)))\n"))
+        """
+import list.{reverse}
+
+x xs = reverse (reverse (reverse (reverse xs)))
+"""))
 
 test "a ported rule reports its message and fix" =
   match findingsOf NotEq.rule "same a b = not (a == b)\n"
@@ -244,6 +248,34 @@ test "a rewrite that writes a name the file binds says whose name is meant" = ex
         (messageOf "isEmpty xs = length xs == 0\n"),
     ),
   ]
+
+test "a head that is another module's function does not match" = expectEach [
+  (
+    "`length` of `bytes`",
+    expectNone (messageOf """
+import bytes.{length}
+
+empty b = length b == 0
+"""),
+  ),
+  (
+    "`length` of `string`, beside a name of the prelude's",
+    expectNone
+      (messageOf """
+import string.{length, trim}
+
+empty s = length s == 0
+"""),
+  ),
+  (
+    "the prelude's `length`, beside an import that does not bind one",
+    expectSome (messageOf """
+import bytes.{Bytes}
+
+empty xs = length xs == 0
+"""),
+  ),
+]
 
 test "the empty list is a template" = expectEach [
   ("equal", expectEqual (Some True) (fixOf "nil xs = xs == []\n")),

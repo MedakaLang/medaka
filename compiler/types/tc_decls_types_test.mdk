@@ -11,7 +11,7 @@ import types.tc_decls_kinds.{kindScopeOf}
 import types.tc_types.{ModuleCtx(..)}
 import types.tc_decl_envs.{Kind(..)}
 import types.tc_decls_types.{
-  authorityBinderBound, binderDomainsIn, checkDeclAuthorityUses,
+  authorityBinderBound, binderDomainsIn, checkAliasText, checkDeclAuthorityUses,
   checkDeclaredKinds, checkEffectParams, fromAstTypeE, reqTyToMono,
   namedArgTypes, patternSlotNamesIn, populateEffectDomainsGraph, rowArgNames,
   sigConstraintsOf
@@ -62,6 +62,7 @@ analyse src =
   checkDeclaredKinds m (kindScopeOf m) ds
   checkEffectParams m ds
   checkDeclAuthorityUses m ds
+  each (checkAliasText m) ds
   let monos = map (t => ppMono (fromAstType m [] t)) (sigsOf ds)
   (monos, codesOf m)
 

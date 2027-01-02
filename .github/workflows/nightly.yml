@@ -4,8 +4,8 @@ name: Nightly
 # test/CI-COVERAGE-EXCEPTIONS.txt for the retired ledger entries this workflow
 # replaces — workstream item T-4, .claude/workstreams/TESTING.md).
 #
-#   check_removed_constructs  ~17 min tree-wide scan. Correct, just too
-#                              slow for every push. Here it is a NORMAL pass/fail
+#   check_removed_constructs  tree-wide scan of every tracked `.mdk` file, about
+#                              half a minute. Here it is a NORMAL pass/fail
 #                              job — a red run is a genuine regression.
 #
 #   fuzz_diff                 a FUZZER. It must NOT be a pass/fail PR gate: a green

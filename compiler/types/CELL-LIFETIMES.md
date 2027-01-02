@@ -98,6 +98,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | GraphRun.effvarCounter | effect variable id source | graph | GraphRun | newEffvarId | graphLineageRun | GraphCtx | yes | derived(cpSchemes) | - |
 | GraphRun.ctorExistentialsRef | quantified authority ids of existential constructor binders | graph | GraphRun | recordExistentials | graphLineageRun | GraphCtx | yes | none | - |
 | GraphRun.patternAuthIdsRef | ids of authority variables minted pattern-ranging | graph | GraphRun | freshAuthvarRanged | graphLineageRun | GraphCtx | no | - | - |
+| GraphRun.refusedAliasesRef | the aliases whose own right-hand side was refused, by declaration identity (`aliasNode`) | graph | GraphRun | judgeAliases, applyModuleInterface | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.anyExistentialsRef | flag: some constructor with an existential binder was registered | graph | GraphRun | recordExistentials | graphLineageRun | GraphCtx | yes | none | - |
 | GraphRun.goals | the one channel of route-stamped site goals, drained at graph end | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitRefs | numeric literal defaulting channel | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |

@@ -10,8 +10,8 @@ import env
 import io.{runVerb}
 import json.{Json(..), get, jObject, parse}
 import list.{
-  chunks, dropWhile, group, head, lookup, unique, reverse, sort, splitAt,
-  takeWhile, unsnoc
+  chunks, dropWhile, group, head, last, lookup, unique, reverse, sort, splitAt,
+  take, takeWhile, unsnoc
 }
 import path.{basename, dirname, stem}
 import string.{
@@ -1371,16 +1371,39 @@ export
 notSelected : String -> String
 notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
 
-unknownSelection : String -> List String -> Expectation
-unknownSelection raw bad =
+-- The rows of `roster` a mistyped stem may have meant: those with its last path
+-- segment, else those whose last segment holds it or is held by it.
+nearStems : List String -> String -> List String
+nearStems roster stem =
+  let leaf = name => optionOr name (last (split "/" name))
+  let said = leaf stem
+  let near = name => contains said (leaf name) || contains (leaf name) said
+  if said == "" then
+    []
+  else match filter (name => leaf name == said) roster
+    [] => take 5 (filter near roster)
+    same => same
+
+unknownSelection : List String -> String -> List String -> Expectation
+unknownSelection roster raw bad =
+  let hint = match flatMap (nearStems roster) bad |> unique
+    [] =>
+      "a name is a path under stdlib/ without `.mdk`, such as `json` or `async/channel_test`"
+    near => "the nearest rows are \{join ", " near}"
   Fail
-    "STDLIB_SUITE_ONLY=\{raw} names no roster row: \{debug bad}"
+    "STDLIB_SUITE_ONLY=\{raw} names no roster row: \{debug bad}; \{hint}"
     "every stem a roster row"
     "unknown stem(s) \{debug bad}"
 
+-- Whether a row of this process has failed for the unknown stem.
+unknownStemReported : Ref Bool
+unknownStemReported = Ref False
+
 {- | What a row takes under the current selection: `whole` when nothing is
-   selected, `unknown` of the failure when a stem is no row of `roster`, else
-   `selected` of the raw value and the stems. `whole` is an argument, so it is
+   selected, `unknown` of a verdict when a stem is no row of `roster`, else
+   `selected` of the raw value and the stems. The first row to meet an unknown
+   stem gets the failure and the rest a pass that points at it, so a wrong name
+   is one failure, and is one under any `--filter`. `whole` is an argument, so it is
    evaluated under every selection: a caller passes a value that is cheap or
    already computed (a memoised batch, which spawns nothing for an unknown
    stem). -}
@@ -1394,7 +1417,13 @@ underSelection roster whole unknown selected = match selection ()
   Everything => whole
   Only raw stems => match unknownStems roster stems
     [] => selected raw stems
-    bad => unknown (unknownSelection raw bad)
+    _ if !unknownStemReported =>
+      let said =
+        "STDLIB_SUITE_ONLY=\{raw} names no roster row: see the first row"
+      unknown (Pass said said)
+    bad =>
+      unknownStemReported := True
+      unknown (unknownSelection roster raw bad)
 
 -- # Verdicts over a list
 

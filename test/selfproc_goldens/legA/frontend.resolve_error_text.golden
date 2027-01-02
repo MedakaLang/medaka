@@ -14,7 +14,9 @@ internalRemedy : TrustClass -> String
 interpolationNote : String
 isHaskellAliasPair : String -> String -> Bool
 isImportSpelling : String -> Bool
+libraryError : ResError -> Option String
 localMember : String -> String -> String
+moduleImportChoices : List String -> Option String
 newtypeCtorRemedy : String
 noExceptionsNote : String
 noNullNote : String
@@ -39,4 +41,5 @@ resSuggestionAdvice : ResError -> String -> String -> String
 someOf : Int -> (a -> String) -> List a -> String
 spellImports : (String -> String) -> ResError -> ResError
 splitDotted : String -> (String, String)
+throughModule : String -> String
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String

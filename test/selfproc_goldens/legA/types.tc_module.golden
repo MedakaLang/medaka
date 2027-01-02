@@ -78,6 +78,7 @@ memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mo
 memberRefFaults : (String -> Ident -> GlobalStanding) -> Option (List (List Pat, Expr)) -> List RefFault
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 mentionsOpen : ModuleCtx -> Map Int Unit -> UObligation -> Bool
+moduleNameType : ModuleSeed -> List (String, Scheme) -> String -> Option Scheme
 moduleRefNameSet : List Decl -> Map String Unit
 noteLiveMembers : ModuleCtx -> List Mono -> Unit
 onPath : CeRow -> CyclePath -> CyclePath

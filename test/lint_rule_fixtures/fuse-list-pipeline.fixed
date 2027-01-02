@@ -5,7 +5,7 @@
 -- `filterMap`; `lint_hints_test.mdk` pins that guard.
 
 import bytes as B
-import list.{somes}
+import list.{head, reverse, somes}
 
 -- POSITIVE: somes over map.
 keptRows : (Int -> Option Int) -> List Int -> List Int
@@ -84,20 +84,17 @@ lastOf xs = head (reverse xs)
 -- expect-next-line rule-fuse-list-pipeline unfixed
 twoMaps f g xs = map f (map g xs)
 
--- POSITIVE, unfixed: a parameter named `length` is not the prelude's.
--- expect-next-line rule-fuse-list-pipeline unfixed
+-- NEGATIVE: a parameter named `length` is not the prelude's.
 reboundLength length xs = length xs == 0
 
--- POSITIVE, unfixed: a `where` function named `filter` is the file's own.
--- expect-next-line rule-fuse-list-pipeline unfixed
+-- NEGATIVE: a `where` function named `filter` is the file's own.
 reboundFilter xs = length (filter even xs)
   where
     filter p ys = ys
 
--- POSITIVE, unfixed: a `let` binding named `somes` is the file's own.
+-- NEGATIVE: a `let` binding named `somes` is the file's own.
 reboundSomes f xs =
   let somes = id
-  -- expect-next-line rule-fuse-list-pipeline unfixed
   somes (map f xs)
 
 -- POSITIVE: a binder of an unrelated name does not stand in the way.

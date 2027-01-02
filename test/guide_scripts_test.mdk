@@ -158,7 +158,7 @@ rejections = [
     "bad/do_block",
     [
       "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
-      "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+      "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`",
     ],
   ),
   (

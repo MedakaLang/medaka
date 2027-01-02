@@ -35,6 +35,10 @@ public export data ParseDiagnosticKind =
   | PositiveIntOverflow
   | FloatOverflow
   | HsLambda
+  -- `\"` outside a string's text, where a string was to begin: whether it stands in
+  -- the hole of another string, and that hole as written and as it should be, with the
+  -- number of characters from its start to the `\"`, when it can be told.
+  | EscapedQuote Bool (Option (String, String, Int))
   | HsDollar
   | UnexpectedEnd
   | UnexpectedEndExpected String
@@ -94,6 +98,7 @@ problemCode IntegerOverflow = LIntOverflow
 problemCode PositiveIntOverflow = LIntOverflow
 problemCode FloatOverflow = LFloatOverflow
 problemCode HsLambda = LHsLambda
+problemCode (EscapedQuote _ _) = LBadEscape
 problemCode HsDollar = LHsDollar
 problemCode UnexpectedEnd = PUnexpectedEof
 problemCode (UnexpectedEndExpected _) = PUnexpectedEof
@@ -172,6 +177,10 @@ renderParseProblem PositiveIntOverflow =
 renderParseProblem FloatOverflow =
   "float literal out of range (overflows to infinity)"
 renderParseProblem HsLambda = "Medaka has no `\\x -> e` lambdas; write `x => e`"
+renderParseProblem (EscapedQuote True _) =
+  "a string inside `\\{…}` is written with plain quotes, `\"`, not `\\\"`"
+renderParseProblem (EscapedQuote False _) =
+  "a string begins and ends with a plain `\"`; `\\\"` stands for a quote only inside one"
 renderParseProblem HsDollar = "Medaka has no `$`; write `f (g x)`"
 renderParseProblem UnexpectedEnd = "unexpected end of input"
 renderParseProblem BadNeq = "unexpected `!=`; did you mean `/=`?"
@@ -203,7 +212,7 @@ renderParseProblem ExpectedMatchArm = "expected a match arm (`pattern => body`)"
 renderParseProblem ExpectedMatchArrow =
   "expected `=>` after the match pattern or guard"
 renderParseProblem MatchContinuationHint =
-  "expected a match arm (`pattern => body`); if this line continues the scrutinee, wrap the whole scrutinee in parentheses"
+  "expected a match arm (`pattern => body`); the scrutinee ends at the end of the `match` line, so if this line continues it, wrap the whole scrutinee in parentheses or bind it with `let` first"
 renderParseProblem EquationGuardIf =
   "an equation guard uses `|`, not `if`; write `| cond = body`"
 renderParseProblem (UnexpectedEndExpected expected) =
@@ -302,6 +311,7 @@ problemHelp HsSignature = Some "replace `::` with `:`"
 problemHelp (ForeignForm _ (Some (old, ""))) = Some "delete `\{old}`"
 problemHelp (ForeignForm _ (Some (old, new))) =
   Some "replace `\{old}` with `\{new}`"
+problemHelp (EscapedQuote _ (Some (_, new, _))) = Some "write `\{new}`"
 problemHelp BadNeq = Some "replace `!=` with `/=`"
 problemHelp (QuoteAfterBlock False) =
   Some
@@ -367,6 +377,9 @@ replacementEdit loc old new = [ParseEdit loc old new MachineApplicable]
 
 problemEdits : ParseDiagnosticKind -> Loc -> List ParseEdit
 problemEdits BadNeq loc = replacementEdit loc "!=" "/="
+problemEdits (EscapedQuote _ (Some (old, new, back))) (Loc file sl sc _ _) =
+  let start = sc - back
+  replacementEdit (Loc file sl start sl (start + stringLength old)) old new
 problemEdits RawStringAfterDot (Loc file sl sc _ _) =
   replacementEdit (Loc file sl sc sl (sc + 2)) "r\"" "r \""
 problemEdits (ForeignForm _ (Some (old, new))) loc = replacementEdit loc old new

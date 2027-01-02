@@ -10,11 +10,15 @@
 -- What a report clashes on is read from the types it carries (`Clash`), never from its
 -- text.
 
-import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
+import types.tc_diag_text.{
+  exportedIntHelp, performingLocalHelp, swappedArgumentsHelp
+}
 import types.tc_types.{ModuleCtx}
 import types.tc_diag.{stdlibOwnsModule}
+import types.tc_expr_shape.{appSpineExpr, occurrenceName}
 import types.tc_mono.{
-  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
+  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, typesClash,
+  tyvarId
 }
 import types.tc_bindings.{ModuleSeed}
 import frontend.ast.{
@@ -67,14 +71,14 @@ reportsByCause importedIntOf performing decls diags = match clashesOf 0 diags
   [] => diags
   clashes =>
     let causes = causesAt decls (map (c => c.clStart) clashes)
+    let rows = placed causes clashes
+    let swaps = swapsIn rows
     let reports =
-      fold
-        noteGroup
-        Map.empty
-        (flatMap byDiagnosis (grouped decls causes clashes))
+      fold noteGroup Map.empty (flatMap byDiagnosis (grouped decls rows swaps))
     let imported = fold (noteImportedInt importedIntOf causes) Map.empty clashes
     let oneType = usedAgain performing decls
-    let helps = fold (noteOneType oneType causes) imported clashes
+    let named = fold (noteOneType oneType causes) imported clashes
+    let helps = fold noteSwap named swaps
     withReports reports 0 (withHelps helps 0 diags)
 
 -- The names of the locals [performing] by their keys, of those with two uses or more: a
@@ -247,12 +251,15 @@ noteGroup reports members =
 --   Applied b  the type of [b], at a call: the call or one of its arguments
 --   Argument c the arguments of the call [c], of which the expression is one
 --   Result c   the same, the expression being the call
+--   Callee n   nothing by itself: the name, as written, of the function that the expression
+--              is an argument of
 data Cause =
   | Bound String
   | Within String
   | Applied String
   | Argument String
   | Result String
+  | Callee String
   deriving (Eq)
 
 -- The causes by the start of the expression, for the starts [wanted].
@@ -426,7 +433,10 @@ valueCauses sites e = match occurrence e
   None => []
 
 argumentCauses : Expr -> List Cause
-argumentCauses e = headCauses e ++ map Argument (callsOf e)
+argumentCauses e =
+  headCauses e
+    ++ map Callee (toList (occurrenceName (stripLocE (fst (appSpineExpr e)))))
+    ++ map Argument (callsOf e)
 
 -- A call, by where it starts.
 callsOf : Expr -> List String
@@ -457,25 +467,28 @@ bindingOf n (Global _) = globalBinding n
 -- An error with the causes its place can have and the key of the types it names.
 data Placed = Placed Located (List Cause) String
 
--- [clashes] by the mistake behind them.
-grouped : List Decl ->
-  OrdMap (List Cause) ->
-  List Located ->
-  List (List (Located, Nearness))
-grouped decls causes clashes =
-  let own = declaredTypes decls
+placed : OrdMap (List Cause) -> List Located -> List Placed
+placed causes clashes =
   let pairs =
     omFromNames (filterMap (pairKey << (c => c.clTypes)) clashes) omEmpty
-  let rows =
-    map
-      (c =>
-        Placed
-          c
-          (optionOr [] (omLookup (startKey c.clStart) causes))
-          (typesKey pairs c.clTypes))
-      clashes
+  map
+    (c =>
+      Placed
+        c
+        (optionOr [] (omLookup (startKey c.clStart) causes))
+        (typesKey pairs c.clTypes))
+    clashes
+
+-- The clashes [rows] by the mistake behind them, [swaps] the calls among them whose two
+-- arguments are in each other's place.
+grouped : List Decl ->
+  List Placed ->
+  List Swap ->
+  List (List (Located, Nearness))
+grouped decls rows swaps =
+  let own = declaredTypes decls
   let faulty = omFromNames (flatMap withinKeys rows) omEmpty
-  let misplaced = misplacedKeys rows
+  let misplaced = fold swapKeys (misplacedKeys rows) swaps
   let keyed = map (rowKeys own faulty misplaced) rows
   let called = omFromNames (flatMap appliedKeys rows) omEmpty
   joinedByKey (zipWith (row keys => (nearness called row, keys)) rows keyed)
@@ -527,6 +540,8 @@ nearness called row =
 -- given none.
 data Side = Side {
   sdError : Int,
+  sdStart : (Int, Int),
+  sdCallee : Option String,
   sdCall : String,
   sdWanted : Mono,
   sdGiven : Option Mono,
@@ -538,6 +553,8 @@ argumentSides (Placed c causes _) = match c.clTypes
     let (wanted, given) = option (a, b) (p => (p.apWanted, p.apGiven)) place
     let sideOf call t known = Side {
       sdError = c.clIndex,
+      sdStart = c.clStart,
+      sdCallee = findMap calleeOf causes,
       sdCall = call,
       sdWanted = t,
       sdGiven = known,
@@ -554,14 +571,66 @@ argumentSides (Placed c causes _) = match c.clTypes
       causes
   _ => []
 
+-- A call given a function where it takes a value and a value where it takes a function.
+-- The types of the two places are open, as `a -> b c` and `b c` are, so they are no one
+-- argument's type and `outOfPlace` does not tell them.
+data Swap = Swap { swFirst : Side, swSecond : Side }
+
+calleeOf : Cause -> Option String
+calleeOf (Callee n) = Some n
+calleeOf _ = None
+
+swapsIn : List Placed -> List Swap
+swapsIn rows = flatMap swapOf (byCall rows)
+
+swapOf : List Side -> List Swap
+swapOf sides = match sortOn (s => s.sdStart) sides
+  [a, b] => match (a.sdGiven, b.sdGiven)
+    (Some x, Some y) =>
+      let reversed =
+        isFunction a.sdWanted /= isFunction b.sdWanted
+          && isFunction x == isFunction b.sdWanted
+          && isFunction y == isFunction a.sdWanted
+      let (wanted, value) =
+        if isFunction x then (a.sdWanted, y) else (b.sdWanted, x)
+      if reversed
+        && isSome (headTyconNameMono value)
+        && not (typesClash wanted value) then
+        [Swap { swFirst = a, swSecond = b }]
+      else
+        []
+    _ => []
+  _ => []
+
+isFunction : Mono -> Bool
+isFunction t = match normalize t
+  TFun _ _ _ => True
+  _ => False
+
+swapKeys : Map.Map Int (List String) -> Swap -> Map.Map Int (List String)
+swapKeys keys (Swap { swFirst, swSecond }) =
+  fold
+    (acc s => Map.insertWith (++) s.sdError ["\{s.sdCall} swapped"] acc)
+    keys
+    [swFirst, swSecond]
+
+-- Both errors of the call say which argument comes first.
+noteSwap : Map.Map Int String -> Swap -> Map.Map Int String
+noteSwap helps (Swap { swFirst, swSecond }) =
+  let help = swappedArgumentsHelp swFirst.sdCallee (isFunction swFirst.sdWanted)
+  Map.insert swFirst.sdError help (Map.insert swSecond.sdError help helps)
+
+byCall : List Placed -> List (List Side)
+byCall rows =
+  Map.values
+    (fold
+      (acc s => Map.insertWith (++) s.sdCall [s] acc)
+      Map.empty
+      (flatMap argumentSides rows))
+
 -- The keys, by error, that join the arguments of a call that are each in another's place.
 misplacedKeys : List Placed -> Map.Map Int (List String)
 misplacedKeys rows =
-  let byCall =
-    fold
-      (acc s => Map.insertWith (++) s.sdCall [s] acc)
-      Map.empty
-      (flatMap argumentSides rows)
   let keysOf (SideKeys { side, wanted, given }) = (
     side.sdError,
     map (t => "\{side.sdCall} places \{t}") (wanted :: toList given),
@@ -569,7 +638,7 @@ misplacedKeys rows =
   fold
     (acc (i, keys) => Map.insertWith (++) i keys acc)
     Map.empty
-    (flatMap (map keysOf << outOfPlace << sideKeys) (Map.values byCall))
+    (flatMap (map keysOf << outOfPlace << sideKeys) (byCall rows))
 
 -- A side of a call with the keys of the type it wants and the one it was given.
 data SideKeys = SideKeys { side : Side, wanted : String, given : Option String }

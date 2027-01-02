@@ -123,13 +123,19 @@ judgeRun job native record complaints unchanged =
     -- The release is known by the build it says it is.
     Baseline if isNone identity => Unproven
     -- A compiler that leaves no record still warns when it is stale.
-    Unproven if Str.contains
-      "was built from compiler source that differs"
-      complaints => Stale
+    Unproven if saysItIsStale complaints => Stale
     other => other
   let whole = if native then judgeNative verdict identity else verdict
   job.verdicts := (verdict, whole) :: !job.verdicts
   if isSome identity then job.identity := identity
+
+-- The releases this service may drive word the warning in two ways.
+saysItIsStale : String -> Bool
+saysItIsStale complaints =
+  any
+    (source =>
+      Str.contains "was built from \{source} source that differs" complaints)
+    ["compiler", "compiler or stdlib"]
 
 {- | What the compiler of a run said it was built from. -}
 export

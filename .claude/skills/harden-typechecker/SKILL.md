@@ -208,10 +208,8 @@ Then the gates that matter for this file specifically:
 bash test/typecheck_compiler_source.sh     # ← DO NOT SKIP. The build does NOT gate on type
                                            #   errors: an ill-typed compiler passes all 83 gates.
                                            #   This is what the required `soundness` CI check runs.
-bash test/diff_compiler_check_test.mdk           # typecheck gate (fixtures)
-bash test/diff_compiler_check_test.mdk   # multi-module typecheck
-bash test/diff_compiler_check_test.mdk
-bash test/diff_compiler_eval.sh            # the typechecker loads the real stdlib — a
+./medaka test --native test/diff_compiler_check_test.mdk  # typecheck gate: fixtures, multi-module included
+./medaka gate run diff_compiler_eval       # the typechecker loads the real stdlib — a
                                            #   too-broad new rule that rejects valid stdlib
                                            #   code breaks many gates at once
 ```

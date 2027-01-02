@@ -1,5 +1,5 @@
 # META
-source_lines=892
+source_lines=926
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -62,7 +62,9 @@ import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import types.publish.{Behind(..), Clash(..), frozenClash}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
+import support.util.{
+  anyList, dedup, filterList, isNonEmptyL, listLen, preludeModuleId
+}
 import types.registry.{HeadKey(..)}
 import types.report_sites.{
   ReportSite, ReportSites, addSite, noSites, sharesSite
@@ -161,6 +163,41 @@ indexTypeError mctx (TcDiag _ _ at msg help _ _) =
 export
 leavingSaidErrors : ModuleCtx -> (Unit -> a) -> a
 leavingSaidErrors mctx k =
+  let said = mctx.mcGraph.typeErrorsStickyDiags.value
+  let isSaid d = any ((_, e) => tcCode e == tcCode d && tcMsg e == tcMsg d) said
+  let (result, errors) = takingErrors mctx k
+  each (recordTypeError mctx) (filter (d => not (isSaid d)) errors)
+  result
+
+-- What [k] gives, read for its result alone: none of its errors is recorded.
+export
+withoutErrors : ModuleCtx -> (Unit -> a) -> a
+withoutErrors mctx k = fst (takingErrors mctx k)
+
+-- Runs [k], a judgement of its own, as if nothing had been reported before it, records
+-- the errors it finds and says whether there were any.  The helpers that report a message
+-- once would otherwise keep silent on an error another judgement has reported.
+export
+findsErrors : ModuleCtx -> (Unit -> Unit) -> Bool
+findsErrors mctx k =
+  let cells = mctx.mcCells
+  let msgs = cells.typeErrorMsgSetRef.value
+  let sites = cells.typeErrorSitesRef.value
+  let keys = cells.typeErrorKeySetRef.value
+  cells.typeErrorMsgSetRef := omEmpty
+  cells.typeErrorSitesRef := omEmpty
+  cells.typeErrorKeySetRef := omEmpty
+  let (_, errors) = takingErrors mctx k
+  cells.typeErrorMsgSetRef := msgs
+  cells.typeErrorSitesRef := sites
+  cells.typeErrorKeySetRef := keys
+  each (recordTypeError mctx) errors
+  isNonEmptyL errors
+
+-- [k]'s result and the errors it recorded, oldest first, with every cell that
+-- `recordTypeError` and `recordOncePerBinding` write put back as it was.
+takingErrors : ModuleCtx -> (Unit -> a) -> (a, List TcDiag)
+takingErrors mctx k =
   let cells = mctx.mcCells
   let w = cells.typeErrors
   let items = w.items.value
@@ -173,7 +210,7 @@ leavingSaidErrors mctx k =
   let keys = cells.typeErrorKeySetRef.value
   let result = k ()
   match wWindow w mark
-    [] => result
+    [] => (result, [])
     added =>
       w.items := items
       w.n := mark
@@ -183,10 +220,7 @@ leavingSaidErrors mctx k =
       cells.typeErrorMsgSetRef := msgs
       cells.typeErrorSitesRef := sites
       cells.typeErrorKeySetRef := keys
-      let isSaid d =
-        any ((_, e) => tcCode e == tcCode d && tcMsg e == tcMsg d) stickyDiags
-      each (recordTypeError mctx) (filter (d => not (isSaid d)) (reverse added))
-      result
+      (result, reverse added)
 
 -- Where the text [key] (`helpedKey`) was reported.
 sitesOf : ModuleCtx -> String -> ReportSites
@@ -917,7 +951,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "report_sites") ((mem "ReportSite" false) (mem "ReportSites" false) (mem "addSite" false) (mem "noSites" false) (mem "sharesSite" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -929,7 +963,13 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "indexTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
 (DFunDef false "indexTypeError" ((PVar "mctx") (PCon "TcDiag" PWild PWild (PVar "at") (PVar "msg") (PVar "help") PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "helpedKey") (EVar "msg")) (EVar "help"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef")) (EBinOp "|>" (EBinOp "|>" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value") (EApp (EApp (EVar "omInsert") (EVar "msg")) (ELit LUnit))) (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "msgAtKey") (EVar "msg")) (EVar "at"))) (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "addSite") (EApp (EApp (EVar "reportSite") (EVar "mctx")) (EVar "at"))) (EApp (EApp (EVar "sitesOf") (EVar "mctx")) (EVar "key")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef") "value"))))))
 (DTypeSig true "leavingSaidErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
-(DFunDef false "leavingSaidErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "w") (EFieldAccess (EVar "cells") "typeErrors")) (DoLet false false (PVar "items") (EFieldAccess (EFieldAccess (EVar "w") "items") "value")) (DoLet false false (PVar "mark") (EApp (EVar "wMark") (EVar "w"))) (DoLet false false (PVar "sticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "stickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "detected") (EFieldAccess (EFieldAccess (EVar "cells") "errorsDetected") "value")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "wWindow") (EVar "w")) (EVar "mark")) (arm (PList) () (EVar "result")) (arm (PVar "added") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EVar "items"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "sticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "stickyDiags"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "errorsDetected")) (EVar "detected"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoLet false true (PVar "isSaid") (ELam ((PVar "d")) (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "e"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "tcMsg") (EVar "e")) (EApp (EVar "tcMsg") (EVar "d")))))) (EVar "stickyDiags")))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isSaid") (EVar "d"))))) (EApp (EVar "reverse") (EVar "added"))))) (DoExpr (EVar "result"))))))))
+(DFunDef false "leavingSaidErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "said") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false true (PVar "isSaid") (ELam ((PVar "d")) (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "e"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "tcMsg") (EVar "e")) (EApp (EVar "tcMsg") (EVar "d")))))) (EVar "said")))) (DoLet false false (PTuple (PVar "result") (PVar "errors")) (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isSaid") (EVar "d"))))) (EVar "errors")))) (DoExpr (EVar "result"))))
+(DTypeSig true "withoutErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
+(DFunDef false "withoutErrors" ((PVar "mctx") (PVar "k")) (EApp (EVar "fst") (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))))
+(DTypeSig true "findsErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "findsErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "omEmpty"))) (DoLet false false (PTuple PWild (PVar "errors")) (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EVar "errors"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errors")))))
+(DTypeSig false "takingErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "takingErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "w") (EFieldAccess (EVar "cells") "typeErrors")) (DoLet false false (PVar "items") (EFieldAccess (EFieldAccess (EVar "w") "items") "value")) (DoLet false false (PVar "mark") (EApp (EVar "wMark") (EVar "w"))) (DoLet false false (PVar "sticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "stickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "detected") (EFieldAccess (EFieldAccess (EVar "cells") "errorsDetected") "value")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "wWindow") (EVar "w")) (EVar "mark")) (arm (PList) () (ETuple (EVar "result") (EListLit))) (arm (PVar "added") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EVar "items"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "sticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "stickyDiags"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "errorsDetected")) (EVar "detected"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoExpr (ETuple (EVar "result") (EApp (EVar "reverse") (EVar "added"))))))))))
 (DTypeSig false "sitesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "ReportSites"))))
 (DFunDef false "sitesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "optionOr") (EVar "noSites")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef") "value"))))
 (DTypeSig true "noteTypeErrorDetected" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
@@ -1068,7 +1108,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "report_sites") ((mem "ReportSite" false) (mem "ReportSites" false) (mem "addSite" false) (mem "noSites" false) (mem "sharesSite" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -1080,7 +1120,13 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "indexTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
 (DFunDef false "indexTypeError" ((PVar "mctx") (PCon "TcDiag" PWild PWild (PVar "at") (PVar "msg") (PVar "help") PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "helpedKey") (EVar "msg")) (EVar "help"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef")) (EBinOp "|>" (EBinOp "|>" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorMsgSetRef") "value") (EApp (EApp (EVar "omInsert") (EVar "msg")) (ELit LUnit))) (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "msgAtKey") (EVar "msg")) (EVar "at"))) (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "addSite") (EApp (EApp (EVar "reportSite") (EVar "mctx")) (EVar "at"))) (EApp (EApp (EVar "sitesOf") (EVar "mctx")) (EVar "key")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef") "value"))))))
 (DTypeSig true "leavingSaidErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
-(DFunDef false "leavingSaidErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "w") (EFieldAccess (EVar "cells") "typeErrors")) (DoLet false false (PVar "items") (EFieldAccess (EFieldAccess (EVar "w") "items") "value")) (DoLet false false (PVar "mark") (EApp (EVar "wMark") (EVar "w"))) (DoLet false false (PVar "sticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "stickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "detected") (EFieldAccess (EFieldAccess (EVar "cells") "errorsDetected") "value")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "wWindow") (EVar "w")) (EVar "mark")) (arm (PList) () (EVar "result")) (arm (PVar "added") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EVar "items"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "sticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "stickyDiags"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "errorsDetected")) (EVar "detected"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoLet false true (PVar "isSaid") (ELam ((PVar "d")) (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "e"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "tcMsg") (EVar "e")) (EApp (EVar "tcMsg") (EVar "d")))))) (EVar "stickyDiags")))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isSaid") (EVar "d"))))) (EApp (EVar "reverse") (EVar "added"))))) (DoExpr (EVar "result"))))))))
+(DFunDef false "leavingSaidErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "said") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false true (PVar "isSaid") (ELam ((PVar "d")) (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "e"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "tcCode") (EVar "e")) (EApp (EVar "tcCode") (EVar "d"))) (EBinOp "==" (EApp (EVar "tcMsg") (EVar "e")) (EApp (EVar "tcMsg") (EVar "d")))))) (EVar "said")))) (DoLet false false (PTuple (PVar "result") (PVar "errors")) (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isSaid") (EVar "d"))))) (EVar "errors")))) (DoExpr (EVar "result"))))
+(DTypeSig true "withoutErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a"))))
+(DFunDef false "withoutErrors" ((PVar "mctx") (PVar "k")) (EApp (EVar "fst") (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))))
+(DTypeSig true "findsErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "findsErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "omEmpty"))) (DoLet false false (PTuple PWild (PVar "errors")) (EApp (EApp (EVar "takingErrors") (EVar "mctx")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordTypeError") (EVar "mctx"))) (EVar "errors"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errors")))))
+(DTypeSig false "takingErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "takingErrors" ((PVar "mctx") (PVar "k")) (EBlock (DoLet false false (PVar "cells") (EFieldAccess (EVar "mctx") "mcCells")) (DoLet false false (PVar "w") (EFieldAccess (EVar "cells") "typeErrors")) (DoLet false false (PVar "items") (EFieldAccess (EFieldAccess (EVar "w") "items") "value")) (DoLet false false (PVar "mark") (EApp (EVar "wMark") (EVar "w"))) (DoLet false false (PVar "sticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "stickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "detected") (EFieldAccess (EFieldAccess (EVar "cells") "errorsDetected") "value")) (DoLet false false (PVar "msgs") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorMsgSetRef") "value")) (DoLet false false (PVar "sites") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorSitesRef") "value")) (DoLet false false (PVar "keys") (EFieldAccess (EFieldAccess (EVar "cells") "typeErrorKeySetRef") "value")) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "wWindow") (EVar "w")) (EVar "mark")) (arm (PList) () (ETuple (EVar "result") (EListLit))) (arm (PVar "added") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EVar "items"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "sticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "stickyDiags"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "errorsDetected")) (EVar "detected"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorMsgSetRef")) (EVar "msgs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorSitesRef")) (EVar "sites"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cells") "typeErrorKeySetRef")) (EVar "keys"))) (DoExpr (ETuple (EVar "result") (EApp (EVar "reverse") (EVar "added"))))))))))
 (DTypeSig false "sitesOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "ReportSites"))))
 (DFunDef false "sitesOf" ((PVar "mctx") (PVar "key")) (EApp (EApp (EVar "optionOr") (EVar "noSites")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorSitesRef") "value"))))
 (DTypeSig true "noteTypeErrorDetected" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))

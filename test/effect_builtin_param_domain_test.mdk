@@ -1925,16 +1925,14 @@ test "an order mismatch of one name at two labels makes up no second name" = exp
     "authority index mismatch: p is used at a label that compares text and at one that compares paths;",
   ]
 
-test "a report through an alias of another module is placed where the alias is used" = expectCheckReject
+test "a wrong argument of an imported alias is placed at the use, and the alias's own mistake in its file" = expectCheckReject
   (fixture "alias_imported_reject.mdk")
   [
     "alias_imported_reject.mdk:6:15: the alias `Under` cannot take this argument for its parameter `p`",
     "alias_imported_reject.mdk:10:30: performs <FileRead \"etc/passwd\"> where only <FileRead \"cfg/*\"> is allowed",
     "alias_imported_lib.mdk:36:21: invalid effect parameter on <Net>: element \"/etc/*/x\"",
-    "alias_imported_reject.mdk:19:17: invalid effect parameter on <Net>: element \"/etc/*/x\"",
     "alias_imported_lib.mdk:38:29: invalid effect parameter on <Net>: element \"/etc/*/y\"",
-    "alias_imported_reject.mdk:24:17: invalid effect parameter on <Net>: element \"/etc/*/y\"",
-    "alias_imported_reject.mdk:25:10: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_imported_lib.mdk:42:33: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
   ]
 
 test "a mismatch inside an argument built for a bounded parameter names the parameter" = expectCheckReject

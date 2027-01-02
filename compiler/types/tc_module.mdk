@@ -190,6 +190,7 @@ import types.tc_written_context.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsDeclared}
 import types.tc_lambda_hint.{lambdaParamHelps}
+import types.tc_effect_origin.{effectOriginHelps}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{enterPass}
 import support.region.{RegionSite(..), withRegion}
@@ -3241,16 +3242,28 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   (
     schemes,
     marked,
-    lambdaParamHelps
+    effectOriginHelps
+      (moduleNameType seedVars schemes.mbSchemes)
       marked
-      (reportsByCause
-        (importedInt mctx seedVars)
-        mctx.mcCells.performingLocals.value
+      (lambdaParamHelps
         marked
-        (reverseL mctx.mcCells.typeErrors.items.value)),
+        (reportsByCause
+          (importedInt mctx seedVars)
+          mctx.mcCells.performingLocals.value
+          marked
+          (reverseL mctx.mcCells.typeErrors.items.value))),
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )
+
+-- The type of a name of the module's scope: one of its own [schemes], or what it imports.
+moduleNameType : ModuleSeed -> List (String, Scheme) -> String -> Option Scheme
+moduleNameType seed schemes name =
+  orElse
+    (lookupAssoc name schemes)
+    (orElse
+      (omLookup name seed.msImportedValues)
+      (lookupAssoc name seed.msSchemes))
 
 -- The spellings under which [marked] can name a top-level `main` (I4): the module's own,
 -- each name an import binds whose origin is a `main`, and `A.n` for each `import m as A`
