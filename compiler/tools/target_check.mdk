@@ -51,6 +51,7 @@ import backend.extern_catalog.{
 import types.target_profile.{
   HostRuns(..),
   TargetProfile,
+  writesLoader,
   buildable,
   lookupProfile,
   profileName,
@@ -1345,3 +1346,54 @@ mainDefLoc [] = None
 mainDefLoc ((DAttrib _ d) :: rest) = mainDefLoc (d :: rest)
 mainDefLoc ((DFunDef _ "main" _ _ l _) :: _) = Some l
 mainDefLoc (_ :: rest) = mainDefLoc rest
+
+-- ── the edge loader's bindings ──────────────────────────────────────────────
+-- The warning that a build's program reaches foreign functions its loader does
+-- not supply: an edge build writes its entry (`backend.wasm_loader`), which
+-- passes the host no bindings, so the first call of one fails.  The reach is the
+-- binding rule's.  It is a fact of the loader and not of the program, so only a
+-- build says it, and at `main`.  [core] and [modules] are the desugared program.
+export
+unsuppliedBindings : TargetProfile ->
+  List Decl ->
+  List (String, List Decl) ->
+  List Diag
+unsuppliedBindings profile core modules =
+  let declaring =
+    filter
+      ((mid, decls) => mid /= "runtime" && isNonEmptyL (externDecls decls))
+      modules
+  if not (writesLoader profile) || isEmpty declaring then
+    []
+  else
+    let reached =
+      reachedExternChains
+        (externRootsOf (profileColumn profile))
+        None
+        core
+        modules
+    let isReached mid ed = isSome (lookup (mid, ed.edName) reached)
+    let names =
+      flatMap
+        ((mid, decls) =>
+          map (ed => ed.edName) (filter (isReached mid) (externDecls decls)))
+        declaring
+    match names
+      [] => []
+      _ => [
+        withHelp
+          (Some
+            "write the entry by hand and have it call `run({ bindings })`: docs/ops/EDGE-DEPLOY.md, \"Limits and known gaps\"")
+          (mkDiag
+            SevWarning
+            WBindingNotSupplied
+            "the loader this build writes for the target `\{profileName profile}` passes no bindings, so the program fails when it calls \{externsNamed names}"
+            (andThen (last modules) (snd >> entryLoc))),
+      ]
+
+externsNamed : List String -> String
+externsNamed names =
+  let quoted = joinWith ", " (map (n => "`\{n}`") names)
+  match names
+    [_] => "the extern \{quoted}"
+    _ => "one of the externs \{quoted}"

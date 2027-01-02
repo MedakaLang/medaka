@@ -2188,6 +2188,12 @@ declares. Install its development package, or give the directory that holds it u
 The program passed every check and `medaka build --json` failed in a later step. The
 message is the output of that step, often the C compiler's or the linker's.
 
+### `W-BINDING-NOT-SUPPLIED`
+
+`medaka build --target wasmgc/edge` writes the JavaScript file that starts the program.
+That file passes no JavaScript functions to it, so an extern with a `bind js` clause
+fails when it is called. Write the starting file yourself and call `run({ bindings })`.
+
 ### `W-FFI-LIB-DIR-UNUSED`
 
 A dependency names a directory for a C library. Only the directories in your own

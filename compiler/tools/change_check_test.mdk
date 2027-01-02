@@ -3,7 +3,7 @@
 -- change is judged by.
 
 import driver.diagnostic_value.{Diag(..), DiagId(..), Places(..), Severity(..)}
-import support.diag_codes.{DiagCode(..)}
+import support.diag_codes.{DiagCode(..), codeText}
 import frontend.ast.{Loc(..)}
 import fs.{withTempDir}
 import list.{last, sort, unique}
@@ -23,7 +23,7 @@ import tools.change_check.{
 import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
 import tools.source_edits.{Replacement(..)}
-import tools.text_edits.{editFile}
+import tools.text_edits.{FileEdit(..), editFile}
 
 export
 toolchain : Unit -> <IO> PreludeInputs
@@ -769,4 +769,56 @@ test "a place that repeats a mistake is not one more, unless its first is not th
     expectEqual 1 (mistakes (findings [again 8, again 9])),
     expectEqual 2 (mistakes (findings [first, first])),
     expectEqual 0 (mistakes []),
+  ]
+
+-- The errors that [edits], each a file of the stdlib and the text put at its end, bring.
+stdlibErrors : List (String, String) -> <IO> Option (List String)
+stdlibErrors edits =
+  let tc = toolchain ()
+  let file name = "\{tc.pnStdlibDir}/\{name}"
+  let snap = openSnapshot (newSession ()) tc.pnStdlibDir (file "core.mdk")
+  let edited =
+    map
+      ((name, added) =>
+        map
+          (text => FileEdit {
+            fePath = file name,
+            feDigest = "",
+            feBefore = text,
+            feAfter = text ++ added,
+            feEdits = [],
+          })
+          (sourceText snap (file name)))
+      edits
+  map
+    (given =>
+      let check = checkChange tc snap 100000 (_ loc => [loc]) given
+      filterMap
+        (f => match f.fdDiag
+          Diag SevError (Coded code) _ _ _ _ _ =>
+            Some "\{nameOf f.fdFile}: \{codeText code}"
+          _ => None)
+        (check.ccDelta.dlNew ++ map snd check.ccDelta.dlKept))
+    (sequence edited)
+
+test "the prelude in a change is the prelude, and an impl beside it that overlaps one of its own is an error" = expectEach
+  [
+    (
+      "the prelude alone",
+      expectEqual (Some []) (stdlibErrors [("core.mdk", "\n-- more\n")]),
+    ),
+    (
+      "the prelude and a file with an overlapping impl",
+      expectTrue
+        (option
+          False
+          (any (== "validation.mdk: T-CONFLICTING-IMPL"))
+          (stdlibErrors [
+            ("core.mdk", "\n-- more\n"),
+            (
+              "validation.mdk",
+              "\nimpl Semigroup String where\n  append a _ = a\n",
+            ),
+          ])),
+    ),
   ]

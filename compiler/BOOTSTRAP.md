@@ -764,6 +764,7 @@ longer exists; `MEDAKA_EMITTER`-driven native emission is now the only path.
 >
 > ```sh
 > sh test/refresh_seed.sh        # re-mint compiler/seed/emitter.ll.gz, OCaml-free
+> sh test/refresh_seed.sh --raise-abi   # the same after `abiVersion` was raised (RUNTIME-DESIGN.md § 8.5)
 > sh test/bootstrap_from_seed.sh # verify the new seed bootstraps (C3a)
 > ```
 >
