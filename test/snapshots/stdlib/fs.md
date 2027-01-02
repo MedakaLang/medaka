@@ -47,7 +47,7 @@ stages=DESUGAR,MARK
    the details for every engine.
 
    For the `<FileRead path>` in these signatures, see
-   [effect rows](../guide/07-effects-and-io.md#the-effect-row) and
+   [which files](../guide/07-effects-and-io.md#which-files) and
    [parameters and authority](../advanced/effects-4-authority.md). -}
 
 import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}

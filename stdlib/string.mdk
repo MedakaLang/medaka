@@ -14,7 +14,7 @@
    `int.parse`, `int.toString`, `float.parse`, `float.toFixed`.
 
    The guide's [section on strings](../guide/06-working-with-data.md#strings)
-   shows interpolation and the common operations. -}
+   covers splitting, joining, trimming and interpolation. -}
 
 -- Performance posture: under the hood this module favors what the machine
 -- likes, a contiguous `Array Char` with O(1) indexing and the direct string

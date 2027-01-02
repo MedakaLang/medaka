@@ -52,8 +52,8 @@ modules do input and output on top of this one, and `async.deadline`,
 tokens that ask a task to stop, channels between tasks, and waits for a
 spawned task.
 
-[Concurrency I: Tasks](../advanced/concurrency-1-tasks.md) introduces these
-operations one at a time.
+[Concurrency I: Tasks](../advanced/concurrency-1-tasks.md) teaches this
+module with complete programs.
 
 ## `Wait`
 

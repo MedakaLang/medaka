@@ -549,7 +549,7 @@ test "the index lists the modules by group, and their names are on a page of the
     [
       expectTextContainsAll
         [
-          "[a page of its own](all-names.md)",
+          "[Names by module](all-names.md) lists every name with its type.",
           "### Files and directories\n\n* [`fs`](fs.md): Files and directories.\n\n",
           "### Other modules\n\n* [`stray`](stray.md): Strays.\n\n",
         ]
@@ -562,7 +562,7 @@ test "the index lists the modules by group, and their names are on a page of the
         ]
         names,
       expectTrue
-        (at "## Names by module" < at "## Modules by purpose"
+        (at "<a id=\"names-by-module\"></a>" < at "## Modules by purpose"
           && at "## Modules by purpose" < at "### Always in scope"
           && at "### Files and directories" < at "### Data formats"),
       expectNone (indexOf "- [`" index),

@@ -93,8 +93,9 @@ agentsTemplate name =
   medaka docs remove duplicates      # a search
   ```
 
-  `medaka docs <CODE>` explains the code in brackets at the end of an error.
-  `medaka mcp` runs an MCP server that checks and tests code.
+  `medaka docs R-UNBOUND` explains an error code, the part in brackets in a message.
+  `medaka mcp` is an MCP server with tools to check and test code, find or rename a name,
+  and explain which `impl` a call uses. Register it with your client as the command `medaka mcp`.
 
   ## What trips people up
 

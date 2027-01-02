@@ -54,6 +54,7 @@ The Wasm target does not provide stream handles, and its target check
 rejects programs that reach them.
 
 For the `<FileRead path>` in these signatures, see
+[which files](../guide/07-effects-and-io.md#which-files) and
 [parameters and authority](../advanced/effects-4-authority.md).
 
 ## `Reader`
@@ -64,7 +65,7 @@ data Reader (path : Authority FileRead)  -- abstract: the constructors are not e
 
 An open byte reader, with the authority of its path.
 
-[Source of `Reader`](../../stdlib/file.mdk#L81)
+[Source of `Reader`](../../stdlib/file.mdk#L82)
 
 ## `Writer`
 
@@ -74,7 +75,7 @@ data Writer (path : Authority FileWrite)  -- abstract: the constructors are not 
 
 An open byte writer, with the authority of its path.
 
-[Source of `Writer`](../../stdlib/file.mdk#L85)
+[Source of `Writer`](../../stdlib/file.mdk#L86)
 
 ## `openReader`
 
@@ -87,7 +88,7 @@ Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Reader`](
 
 Opens a file for reading.
 
-[Source of `openReader`](../../stdlib/file.mdk#L89)
+[Source of `openReader`](../../stdlib/file.mdk#L90)
 
 ## `openWriter`
 
@@ -100,7 +101,7 @@ Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror), [`Writer`](
 
 Opens a file for writing, creating it if needed and truncating its contents.
 
-[Source of `openWriter`](../../stdlib/file.mdk#L99)
+[Source of `openWriter`](../../stdlib/file.mdk#L100)
 
 ## `openAppender`
 
@@ -116,7 +117,7 @@ Opens a file for appending, creating it if needed.
 Every write goes to the end of the file, whatever offset `seekWriter` last
 set.
 
-[Source of `openAppender`](../../stdlib/file.mdk#L110)
+[Source of `openAppender`](../../stdlib/file.mdk#L111)
 
 ## `read`
 
@@ -144,7 +145,7 @@ isPng path =
   map (== signature) (F.withReader path (input => F.read input 4))
 ```
 
-[Source of `read`](../../stdlib/file.mdk#L133)
+[Source of `read`](../../stdlib/file.mdk#L134)
 
 ## `readUntil`
 
@@ -187,7 +188,7 @@ nameOf : Bytes -> String
 nameOf record = B.decodeUtf8Lossy (B.take (B.length record - 1) record)
 ```
 
-[Source of `readUntil`](../../stdlib/file.mdk#L204)
+[Source of `readUntil`](../../stdlib/file.mdk#L205)
 
 ## `readLine`
 
@@ -217,7 +218,7 @@ secondLine path = F.withReader path (input => do
   F.readLine input)
 ```
 
-[Source of `readLine`](../../stdlib/file.mdk#L272)
+[Source of `readLine`](../../stdlib/file.mdk#L273)
 
 ## `foldLines`
 
@@ -248,7 +249,7 @@ countErrors path =
   F.withReader path (input => F.foldLines input step 0)
 ```
 
-[Source of `foldLines`](../../stdlib/file.mdk#L308)
+[Source of `foldLines`](../../stdlib/file.mdk#L309)
 
 ## `write`
 
@@ -279,7 +280,7 @@ main =
     |> resultOrPanic "squares"
 ```
 
-[Source of `write`](../../stdlib/file.mdk#L390)
+[Source of `write`](../../stdlib/file.mdk#L391)
 
 ## `flush`
 
@@ -306,7 +307,7 @@ report out line = do
   F.flush out
 ```
 
-[Source of `flush`](../../stdlib/file.mdk#L434)
+[Source of `flush`](../../stdlib/file.mdk#L435)
 
 ## `seekReader`
 
@@ -346,7 +347,7 @@ readRest input pieces = do
     readRest input (piece :: pieces)
 ```
 
-[Source of `seekReader`](../../stdlib/file.mdk#L470)
+[Source of `seekReader`](../../stdlib/file.mdk#L471)
 
 ## `seekWriter`
 
@@ -360,7 +361,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Flushes pending bytes, then moves the writer to an absolute byte offset
 from the start of the file.
 
-[Source of `seekWriter`](../../stdlib/file.mdk#L481)
+[Source of `seekWriter`](../../stdlib/file.mdk#L482)
 
 ## `closeReader`
 
@@ -372,7 +373,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the reader, reporting a close failure.
 
-[Source of `closeReader`](../../stdlib/file.mdk#L488)
+[Source of `closeReader`](../../stdlib/file.mdk#L489)
 
 ## `closeWriter`
 
@@ -385,7 +386,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 
 Closes the writer, reporting a close failure.
 
-[Source of `closeWriter`](../../stdlib/file.mdk#L494)
+[Source of `closeWriter`](../../stdlib/file.mdk#L495)
 
 ## `withReader`
 
@@ -399,7 +400,7 @@ Types: [`Reader`](#reader), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a reader, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withReader`](../../stdlib/file.mdk#L505)
+[Source of `withReader`](../../stdlib/file.mdk#L506)
 
 ## `withWriter`
 
@@ -413,7 +414,7 @@ Types: [`Writer`](#writer), [`Result`](core.md#result), [`IoError`](io_error.md#
 Opens a writer, runs `body`, and closes it when `body` returns.
 A callback error takes precedence over a close error.
 
-[Source of `withWriter`](../../stdlib/file.mdk#L518)
+[Source of `withWriter`](../../stdlib/file.mdk#L519)
 
 ## `withAppender`
 
@@ -437,7 +438,7 @@ logAll entries = F.withAppender "run.log" (out =>
   forEach (entry => F.write out (encodeUtf8 "\{entry}\n")) entries)
 ```
 
-[Source of `withAppender`](../../stdlib/file.mdk#L541)
+[Source of `withAppender`](../../stdlib/file.mdk#L542)
 
 ## `sameContent`
 
@@ -473,5 +474,5 @@ update src dst = match sameContent src dst
   _ => copyFile src dst
 ```
 
-[Source of `sameContent`](../../stdlib/file.mdk#L576)
+[Source of `sameContent`](../../stdlib/file.mdk#L577)
 

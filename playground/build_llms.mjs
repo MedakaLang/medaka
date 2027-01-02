@@ -17,8 +17,8 @@ export function llmsText(site) {
     ['guide/one-page', 'Medaka in one page', 'the syntax and library names for a first program'],
     ['reference/syntax', 'Syntax', 'every construct, with an example'],
     ['stdlib/index', 'Library index', 'every module, by what it is for; one module\'s page is `stdlib/<module>.md`'],
-    ['stdlib/all-names', 'Library names', 'every name with its type; large, so prefer a module\'s page'],
-    ['reference/errors', 'Error messages', 'what each code at the end of a message means'],
+    ['stdlib/all-names', 'Names by module', 'every name with its type; large, so prefer a module\'s page'],
+    ['reference/errors', 'Error messages', 'what each error code means, and what to change'],
     ['reference/lint-rules', 'Lint rules', 'what `medaka lint` reports'],
   ].filter(([page]) => page !== 'guide/one-page' || has(page));
   for (const [page] of first) if (!has(page)) throw new Error(`${page}.md is not in the site`);

@@ -1,5 +1,5 @@
 # META
-source_lines=645
+source_lines=646
 stages=DESUGAR,MARK
 # SOURCE
 {- | Open files, read or written a piece at a time.
@@ -49,6 +49,7 @@ stages=DESUGAR,MARK
    rejects programs that reach them.
 
    For the `<FileRead path>` in these signatures, see
+   [which files](../guide/07-effects-and-io.md#which-files) and
    [parameters and authority](../advanced/effects-4-authority.md).
    -}
 

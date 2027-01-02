@@ -23,7 +23,7 @@ number is read from text and written as text by its own module:
 `int.parse`, `int.toString`, `float.parse`, `float.toFixed`.
 
 The guide's [section on strings](../guide/06-working-with-data.md#strings)
-shows interpolation and the common operations.
+covers splitting, joining, trimming and interpolation.
 
 ## Conversion
 
