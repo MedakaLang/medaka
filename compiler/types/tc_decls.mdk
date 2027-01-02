@@ -33,7 +33,7 @@ import types.tc_decls_kinds.{
 import types.tc_malformed_heads.{markMalformedHeads}
 import types.tc_authority_report.{namedArgDomains}
 import types.tc_types.{methodPredicateSlotsFor, GraphCtx, ModuleCtx, TcEnv}
-import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_diag.{findsErrors, pushTypeErrorOncePerSite}
 import types.tc_unify_rows.{atomsEscape}
 import types.tc_slots.{
   PredicateSlotArgs(..), MethodPredicateSlot(..), MethodPredicateTemplate(..),
@@ -57,13 +57,15 @@ import types.tc_decls_types.{
   atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
   binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
   namedArgTypes, namedAtomBinders, patternSlotNamesIn, payloadTypesE,
-  ScopedTy(..), aliasScopeE, qualifiedKindScope, recFieldMono, checkAliasKinds,
-  checkBinderDomains, reportBinderDomains, reported,
-  reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
-  sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
+  ScopedTy(..), aliasNode, aliasScopeE, qualifiedKindScope, recFieldMono,
+  checkAliasText, checkAliasKinds, checkBinderDomains, reportBinderDomains,
+  reported, reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn,
+  rowArgNames, sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
   writtenBindingForce, reportMixedVariables, dedupByName
 }
-import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
+import types.tc_decls_alias.{
+  signatureSpine, signatureSpineIn, aliasExpansion, atomUnplaced
+}
 import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
 import types.tc_mono.{
   applyParams, authvarIdOf, collectAuthvarIds, collectRowEffvarIds,
@@ -97,6 +99,7 @@ import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomsNorm, pureRow
 }
 import frontend.ast.{
+  orElseLoc,
   methodLevelConstraints,
   UsePath(..),
   Ns(..),
@@ -140,6 +143,7 @@ import support.ordmap.{
   omEmpty,
   omFromNames,
   omFromPairs,
+  omSize,
   omHasKey,
   omInsert,
   omKeys,
@@ -827,12 +831,6 @@ tyConNamesInConstraint : Constraint -> List String
 tyConNamesInConstraint (Constraint { constraintHead = iname, constraintArgs = tys }) =
   iname :: flatMap tyConNamesInTy tys
 
--- An alias as a node of the dependency graph: its key in `aliasTableRef`, rendered.
--- The expansion seam looks an occurrence up by the same key, so the graph has an edge
--- exactly where expansion would step, and two modules' aliases of one name stay two.
-aliasNode : TabKey -> String
-aliasNode key = regKeyRender (regKeyOfTab key)
-
 -- One table entry's node with the aliases its right-hand side names.
 buildAliasGraphEntry : OrdMap Unit ->
   (TabKey, (List String, Ty)) ->
@@ -1193,20 +1191,16 @@ sigVarsBeside judged mctx kinds ty rowNames auths =
   let spine = signatureSpine mctx ty
   let named = namedArgTypes spine
   let authNames = map fst auths
-  let stated =
-    binderDomainsIn mctx.mcGraph spine
-      ++ namedAtomBinders mctx.mcGraph spine
-      ++ auths
-  let bounds =
-    writtenBinderBounds
-      mctx.mcGraph
-      spine
-      (map fst stated ++ map fst (authorityNamesWritten mctx.mcGraph spine))
-  let uses = stated ++ map ((n, (top, _)) => (n, top)) bounds
+  let (uses, bounds) = binderUsesOf mctx spine auths
+  let (usesToJudge, _) =
+    if omSize mctx.mcGraph.graphRun.refusedAliasesRef.value == 0 then
+      (uses, bounds)
+    else
+      binderUsesOf mctx (standingSpine mctx ty) auths
   reportBinderDomains
     mctx
     ty
-    (filterList (u => not (contains (fst u) judged)) uses)
+    (filterList (u => not (contains (fst u) judged)) usesToJudge)
   let written = namedArgDomains spine
   let ranged =
     binderIsPattern
@@ -1231,6 +1225,33 @@ sigVarsBeside judged mctx kinds ty rowNames auths =
   }
   reportUnboundAuthorityNames mctx ty sv
   sv
+
+-- The domain of each use of an authority name on the arrow spine [spine], [auths]
+-- among them, and the bounds its named arguments write.
+binderUsesOf : ModuleCtx ->
+  Ty ->
+  List (String, Param) ->
+  (List (String, Param), List (String, (Param, Authority)))
+binderUsesOf mctx spine auths =
+  let stated =
+    binderDomainsIn mctx.mcGraph spine
+      ++ namedAtomBinders mctx.mcGraph spine
+      ++ auths
+  let bounds =
+    writtenBinderBounds
+      mctx.mcGraph
+      spine
+      (map fst stated ++ map fst (authorityNamesWritten mctx.mcGraph spine))
+  (stated ++ map ((n, (top, _)) => (n, top)) bounds, bounds)
+
+-- `signatureSpine`, with an alias its declaration was refused for left as written: the
+-- text of one is no part of what a signature that uses it is judged by.
+standingSpine : ModuleCtx -> Ty -> Ty
+standingSpine mctx ty =
+  let refused = mctx.mcGraph.graphRun.refusedAliasesRef.value
+  let stands (key, _) = not (omHasKey (aliasNode key) refused)
+  let rows = filterList stands mctx.mcCells.aliasTableRef.value.atRows
+  signatureSpineIn mctx (aliasTable rows) ty
 
 -- [binder] with the bound a named argument of the signature writes on it.
 withWrittenBound : List (String, (Param, Authority)) ->
@@ -2299,24 +2320,64 @@ registerPastAliases : TcEnv -> List Decl -> TcEnv
 registerPastAliases env ds =
   fold (e d => if isAliasDecl d then e else registerData e d) env ds
 
--- Judges each alias of [ds] as it is declared, whether or not anything uses it.
--- A use reads the right-hand side again and leaves out what was said of it here
--- (`throughAlias`), so this runs before any field or signature converts.
+-- Judges each alias of [ds] as it is declared, whether or not anything uses it, and
+-- records those it refuses.  A use reads the right-hand side again and says nothing of
+-- what is inside a refused one (`throughUses`), so this runs before any field or
+-- signature converts, and an alias is judged after those its right-hand side names.
 judgeAliases : ModuleCtx -> List Decl -> Unit
 judgeAliases mctx ds =
   let aliases = filterList isAliasDecl ds
   if isNonEmptyL aliases then
     let sc = kindScopeOf mctx
-    each (checkAliasKinds mctx sc) aliases
-    each (judgeAliasRhs mctx) aliases
+    let refused = mctx.mcGraph.graphRun.refusedAliasesRef
+    each
+      (node =>
+        if findsErrors mctx (_ =>
+          checkAliasKinds mctx sc node.anDecl
+          checkAliasText mctx node.anDecl
+          judgeAliasRhs mctx node.anDecl) then
+          refused := omInsert node.anNode () refused.value)
+      (namedFirst (flatMap aliasNodes aliases))
+
+-- An alias declaration, the key it is known by and those its right-hand side names.
+data AliasNode = AliasNode {
+  anNode : String,
+  anNames : List String,
+  anDecl : Decl,
+}
+
+aliasNodes : Decl -> List AliasNode
+aliasNodes d =
+  map
+    ((key, (_, rhs)) => AliasNode {
+      anNode = aliasNode key,
+      anNames = map aliasNode (typeHeadsOf rhs),
+      anDecl = d,
+    })
+    (graphAliasRow d)
+
+-- [nodes] with each after those of them that its right-hand side names.
+namedFirst : List AliasNode -> List AliasNode
+namedFirst nodes = reverseL (snd (fold visit (omEmpty, []) nodes))
+  where
+    byNode = omFromPairs (map (n => (n.anNode, n)) nodes) omEmpty
+    visit (seen, done) node =
+      if omHasKey node.anNode seen then
+        (seen, done)
+      else
+        let below = filterMap (k => omLookup k byNode) node.anNames
+        let (seen2, done2) =
+          fold visit (omInsert node.anNode () seen, done) below
+        (seen2, node :: done2)
 
 -- The right-hand side as a use at the alias's own parameters reads it, standing as an
 -- arrow's result, where a row it leads with has a reader.  A cyclic alias is out of the
--- table and has no reading.
+-- table and has no reading.  The text is read as this declaration's own and not as one
+-- an alias brings, so a part with no place of its own is placed at the right-hand side.
 judgeAliasRhs : ModuleCtx -> Decl -> Unit
 judgeAliasRhs mctx (DAttrib _ d) = judgeAliasRhs mctx d
-judgeAliasRhs outer (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasOrigin = o, tyAliasNameLoc = loc, ... }) =
-  let mctx = mctxAtIfSome loc outer
+judgeAliasRhs outer (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = text, tyAliasOrigin = o, tyAliasNameLoc = loc, ... }) =
+  let mctx = mctxAtIfSome (orElseLoc (firstTyLoc text) loc) outer
   let named = TyCon { tyConName = n, tyConLoc = loc, tyConOrigin = o }
   let use = fold (f p => TyApp f (TyVar p)) named ps
   let kinds = qualifiedKindScope mctx [] use
@@ -2329,7 +2390,7 @@ judgeAliasRhs outer (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasOr
       reported
         (fromAstTypeE
           mctx
-          scoped.stSigVars
+          SigVars { scoped.stSigVars | svAlias = None }
           tvs
           (TyFun (tyConBuiltin "Unit" None) rhs))
     None => ()

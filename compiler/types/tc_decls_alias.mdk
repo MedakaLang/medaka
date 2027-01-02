@@ -119,7 +119,12 @@ expandAliasHeadTyAt labelsOf aliases ty = go ty
 export
 signatureSpine : ModuleCtx -> Ty -> Ty
 signatureSpine mctx ty =
-  let aliases = mctx.mcCells.aliasTableRef.value
+  signatureSpineIn mctx mctx.mcCells.aliasTableRef.value ty
+
+-- `signatureSpine` through the aliases of [aliases] alone.
+export
+signatureSpineIn : ModuleCtx -> AliasTable -> Ty -> Ty
+signatureSpineIn mctx aliases ty =
   if isEmptyL aliases.atRows then
     ty
   else

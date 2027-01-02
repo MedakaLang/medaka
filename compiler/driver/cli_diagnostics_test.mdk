@@ -3936,8 +3936,10 @@ test "an error in an impl's head or `requires` is reported at the impl, once" =
 -- ── a row an alias brings ─────────────────────────────────────────────────
 
 test "a row an alias brings is printed as its use gives it, with the alias" =
+  let own at row =
+    "error: main.mdk:\{at}: the row <\{row}> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <\{row}> B`"
   let under row alias =
-    "error: main.mdk:3:11: the row <\{row}>, which the alias `\{alias}` brings, is written under the row <>, and a result carries one row; write the atoms in one row, <\{row}>"
+    "error: main.mdk:3:14: the row <\{row}>, which the alias `\{alias}` brings, is written under the row <>, and a result carries one row; write the atoms in one row, <\{row}>"
   let stray at row alias =
     "error: main.mdk:\{at}: the row <\{row}>, which the alias `\{alias}` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <\{row}> B`"
   let using alias result value =
@@ -3948,16 +3950,30 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
       "two rows of a result",
       checks
         (using
-          "type NN (e : Effect) a = <> (<e> a)"
-          "NN <Stdout, Env \"HOME\"> Int"
+          "type E (e : Effect) a = <e> a"
+          "<> E <Stdout, Env \"HOME\"> Int"
           "1")
-        [under "Stdout, Env \"HOME\"" "NN"],
+        [under "Stdout, Env \"HOME\"" "E"],
+    ),
+    (
+      "two rows of a result in the alias itself",
+      checks
+        (using "type NN (e : Effect) a = <> (<e> a)" "NN <Stdout> Int" "1")
+        [
+          "error: main.mdk:1:5: the row <e> is written under the row <>, and a result carries one row; write the atoms in one row, <e>",
+        ],
     ),
     (
       "a row on no arrow",
       checks
+        (using "type E (e : Effect) a = <e> a" "List (E <Stdout> Int)" "[1]")
+        [stray "3:17" "Stdout" "E"],
+    ),
+    (
+      "a row on no arrow in the alias itself",
+      checks
         (using "type MM (e : Effect) a = List (<e> a)" "MM <Stdout> Int" "[1]")
-        [stray "3:11" "Stdout" "MM"],
+        [own "1:25" "e"],
     ),
     (
       "an authority the use gives",
@@ -3966,9 +3982,7 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
           "type RD (p : Authority FileRead) a = List (<FileRead p> a)"
           "RD \"a/*\" Int"
           "[1]")
-        [
-          "error: main.mdk:1:44: the row <FileRead p> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FileRead p> B`",
-        ],
+        [own "1:44" "FileRead p"],
     ),
     (
       "an alias of an alias",

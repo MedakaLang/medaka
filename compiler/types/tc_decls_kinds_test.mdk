@@ -1251,3 +1251,99 @@ test "an alias's authority at two domains is one error" =
       wanted
       "\{domains}\ntype Bad = (p : String) -> <Dir p, Keys p> Int",
   ]
+
+-- The use gives `e` a row, so the row read there is not the one the declaration was
+-- refused for: the alias being refused, and not the text of its error, silences the use.
+test "a use of a refused alias says nothing of what is inside it" =
+  expectEach
+    (map
+      ((label, fragment, src) => (
+        label,
+        expectAll [
+          rejectsOnceAs "T-EFFECT-KIND-MISMATCH" fragment src,
+          expectEqual
+            ["lib"]
+            (map
+              ((mid, _, _) => mid)
+              (moduleErrors "public export data Option a = None | Some a\n" [
+                ("lib", src),
+                (
+                  "main",
+                  "import lib.{Bad}\ng : Int -> Bad <Stdout> Int\ng x = g x",
+                ),
+              ])),
+        ],
+      ))
+      [
+        (
+          "a row on no arrow",
+          "the row <e> is on no arrow here",
+          """
+        export type Bad (e : Effect) a = List (<e> a)
+        f : Int -> Bad <Stdout> Int
+        f x = f x
+        """,
+        ),
+        (
+          "a row under a row",
+          "the row <e> is written under the row <>",
+          """
+        export type Bad (e : Effect) a = <> (<e> a)
+        f : Int -> Bad <Stdout> Int
+        f x = f x
+        """,
+        ),
+        (
+          "through an alias of it, declared first",
+          "the row <e> is on no arrow here",
+          """
+        export type Bad (r : Effect) a = Option (In r a)
+        type In (e : Effect) a = List (<e> a)
+        f : Int -> Bad <Stdout> Int
+        f x = f x
+        """,
+        ),
+      ])
+
+-- `Row` reads in a result's place, and `List` gives it none.
+test "one mistake in an alias or in its use is told where it is made" = expectAll
+  [
+    rejectsOnceAs
+      "T-EFFECT-KIND-MISMATCH"
+      "the row <Stdout>, which the alias `Row` brings, is on no arrow here"
+      """
+      type Row (e : Effect) a = <e> a
+      f : Int -> List (Row <Stdout> Int)
+      f x = f x
+      """,
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      "authority `p` is used at labels from different domains"
+      """
+      effect Dir Prefix
+      effect Keys Set
+      type Bad = (p : String) -> <Dir p, Keys p> Int
+      f : Bad
+      f x = f x
+      """,
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      "authority `p` is used at labels from different domains"
+      """
+      effect Dir Prefix
+      effect Keys Set
+      type Bad (p : Authority Keys) = Unit -> <Dir p> Unit
+      f : (p : String) -> Bad p
+      f x = f x
+      """,
+    rejectsOnceAs
+      "T-AUTHORITY-DOMAIN"
+      "authority `p` is used at labels from different domains"
+      """
+      effect Dir Prefix
+      effect Keys Set
+      type Good (p : Authority Keys) = Unit -> <Keys p> Unit
+      f : (p : String) -> <Dir p> Good p
+      f x = f x
+      """,
+  ]

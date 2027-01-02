@@ -1,5 +1,5 @@
 # META
-source_lines=392
+source_lines=397
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_alias: the expansion of a type alias in a written type, `Ty` to `Ty`: at the head of
@@ -123,7 +123,12 @@ expandAliasHeadTyAt labelsOf aliases ty = go ty
 export
 signatureSpine : ModuleCtx -> Ty -> Ty
 signatureSpine mctx ty =
-  let aliases = mctx.mcCells.aliasTableRef.value
+  signatureSpineIn mctx mctx.mcCells.aliasTableRef.value ty
+
+-- `signatureSpine` through the aliases of [aliases] alone.
+export
+signatureSpineIn : ModuleCtx -> AliasTable -> Ty -> Ty
+signatureSpineIn mctx aliases ty =
   if isEmptyL aliases.atRows then
     ty
   else
@@ -418,7 +423,9 @@ unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 (DTypeSig false "expandAliasHeadTyAt" (TyFun (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))))) (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
 (DFunDef false "expandAliasHeadTyAt" ((PVar "labelsOf") (PVar "aliases") (PVar "ty")) (ELetGroup ((lgb "go" (clause ((PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EApp (EVar "go") (EVar "rhs"))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (PCon "TyApp" PWild PWild))) (EMatch (EApp (EVar "tyAppSpine") (EVar "t")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "substAliasArgs") (EApp (EApp (EVar "labelsOf") (EVar "key")) (EVar "params"))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "rhs")))) (arm PWild () (EVar "t")))))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t")))) (EApp (EVar "go") (EVar "ty"))))
 (DTypeSig true "signatureSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))))
+(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "signatureSpineIn") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
+(DTypeSig true "signatureSpineIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
+(DFunDef false "signatureSpineIn" ((PVar "mctx") (PVar "aliases") (PVar "ty")) (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))
 (DTypeSig false "signatureSpineWith" (TyFun (TyFun (TyCon "Ty") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "b"))))
 (DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))
@@ -518,7 +525,9 @@ unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 (DTypeSig false "expandAliasHeadTyAt" (TyFun (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))))) (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
 (DFunDef false "expandAliasHeadTyAt" ((PVar "labelsOf") (PVar "aliases") (PVar "ty")) (ELetGroup ((lgb "go" (clause ((PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EApp (EVar "go") (EVar "rhs"))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (PCon "TyApp" PWild PWild))) (EMatch (EApp (EVar "tyAppSpine") (EVar "t")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "substAliasArgs") (EApp (EApp (EVar "labelsOf") (EVar "key")) (EVar "params"))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "rhs")))) (arm PWild () (EVar "t")))))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t")))) (EApp (EVar "go") (EVar "ty"))))
 (DTypeSig true "signatureSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))))
+(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "signatureSpineIn") (EVar "mctx")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
+(DTypeSig true "signatureSpineIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
+(DFunDef false "signatureSpineIn" ((PVar "mctx") (PVar "aliases") (PVar "ty")) (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))
 (DTypeSig false "signatureSpineWith" (TyFun (TyFun (TyCon "Ty") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "b"))))
 (DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))

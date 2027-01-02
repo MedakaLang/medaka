@@ -328,6 +328,9 @@ public export data GraphRun = GraphRun {
   -- the counter for the same reason: an instantiation checks that such an id
   -- still has its cell (`freshInferenceAuthvar`).
   patternAuthIdsRef : Ref (Map Int Unit),
+  -- The aliases whose own right-hand side was refused, by `aliasNode`: `judgeAliases`
+  -- adds a module's, and a use of one says nothing of what is inside it.
+  refusedAliasesRef : Ref (OrdMap Unit),
   -- set once any constructor with an existential binder is registered, so a
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,

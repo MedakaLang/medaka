@@ -48,7 +48,8 @@ import types.tc_authority_report.{
 import types.tc_types.{GraphCtx, ModuleCtx}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
-  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors
+  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors,
+  withoutErrors
 }
 import types.tc_param_kinds.{
   appliedKinds, kindEq, kindsEq, kindParams, anyKRow, ifaceParamKindsOf,
@@ -133,7 +134,7 @@ import frontend.ast.{
 import types.repr.{
   noTypeNames, IfaceRef(..), Mono(..), isTextType, normalize, ppAuthArg, ppTy
 }
-import support.ordmap.{omEmpty, omFromPairs, omInsert}
+import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert, omSize}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -179,7 +180,7 @@ import types.effect_param_decode.{
   wildcardProblems,
   writtenParam,
 }
-import types.registry.{regKeyOfTab}
+import types.registry.{regKeyOfTab, regKeyRender}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain
@@ -376,7 +377,8 @@ writtenAtoms gctx sv a =
 -- validate every written effect param in a program's type annotations against
 -- the registry: a Prefix label's pattern must pass prefixPatternOk; an atomic
 -- label rejects a param outright.  Runs as a side-effecting pass (errors via
--- pushTypeError) — the OCaml side does this inline in atom_of_written.
+-- pushTypeError) — the OCaml side does this inline in atom_of_written.  An alias is
+-- judged with the rest of its text (`checkAliasText`).
 export
 checkEffectParams : ModuleCtx -> List Decl -> Unit
 checkEffectParams mctx decls = each (d => checkEffectParamsDecl mctx d) decls
@@ -393,8 +395,6 @@ checkEffectParamsDecl mctx (DData { dataCtors = ctors }) =
       Variant _ payload => checkEffectParamsTys mctx (payloadAstTypes payload))
     ()
     ctors
-checkEffectParamsDecl mctx (DTypeAlias { tyAliasRhs = rhs }) =
-  checkEffectParamsTy mctx rhs
 checkEffectParamsDecl mctx (DNewtype { newtypeFieldTy = t }) =
   checkEffectParamsTy mctx t
 checkEffectParamsDecl mctx (DInterface { methods = ms }) =
@@ -452,9 +452,24 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
         checkDeclAuthorityDomains mctx heads bs (payloadAstTypes payload))
     ()
     (zipCtorBinders ctors bss)
--- An alias's right-hand side elaborates only where the alias is used, so its
--- qualifiers are judged here too, as a signature's are.
-checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
+  mctx
+  (flatMap (declaredAuthority mctx.mcGraph) (zip ps ks))
+  bs
+  [t]
+-- No other declaration is judged here: an alias's parameters are judged with the alias
+-- (`checkAliasText`), a signature's binders with the signature
+-- (`reportBinderDomains`), and an interface parameter cannot be an authority.
+checkDeclAuthorityUsesDecl _mctx _ = ()
+
+-- What an alias's right-hand side writes: its effect atoms (`checkEffectParams`), the
+-- domains of the alias's `Authority` parameters (`checkDeclAuthorityUses`), and its
+-- qualifiers, as a signature's are judged.
+export
+checkAliasText : ModuleCtx -> Decl -> Unit
+checkAliasText mctx (DAttrib _ d) = checkAliasText mctx d
+checkAliasText mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+  checkEffectParamsTy mctx rhs
   let heads = flatMap (declaredAuthority mctx.mcGraph) (zip ps ks)
   checkDeclAuthorityDomains mctx heads [] [rhs]
   let named = namedArgTypes rhs
@@ -475,15 +490,7 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
         (pushTypeErrorOncePerSite mctx TEffectParam loc)
         (qualifierLiteralProblems mctx domainOf terms))
     (writtenQualifiers rhs)
-checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
-  mctx
-  (flatMap (declaredAuthority mctx.mcGraph) (zip ps ks))
-  bs
-  [t]
--- No other declaration declares an `Authority` parameter: a signature's
--- binders are checked with the signature (`reportBinderDomains`), and an
--- interface parameter cannot be an authority.
-checkDeclAuthorityUsesDecl _mctx _ = ()
+checkAliasText _mctx _ = ()
 
 -- The head's authorities and a constructor's own binders, then each use in
 -- [fields] against them. A binder never repeats a head parameter's name:
@@ -2327,20 +2334,49 @@ aliasPartE mctx etbl tvs use written =
   match leadingRowE mctx etbl tvs rhs
     Some (labels, tail, etbl2, tvs2, inner) =>
       refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
-      leavingSaidErrors mctx (_ =>
+      throughUses mctx use.auWithin etbl2.svAlias (_ =>
         checkEffectAtoms mctx labels
         let under = underRowsE mctx labels tail etbl2 tvs2 inner
         fromAstPartE mctx under.stSigVars under.stVars under.stTy)
-    None => leavingSaidErrors mctx (_ => fromAstPartE mctx etbl tvs rhs)
+    None => throughUses mctx use.auWithin (Some use) (_ =>
+      fromAstPartE mctx etbl tvs rhs)
 
--- [k], which reads a part of a type written in the scope [etbl].  Where the scope
--- [under] the part stands in is an alias's, the part is the text of that alias: it was
--- judged where the alias is declared (`checkAliasKinds`, `judgeAliases` in
--- `compiler/types/tc_decls.mdk`), so a use says only what was not said of it there.
+-- [k], which reads a part of a type written in the scope [etbl], the part standing in
+-- the scope [under] of an alias's right-hand side.
 throughAlias : ModuleCtx -> SigVars -> SigVars -> (Unit -> a) -> a
-throughAlias mctx etbl under k = match (under.svAlias, etbl.svAlias)
-  (Some _, None) => leavingSaidErrors mctx k
-  _ => k ()
+throughAlias mctx etbl under k = throughUses mctx etbl.svAlias under.svAlias k
+
+-- [k], which reads the text of the alias [under], entered from the scope of [outer]
+-- through each use between the two.  Where one of those aliases was refused at its
+-- declaration (`judgeAliases` in `compiler/types/tc_decls.mdk`), what is wrong in its
+-- text was said there and the use says nothing of it.  The text of one that stood is
+-- wrong only for what this use gives it, and the use says so.
+throughUses : ModuleCtx ->
+  Option AliasUse ->
+  Option AliasUse ->
+  (Unit -> a) ->
+  a
+throughUses mctx outer under k =
+  if entersRefused mctx (aliasDepth outer) under then
+    withoutErrors mctx k
+  else
+    k ()
+
+entersRefused : ModuleCtx -> Int -> Option AliasUse -> Bool
+entersRefused mctx depth under =
+  let refused = mctx.mcGraph.graphRun.refusedAliasesRef.value
+  let go scope = match scope
+    Some use if aliasDepth scope > depth =>
+      omHasKey (aliasNode use.auKey) refused || go use.auWithin
+    _ => False
+  omSize refused > 0 && go under
+
+-- An alias as a node of the dependency graph: its key in `aliasTableRef`, rendered.
+-- The expansion seam looks an occurrence up by the same key, so the graph has an edge
+-- exactly where expansion would step, and two modules' aliases of one name stay two.
+export
+aliasNode : TabKey -> String
+aliasNode key = regKeyRender (regKeyOfTab key)
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
 -- with the alias's parameters bound to the arguments (alias parameters shadow
@@ -2373,6 +2409,7 @@ aliasUseOf : ModuleCtx ->
   AliasUse
 aliasUseOf mctx etbl key n loc params args = AliasUse {
   auName = n,
+  auKey = key,
   auLoc = loc,
   auLabels = aliasParamLabels mctx key params,
   auGiven = zipL params args,
