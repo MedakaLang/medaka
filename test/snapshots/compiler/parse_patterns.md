@@ -1,5 +1,5 @@
 # META
-source_lines=740
+source_lines=736
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_patterns.mdk - the grammar of patterns, and the reading
@@ -12,6 +12,7 @@ import frontend.parse_engine.{
   locOfSpan, withDepth
 }
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
+import frontend.parse_foreign.{recordParamMsg}
 import frontend.ast.{
   unplaced, holdsPlace, writtenLoc, placedPat, TyConOrigin(..), noBinderId,
   negateLiteral, Lit(..), Pat(..), RecPatField(..), FieldAssign(..),
@@ -274,11 +275,6 @@ export
 noPatternHere : String -> Token -> Parser a
 noPatternHere _ TLBrace = failP recordParamMsg
 noPatternHere expected _ = failP expected
-
-export
-recordParamMsg : String
-recordParamMsg =
-  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
 
 -- A match-arm pattern: alternatives `p | q | ...` joined by a bare `|`.  A `|`
 -- followed by something that is not a pattern ending the alternative (`=>`,
@@ -746,6 +742,7 @@ patListFor _ = defer
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "locOfSpan" false) (mem "withDepth" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordParamMsg" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "holdsPlace" false) (mem "writtenLoc" false) (mem "placedPat" false) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "FieldAssign" true) (mem "Section" true) (mem "Expr" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -849,8 +846,6 @@ patListFor _ = defer
 (DTypeSig true "noPatternHere" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyVar "a")))))
 (DFunDef false "noPatternHere" (PWild (PCon "TLBrace")) (EApp (EVar "failP") (EVar "recordParamMsg")))
 (DFunDef false "noPatternHere" ((PVar "expected") PWild) (EApp (EVar "failP") (EVar "expected")))
-(DTypeSig true "recordParamMsg" (TyCon "String"))
-(DFunDef false "recordParamMsg" () (ELit (LString "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`")))
 (DTypeSig true "parseArmPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseArmPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t"))))))) (EVar "pos"))))))
 (DTypeSig false "armPatAlts" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))
@@ -1013,6 +1008,7 @@ patListFor _ = defer
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "locOfSpan" false) (mem "withDepth" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
+(DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordParamMsg" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "holdsPlace" false) (mem "writtenLoc" false) (mem "placedPat" false) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "FieldAssign" true) (mem "Section" true) (mem "Expr" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -1116,8 +1112,6 @@ patListFor _ = defer
 (DTypeSig true "noPatternHere" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyVar "a")))))
 (DFunDef false "noPatternHere" (PWild (PCon "TLBrace")) (EApp (EVar "failP") (EVar "recordParamMsg")))
 (DFunDef false "noPatternHere" ((PVar "expected") PWild) (EApp (EVar "failP") (EVar "expected")))
-(DTypeSig true "recordParamMsg" (TyCon "String"))
-(DFunDef false "recordParamMsg" () (ELit (LString "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`")))
 (DTypeSig true "parseArmPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseArmPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t"))))))) (EVar "pos"))))))
 (DTypeSig false "armPatAlts" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))

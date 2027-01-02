@@ -1,5 +1,5 @@
 # META
-source_lines=83
+source_lines=82
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka regions`: the builds it profiles, made as `build` makes them.  The
@@ -20,7 +20,6 @@ import driver.interface_files.{PreludeInputs}
 import driver.prelude_sources.{readPreludeSources}
 import ir.core_region_sites.{everyFunction}
 import support.stage_count.{stageExit}
-import support.util.{envOr}
 import tools.build_verb.{buildInputFault, selectBuildProfile}
 import tools.regions_cmd.{ProfileBuild(..), regionsArgSpec, runRegions}
 
@@ -69,7 +68,7 @@ countedBinary a functions input out root prelude =
       TNative
       BuildPaths {
         bpRoot = root,
-        bpMedaka = envOr "MEDAKA" "medaka",
+        bpMedaka = executablePath (),
         bpCc = buildCc (),
         bpInput = input,
         bpOut = out,
@@ -100,7 +99,6 @@ countedBinary a functions input out root prelude =
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("ir" "core_region_sites") ((mem "everyFunction" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("tools" "build_verb") ((mem "buildInputFault" false) (mem "selectBuildProfile" false))))
 (DUse false (UseGroup ("tools" "regions_cmd") ((mem "ProfileBuild" true) (mem "regionsArgSpec" false) (mem "runRegions" false))))
 (DTypeSig true "runRegionsCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -108,7 +106,7 @@ countedBinary a functions input out root prelude =
 (DTypeSig false "profileBuild" (TyFun (TyCon "Args") (TyFun (TyCon "ProfileBuild") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "profileBuild" ((PVar "a") (PVar "which") (PVar "input") (PVar "out")) (EMatch (EApp (EApp (EVar "buildInputFault") (ELit (LString "regions"))) (EVar "input")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectBuildProfile") (EVar "a")) (EVar "input"))) (ELam ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "target") (arm (PCon "TWasm") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka regions: ")) (EApp (EVar "$core.display") (EVar "input"))) (ELit (LString ": the project's target is not a native one, and regions are a native program's"))))) (arm (PCon "TNative") () (EApp (EVar "Ok") (EApp (EVar "installedRoot") (ELit LUnit)))))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "functions") (EMatch (EVar "which") (arm (PCon "WithoutSites") () (ELit (LString ""))) (arm (PCon "EveryFunction") () (EVar "everyFunction"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "countedBinary") (EVar "a")) (EVar "functions")) (EVar "input")) (EVar "out")) (EVar "root")) (EVar "prelude"))))))))))))
 (DTypeSig false "countedBinary" (TyFun (TyCon "Args") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))))
-(DFunDef false "countedBinary" ((PVar "a") (PVar "functions") (PVar "input") (PVar "out") (PVar "root") (PVar "prelude")) (EBlock (DoExpr (EApp (EVar "reportChildTrees") (EVar "prelude"))) (DoLet false false (PVar "built") (EApp (EApp (EApp (EApp (EVar "runBuild") (EVar "TNative")) (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (ELit (LString "medaka")))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out"))))) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boConfine" (EVar "True")) (fa "boRegionFunctions" (EApp (EVar "Some") (EVar "functions")))))) (EApp (EVar "Some") (ERecordCreate "GateAsk" ((fa "askAllowInternal" (EApp (EApp (EVar "flag") (ELit (LString "--allow-internal"))) (EVar "a"))) (fa "askDiagJson" (EVar "False"))))))) (DoExpr (EMatch (EVar "built") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report"))))))))
+(DFunDef false "countedBinary" ((PVar "a") (PVar "functions") (PVar "input") (PVar "out") (PVar "root") (PVar "prelude")) (EBlock (DoExpr (EApp (EVar "reportChildTrees") (EVar "prelude"))) (DoLet false false (PVar "built") (EApp (EApp (EApp (EApp (EVar "runBuild") (EVar "TNative")) (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EVar "executablePath") (ELit LUnit))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out"))))) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boConfine" (EVar "True")) (fa "boRegionFunctions" (EApp (EVar "Some") (EVar "functions")))))) (EApp (EVar "Some") (ERecordCreate "GateAsk" ((fa "askAllowInternal" (EApp (EApp (EVar "flag") (ELit (LString "--allow-internal"))) (EVar "a"))) (fa "askDiagJson" (EVar "False"))))))) (DoExpr (EMatch (EVar "built") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("args") ((mem "Args" false) (mem "flag" false))))
@@ -124,7 +122,6 @@ countedBinary a functions input out root prelude =
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("ir" "core_region_sites") ((mem "everyFunction" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("tools" "build_verb") ((mem "buildInputFault" false) (mem "selectBuildProfile" false))))
 (DUse false (UseGroup ("tools" "regions_cmd") ((mem "ProfileBuild" true) (mem "regionsArgSpec" false) (mem "runRegions" false))))
 (DTypeSig true "runRegionsCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -132,4 +129,4 @@ countedBinary a functions input out root prelude =
 (DTypeSig false "profileBuild" (TyFun (TyCon "Args") (TyFun (TyCon "ProfileBuild") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "profileBuild" ((PVar "a") (PVar "which") (PVar "input") (PVar "out")) (EMatch (EApp (EApp (EVar "buildInputFault") (ELit (LString "regions"))) (EVar "input")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectBuildProfile") (EVar "a")) (EVar "input"))) (ELam ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "target") (arm (PCon "TWasm") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka regions: ")) (EApp (EVar "$core.display") (EVar "input"))) (ELit (LString ": the project's target is not a native one, and regions are a native program's"))))) (arm (PCon "TNative") () (EApp (EVar "Ok") (EApp (EVar "installedRoot") (ELit LUnit)))))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "functions") (EMatch (EVar "which") (arm (PCon "WithoutSites") () (ELit (LString ""))) (arm (PCon "EveryFunction") () (EVar "everyFunction"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "countedBinary") (EVar "a")) (EVar "functions")) (EVar "input")) (EVar "out")) (EVar "root")) (EVar "prelude"))))))))))))
 (DTypeSig false "countedBinary" (TyFun (TyCon "Args") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))))
-(DFunDef false "countedBinary" ((PVar "a") (PVar "functions") (PVar "input") (PVar "out") (PVar "root") (PVar "prelude")) (EBlock (DoExpr (EApp (EVar "reportChildTrees") (EVar "prelude"))) (DoLet false false (PVar "built") (EApp (EApp (EApp (EApp (EVar "runBuild") (EVar "TNative")) (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (ELit (LString "medaka")))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out"))))) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boConfine" (EVar "True")) (fa "boRegionFunctions" (EApp (EVar "Some") (EVar "functions")))))) (EApp (EVar "Some") (ERecordCreate "GateAsk" ((fa "askAllowInternal" (EApp (EApp (EVar "flag") (ELit (LString "--allow-internal"))) (EVar "a"))) (fa "askDiagJson" (EVar "False"))))))) (DoExpr (EMatch (EVar "built") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report"))))))))
+(DFunDef false "countedBinary" ((PVar "a") (PVar "functions") (PVar "input") (PVar "out") (PVar "root") (PVar "prelude")) (EBlock (DoExpr (EApp (EVar "reportChildTrees") (EVar "prelude"))) (DoLet false false (PVar "built") (EApp (EApp (EApp (EApp (EVar "runBuild") (EVar "TNative")) (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EVar "executablePath") (ELit LUnit))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out"))))) (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boConfine" (EVar "True")) (fa "boRegionFunctions" (EApp (EVar "Some") (EVar "functions")))))) (EApp (EVar "Some") (ERecordCreate "GateAsk" ((fa "askAllowInternal" (EApp (EApp (EVar "flag") (ELit (LString "--allow-internal"))) (EVar "a"))) (fa "askDiagJson" (EVar "False"))))))) (DoExpr (EMatch (EVar "built") (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "report")) () (EApp (EVar "Err") (EApp (EVar "ppBuildReport") (EVar "report"))))))))

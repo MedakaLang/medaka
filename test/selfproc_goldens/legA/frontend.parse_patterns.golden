@@ -60,7 +60,6 @@ punField : (String, Loc) -> RecPatField
 punLabel : Expr -> Option (String, Loc)
 punLabels : List Expr -> Option (List (String, Loc))
 recPatFieldOf : String -> Expr -> Option RecPatField
-recordParamMsg : String
 recordPat : String -> ParserE <> Pat
 recordPatField : ParserE <> RecPatField
 recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField

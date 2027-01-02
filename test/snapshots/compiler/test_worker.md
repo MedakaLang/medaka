@@ -1,5 +1,5 @@
 # META
-source_lines=727
+source_lines=722
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
@@ -42,7 +42,7 @@ import tools.eval_props.{
   decodeEvalPropRows, decodeEvalPropPrefix, startEvalPropWorker,
   takeEvalPropBootstrap
 }
-import tools.probe_transcript.{abortLine, testSeedRef, timedOutText}
+import tools.probe_transcript.{abortLine, runningMedaka, timedOutText}
 import tools.probe_watch.{WatchFrom(..), runWatched}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{NamedTest(..), runOneTestEnv, uncapableExternsEnv}
@@ -122,17 +122,12 @@ interpretedDoctests options prelude target batch =
 -- process, so refs and memoized globals stay shared between them. A panic
 -- aborts the process: the rows it finished stand, the first request without one
 -- takes the abort detail, and the rest run in a fresh child with a fresh root
--- environment. The worker is the binary the user ran when this process is the
--- `medaka test` CLI (the one caller that adopts a run seed, `initTestSeed`), so
--- its verdicts are that binary's own. A frozen test entry that calls this
--- shared library is not the CLI: its worker is the CLI beside the caller's
--- stdlib root. Either way the worker reads that same stdlib root, which
+-- environment. The worker is the running `medaka` (`runningMedaka`), and it
+-- reads the caller's stdlib root, which
 -- `superviseEvalWorker` hands it as MEDAKA_ROOT; the environment never names
 -- the worker.
 propWorkerCli : String -> <IO> String
-propWorkerCli stdlibDir = match !testSeedRef
-  Some _ => executablePath ()
-  None => joinPath (dirOf stdlibDir) "medaka"
+propWorkerCli stdlibDir = runningMedaka (dirOf stdlibDir)
 
 appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
 appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =
@@ -748,7 +743,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanEnv" false) (mem "PlanError" false) (mem "customPlansReachable" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" false) (mem "PropHelper" false) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true) (mem "EvalWorkerRows" true) (mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalTestRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "timedOutText" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "runningMedaka" false) (mem "timedOutText" false))))
 (DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
@@ -773,7 +768,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig true "interpretedDoctests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
 (DFunDef false "interpretedDoctests" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "batch")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "requests") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "index") (PVar "ex"))) (EApp (EApp (EApp (EVar "EvalExampleRequest") (EVar "index")) (EApp (EVar "exampleLabel") (EVar "ex"))) (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "batch") "examples")))) (DoLet false false (PCon "EvalWorkerRows" PWild (PVar "rows")) (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EVar "requests"))) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "row")) (ETuple (EVar "ex") (EFieldAccess (EVar "row") "result")))) (EFieldAccess (EVar "batch") "examples")) (EVar "rows"))))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
+(DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EApp (EVar "runningMedaka") (EApp (EVar "dirOf") (EVar "stdlibDir"))))
 (DTypeSig false "appendWorkerRows" (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "EvalWorkerRows") (TyCon "EvalWorkerRows"))))
 (DFunDef false "appendWorkerRows" ((PCon "EvalWorkerRows" (PVar "props") (PVar "tests")) (PCon "EvalWorkerRows" (PVar "moreProps") (PVar "moreTests"))) (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "++" (EVar "props") (EVar "moreProps"))) (EBinOp "++" (EVar "tests") (EVar "moreTests"))))
 (DTypeSig false "evalWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
@@ -893,7 +888,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanEnv" false) (mem "PlanError" false) (mem "customPlansReachable" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" false) (mem "PropHelper" false) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true) (mem "EvalWorkerRows" true) (mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalTestRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "timedOutText" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "runningMedaka" false) (mem "timedOutText" false))))
 (DUse false (UseGroup ("tools" "probe_watch") ((mem "WatchFrom" true) (mem "runWatched" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
@@ -918,7 +913,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig true "interpretedDoctests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
 (DFunDef false "interpretedDoctests" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "batch")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "requests") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "index") (PVar "ex"))) (EApp (EApp (EApp (EVar "EvalExampleRequest") (EMethodRef "index")) (EApp (EVar "exampleLabel") (EVar "ex"))) (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "batch") "examples")))) (DoLet false false (PCon "EvalWorkerRows" PWild (PVar "rows")) (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EVar "requests"))) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "row")) (ETuple (EVar "ex") (EFieldAccess (EVar "row") "result")))) (EFieldAccess (EVar "batch") "examples")) (EVar "rows"))))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
+(DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EApp (EVar "runningMedaka") (EApp (EVar "dirOf") (EVar "stdlibDir"))))
 (DTypeSig false "appendWorkerRows" (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "EvalWorkerRows") (TyCon "EvalWorkerRows"))))
 (DFunDef false "appendWorkerRows" ((PCon "EvalWorkerRows" (PVar "props") (PVar "tests")) (PCon "EvalWorkerRows" (PVar "moreProps") (PVar "moreTests"))) (EApp (EApp (EVar "EvalWorkerRows") (EBinOp "++" (EVar "props") (EVar "moreProps"))) (EBinOp "++" (EVar "tests") (EVar "moreTests"))))
 (DTypeSig false "evalWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))

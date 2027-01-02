@@ -1,5 +1,5 @@
 # META
-source_lines=941
+source_lines=952
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -37,6 +37,8 @@ import types.tc_mono.{
 import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
 import support.diag_codes.{DiagCode(..), codeText}
 import support.stage_count.{noteTypeError}
+import types.effect_param_decode.{domainTop}
+import types.effect_rows.{EffLabel(..), labelKey}
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
@@ -48,6 +50,7 @@ import frontend.ast.{
   identOriginFold,
   identOriginOf,
   Loc(..),
+  NameRef(..),
   Ns(..),
   orElseLoc,
   TabKey(..),
@@ -842,8 +845,16 @@ typeScopeIn : GraphCtx -> String -> TypeScope
 typeScopeIn gctx mid = match gctx.markSetsRef.value
   None => anyScope
   Some marks =>
-    let meaning = marks.msNamespace mid NsType
-    typeScopeOf meaning
+    let meaning = marks.msNamespace mid
+    let spellings = marks.msSpellings mid
+    -- The labels are read on demand, and the scope holds the domains, not the drive.
+    let domains = gctx.effectDomainIndex.value
+    let labelled l = match meaning NsEffect l
+      Some (Global (Ident _ o n)) =>
+        let origin = identOriginFold OriginBuiltin OriginModule o
+        Some (l, domainTop (omLookup (labelKey (EffLabel n origin)) domains))
+      _ => None
+    typeScopeOf (meaning NsType) (_ => filterMap labelled (spellings NsEffect))
 
 -- [ts], the types of one message, as the module being checked reads them.
 export
@@ -956,10 +967,12 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "noteTypeError" false))))
+(DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1087,7 +1100,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "typeScopeHere" (TyFun (TyCon "ModuleCtx") (TyCon "TypeScope")))
 (DFunDef false "typeScopeHere" ((PVar "mctx")) (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")))
 (DTypeSig true "typeScopeIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "TypeScope"))))
-(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid")) (EVar "NsType"))) (DoExpr (EApp (EVar "typeScopeOf") (EVar "meaning")))))))
+(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid"))) (DoLet false false (PVar "spellings") (EApp (EFieldAccess (EVar "marks") "msSpellings") (EVar "mid"))) (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value")) (DoLet false true (PVar "labelled") (ELam ((PVar "l")) (EMatch (EApp (EApp (EVar "meaning") (EVar "NsEffect")) (EVar "l")) (arm (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "o") (PVar "n")))) () (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "OriginBuiltin")) (EVar "OriginModule")) (EVar "o"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "l") (EApp (EVar "domainTop") (EApp (EApp (EVar "omLookup") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "n")) (EVar "origin")))) (EVar "domains")))))))) (arm PWild () (EVar "None"))))) (DoExpr (EApp (EApp (EVar "typeScopeOf") (EApp (EVar "meaning") (EVar "NsType"))) (ELam (PWild) (EApp (EApp (EVar "filterMap") (EVar "labelled")) (EApp (EVar "spellings") (EVar "NsEffect"))))))))))
 (DTypeSig true "typesHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "typesHere" ((PVar "mctx") (PVar "ts")) (EApp (EApp (EVar "qualifyTypes") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "ts")))
 (DTypeSig true "ppTypeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "String"))))
@@ -1115,10 +1128,12 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowIface" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "codeText" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "noteTypeError" false))))
+(DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1246,7 +1261,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "typeScopeHere" (TyFun (TyCon "ModuleCtx") (TyCon "TypeScope")))
 (DFunDef false "typeScopeHere" ((PVar "mctx")) (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")))
 (DTypeSig true "typeScopeIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "TypeScope"))))
-(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid")) (EVar "NsType"))) (DoExpr (EApp (EVar "typeScopeOf") (EVar "meaning")))))))
+(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid"))) (DoLet false false (PVar "spellings") (EApp (EFieldAccess (EVar "marks") "msSpellings") (EVar "mid"))) (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value")) (DoLet false true (PVar "labelled") (ELam ((PVar "l")) (EMatch (EApp (EApp (EVar "meaning") (EVar "NsEffect")) (EVar "l")) (arm (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "o") (PVar "n")))) () (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "OriginBuiltin")) (EVar "OriginModule")) (EVar "o"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "l") (EApp (EVar "domainTop") (EApp (EApp (EVar "omLookup") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "n")) (EVar "origin")))) (EVar "domains")))))))) (arm PWild () (EVar "None"))))) (DoExpr (EApp (EApp (EVar "typeScopeOf") (EApp (EVar "meaning") (EVar "NsType"))) (ELam (PWild) (EApp (EApp (EMethodRef "filterMap") (EVar "labelled")) (EApp (EVar "spellings") (EVar "NsEffect"))))))))))
 (DTypeSig true "typesHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "typesHere" ((PVar "mctx") (PVar "ts")) (EApp (EApp (EVar "qualifyTypes") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "ts")))
 (DTypeSig true "ppTypeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "String"))))

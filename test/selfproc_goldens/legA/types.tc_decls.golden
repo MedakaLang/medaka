@@ -7,7 +7,7 @@ addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEn
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
 addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
-aliasExpansionStep : GraphAliases -> Ty -> Option (TabKey, Ty)
+aliasExpansionStep : GraphAliases -> Ty -> Option Ty
 aliasNodes : Decl -> List AliasNode
 aliasNormalDecl : GraphAliases -> Decl -> Decl
 aliasNormalMethod : GraphAliases -> IfaceMethod -> IfaceMethod
@@ -30,7 +30,7 @@ builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClas
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
 checkAliasOccurrences : ModuleCtx -> Unit
-constraintAliasNormalForm : GraphAliases -> List TabKey -> Constraint -> Constraint
+constraintAliasNormalForm : GraphAliases -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> List Int -> Constraint -> MethodPredicateSlot
@@ -176,8 +176,8 @@ tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 topFnNamesUnder : ExportView -> List Decl -> List String
 topValueNamesUnder : ExportView -> List Decl -> List String
-tyAliasNormalForm : GraphAliases -> List TabKey -> Ty -> Ty
-tyAliasNormalFormKids : GraphAliases -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : GraphAliases -> Ty -> Ty
+tyAliasNormalFormKids : GraphAliases -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
@@ -189,4 +189,5 @@ withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List
 withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 withWrittenBound : List (String, (Param, Authority)) -> (String, Ref Authvar) -> (String, Ref Authvar)
+withoutCyclicAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 writtenMono : ModuleCtx -> Ty -> Mono

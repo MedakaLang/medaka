@@ -1,5 +1,5 @@
 # META
-source_lines=895
+source_lines=900
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -20,9 +20,9 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   IfaceRef, Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..),
-  ppGoal, ppSchemeCon, vecOblTypes
+  ppGoal, ppSchemeIn, vecOblTypes
 }
-import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
+import types.type_spelling.{TypeScope, anyScope, labelIn, qualifyScheme}
 import types.effect_rows.{
   EffRow(..), Effvar(..), Atom(..), RowEntry, atomsUnion
 }
@@ -166,9 +166,15 @@ public export data PubScheme = PubScheme {
 -- spelling in it told apart by their modules.
 export
 ppPubScheme : PubScheme -> String
-ppPubScheme p =
-  let (context, scheme) = qualifyScheme anyScope p.psContext p.psScheme
-  ppSchemeCon context scheme
+ppPubScheme p = ppPubSchemeIn anyScope p
+
+-- [p] rendered for the reader of a module whose names [scope] knows.
+export
+ppPubSchemeIn : TypeScope -> PubScheme -> String
+ppPubSchemeIn scope p =
+  let seen = pubSchemeIn scope p
+  let (context, scheme) = qualifyScheme anyScope seen.psContext seen.psScheme
+  ppSchemeIn (labelIn scope) context scheme
 
 -- [p] as the reader of a module whose names [scope] knows sees it.
 export
@@ -180,8 +186,7 @@ pubSchemeIn scope p =
 -- The `name : type` lines of a module whose names [scope] knows.
 export
 schemeLines : TypeScope -> List (String, PubScheme) -> List String
-schemeLines scope =
-  map ((n, p) => "\{n} : \{ppPubScheme (pubSchemeIn scope p)}")
+schemeLines scope = map ((n, p) => "\{n} : \{ppPubSchemeIn scope p}")
 
 -- The schemes alone, for a reader that renders no context.
 export
@@ -902,8 +907,8 @@ moduleSchemes r =
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeCon" false) (mem "vecOblTypes" false))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeIn" false) (mem "vecOblTypes" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "labelIn" false) (mem "qualifyScheme" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "RowEntry" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
@@ -944,11 +949,13 @@ moduleSchemes r =
 (DFunDef false "modSchemes" ((PVar "row")) (ETuple (EFieldAccess (EVar "row") "modId") (EFieldAccess (EVar "row") "schemes")))
 (DData Public "PubScheme" () ((variant "PubScheme" (ConNamed (field "psScheme" (TyCon "Scheme")) (field "psContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DTypeSig true "ppPubScheme" (TyFun (TyCon "PubScheme") (TyCon "String")))
-(DFunDef false "ppPubScheme" ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (EApp (EApp (EVar "ppSchemeCon") (EVar "context")) (EVar "scheme")))))
+(DFunDef false "ppPubScheme" ((PVar "p")) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "anyScope")) (EVar "p")))
+(DTypeSig true "ppPubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "String"))))
+(DFunDef false "ppPubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))) (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "seen") "psContext")) (EFieldAccess (EVar "seen") "psScheme"))) (DoExpr (EApp (EApp (EApp (EVar "ppSchemeIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "context")) (EVar "scheme")))))
 (DTypeSig true "pubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "PubScheme"))))
 (DFunDef false "pubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "scope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (ERecordUpdate (EVar "p") ((fa "psContext" (EVar "context")) (fa "psScheme" (EVar "scheme")))))))
 (DTypeSig true "schemeLines" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))) (ELit (LString ""))))))
+(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))) (ELit (LString ""))))))
 (DTypeSig true "pubSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
 (DFunDef false "pubSchemes" () (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "psScheme")))))
 (DTypeSig true "publishedEntrySchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))
@@ -1068,8 +1075,8 @@ moduleSchemes r =
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeCon" false) (mem "vecOblTypes" false))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false) (mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppGoal" false) (mem "ppSchemeIn" false) (mem "vecOblTypes" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "labelIn" false) (mem "qualifyScheme" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "RowEntry" false) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
@@ -1110,11 +1117,13 @@ moduleSchemes r =
 (DFunDef false "modSchemes" ((PVar "row")) (ETuple (EFieldAccess (EVar "row") "modId") (EFieldAccess (EVar "row") "schemes")))
 (DData Public "PubScheme" () ((variant "PubScheme" (ConNamed (field "psScheme" (TyCon "Scheme")) (field "psContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DTypeSig true "ppPubScheme" (TyFun (TyCon "PubScheme") (TyCon "String")))
-(DFunDef false "ppPubScheme" ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (EApp (EApp (EVar "ppSchemeCon") (EVar "context")) (EVar "scheme")))))
+(DFunDef false "ppPubScheme" ((PVar "p")) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "anyScope")) (EVar "p")))
+(DTypeSig true "ppPubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "String"))))
+(DFunDef false "ppPubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))) (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "seen") "psContext")) (EFieldAccess (EVar "seen") "psScheme"))) (DoExpr (EApp (EApp (EApp (EVar "ppSchemeIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "context")) (EVar "scheme")))))
 (DTypeSig true "pubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "PubScheme"))))
 (DFunDef false "pubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "scope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (ERecordUpdate (EVar "p") ((fa "psContext" (EVar "context")) (fa "psScheme" (EVar "scheme")))))))
 (DTypeSig true "schemeLines" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))) (ELit (LString ""))))))
+(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))) (ELit (LString ""))))))
 (DTypeSig true "pubSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
 (DFunDef false "pubSchemes" () (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "psScheme")))))
 (DTypeSig true "publishedEntrySchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))

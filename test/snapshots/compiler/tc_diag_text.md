@@ -1,5 +1,5 @@
 # META
-source_lines=2787
+source_lines=2784
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -28,7 +28,7 @@ import types.tc_mono.{
   isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
 import types.tc_bodies.{MethodBodyKind(..)}
-import types.type_spelling.{TypeScope, qualifyTypes}
+import types.type_spelling.{TypeScope, labelIn, qualifyTypes}
 import frontend.ast.{
   isPreludeSpelling,
   authTermsSurface,
@@ -65,6 +65,7 @@ import types.repr.{
   ppEffvarName,
   ppGo,
   ppMono,
+  ppMonoIn,
   ppMonosShared,
   ppPredArgsShared,
   ppTy,
@@ -78,6 +79,7 @@ import string as S
 import string.{split, trimLeft}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), Behind(..), RowLeak, tcCode}
+import support.foreign_names.{lowerTypeHelp}
 import support.util.{
   anyList,
   contains,
@@ -89,7 +91,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
-  lookupAssoc,
   reverseL,
   setRefName,
   sortUniqS,
@@ -106,7 +107,7 @@ import types.effect_authority.{
 }
 import types.effect_domain.{
   Param(..), PathRefusal(..), drender, dsub, isSubTop, pathRefusal, orderKey,
-  orderLabel, retagParam
+  retagParam
 }
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
@@ -637,6 +638,14 @@ residualFailureMsg : String -> String -> String -> String
 residualFailureMsg callee lo hi =
   "`\{callee}` needs \{lo} to lie within \{hi} here, but this use does not satisfy it; pass values whose authorities do"
 
+-- The same where the element [p] of the lower side compares in another order than
+-- [upper], an element of the bound that renders as [hi]; [label]: the label that reads a
+-- literal in [p]'s order.
+export
+residualOrderMsg : String -> String -> Option String -> Param -> Param -> String
+residualOrderMsg callee hi label upper p =
+  "`\{callee}` needs \{trimLeft (drender p)}, which compares \{orderWord (orderKey p)}, to lie within \{hi}, which compares \{orderWord (orderKey upper)}; \{orderRemedy label upper}"
+
 -- The pattern-ranging spelling of binder [n], on label [l] when it is known.
 export
 starSpelling : String -> Option String -> String
@@ -845,7 +854,8 @@ mismatchSides scope a b =
 
 renderedSides : TypeScope -> Mono -> Mono -> (String, String)
 renderedSides scope a b = match qualifyTypes scope [a, b]
-  [left, right] => (ppMono left, ppMono right)
+  [left, right] =>
+    (ppMonoIn (labelIn scope) left, ppMonoIn (labelIn scope) right)
   _ => (ppMono a, ppMono b)
 
 -- [t] with every qualifier forgotten toward its plain type.
@@ -1028,25 +1038,9 @@ noMethodsHelp fname =
 -- The help of a constraint on a type variable that is spelled as a built-in
 -- type in lower case: `int` in a signature is any type.
 lowerTypeNote : List String -> String
-lowerTypeNote names = match findMap (n => lookupAssoc n lowerTypes) names
-  Some ty =>
-    "; a lowercase name in a type is a type variable, and the type is `\{ty}`"
+lowerTypeNote names = match findMap lowerTypeHelp names
+  Some help => "; \{help}"
   None => ""
-
-lowerTypes : List (String, String)
-lowerTypes = [
-  ("int", "Int"),
-  ("integer", "Int"),
-  ("float", "Float"),
-  ("double", "Float"),
-  ("string", "String"),
-  ("str", "String"),
-  ("bool", "Bool"),
-  ("boolean", "Bool"),
-  ("char", "Char"),
-  ("unit", "Unit"),
-  ("void", "Unit"),
-]
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
@@ -1152,19 +1146,22 @@ namePatternRefusalMsg name hi p =
   let lo = trimLeft (drender p)
   "\{refusalSubject name} reaches the text \{lo}, which holds paths as well as program names, where its declared bound \{hi} holds program names alone; bound the value by `@Exec \{lo}`, or widen the declared bound to the label bare"
 
--- [hi]: the bound as it renders; [upper] one of its elements.
+-- [hi]: the bound as it renders; [upper] one of its elements; [label]: the label that
+-- reads a literal in [p]'s order.
 export
-orderRefusalMsg : String -> String -> Param -> Param -> String
-orderRefusalMsg name hi upper p =
-  let lo = trimLeft (drender p)
-  let remedy =
-    if orderKey upper == "" then match orderLabel p
-      Some l =>
-        "so name the label in the bound, as in `@\{l} \{trimLeft (drender upper)}`"
-      None => "so a value of one is not within the other"
-    else
-      "so a value of one is not within the other"
-  "\{refusalSubject name} reaches \{lo}, which compares \{orderWord (orderKey p)}, where its declared bound \{hi} compares \{orderWord (orderKey upper)}; one pattern admits different strings in each, \{remedy}"
+orderRefusalMsg : String -> String -> Option String -> Param -> Param -> String
+orderRefusalMsg name hi label upper p =
+  "\{refusalSubject name} reaches \{trimLeft (drender p)}, which compares \{orderWord (orderKey p)}, where its declared bound \{hi} compares \{orderWord (orderKey upper)}; \{orderRemedy label upper}"
+
+-- What to do where a value's order is not that of the element [upper] of its bound: a
+-- text bound can be read in the value's order, under [label].
+orderRemedy : Option String -> Param -> String
+orderRemedy label upper =
+  let remedy = match label
+    Some l if orderKey upper == "" =>
+      "so name the label in the bound, as in `@\{l} \{trimLeft (drender upper)}`"
+    _ => "so a value of one is not within the other"
+  "one pattern admits different strings in each, \{remedy}"
 
 -- A qualifier's labelled literal whose label reads its pattern another way
 -- than the qualifier's other terms do.
@@ -2795,10 +2792,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "labelIn" false) (mem "qualifyTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isPreludeSpelling" false) (mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonoIn" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
@@ -2806,10 +2803,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "RowLeak" false) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "lowerTypeHelp" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "entriesText" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "authvarName" false) (mem "Authority" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "retagParam" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
@@ -2978,6 +2976,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityTermTextIn" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (ELit (LString "the whole domain")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))))
 (DTypeSig true "residualFailureMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "residualFailureMsg" ((PVar "callee") (PVar "lo") (PVar "hi")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString "` needs "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " to lie within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " here, but this use does not satisfy it; pass values whose authorities do"))))
+(DTypeSig true "residualOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))))
+(DFunDef false "residualOrderMsg" ((PVar "callee") (PVar "hi") (PVar "label") (PVar "upper") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString "` needs "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", to lie within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "orderRemedy") (EVar "label")) (EVar "upper")))) (ELit (LString ""))))
 (DTypeSig true "starSpelling" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "starSpelling" ((PVar "n") (PCon "Some" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String @"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "*)` or `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "*)`"))))
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
@@ -3018,7 +3018,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "mismatchSides" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EApp (EVar "renderedSides") (EVar "scope")) (EApp (EVar "unqualified") (EVar "a"))) (EApp (EVar "unqualified") (EVar "b")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "plain")) (EApp (EVar "snd") (EVar "plain"))) (EApp (EApp (EApp (EVar "renderedSides") (EVar "scope")) (EVar "a")) (EVar "b")) (EVar "plain")))))
 (DTypeSig false "renderedSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "renderedSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EVar "ppMono") (EVar "left")) (EApp (EVar "ppMono") (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
+(DFunDef false "renderedSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EApp (EVar "ppMonoIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "left")) (EApp (EApp (EVar "ppMonoIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
 (DTypeSig true "unqualified" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "unqualified" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EApp (EApp (EVar "TApp") (EApp (EVar "unqualified") (EVar "f"))) (EApp (EVar "unqualified") (EVar "x")))) (arm (PCon "TFun" (PVar "d") (PVar "row") (PVar "r")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "unqualified") (EVar "d"))) (EVar "row")) (EApp (EVar "unqualified") (EVar "r")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "unqualified") (EVar "inner"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "t"))))
 (DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -3058,9 +3058,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "noMethodsHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "noMethodsHelp" ((PVar "fname")) (EBinOp "++" (EBinOp "++" (ELit (LString "a value has no methods; a function comes before its arguments, as in `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString " x`"))))
 (DTypeSig false "lowerTypeNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lowerTypeNote" ((PVar "names")) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "lowerTypes")))) (EVar "names")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; a lowercase name in a type is a type variable, and the type is `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig false "lowerTypes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "lowerTypes" () (EListLit (ETuple (ELit (LString "int")) (ELit (LString "Int"))) (ETuple (ELit (LString "integer")) (ELit (LString "Int"))) (ETuple (ELit (LString "float")) (ELit (LString "Float"))) (ETuple (ELit (LString "double")) (ELit (LString "Float"))) (ETuple (ELit (LString "string")) (ELit (LString "String"))) (ETuple (ELit (LString "str")) (ELit (LString "String"))) (ETuple (ELit (LString "bool")) (ELit (LString "Bool"))) (ETuple (ELit (LString "boolean")) (ELit (LString "Bool"))) (ETuple (ELit (LString "char")) (ELit (LString "Char"))) (ETuple (ELit (LString "unit")) (ELit (LString "Unit"))) (ETuple (ELit (LString "void")) (ELit (LString "Unit")))))
+(DFunDef false "lowerTypeNote" ((PVar "names")) (EMatch (EApp (EApp (EVar "findMap") (EVar "lowerTypeHelp")) (EVar "names")) (arm (PCon "Some" (PVar "help")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
@@ -3083,8 +3081,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "refusalSubject" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))
 (DTypeSig true "namePatternRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "String")))))
 (DFunDef false "namePatternRefusalMsg" ((PVar "name") (PVar "hi") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches the text "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which holds paths as well as program names, where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " holds program names alone; bound the value by `@Exec "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString "`, or widen the declared bound to the label bare"))))))
-(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String"))))))
-(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "upper") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoLet false false (PVar "remedy") (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))) (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "so a value of one is not within the other")))) (ELit (LString "so a value of one is not within the other")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; one pattern admits different strings in each, "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))))
+(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "label") (PVar "upper") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "orderRemedy") (EVar "label")) (EVar "upper")))) (ELit (LString ""))))
+(DTypeSig false "orderRemedy" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyCon "String"))))
+(DFunDef false "orderRemedy" ((PVar "label") (PVar "upper")) (EBlock (DoLet false false (PVar "remedy") (EMatch (EVar "label") (arm (PCon "Some" (PVar "l")) ((GBool (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm PWild () (ELit (LString "so a value of one is not within the other"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "one pattern admits different strings in each, ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "qualifierLabelOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
 (DFunDef false "qualifierLabelOrderMsg" ((PVar "l") (PVar "own") (PVar "top")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` and the qualifier's other terms are of different domains; a qualifier's terms are of one label's domain"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "own"))))) (ELit (LString " and the qualifier's other terms compare "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "top"))))) (ELit (LString "; a qualifier's terms are of one label's domain"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
@@ -3585,10 +3585,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
-(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "labelIn" false) (mem "qualifyTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isPreludeSpelling" false) (mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonoIn" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
@@ -3596,10 +3596,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "RowLeak" false) (mem "tcCode" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "lowerTypeHelp" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "originPhraseIn" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "entriesText" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "authvarName" false) (mem "Authority" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true) (mem "drender" false) (mem "dsub" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "retagParam" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
@@ -3768,6 +3769,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityTermTextIn" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (ELit (LString "the whole domain")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))))
 (DTypeSig true "residualFailureMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "residualFailureMsg" ((PVar "callee") (PVar "lo") (PVar "hi")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString "` needs "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " to lie within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " here, but this use does not satisfy it; pass values whose authorities do"))))
+(DTypeSig true "residualOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))))
+(DFunDef false "residualOrderMsg" ((PVar "callee") (PVar "hi") (PVar "label") (PVar "upper") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "callee"))) (ELit (LString "` needs "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", to lie within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "orderRemedy") (EVar "label")) (EVar "upper")))) (ELit (LString ""))))
 (DTypeSig true "starSpelling" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "starSpelling" ((PVar "n") (PCon "Some" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String @"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "*)` or `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "*)`"))))
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
@@ -3808,7 +3811,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "mismatchSides" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EApp (EVar "renderedSides") (EVar "scope")) (EApp (EVar "unqualified") (EVar "a"))) (EApp (EVar "unqualified") (EVar "b")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "plain")) (EApp (EVar "snd") (EVar "plain"))) (EApp (EApp (EApp (EVar "renderedSides") (EVar "scope")) (EVar "a")) (EVar "b")) (EVar "plain")))))
 (DTypeSig false "renderedSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "renderedSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EVar "ppMono") (EVar "left")) (EApp (EVar "ppMono") (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
+(DFunDef false "renderedSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EApp (EVar "ppMonoIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "left")) (EApp (EApp (EVar "ppMonoIn") (EApp (EVar "labelIn") (EVar "scope"))) (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
 (DTypeSig true "unqualified" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "unqualified" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EApp (EApp (EVar "TApp") (EApp (EVar "unqualified") (EVar "f"))) (EApp (EVar "unqualified") (EVar "x")))) (arm (PCon "TFun" (PVar "d") (PVar "row") (PVar "r")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "unqualified") (EVar "d"))) (EVar "row")) (EApp (EVar "unqualified") (EVar "r")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "unqualified") (EVar "inner"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "t"))))
 (DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -3848,9 +3851,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "noMethodsHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "noMethodsHelp" ((PVar "fname")) (EBinOp "++" (EBinOp "++" (ELit (LString "a value has no methods; a function comes before its arguments, as in `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString " x`"))))
 (DTypeSig false "lowerTypeNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lowerTypeNote" ((PVar "names")) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "lowerTypes")))) (EVar "names")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; a lowercase name in a type is a type variable, and the type is `")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig false "lowerTypes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "lowerTypes" () (EListLit (ETuple (ELit (LString "int")) (ELit (LString "Int"))) (ETuple (ELit (LString "integer")) (ELit (LString "Int"))) (ETuple (ELit (LString "float")) (ELit (LString "Float"))) (ETuple (ELit (LString "double")) (ELit (LString "Float"))) (ETuple (ELit (LString "string")) (ELit (LString "String"))) (ETuple (ELit (LString "str")) (ELit (LString "String"))) (ETuple (ELit (LString "bool")) (ELit (LString "Bool"))) (ETuple (ELit (LString "boolean")) (ELit (LString "Bool"))) (ETuple (ELit (LString "char")) (ELit (LString "Char"))) (ETuple (ELit (LString "unit")) (ELit (LString "Unit"))) (ETuple (ELit (LString "void")) (ELit (LString "Unit")))))
+(DFunDef false "lowerTypeNote" ((PVar "names")) (EMatch (EApp (EApp (EVar "findMap") (EVar "lowerTypeHelp")) (EVar "names")) (arm (PCon "Some" (PVar "help")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
@@ -3873,8 +3874,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "refusalSubject" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))
 (DTypeSig true "namePatternRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "String")))))
 (DFunDef false "namePatternRefusalMsg" ((PVar "name") (PVar "hi") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches the text "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which holds paths as well as program names, where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " holds program names alone; bound the value by `@Exec "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString "`, or widen the declared bound to the label bare"))))))
-(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String"))))))
-(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "upper") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoLet false false (PVar "remedy") (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))) (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "so a value of one is not within the other")))) (ELit (LString "so a value of one is not within the other")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; one pattern admits different strings in each, "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))))
+(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "label") (PVar "upper") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "refusalSubject") (EVar "name")))) (ELit (LString " reaches "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p"))))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "orderRemedy") (EVar "label")) (EVar "upper")))) (ELit (LString ""))))
+(DTypeSig false "orderRemedy" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Param") (TyCon "String"))))
+(DFunDef false "orderRemedy" ((PVar "label") (PVar "upper")) (EBlock (DoLet false false (PVar "remedy") (EMatch (EVar "label") (arm (PCon "Some" (PVar "l")) ((GBool (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm PWild () (ELit (LString "so a value of one is not within the other"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "one pattern admits different strings in each, ")) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "qualifierLabelOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
 (DFunDef false "qualifierLabelOrderMsg" ((PVar "l") (PVar "own") (PVar "top")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` and the qualifier's other terms are of different domains; a qualifier's terms are of one label's domain"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "own"))))) (ELit (LString " and the qualifier's other terms compare "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "top"))))) (ELit (LString "; a qualifier's terms are of one label's domain"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))

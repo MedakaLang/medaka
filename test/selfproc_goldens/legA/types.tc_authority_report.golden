@@ -7,9 +7,10 @@ binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
 binderLabelIn : ModuleCtx -> String -> Ty -> Option String
 boundAsWritten : Authority -> Option Authority -> Authority
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
-boundedBinderIn : Authority -> Option (String, String)
+boundedBinderIn : ModuleCtx -> Authority -> Option (String, String)
 indexFixedUpper : ModuleCtx -> Option Authority -> Bool
 indexOrders : Authority -> Authority -> Option (String, String)
+labelHere : ModuleCtx -> Param -> Option String
 mentionsOpened : ModuleCtx -> Authority -> Bool
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
 ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> String

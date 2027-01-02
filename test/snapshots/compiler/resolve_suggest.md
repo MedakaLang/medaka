@@ -1,5 +1,5 @@
 # META
-source_lines=253
+source_lines=260
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_suggest.mdk - the did-you-mean of an unbound name: the
@@ -7,8 +7,9 @@ stages=DESUGAR,MARK
 -- name in one.
 
 import support.foreign_names.{
-  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
-  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, libraryRenames
+  camelCase, exportAliases, foreignCtorAliases, foreignTypeAliases,
+  foreignValueAliases, haskellCtorAliases, haskellTypeAliases,
+  haskellValueAliases, libraryName
 }
 import support.name_index.{nsNames}
 import support.ordmap.{omEmpty, omInsert, omLookup}
@@ -38,9 +39,10 @@ suggestName env scope n =
       ++ foreignValueAliases
       ++ haskellCtorAliases
       ++ foreignCtorAliases
-  match lookupAssoc n aliases
+  let aliased name = lookupAssoc name aliases
+  match orElse (aliased n) (andThen (camelCase n) aliased)
     Some sug => Some sug
-    None => match lookupAssoc n libraryRenames
+    None => match libraryName n
       Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
@@ -70,12 +72,17 @@ suggestExportName exp n =
 -- The name among [names], the exports of module [mid], that another language
 -- calls [n]: a row of the alias tables answers only when the module exports
 -- its right-hand name, and a row of `libraryRenames` only in a module it is
--- meant in.
+-- meant in.  A name in snake case is then looked up in camel case, as the module's
+-- own and as another language's.
 export
 aliasAmong : String -> List String -> String -> Option String
 aliasAmong mid names n =
-  let answers alias = fst alias == n && contains (snd alias) names
-  map snd (find answers (exportAliases mid))
+  let aliased name =
+    let answers alias = fst alias == name && contains (snd alias) names
+    map snd (find answers (exportAliases mid))
+  let camel = camelCase n
+  let own = if any (c => contains c names) camel then camel else None
+  orElse (orElse (aliased n) own) (andThen camel aliased)
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.
@@ -256,7 +263,7 @@ keepBetter c d (Some (bc, bd))
   | d == bd && c < bc = Some (c, d)
   | otherwise = Some (bc, bd)
 # DESUGAR
-(DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "libraryRenames" false))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "camelCase" false) (mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "libraryName" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "nsNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
@@ -265,13 +272,13 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true))))
 (DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "guardedPrimitive" false) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
+(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "aliases")))) (DoExpr (EMatch (EApp (EApp (EVar "orElse") (EApp (EVar "aliased") (EVar "n"))) (EApp (EApp (EVar "andThen") (EApp (EVar "camelCase") (EVar "n"))) (EVar "aliased"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EVar "libraryName") (EVar "n")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugValuePool") (EVar "env"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
 (DTypeSig true "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "name")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))) (DoLet false false (PVar "camel") (EApp (EVar "camelCase") (EVar "n"))) (DoLet false false (PVar "own") (EIf (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "c")) (EVar "names")))) (EVar "camel")) (EVar "camel") (EVar "None"))) (DoExpr (EApp (EApp (EVar "orElse") (EApp (EApp (EVar "orElse") (EApp (EVar "aliased") (EVar "n"))) (EVar "own"))) (EApp (EApp (EVar "andThen") (EVar "camel")) (EVar "aliased"))))))
 (DTypeSig true "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig true "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -318,7 +325,7 @@ keepBetter c d (Some (bc, bd))
 (DFunDef false "keepBetter" ((PVar "c") (PVar "d") (PCon "None")) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))))
 (DFunDef false "keepBetter" ((PVar "c") (PVar "d") (PCon "Some" (PTuple (PVar "bc") (PVar "bd")))) (EIf (EBinOp "<" (EVar "d") (EVar "bd")) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "d") (EVar "bd")) (EBinOp "<" (EVar "c") (EVar "bc"))) (EApp (EVar "Some") (ETuple (EVar "c") (EVar "d"))) (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EVar "bc") (EVar "bd"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 # MARK
-(DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "libraryRenames" false))))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "camelCase" false) (mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "libraryName" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "nsNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
@@ -327,13 +334,13 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true))))
 (DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "guardedPrimitive" false) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
+(DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "aliases")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "orElse") (EApp (EVar "aliased") (EVar "n"))) (EApp (EApp (EMethodRef "andThen") (EApp (EVar "camelCase") (EVar "n"))) (EVar "aliased"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EVar "libraryName") (EVar "n")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugValuePool") (EVar "env"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
 (DTypeSig true "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "aliased") (ELam ((PVar "name")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "name")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))) (DoLet false false (PVar "camel") (EApp (EVar "camelCase") (EVar "n"))) (DoLet false false (PVar "own") (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "c")) (EVar "names")))) (EVar "camel")) (EVar "camel") (EVar "None"))) (DoExpr (EApp (EApp (EMethodRef "orElse") (EApp (EApp (EMethodRef "orElse") (EApp (EVar "aliased") (EVar "n"))) (EVar "own"))) (EApp (EApp (EMethodRef "andThen") (EVar "camel")) (EVar "aliased"))))))
 (DTypeSig true "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig true "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

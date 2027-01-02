@@ -22,7 +22,7 @@ import tools.lsp_names.{RecordType(..)}
 import tools.name_places.{NamePlace(..), isUpperName}
 import tools.source_tokens.{Tok}
 import types.publish.{
-  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubScheme, pubSchemeIn
+  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubSchemeIn
 }
 import types.repr.{Mono(..), Scheme(..)}
 import types.target_profile.{selectedProfile}
@@ -232,9 +232,9 @@ sameStart (Loc _ l1 c1 _ _) (Loc _ l2 c2 _ _) = l1 == l2 && c1 == c2
 -- takes the prelude's context, and a prelude binding takes its own.
 export
 ppHoverScheme : TypeScope -> HoverHit -> String
-ppHoverScheme scope (EnvHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (EnvHit p) = ppPubSchemeIn scope p
+ppHoverScheme scope (LocalHit p) = ppPubSchemeIn scope p
+ppHoverScheme scope (SeedHit p) = ppPubSchemeIn scope p
 
 -- The type of the value [tok] names, without its arguments, when it may be a record's.
 export
@@ -271,7 +271,7 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DUse false (UseGroup ("tools" "lsp_names") ((mem "RecordType" true))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true) (mem "isUpperName" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubSchemeIn" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "scopeOfFile" false))))
@@ -310,9 +310,9 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DTypeSig false "sameStart" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
 (DFunDef false "sameStart" ((PCon "Loc" PWild (PVar "l1") (PVar "c1") PWild PWild) (PCon "Loc" PWild (PVar "l2") (PVar "c2") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "l1") (EVar "l2")) (EBinOp "==" (EVar "c1") (EVar "c2"))))
 (DTypeSig true "ppHoverScheme" (TyFun (TyCon "TypeScope") (TyFun (TyCon "HoverHit") (TyCon "String"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "EnvHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "LocalHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "SeedHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "EnvHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "LocalHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "SeedHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
 (DTypeSig true "recordTypeOf" (TyFun (TyApp (TyCon "Option") (TyCon "FileScopes")) (TyFun (TyCon "HoverEnv") (TyFun (TyCon "Tok") (TyApp (TyCon "Option") (TyCon "RecordType"))))))
 (DFunDef false "recordTypeOf" ((PVar "scopes") (PVar "env") (PVar "tok")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "writtenNames") (EListLit (ETuple (EVar "tok") (EVar "PlaceValue")))))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "hoverSchemeAt") (EVar "scopes")) (EVar "env")) (EVar "name"))) (ELam ((PVar "hit")) (EApp (EVar "recordOf") (EVar "hit")))))))
 (DTypeSig true "recordOf" (TyFun (TyCon "HoverHit") (TyApp (TyCon "Option") (TyCon "RecordType"))))
@@ -334,7 +334,7 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DUse false (UseGroup ("tools" "lsp_names") ((mem "RecordType" true))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" true) (mem "isUpperName" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubScheme" false) (mem "pubSchemeIn" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" false) (mem "PartialAnalysis" false) (mem "ScopeNames" false) (mem "TcReport" false) (mem "ppPubSchemeIn" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "scopeOfFile" false))))
@@ -373,9 +373,9 @@ scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 (DTypeSig false "sameStart" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
 (DFunDef false "sameStart" ((PCon "Loc" PWild (PVar "l1") (PVar "c1") PWild PWild) (PCon "Loc" PWild (PVar "l2") (PVar "c2") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "l1") (EVar "l2")) (EBinOp "==" (EVar "c1") (EVar "c2"))))
 (DTypeSig true "ppHoverScheme" (TyFun (TyCon "TypeScope") (TyFun (TyCon "HoverHit") (TyCon "String"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "EnvHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "LocalHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
-(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "SeedHit" (PVar "p"))) (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "EnvHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "LocalHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
+(DFunDef false "ppHoverScheme" ((PVar "scope") (PCon "SeedHit" (PVar "p"))) (EApp (EApp (EVar "ppPubSchemeIn") (EVar "scope")) (EVar "p")))
 (DTypeSig true "recordTypeOf" (TyFun (TyApp (TyCon "Option") (TyCon "FileScopes")) (TyFun (TyCon "HoverEnv") (TyFun (TyCon "Tok") (TyApp (TyCon "Option") (TyCon "RecordType"))))))
 (DFunDef false "recordTypeOf" ((PVar "scopes") (PVar "env") (PVar "tok")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "writtenNames") (EListLit (ETuple (EVar "tok") (EVar "PlaceValue")))))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "hoverSchemeAt") (EVar "scopes")) (EVar "env")) (EVar "name"))) (ELam ((PVar "hit")) (EApp (EVar "recordOf") (EVar "hit")))))))
 (DTypeSig true "recordOf" (TyFun (TyCon "HoverHit") (TyApp (TyCon "Option") (TyCon "RecordType"))))

@@ -42,4 +42,5 @@ someOf : Int -> (a -> String) -> List a -> String
 spellImports : (String -> String) -> ResError -> ResError
 splitDotted : String -> (String, String)
 throughModule : String -> String
+typeAsQualifierText : String -> String -> String -> Bool -> String
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String

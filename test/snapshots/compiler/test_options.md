@@ -1,5 +1,5 @@
 # META
-source_lines=320
+source_lines=338
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
@@ -9,6 +9,8 @@ stages=DESUGAR,MARK
 -- The verb itself, which reads argv into these, is `tools/test_verb.mdk`.
 
 import tools.doctest.{Engine(..), engineName}
+import driver.install_root.{installedRoot, libraryFiles, rootFault}
+import driver.native_abi.{nativeRootFault}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{absoluteIn, machineRemarks, readPolicy, testRemarks}
@@ -20,7 +22,7 @@ import args.{
   withStrictDash
 }
 import string.{trimAscii, split}
-import list.{unique}
+import list.{findMap, unique}
 import int as Int
 
 -- Which rows of the human report print: every row, or (`--quiet`) every row but
@@ -319,12 +321,30 @@ enginesReady (engine :: rest) = match probeBackendOf engine
     enginesReady rest
   None => enginesReady rest
 
+-- Why no test can run from the install's root under [engines]: what one of them
+-- reads is not there.  The root is every file's, so this is asked once.
+export
+enginesRootFault : List Engine -> <IO> Option String
+enginesRootFault engines =
+  let root = installedRoot ()
+  findMap (engine => engineRootFault engine root) engines
+
+engineRootFault : Engine -> String -> <IO> Option String
+engineRootFault engine root =
+  let user = "`medaka test --engines \{engineName engine}`"
+  match engine
+    EngNative => nativeRootFault user root
+    EngWasm => rootFault user root (libraryFiles ++ ["test/wasm/run.js"])
+    _ => rootFault user root libraryFiles
+
 export
 engineNotReady : String -> String -> String
 engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false) (mem "libraryFiles" false) (mem "rootFault" false))))
+(DUse false (UseGroup ("driver" "native_abi") ((mem "nativeRootFault" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true) (mem "testPolicyRef" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "machineRemarks" false) (mem "readPolicy" false) (mem "testRemarks" false))))
@@ -333,7 +353,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "unique" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DData Public "Report" () ((variant "EveryRow" (ConPos)) (variant "OmitPlainPasses" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Report")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "EveryRow") (PCon "EveryRow")) () (EVar "True")) (arm (PTuple (PCon "OmitPlainPasses") (PCon "OmitPlainPasses")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -382,11 +402,17 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig true "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))
+(DTypeSig true "enginesRootFault" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "enginesRootFault" ((PVar "engines")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "engine")) (EApp (EApp (EVar "engineRootFault") (EVar "engine")) (EVar "root")))) (EVar "engines")))))
+(DTypeSig false "engineRootFault" (TyFun (TyCon "Engine") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "engineRootFault" ((PVar "engine") (PVar "root")) (EBlock (DoLet false false (PVar "user") (EBinOp "++" (EBinOp "++" (ELit (LString "`medaka test --engines ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "engine")))) (ELit (LString "`")))) (DoExpr (EMatch (EVar "engine") (arm (PCon "EngNative") () (EApp (EApp (EVar "nativeRootFault") (EVar "user")) (EVar "root"))) (arm (PCon "EngWasm") () (EApp (EApp (EApp (EVar "rootFault") (EVar "user")) (EVar "root")) (EBinOp "++" (EVar "libraryFiles") (EListLit (ELit (LString "test/wasm/run.js")))))) (arm PWild () (EApp (EApp (EApp (EVar "rootFault") (EVar "user")) (EVar "root")) (EVar "libraryFiles")))))))
 (DTypeSig true "engineNotReady" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "engineNotReady" ((PVar "target") (PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: medaka test ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false) (mem "libraryFiles" false) (mem "rootFault" false))))
+(DUse false (UseGroup ("driver" "native_abi") ((mem "nativeRootFault" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true) (mem "testPolicyRef" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "machineRemarks" false) (mem "readPolicy" false) (mem "testRemarks" false))))
@@ -395,7 +421,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "unique" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DData Public "Report" () ((variant "EveryRow" (ConPos)) (variant "OmitPlainPasses" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Report")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "EveryRow") (PCon "EveryRow")) () (EVar "True")) (arm (PTuple (PCon "OmitPlainPasses") (PCon "OmitPlainPasses")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -444,5 +470,9 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig true "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))
+(DTypeSig true "enginesRootFault" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "enginesRootFault" ((PVar "engines")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "engine")) (EApp (EApp (EVar "engineRootFault") (EVar "engine")) (EVar "root")))) (EVar "engines")))))
+(DTypeSig false "engineRootFault" (TyFun (TyCon "Engine") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "engineRootFault" ((PVar "engine") (PVar "root")) (EBlock (DoLet false false (PVar "user") (EBinOp "++" (EBinOp "++" (ELit (LString "`medaka test --engines ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "engine")))) (ELit (LString "`")))) (DoExpr (EMatch (EVar "engine") (arm (PCon "EngNative") () (EApp (EApp (EVar "nativeRootFault") (EVar "user")) (EVar "root"))) (arm (PCon "EngWasm") () (EApp (EApp (EApp (EVar "rootFault") (EVar "user")) (EVar "root")) (EBinOp "++" (EVar "libraryFiles") (EListLit (ELit (LString "test/wasm/run.js")))))) (arm PWild () (EApp (EApp (EApp (EVar "rootFault") (EVar "user")) (EVar "root")) (EVar "libraryFiles")))))))
 (DTypeSig true "engineNotReady" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "engineNotReady" ((PVar "target") (PVar "reason")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: medaka test ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))

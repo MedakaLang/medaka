@@ -26,6 +26,7 @@ importedMember : Env -> String -> (String, List String) -> Option String
 importsNewtypeCtor : Env -> String -> Bool
 internalAccessError : Env -> String -> Option Loc -> ResError
 isImportedModuleName : Env -> String -> Bool
+isMeantIn : Option (List String) -> String -> Bool
 isModId : String -> (String, List String) -> Bool
 joinedMember : String -> String -> Option String
 lowerFirst : String -> String
