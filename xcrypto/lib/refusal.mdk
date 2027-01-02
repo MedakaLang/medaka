@@ -1,0 +1,71 @@
+{- | The refusals of the entry points of `lib/` and `vartime/` that take their
+   input from a caller: a length that is not the one a type holds, a size or a
+   counter outside its range, a number that must be odd and is not, a byte
+   that is not the one a format requires, a number too large to hold in an
+   `Int` that is not below its bound, a point that is not on its curve, an
+   encoding that is not DER, a shared point at infinity, a key share and a
+   peer's share of two different groups. `NotOdd` and
+   `NotDer` are raised only in `vartime/`; `WrongByte`, `NotBelow` and
+   `NotOnCurve` in `vartime/` and in `lib/p256.mdk`.
+
+   `exactLength what wanted bytes` is `Ok bytes` when `bytes` holds exactly
+   `wanted` bytes and `Err (WrongLength what wanted got)` otherwise; it is the
+   one length check the constructors of `Key`, `Nonce`, `OneTimeKey` and the
+   AEAD types share. `what` names the thing refused. Each constructor carries
+   the values a caller can branch on, and the one place a refusal becomes
+   text is `display`.
+
+   # Constant time
+
+   Every length, size and counter here is public. -}
+import bytes.{Bytes}
+import bytes as B
+
+{- | Why an entry point refused its input. -}
+public export data Refusal =
+  | WrongLength String Int Int
+  | TooShort String Int Int
+  | OutOfRange String Int Int Int
+  | NotOdd String
+  | CounterExhausted Int Int
+  | ZeroSharedSecret
+  | WrongByte String Int Int
+  | NotBelow String String
+  | NotOnCurve String
+  | NotDer String
+  | SharedPointAtInfinity
+  | GroupMismatch String String
+  deriving (Eq, Debug)
+
+-- | `n` with its noun: `1 byte`, `32 bytes`.
+bytesOf : Int -> String
+bytesOf n = if n == 1 then "1 byte" else "\{n} bytes"
+
+impl Display Refusal where
+  display (WrongLength what wanted got) =
+    "\{what} holds \{bytesOf wanted}, not \{got}"
+  display (TooShort what least got) =
+    "\{what} holds at least \{bytesOf least}, not \{got}"
+  display (OutOfRange what lo hi got) =
+    "\{what} \{got} is outside \{lo} to \{hi}"
+  display (NotOdd what) = "\{what} is not odd"
+  display (CounterExhausted counter blocks) =
+    "\{blocks} blocks from counter \{counter} pass the 32-bit counter"
+  display ZeroSharedSecret = "the shared secret is all zero"
+  display (WrongByte what wanted got) = "\{what} is \{got}, not \{wanted}"
+  display (NotBelow what bound) = "\{what} is not below \{bound}"
+  display (NotOnCurve curve) = "the point is not on \{curve}"
+  display (NotDer reason) = "not DER: \{reason}"
+  display SharedPointAtInfinity = "the shared point is the point at infinity"
+  display (GroupMismatch ours theirs) =
+    "the key share is for \{ours}, the peer's share for \{theirs}"
+
+{- | `bytes` itself when it holds exactly `wanted` bytes, else a
+   `WrongLength` that names `what`, `wanted` and the length it saw. -}
+export
+exactLength : String -> Int -> Bytes -> Result Refusal Bytes
+exactLength what wanted bytes =
+  if B.length bytes == wanted then
+    Ok bytes
+  else
+    Err (WrongLength what wanted (B.length bytes))

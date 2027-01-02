@@ -1,0 +1,256 @@
+{- | `testkit.rfc8446`: the whole-token check of a code point, and Appendix B.
+
+   Each rule is shown on constructed text, with the case it accepts beside
+   the case it refuses: a decimal, an upper-case and a lower-case hex value
+   and a cipher-suite row are found, and a value that differs, a prefix
+   (`padding(2` against `padding(21)`), a name that is the tail of a longer
+   identifier and a cell that is not closed are not. The same four true and
+   four false rows then run over the vendored RFC's Appendix B.
+
+   The constructed rows are pure and also run under the interpreter
+   (`medaka test --engines eval,native --filter domain:`); the vendored rows
+   read a file and run natively only. -}
+import string.{contains, startsWith, unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+}
+import testkit.rfc8446.{
+  appendixB,
+  findSuiteRow,
+  findToken,
+  vendoredText,
+  withVendoredAppendixB,
+}
+import xcrypto.testkit.wycheproof.{expectRows}
+
+-- # Tokens, on constructed text
+
+test "domain: a name and a value are found as a whole token, in decimal or in hex of either case" = expectRows
+  [
+    (
+      "decimal",
+      expectEqual
+        (Some "decode_error(50)")
+        (findToken "decode_error" 50 "   decode_error(50),"),
+    ),
+    (
+      "upper-case hex",
+      expectEqual
+        (Some "x25519(0x001D)")
+        (findToken "x25519" 29 "   x25519(0x001D), x448(0x001E)"),
+    ),
+    (
+      "lower-case hex",
+      expectEqual
+        (Some "rsa_pss_pss_sha384(0x080a)")
+        (findToken "rsa_pss_pss_sha384" 2058 "rsa_pss_pss_sha384(0x080a),"),
+    ),
+    (
+      "the second token of a line",
+      expectEqual
+        (Some "x448(0x001E)")
+        (findToken "x448" 30 "   x25519(0x001D), x448(0x001E)"),
+    ),
+    (
+      "a token on a later line",
+      expectEqual
+        (Some "alert(21)")
+        (findToken "alert" 21 "invalid(0),\nalert(21),"),
+    ),
+  ]
+
+test "domain: a different value, a prefix of the value, or a longer name is not the token" = expectRows
+  [
+    (
+      "decimal differing",
+      expectNone (findToken "decode_error" 51 "   decode_error(50),"),
+    ),
+    (
+      "hex differing",
+      expectNone (findToken "x25519" 30 "   x25519(0x001D), x448(0x001E)"),
+    ),
+    (
+      "a prefix of the value: padding(2 against padding(21)",
+      expectNone (findToken "padding" 2 "   padding(21),"),
+    ),
+    (
+      "the value cut off before its closing parenthesis",
+      expectNone (findToken "padding" 2 "   padding(2"),
+    ),
+    (
+      "a name that is the tail of a longer identifier",
+      expectNone (findToken "padding" 21 "   xpadding(21),"),
+    ),
+    (
+      "the value of another name",
+      expectNone (findToken "key_share" 40 "   key_share(51), padding(40)"),
+    ),
+    (
+      "hex digits that are not four",
+      expectNone (findToken "x25519" 29 "   x25519(0x1D),"),
+    ),
+  ]
+
+-- # Cipher suites, on constructed text
+
+test "domain: a cipher suite is its table row with the two bytes of its value" = expectRows
+  [
+    (
+      "the row",
+      expectEqual
+        (Some "| TLS_AES_128_GCM_SHA256       | {0x13,0x01} |")
+        (findSuiteRow
+          "TLS_AES_128_GCM_SHA256"
+          0x1301
+          "              | TLS_AES_128_GCM_SHA256       | {0x13,0x01} |"),
+    ),
+    (
+      "another suite's value",
+      expectNone
+        (findSuiteRow
+          "TLS_AES_128_GCM_SHA256"
+          0x1302
+          "              | TLS_AES_128_GCM_SHA256       | {0x13,0x01} |"),
+    ),
+    (
+      "another suite's name",
+      expectNone
+        (findSuiteRow
+          "TLS_AES_256_GCM_SHA384"
+          0x1301
+          "              | TLS_AES_128_GCM_SHA256       | {0x13,0x01} |"),
+    ),
+    (
+      "a row whose last cell is not closed",
+      expectNone
+        (findSuiteRow
+          "TLS_AES_128_GCM_SHA256"
+          0x1301
+          "| TLS_AES_128_GCM_SHA256 | {0x13,0x01}"),
+    ),
+    (
+      "the name and value in the running text",
+      expectNone
+        (findSuiteRow
+          "TLS_AES_128_GCM_SHA256"
+          0x1301
+          "TLS_AES_128_GCM_SHA256 is {0x13,0x01}"),
+    ),
+  ]
+
+-- # Appendix B, on constructed text
+
+-- | A text with a token before Appendix B, one inside it and one after it.
+threeParts : String
+threeParts = unlines [
+  "   padding(99)",
+  "Appendix B.  Protocol Data Structures and Constant Values",
+  "   x25519(0x001D)",
+  "Appendix C.  Implementation Notes",
+  "   other(2)",
+]
+
+test "domain: Appendix B is the text between its heading and the heading of Appendix C" =
+  match appendixB threeParts
+    Err e => Fail "appendix B was not found: \{e}" "its text" "an Err"
+    Ok b => expectAll [
+      expectEqual (Some "x25519(0x001D)") (findToken "x25519" 29 b),
+      expectNone (findToken "padding" 99 b),
+      expectNone (findToken "other" 2 b),
+    ]
+
+test "domain: a text without the two headings has no Appendix B" = expectRows [
+  (
+    "no heading of Appendix B",
+    expectEqual
+      (Err
+        "start anchor `\nAppendix B.  Protocol Data Structures and Constant Values` not found")
+      (appendixB "Appendix C.  Implementation Notes\n"),
+  ),
+  (
+    "no heading of Appendix C",
+    expectEqual
+      (Err
+        "end anchor `\nAppendix C.  Implementation Notes` not found after start")
+      (appendixB
+        "\nAppendix B.  Protocol Data Structures and Constant Values\n"),
+  ),
+]
+
+-- # The vendored RFC 8446
+
+test "vendored: Appendix B holds a decimal, an upper-case hex, a lower-case hex and a cipher-suite token" = withVendoredAppendixB
+  (b => expectRows [
+    (
+      "decimal: decode_error(50)",
+      expectEqual (Some "decode_error(50)") (findToken "decode_error" 50 b),
+    ),
+    (
+      "upper-case hex: x25519(0x001D)",
+      expectEqual (Some "x25519(0x001D)") (findToken "x25519" 29 b),
+    ),
+    (
+      "lower-case hex: rsa_pss_pss_sha384(0x080a)",
+      expectEqual
+        (Some "rsa_pss_pss_sha384(0x080a)")
+        (findToken "rsa_pss_pss_sha384" 2058 b),
+    ),
+    (
+      "cipher suite: TLS_AES_128_GCM_SHA256 {0x13,0x01}",
+      expectEqual
+        (Some "| TLS_AES_128_GCM_SHA256       | {0x13,0x01} |")
+        (findSuiteRow "TLS_AES_128_GCM_SHA256" 0x1301 b),
+    ),
+  ])
+
+test "vendored: Appendix B does not hold key_share(40), decode_error(51), the prefix padding(2, x25519(0x001E)" = withVendoredAppendixB
+  (b => expectRows [
+    ("key_share(40)", expectNone (findToken "key_share" 40 b)),
+    ("decode_error(51)", expectNone (findToken "decode_error" 51 b)),
+    ("the prefix padding(2", expectNone (findToken "padding" 2 b)),
+    ("x25519(0x001E)", expectNone (findToken "x25519" 30 b)),
+    (
+      "the neighbours of each: key_share(51), padding(21)",
+      expectAll [
+        expectEqual (Some "key_share(51)") (findToken "key_share" 51 b),
+        expectEqual (Some "padding(21)") (findToken "padding" 21 b),
+      ],
+    ),
+  ])
+
+test "vendored: the text of Appendix B opens with its introduction and holds B.1 to B.4 and nothing of Appendix C" = withVendoredAppendixB
+  (b => expectAll [
+    expectTrue
+      (startsWith
+        "\n\n   This appendix provides the normative protocol types"
+        b),
+    expectTrue (contains "\nB.1.  Record Layer" b),
+    expectTrue (contains "\nB.4.  Cipher Suites" b),
+    expectFalse (contains "\nC.  Implementation Notes" b),
+    expectFalse (contains "Appendix C.  Implementation Notes" b),
+    expectFalse (contains "\n1.  Introduction" b),
+  ])
+
+{- | `blue(5)` and `apple(0)` are examples of the presentation language in
+   RFC 8446 § 3.5 and § 3.8: tokens of the whole text that Appendix B does
+   not have. A search that read the whole RFC would hold them. -}
+test "vendored: the examples blue(5) and apple(0) of the RFC's body are in its text and not in Appendix B" =
+  match vendoredText ()
+    Err e => Fail "could not read the vendored RFC 8446: \{e}" "text" "an Err"
+    Ok text => withVendoredAppendixB (b => expectRows [
+      (
+        "blue(5) in the whole text",
+        expectEqual (Some "blue(5)") (findToken "blue" 5 text),
+      ),
+      (
+        "apple(0) in the whole text",
+        expectEqual (Some "apple(0)") (findToken "apple" 0 text),
+      ),
+      ("blue(5) in Appendix B", expectNone (findToken "blue" 5 b)),
+      ("apple(0) in Appendix B", expectNone (findToken "apple" 0 b)),
+    ])

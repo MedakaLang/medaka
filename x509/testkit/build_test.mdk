@@ -1,0 +1,758 @@
+{- | `testkit.build` against the encodings X.690 and RFC 5280 give, each
+   function with its own rows.
+
+   Every expected value is the bytes written in the standard's own examples
+   or worked by hand from its rule (a length of 128 is `81 80`, the OID
+   `2.999.3` is `88 37 03` in X.690 § 8.19.5); none is read back from the
+   reader under test. The rows are pure and also run under the interpreter.
+   The builder is held against the vendored keys' own encodings in
+   `algorithms_test`, which rebuilds each of them and compares the bytes. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{replicate}
+import test.{expectAll, expectEqual, expectTrue}
+import testkit.build.{
+  TbsParts(..),
+  algorithmIdentifierOf,
+  attributeOf,
+  basicConstraintsArcs,
+  basicConstraintsValueOf,
+  bitStringOf,
+  bitStringUnused,
+  booleanByte,
+  booleanOf,
+  certificateOf,
+  directoryNameOf,
+  dnsNameOf,
+  ediPartyNameOf,
+  extendedKeyUsageValueOf,
+  extensionOf,
+  extensionsOf,
+  generalizedTimeOf,
+  identifierOf,
+  integerOf,
+  ipNameOf,
+  keyUsageArcs,
+  keyUsageValueOf,
+  lengthField,
+  nameConstraintsValueOf,
+  nameOf,
+  nestedSequences,
+  nullOf,
+  octetStringOf,
+  oidChecked,
+  oidContent,
+  oidElement,
+  oidOf,
+  otherNameOf,
+  plainCertificateOf,
+  publicKeyPattern,
+  rdnOf,
+  registeredIdOf,
+  rfc822NameOf,
+  rsaPublicKey,
+  sequenceOf,
+  smallIntegerOf,
+  subjectAltNameArcs,
+  subjectAltNameValueOf,
+  subjectPublicKeyInfo,
+  subtreeOf,
+  tbsOf,
+  tlv,
+  unsignedInteger,
+  uriNameOf,
+  utcTimeOf,
+  validityOf,
+  versionOf,
+  x400AddressOf,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+
+test "lengthField is the minimal definite form" = expectRows [
+  ("0", expectEqual (asBytes [0]) (lengthField 0)),
+  ("127", expectEqual (asBytes [0x7f]) (lengthField 127)),
+  ("128", expectEqual (asBytes [0x81, 0x80]) (lengthField 128)),
+  ("255", expectEqual (asBytes [0x81, 0xff]) (lengthField 255)),
+  ("256", expectEqual (asBytes [0x82, 1, 0]) (lengthField 256)),
+  ("65535", expectEqual (asBytes [0x82, 0xff, 0xff]) (lengthField 65535)),
+  ("65536", expectEqual (asBytes [0x83, 1, 0, 0]) (lengthField 65536)),
+]
+
+test "tlv is the tag, the length of the content, and the content" = expectRows [
+  ("empty content", expectEqual (asBytes [4, 0]) (tlv 4 (asBytes []))),
+  (
+    "two bytes",
+    expectEqual (asBytes [0x80, 2, 7, 8]) (tlv 0x80 (asBytes [7, 8])),
+  ),
+  (
+    "128 bytes take a long length",
+    expectEqual
+      (asBytes ([4, 0x81, 0x80] ++ replicate 128 9))
+      (tlv 4 (asBytes (replicate 128 9))),
+  ),
+]
+
+test "sequenceOf concatenates its parts under 30" = expectRows [
+  ("none", expectEqual (asBytes [0x30, 0]) (sequenceOf [])),
+  (
+    "two",
+    expectEqual
+      (asBytes [0x30, 5, 2, 1, 5, 5, 0])
+      (sequenceOf [integerOf (asBytes [5]), nullOf]),
+  ),
+]
+
+test "integerOf keeps its content; unsignedInteger drops leading zeros and guards the sign bit" = expectRows
+  [
+    (
+      "integerOf 80",
+      expectEqual (asBytes [2, 1, 0x80]) (integerOf (asBytes [0x80])),
+    ),
+    (
+      "0x7f",
+      expectEqual (asBytes [2, 1, 0x7f]) (unsignedInteger (asBytes [0x7f])),
+    ),
+    (
+      "0x80 gets a zero byte",
+      expectEqual (asBytes [2, 2, 0, 0x80]) (unsignedInteger (asBytes [0x80])),
+    ),
+    (
+      "00 80 keeps one",
+      expectEqual
+        (asBytes [2, 2, 0, 0x80])
+        (unsignedInteger (asBytes [0, 0x80])),
+    ),
+    (
+      "00 00 05 loses both",
+      expectEqual (asBytes [2, 1, 5]) (unsignedInteger (asBytes [0, 0, 5])),
+    ),
+    (
+      "empty is zero",
+      expectEqual (asBytes [2, 1, 0]) (unsignedInteger (asBytes [])),
+    ),
+    (
+      "00 is zero",
+      expectEqual (asBytes [2, 1, 0]) (unsignedInteger (asBytes [0])),
+    ),
+  ]
+
+test "bitStringOf puts the unused count first; octetStringOf and nullOf" = expectRows
+  [
+    (
+      "no unused bits",
+      expectEqual
+        (asBytes [3, 3, 0, 0xaa, 0xbb])
+        (bitStringOf (asBytes [0xaa, 0xbb])),
+    ),
+    ("empty", expectEqual (asBytes [3, 1, 0]) (bitStringOf (asBytes []))),
+    (
+      "1 unused bit, as asked",
+      expectEqual (asBytes [3, 2, 1, 0xaa]) (bitStringUnused 1 (asBytes [0xaa])),
+    ),
+    (
+      "an unused count of 8 is not checked",
+      expectEqual (asBytes [3, 2, 8, 0xaa]) (bitStringUnused 8 (asBytes [0xaa])),
+    ),
+    (
+      "octetStringOf",
+      expectEqual (asBytes [4, 2, 1, 2]) (octetStringOf (asBytes [1, 2])),
+    ),
+    ("nullOf", expectEqual (asBytes [5, 0]) nullOf),
+  ]
+
+test "oidContent and oidOf encode arcs as X.690 § 8.19 does" = expectRows [
+  (
+    "1.2.840",
+    expectEqual (Some (asBytes [0x2a, 0x86, 0x48])) (oidContent [1, 2, 840]),
+  ),
+  (
+    "2.999.3 (X.690 § 8.19.5)",
+    expectEqual (Some (asBytes [0x88, 0x37, 3])) (oidContent [2, 999, 3]),
+  ),
+  (
+    "1.2.840.113549: a three-byte arc",
+    expectEqual
+      (Some (asBytes [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d]))
+      (oidContent [1, 2, 840, 113549]),
+  ),
+  ("0.39", expectEqual (Some (asBytes [39])) (oidContent [0, 39])),
+  ("2.0", expectEqual (Some (asBytes [80])) (oidContent [2, 0])),
+  ("2.40", expectEqual (Some (asBytes [120])) (oidContent [2, 40])),
+  (
+    "an arc of 0 after the first two",
+    expectEqual (Some (asBytes [0x2a, 0])) (oidContent [1, 2, 0]),
+  ),
+  (
+    "oidOf adds the tag and the length",
+    expectEqual (Some (asBytes [6, 3, 0x2a, 0x86, 0x48])) (oidOf [1, 2, 840]),
+  ),
+  ("no arcs", expectEqual None (oidContent [])),
+  ("one arc", expectEqual None (oidContent [1])),
+  ("first arc 3", expectEqual None (oidContent [3, 1])),
+  ("1.40", expectEqual None (oidContent [1, 40])),
+  ("a negative second arc", expectEqual None (oidContent [0, -1])),
+  ("a negative later arc", expectEqual None (oidContent [1, 2, -3])),
+  ("oidOf of no arcs", expectEqual None (oidOf [])),
+]
+
+-- | `1.2.840` as an OBJECT IDENTIFIER element.
+someOid : Bytes
+someOid = asBytes [6, 3, 0x2a, 0x86, 0x48]
+
+test "oidChecked refuses arcs no OID has; oidElement and identifierOf take the arcs of an OID" = expectRows
+  [
+    ("1.2.840", expectEqual (Ok someOid) (oidChecked [1, 2, 840])),
+    (
+      "no arcs",
+      expectEqual (Err "no OBJECT IDENTIFIER has the arcs []") (oidChecked []),
+    ),
+    (
+      "one arc",
+      expectEqual (Err "no OBJECT IDENTIFIER has the arcs [1]") (oidChecked [1]),
+    ),
+    (
+      "1.40",
+      expectEqual
+        (Err "no OBJECT IDENTIFIER has the arcs [1, 40]")
+        (oidChecked [1, 40]),
+    ),
+    ("oidElement", expectEqual someOid (oidElement [1, 2, 840])),
+    (
+      "identifierOf, no parameters",
+      expectEqual
+        (algorithmIdentifierOf someOid None)
+        (identifierOf [1, 2, 840] None),
+    ),
+    (
+      "identifierOf, NULL parameters",
+      expectEqual
+        (algorithmIdentifierOf someOid (Some nullOf))
+        (identifierOf [1, 2, 840] (Some nullOf)),
+    ),
+  ]
+
+test "the extension arcs are the OIDs of RFC 5280 § 4.2.1, and publicKeyPattern a P-256 SubjectPublicKeyInfo of a public point" = expectRows
+  [
+    (
+      "basicConstraints is 2.5.29.19",
+      expectEqual
+        (asBytes [6, 3, 0x55, 0x1d, 0x13])
+        (oidElement basicConstraintsArcs),
+    ),
+    (
+      "keyUsage is 2.5.29.15",
+      expectEqual (asBytes [6, 3, 0x55, 0x1d, 0x0f]) (oidElement keyUsageArcs),
+    ),
+    (
+      "subjectAltName is 2.5.29.17",
+      expectEqual
+        (asBytes [6, 3, 0x55, 0x1d, 0x11])
+        (oidElement subjectAltNameArcs),
+    ),
+    (
+      "publicKeyPattern is id-ecPublicKey with prime256v1 around 04 and 64 pattern bytes",
+      expectEqual
+        (B.concat [
+          asBytes [
+            0x30,
+            0x59,
+            0x30,
+            0x13,
+            6,
+            7,
+            0x2a,
+            0x86,
+            0x48,
+            0xce,
+            0x3d,
+            2,
+            1,
+            6,
+            8,
+            0x2a,
+            0x86,
+            0x48,
+            0xce,
+            0x3d,
+            3,
+            1,
+            7,
+            3,
+            0x42,
+            0,
+            4,
+          ],
+          pattern 5 64,
+        ])
+        publicKeyPattern,
+    ),
+  ]
+
+test "algorithmIdentifier is a SEQUENCE of the OID and the parameters when given" = expectRows
+  [
+    (
+      "no parameters",
+      expectEqual
+        (asBytes [0x30, 5, 6, 3, 0x2a, 0x86, 0x48])
+        (algorithmIdentifierOf someOid None),
+    ),
+    (
+      "NULL parameters",
+      expectEqual
+        (asBytes [0x30, 7, 6, 3, 0x2a, 0x86, 0x48, 5, 0])
+        (algorithmIdentifierOf someOid (Some nullOf)),
+    ),
+  ]
+
+test "rsaPublicKey is a SEQUENCE of two unsigned INTEGERs; subjectPublicKeyInfo wraps an identifier and a BIT STRING" = expectAll
+  [
+    expectEqual
+      (asBytes [0x30, 9, 2, 2, 0, 0xc3, 2, 3, 1, 0, 1])
+      (rsaPublicKey (asBytes [0xc3]) (asBytes [1, 0, 1])),
+    expectEqual
+      (asBytes [0x30, 11, 0x30, 2, 5, 0, 3, 5, 0, 1, 2, 3, 4])
+      (subjectPublicKeyInfo
+        (algorithmIdentifierOf nullOf None)
+        (asBytes [1, 2, 3, 4])),
+  ]
+
+test "booleanOf is ff or 00; booleanByte writes the byte it is given" = expectRows
+  [
+    ("True", expectEqual (asBytes [1, 1, 0xff]) (booleanOf True)),
+    ("False", expectEqual (asBytes [1, 1, 0]) (booleanOf False)),
+    ("a byte of 01", expectEqual (asBytes [1, 1, 1]) (booleanByte 1)),
+  ]
+
+-- | The attribute `2.5.4.3` (`55 04 03`) holding the UTF8String `AB`.
+commonName : Bytes
+commonName = asBytes [0x30, 9, 6, 3, 0x55, 4, 3, 0x0c, 2, 0x41, 0x42]
+
+test "attributeOf, rdnOf and nameOf nest a SEQUENCE, a SET and a SEQUENCE" = expectRows
+  [
+    (
+      "an attribute is a SEQUENCE of its type and its value",
+      expectEqual
+        commonName
+        (attributeOf
+          (asBytes [6, 3, 0x55, 4, 3])
+          (asBytes [0x0c, 2, 0x41, 0x42])),
+    ),
+    (
+      "an RDN is a SET of its attributes in the given order",
+      expectEqual
+        (asBytes [0x31, 4, 5, 0, 2, 0])
+        (rdnOf [nullOf, asBytes [2, 0]]),
+    ),
+    ("an empty RDN", expectEqual (asBytes [0x31, 0]) (rdnOf [])),
+    (
+      "a Name is a SEQUENCE of its RDNs",
+      expectEqual
+        (asBytes [
+          0x30, 13, 0x31, 11, 0x30, 9, 6, 3, 0x55, 4, 3, 0x0c, 2, 0x41, 0x42
+        ])
+        (nameOf [rdnOf [commonName]]),
+    ),
+    ("an empty Name", expectEqual (asBytes [0x30, 0]) (nameOf [])),
+  ]
+
+test "utcTimeOf and generalizedTimeOf tag the ASCII text; validityOf and versionOf" = expectRows
+  [
+    (
+      "UTCTime",
+      expectEqual
+        (asBytes [
+          0x17, 13, 0x32, 0x35, 0x30, 0x31, 0x30, 0x31, 0x30, 0x30, 0x30, 0x30,
+          0x30, 0x30, 0x5a
+        ])
+        (utcTimeOf "250101000000Z"),
+    ),
+    (
+      "GeneralizedTime",
+      expectEqual
+        (asBytes [0x18, 3, 0x31, 0x32, 0x33])
+        (generalizedTimeOf "123"),
+    ),
+    (
+      "a Validity is a SEQUENCE of two times",
+      expectEqual
+        (asBytes [0x30, 6, 0x17, 1, 0x31, 0x18, 1, 0x32])
+        (validityOf (utcTimeOf "1") (generalizedTimeOf "2")),
+    ),
+    (
+      "[0] EXPLICIT INTEGER 2",
+      expectEqual (asBytes [0xa0, 3, 2, 1, 2]) (versionOf 2),
+    ),
+    (
+      "[0] EXPLICIT INTEGER 0",
+      expectEqual (asBytes [0xa0, 3, 2, 1, 0]) (versionOf 0),
+    ),
+  ]
+
+test "extensionOf puts the criticality between the OID and the OCTET STRING; extensionsOf is [3] around a SEQUENCE" = expectRows
+  [
+    (
+      "criticality absent",
+      expectEqual
+        (asBytes [0x30, 9, 6, 3, 0x2a, 0x86, 0x48, 4, 2, 1, 2])
+        (extensionOf someOid None (asBytes [1, 2])),
+    ),
+    (
+      "criticality present",
+      expectEqual
+        (asBytes [0x30, 12, 6, 3, 0x2a, 0x86, 0x48, 1, 1, 0xff, 4, 2, 1, 2])
+        (extensionOf someOid (Some (booleanOf True)) (asBytes [1, 2])),
+    ),
+    (
+      "an empty value",
+      expectEqual
+        (asBytes [0x30, 7, 6, 3, 0x2a, 0x86, 0x48, 4, 0])
+        (extensionOf someOid None (asBytes [])),
+    ),
+    (
+      "extensionsOf of two elements",
+      expectEqual
+        (asBytes [0xa3, 6, 0x30, 4, 5, 0, 2, 0])
+        (extensionsOf [nullOf, asBytes [2, 0]]),
+    ),
+    (
+      "extensionsOf of none is an empty SEQUENCE",
+      expectEqual (asBytes [0xa3, 2, 0x30, 0]) (extensionsOf []),
+    ),
+  ]
+
+-- | A TbsParts whose seven fields are the INTEGERs 1 to 7 and whose trailer is `trailer`.
+numberedParts : List Bytes -> TbsParts
+numberedParts trailer = TbsParts {
+  version = integerOf (asBytes [1]),
+  serial = integerOf (asBytes [2]),
+  signature = integerOf (asBytes [3]),
+  issuer = integerOf (asBytes [4]),
+  validity = integerOf (asBytes [5]),
+  subject = integerOf (asBytes [6]),
+  publicKey = integerOf (asBytes [7]),
+  trailer = trailer,
+}
+
+test "tbsOf lists the fields in RFC 5280's order, then the trailer; certificateOf lists tbs, algorithm, signature" = expectRows
+  [
+    (
+      "seven fields and no trailer",
+      expectEqual
+        (asBytes [
+          0x30, 21, 2, 1, 1, 2, 1, 2, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1,
+          7
+        ])
+        (tbsOf (numberedParts [])),
+    ),
+    (
+      "a trailer of an element and a stray byte follows the key as given",
+      expectEqual
+        (asBytes [
+          0x30, 24, 2, 1, 1, 2, 1, 2, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1,
+          7, 5, 0, 0xee
+        ])
+        (tbsOf (numberedParts [nullOf, asBytes [0xee]])),
+    ),
+    (
+      "a field replaced by record update",
+      expectEqual
+        (asBytes [
+          0x30, 20, 2, 1, 1, 5, 0, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1, 7
+        ])
+        (tbsOf { numberedParts [] | serial = nullOf }),
+    ),
+    (
+      "a certificate is a SEQUENCE of its three elements",
+      expectEqual
+        (asBytes [0x30, 7, 2, 1, 9, 5, 0, 3, 0])
+        (certificateOf (asBytes [2, 1, 9]) nullOf (asBytes [3, 0])),
+    ),
+  ]
+
+test "nestedSequences is `depth` SEQUENCEs, each the only element of the one around it" = expectRows
+  [
+    ("1", expectEqual (asBytes [0x30, 0]) (nestedSequences 1)),
+    (
+      "3",
+      expectEqual (asBytes [0x30, 4, 0x30, 2, 0x30, 0]) (nestedSequences 3),
+    ),
+    (
+      "64 SEQUENCEs are 128 bytes with every length short",
+      expectEqual 128 (B.length (nestedSequences 64)),
+    ),
+    (
+      "65 SEQUENCEs: the outermost holds 128 bytes, so its length is 81 80",
+      expectEqual
+        (B.concat [asBytes [0x30, 0x81, 0x80], nestedSequences 64])
+        (nestedSequences 65),
+    ),
+  ]
+
+test "the nine GeneralName forms are each a tag, a length and the content RFC 5280 § 4.2.1.6 gives" = expectRows
+  [
+    (
+      "otherNameOf: the type-id, then the value inside a [0]",
+      expectEqual
+        (asBytes [0xa0, 10, 6, 3, 0x2a, 3, 4, 0xa0, 3, 4, 1, 0x61])
+        (otherNameOf
+          (asBytes [6, 3, 0x2a, 3, 4])
+          (octetStringOf (asBytes [0x61]))),
+    ),
+    (
+      "rfc822NameOf is [1]",
+      expectEqual (asBytes [0x81, 3, 0x61, 0x40, 0x62]) (rfc822NameOf "a@b"),
+    ),
+    (
+      "dnsNameOf is [2]",
+      expectEqual (asBytes [0x82, 2, 0x61, 0x62]) (dnsNameOf "ab"),
+    ),
+    (
+      "x400AddressOf is a constructed [3] of its parts",
+      expectEqual (asBytes [0xa3, 2, 5, 0]) (x400AddressOf [nullOf]),
+    ),
+    (
+      "x400AddressOf of no part is empty",
+      expectEqual (asBytes [0xa3, 0]) (x400AddressOf []),
+    ),
+    (
+      "directoryNameOf is a constructed [4] around the Name",
+      expectEqual (asBytes [0xa4, 2, 0x30, 0]) (directoryNameOf (nameOf [])),
+    ),
+    (
+      "ediPartyNameOf is a constructed [5] of its parts",
+      expectEqual
+        (asBytes [0xa5, 4, 5, 0, 5, 0])
+        (ediPartyNameOf [nullOf, nullOf]),
+    ),
+    (
+      "uriNameOf is [6]",
+      expectEqual (asBytes [0x86, 3, 0x78, 0x3a, 0x79]) (uriNameOf "x:y"),
+    ),
+    (
+      "ipNameOf is [7] of the octets as given",
+      expectEqual
+        (asBytes [0x87, 4, 1, 2, 3, 4])
+        (ipNameOf (asBytes [1, 2, 3, 4])),
+    ),
+    (
+      "registeredIdOf is [8] of the OID's content",
+      expectEqual
+        (asBytes [0x88, 3, 0x2a, 3, 4])
+        (registeredIdOf (asBytes [0x2a, 3, 4])),
+    ),
+  ]
+
+test "subtreeOf is a SEQUENCE of the base and a [0] minimum and a [1] maximum when given" = expectRows
+  [
+    (
+      "the base alone",
+      expectEqual
+        (asBytes [0x30, 3, 0x82, 1, 0x61])
+        (subtreeOf (dnsNameOf "a") None None),
+    ),
+    (
+      "a minimum of 0 and a maximum of 5",
+      expectEqual
+        (asBytes [0x30, 9, 0x82, 1, 0x61, 0x80, 1, 0, 0x81, 1, 5])
+        (subtreeOf (dnsNameOf "a") (Some 0) (Some 5)),
+    ),
+    (
+      "a maximum alone",
+      expectEqual
+        (asBytes [0x30, 6, 0x82, 1, 0x61, 0x81, 1, 1])
+        (subtreeOf (dnsNameOf "a") None (Some 1)),
+    ),
+  ]
+
+test "smallIntegerOf is an INTEGER of one byte, two's complement" = expectRows [
+  ("5", expectEqual (asBytes [2, 1, 5]) (smallIntegerOf 5)),
+  ("127", expectEqual (asBytes [2, 1, 0x7f]) (smallIntegerOf 127)),
+  ("-1", expectEqual (asBytes [2, 1, 0xff]) (smallIntegerOf (-1))),
+  ("-128", expectEqual (asBytes [2, 1, 0x80]) (smallIntegerOf (-128))),
+]
+
+test "basicConstraintsValueOf is a SEQUENCE of the cA BOOLEAN and the pathLenConstraint INTEGER, each when given" = expectRows
+  [
+    (
+      "neither",
+      expectEqual (asBytes [0x30, 0]) (basicConstraintsValueOf None None),
+    ),
+    (
+      "cA TRUE",
+      expectEqual
+        (asBytes [0x30, 3, 1, 1, 0xff])
+        (basicConstraintsValueOf (Some True) None),
+    ),
+    (
+      "cA FALSE and a pathLenConstraint are written as given",
+      expectEqual
+        (asBytes [0x30, 6, 1, 1, 0, 2, 1, 3])
+        (basicConstraintsValueOf (Some False) (Some 3)),
+    ),
+    (
+      "cA TRUE and a pathLenConstraint",
+      expectEqual
+        (asBytes [0x30, 6, 1, 1, 0xff, 2, 1, 2])
+        (basicConstraintsValueOf (Some True) (Some 2)),
+    ),
+    (
+      "a pathLenConstraint alone",
+      expectEqual
+        (asBytes [0x30, 3, 2, 1, 1])
+        (basicConstraintsValueOf None (Some 1)),
+    ),
+  ]
+
+test "keyUsageValueOf is the BIT STRING of the bits given, in the fewest bytes, with its unused bits counted" = expectRows
+  [
+    ("no bit", expectEqual (asBytes [3, 1, 0]) (keyUsageValueOf [])),
+    (
+      "digitalSignature",
+      expectEqual (asBytes [3, 2, 7, 0x80]) (keyUsageValueOf [0]),
+    ),
+    (
+      "keyCertSign and cRLSign",
+      expectEqual (asBytes [3, 2, 1, 6]) (keyUsageValueOf [5, 6]),
+    ),
+    (
+      "the order of the indices does not matter",
+      expectEqual (asBytes [3, 2, 1, 6]) (keyUsageValueOf [6, 5]),
+    ),
+    (
+      "keyAgreement and decipherOnly",
+      expectEqual (asBytes [3, 3, 7, 8, 0x80]) (keyUsageValueOf [4, 8]),
+    ),
+    (
+      "decipherOnly alone has a zero first byte",
+      expectEqual (asBytes [3, 3, 7, 0, 0x80]) (keyUsageValueOf [8]),
+    ),
+    (
+      "the eight bits of one byte",
+      expectEqual
+        (asBytes [3, 2, 0, 0xff])
+        (keyUsageValueOf [0, 1, 2, 3, 4, 5, 6, 7]),
+    ),
+    (
+      "a tenth bit",
+      expectEqual (asBytes [3, 3, 6, 0, 0x40]) (keyUsageValueOf [9]),
+    ),
+  ]
+
+test "extendedKeyUsageValueOf and subjectAltNameValueOf are a SEQUENCE of their parts" = expectRows
+  [
+    (
+      "one purpose",
+      expectEqual
+        (asBytes [0x30, 10, 6, 8, 0x2b, 6, 1, 5, 5, 7, 3, 1])
+        (extendedKeyUsageValueOf [[1, 3, 6, 1, 5, 5, 7, 3, 1]]),
+    ),
+    (
+      "two purposes, in the order given",
+      expectEqual
+        (asBytes [
+          0x30, 20, 6, 8, 0x2b, 6, 1, 5, 5, 7, 3, 1, 6, 8, 0x2b, 6, 1, 5, 5, 7,
+          3, 2
+        ])
+        (extendedKeyUsageValueOf [
+          [1, 3, 6, 1, 5, 5, 7, 3, 1],
+          [1, 3, 6, 1, 5, 5, 7, 3, 2],
+        ]),
+    ),
+    (
+      "no purpose",
+      expectEqual (asBytes [0x30, 0]) (extendedKeyUsageValueOf []),
+    ),
+    (
+      "two names, in the order given",
+      expectEqual
+        (asBytes [0x30, 6, 0x82, 1, 0x61, 0x82, 1, 0x62])
+        (subjectAltNameValueOf [dnsNameOf "a", dnsNameOf "b"]),
+    ),
+    ("no name", expectEqual (asBytes [0x30, 0]) (subjectAltNameValueOf [])),
+    (
+      "one name",
+      expectEqual
+        (asBytes [0x30, 3, 0x82, 1, 0x61])
+        (subjectAltNameValueOf [dnsNameOf "a"]),
+    ),
+  ]
+
+test "nameConstraintsValueOf puts the permitted subtrees in [0] and the excluded in [1], each field when given" = expectRows
+  [
+    (
+      "neither field",
+      expectEqual (asBytes [0x30, 0]) (nameConstraintsValueOf None None),
+    ),
+    (
+      "permitted",
+      expectEqual
+        (asBytes [0x30, 7, 0xa0, 5, 0x30, 3, 0x82, 1, 0x61])
+        (nameConstraintsValueOf
+          (Some [subtreeOf (dnsNameOf "a") None None])
+          None),
+    ),
+    (
+      "excluded",
+      expectEqual
+        (asBytes [0x30, 7, 0xa1, 5, 0x30, 3, 0x82, 1, 0x61])
+        (nameConstraintsValueOf
+          None
+          (Some [subtreeOf (dnsNameOf "a") None None])),
+    ),
+    (
+      "both, permitted first",
+      expectEqual
+        (asBytes [
+          0x30, 14, 0xa0, 5, 0x30, 3, 0x82, 1, 0x61, 0xa1, 5, 0x30, 3, 0x82, 1,
+          0x62
+        ])
+        (nameConstraintsValueOf
+          (Some [subtreeOf (dnsNameOf "a") None None])
+          (Some [subtreeOf (dnsNameOf "b") None None])),
+    ),
+    (
+      "two permitted subtrees, in the order given",
+      expectEqual
+        (asBytes [
+          0x30, 12, 0xa0, 10, 0x30, 3, 0x82, 1, 0x61, 0x30, 3, 0x82, 1, 0x62
+        ])
+        (nameConstraintsValueOf
+          (Some [
+            subtreeOf (dnsNameOf "a") None None,
+            subtreeOf (dnsNameOf "b") None None,
+          ])
+          None),
+    ),
+    (
+      "an empty permitted field",
+      expectEqual
+        (asBytes [0x30, 2, 0xa0, 0])
+        (nameConstraintsValueOf (Some []) None),
+    ),
+  ]
+
+-- | An extension element whose value is one byte, which the certificate rows look for.
+marker : Bytes
+marker = extensionOf someOid None (asBytes [9])
+
+test "plainCertificateOf is a SEQUENCE that holds the extensions field only when given extensions" = expectRows
+  [
+    (
+      "with an extension, the [3] field is inside",
+      expectTrue
+        (isSome
+          (B.indexOf (extensionsOf [marker]) (plainCertificateOf [marker]))),
+    ),
+    (
+      "with none, no [3] field",
+      expectEqual
+        None
+        (B.indexOf (extensionsOf [marker]) (plainCertificateOf [])),
+    ),
+    (
+      "the certificate is one SEQUENCE",
+      expectEqual
+        (Some (asBytes [0x30]))
+        (map (B.take 1) (Some (plainCertificateOf []))),
+    ),
+  ]

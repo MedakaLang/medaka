@@ -1,0 +1,515 @@
+{- | Reads one Wycheproof v1 suite into typed cases.
+
+   A suite is a JSON object with `algorithm`, `schema` and `numberOfTests` at
+   the top and the tests under `testGroups`, each group holding a `tests`
+   array. A case's `tcId`, `comment`, `flags` and `result` become typed
+   fields; every other key of the case, and every key of the group other than
+   `tests`, stays reachable as `Json` in `fields` (a case) or `params` (a
+   group), because the per-algorithm keys differ. A `result` other than
+   `valid`, `invalid` and `acceptable`, a missing or mistyped key, and a
+   document that is not JSON are an `Err` naming the suite, never a default.
+
+   The last section holds what the vector tests share when they grade a
+   vendored suite, whatever the algorithm: where it lives, the counts they
+   assert, the 96-bit-nonce rule for a valid case, the `SuiteRow` they
+   grade by, the `Entry` they classify, the RSA and EC groups' keys and hash
+   name as the suite writes them, the labelled rows with a non-empty guard,
+   the small DER builder the signature tests share, the two ECDSA suites'
+   rows, the public byte patterns they feed the constructors, and the byte
+   literals the P-256 tests share (`unhex`, `p256RootOfBHex`). It imports no
+   verifier; the RSA grading that needs one is `testkit.rsa_grading`. -}
+import bytes.{Bytes}
+import bytes as B
+import fs.{walkFiles}
+import hex.{decode}
+import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+  pass,
+}
+import path.{basename}
+import string.{join, startsWith}
+import test_process.{underRoot}
+
+-- | What a suite expects of the implementation under test.
+public export data Verdict = Valid | Invalid | Acceptable deriving (Eq, Debug)
+
+-- | One test: `fields` holds the keys other than `tcId`, `comment`, `flags` and `result`.
+public export data Case = Case {
+  tcId : Int,
+  comment : String,
+  flags : List String,
+  verdict : Verdict,
+  fields : Json,
+} deriving (Eq, Debug)
+
+-- | A group of cases: `params` holds the group's keys other than `tests`.
+public export data Group = Group {
+  params : Json,
+  cases : List Case,
+} deriving (Eq, Debug)
+
+-- | A parsed suite; `declaredCount` is the suite's own `numberOfTests`.
+public export data Suite = Suite {
+  algorithm : String,
+  schema : String,
+  declaredCount : Int,
+  groups : List Group,
+} deriving (Eq, Debug)
+
+-- | The value at `key` read through `conv`, or an `Err` that starts with `what`.
+required : (Json -> Option a) -> String -> String -> Json -> Result String a
+required conv what key j = do
+  v <- toResult "\{what}: no key \"\{key}\"" (get key j)
+  toResult "\{what}: key \"\{key}\" has the wrong type" (conv v)
+
+-- | `j` without the members named in `lifted`; a value that is not an object is kept as is.
+without : List String -> Json -> Json
+without lifted j = match asObject j
+  None => j
+  Some pairs =>
+    pairs
+      |> toList
+      |> filter (p => not (elem (fst p) lifted))
+      |> arrayFromList
+      |> JObject
+
+verdictOf : String -> Int -> String -> Result String Verdict
+verdictOf _ _ "valid" = Ok Valid
+verdictOf _ _ "invalid" = Ok Invalid
+verdictOf _ _ "acceptable" = Ok Acceptable
+verdictOf name n other =
+  Err "\{name}: tcId \{intToString n}: unknown result \"\{other}\""
+
+caseOf : String -> Json -> Result String Case
+caseOf name j = do
+  n <- required asInt "\{name}: a test" "tcId" j
+  let what = "\{name}: tcId \{intToString n}"
+  comment <- required asString what "comment" j
+  flagValues <- required asArray what "flags" j
+  flags <- traverse (flagOf what) (toList flagValues)
+  result <- required asString what "result" j
+  verdict <- verdictOf name n result
+  Ok Case {
+    tcId = n,
+    comment = comment,
+    flags = flags,
+    verdict = verdict,
+    fields = without ["tcId", "comment", "flags", "result"] j,
+  }
+
+-- | A flag is a string; the `Err` names the case.
+flagOf : String -> Json -> Result String String
+flagOf what v = toResult "\{what}: a flag is not a string" (asString v)
+
+groupOf : String -> Json -> Result String Group
+groupOf name j = do
+  tests <- required asArray "\{name}: a group" "tests" j
+  cases <- traverse (caseOf name) (toList tests)
+  Ok Group { params = without ["tests"] j, cases = cases }
+
+-- | Parses the text of a suite; an `Err` names the suite by its `algorithm` and `schema`.
+export
+parseSuite : String -> Result String Suite
+parseSuite src = do
+  doc <- mapErr (e => "not JSON: \{e}") (parse src)
+  algorithm <- required asString "suite" "algorithm" doc
+  schema <- required asString "suite" "schema" doc
+  let name = "\{algorithm} (\{schema})"
+  declared <- required asInt name "numberOfTests" doc
+  groupValues <- required asArray name "testGroups" doc
+  groups <- traverse (groupOf name) (toList groupValues)
+  Ok Suite {
+    algorithm = algorithm,
+    schema = schema,
+    declaredCount = declared,
+    groups = groups,
+  }
+
+-- | Reads and parses the suite at `path`; an `Err` names the path.
+export
+loadSuite : (path : String) -> <FileRead path> Result String Suite
+loadSuite path = do
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{e}") (parseSuite src)
+
+-- | Every case with the group it belongs to, in file order.
+export
+suiteCases : Suite -> List (Group, Case)
+suiteCases suite = flatMap (g => map (c => (g, c)) g.cases) suite.groups
+
+{- | The bytes of the hex string at `key` in `j`, a case's `fields` or a group's `params`.
+
+   `Err` when the key is missing, is not a string, or is not even-length hex. -}
+export
+hexField : String -> Json -> Result String Bytes
+hexField key j = do
+  text <- required asString "hexField" key j
+  mapErr (e => "hexField: key \"\{key}\": \{e}") (decode text)
+
+-- # What the vector tests share
+
+-- | The file of the vendored suite behind ChaCha20, Poly1305 and the AEAD.
+export
+aeadSuite : String
+aeadSuite = "chacha20_poly1305_test.json"
+
+-- | The directory of the vendored suite files.
+export
+suiteDir : Unit -> <Env "MEDAKA_ROOT"> String
+suiteDir () = underRoot "xcrypto/test/vectors/wycheproof"
+
+-- | The path of the vendored suite file `name`.
+export
+suitePath : String -> <Env "MEDAKA_ROOT"> String
+suitePath name = "\{suiteDir ()}/\{name}"
+
+-- | The names of the vendored files whose name starts with `prefix`.
+export
+vendoredSuites : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
+vendoredSuites prefix =
+  map
+    (paths => filter (startsWith prefix) (map basename paths))
+    (walkFiles (suiteDir ()))
+
+-- | Every case of the vendored suite file `name`, with its group.
+export
+loadCases : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
+loadCases name = map suiteCases (loadSuite (suitePath name))
+
+-- | The group's nonce size in bits.
+export
+nonceBits : Group -> Result String Int
+nonceBits g =
+  toResult
+    "group has no integer \"ivSize\""
+    (andThen (get "ivSize" g.params) asInt)
+
+{- | `grade c` for a valid case whose group has a 96-bit nonce. A valid case
+   with a nonce of another size is a finding (the vectors graded here are
+   all for 96-bit nonces), and a case of any other verdict has none. -}
+export
+gradeWith96BitNonce : (Case -> Result String (List String)) ->
+  (Group, Case) ->
+  Result String (List String)
+gradeWith96BitNonce grade (g, c) = match c.verdict
+  Valid => do
+    bits <- nonceBits g
+    if bits == 96 then
+      grade c
+    else
+      Ok ["\{caseAt c}: a valid case with a \{intToString bits}-bit nonce"]
+  _ => Ok []
+
+{- | The modulus and the public exponent of an RSA group, from its nested
+   `publicKey` object: the bytes of its `modulus` and `publicExponent` hex
+   strings, as the suite gives them (the modulus with a leading `00` byte).
+   `Err` when the key, either field or its hex is missing or malformed. -}
+export
+rsaKeyParts : Group -> Result String (Bytes, Bytes)
+rsaKeyParts g = do
+  key <- required Some "an RSA group" "publicKey" g.params
+  modulus <- hexField "modulus" key
+  exponent <- hexField "publicExponent" key
+  Ok (modulus, exponent)
+
+{- | The curve name and the uncompressed SEC 1 point (`04 || X || Y`) of an EC
+   group, from its nested `publicKey` object: its `curve` string and the bytes
+   of its `uncompressed` hex string, not `wx` and `wy`, whose hex carries a
+   leading `00` or is short. `Err` when the key, either field or the hex is
+   missing or malformed. -}
+export
+ecKeyParts : Group -> Result String (String, Bytes)
+ecKeyParts g = do
+  key <- required Some "an EC group" "publicKey" g.params
+  curve <- required asString "an EC group's publicKey" "curve" key
+  point <- hexField "uncompressed" key
+  Ok (curve, point)
+
+-- | The hash name of a group (`SHA-256`, `SHA-384`, `SHA-512`).
+export
+groupSha : Group -> Result String String
+groupSha g = required asString "a group" "sha" g.params
+
+-- | A vendored suite file, its counts by verdict, and its count of each of a list of flag names.
+public export data SuiteRow = SuiteRow {
+  file : String,
+  counts : Counts,
+  flagCounts : List Int,
+} deriving (Eq, Debug)
+
+-- | The flags counted per ECDSA suite, in the order of `SuiteRow.flagCounts`.
+export
+ecdsaFlagNames : List String
+ecdsaFlagNames = [
+  "ArithmeticError",
+  "BerEncodedSignature",
+  "EdgeCasePublicKey",
+  "EdgeCaseShamirMultiplication",
+  "IntegerOverflow",
+  "InvalidEncoding",
+  "InvalidSignature",
+  "InvalidTypesInSignature",
+  "MissingZero",
+  "ModifiedInteger",
+  "ModifiedSignature",
+  "ModularInverse",
+  "PointDuplication",
+  "RangeCheck",
+  "SmallRandS",
+  "SpecialCaseHash",
+  "ValidSignature",
+]
+
+-- | The vendored secp256r1 SHA-256 ECDSA suite: its counts, and its counts of `ecdsaFlagNames`.
+export
+ecdsaP256Row : SuiteRow
+ecdsaP256Row = SuiteRow {
+  file = "ecdsa_secp256r1_sha256_test.json",
+  counts = Counts { total = 484, valid = 174, acceptable = 0, invalid = 310 },
+  flagCounts = [98, 7, 24, 1, 5, 92, 64, 63, 1, 5, 48, 15, 7, 6, 8, 54, 10],
+}
+
+-- | The vendored secp384r1 SHA-384 ECDSA suite: its counts, and its counts of `ecdsaFlagNames`.
+export
+ecdsaP384Row : SuiteRow
+ecdsaP384Row = SuiteRow {
+  file = "ecdsa_secp384r1_sha384_test.json",
+  counts = Counts { total = 504, valid = 194, acceptable = 0, invalid = 310 },
+  flagCounts = [92, 7, 18, 1, 5, 92, 64, 63, 1, 5, 48, 15, 7, 6, 6, 86, 10],
+}
+
+-- | Every case of every suite in `rows`, in order.
+export
+rowsCases : List SuiteRow ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
+rowsCases rows = map (flatMap identity) (traverse (r => loadCases r.file) rows)
+
+{- | The suites of `rows` together: `rows` is not empty, every vendored suite
+   whose file name starts with `prefix` has a row, and the cases of all the
+   rows count the sum of the rows' counts by verdict. -}
+export
+expectSuitesTogether : String ->
+  List SuiteRow ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+expectSuitesTogether prefix rows = expectAll [
+  expectNotEqual 0 (length rows),
+  expectEqual (Ok (length rows)) (map length (vendoredSuites prefix)),
+  expectEqual
+    (Ok (sumCounts (map (r => r.counts) rows)))
+    (map countsOf (rowsCases rows)),
+]
+
+{- | The suite `row` read from disk: its counts by verdict equal `row.counts`,
+   its count of each flag of `flagNames` equals `row.flagCounts`, and `grade`
+   finds nothing in any case. -}
+export
+gradeSuite : List String ->
+  ((Group, Case) -> Result String (List String)) ->
+  SuiteRow ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+gradeSuite flagNames grade row =
+  let rows = loadCases row.file
+  expectAll [
+    expectEqual (Ok row.counts) (map countsOf rows),
+    expectEqual
+      (Ok row.flagCounts)
+      (map (rs => map (f => countFlag f rs) flagNames) rows),
+    expectNoFindings row.file (andThen rows (gradeRows grade)),
+  ]
+
+-- | The name a finding gives `c`: `tcId` and its number.
+export
+caseAt : Case -> String
+caseAt c = "tcId \{intToString c.tcId}"
+
+-- | The findings of `grade` over every row, or the first `Err`.
+export
+gradeRows : (a -> Result String (List String)) ->
+  List a ->
+  Result String (List String)
+gradeRows grade rows = map (flatMap identity) (traverse grade rows)
+
+-- | The valid cases among `rows`.
+export
+validCases : List (Group, Case) -> List Case
+validCases rows = filter (c => c.verdict == Valid) (map snd rows)
+
+-- | How many of `rows` have the verdict `v`.
+export
+countOf : Verdict -> List (Group, Case) -> Int
+countOf v rows = count (c => c.verdict == v) (map snd rows)
+
+-- | How many of `rows` carry the flag `flag`.
+export
+countFlag : String -> List (Group, Case) -> Int
+countFlag flag rows = count (c => elem flag c.flags) (map snd rows)
+
+-- | The size of a suite and how its cases divide by verdict.
+public export data Counts = Counts {
+  total : Int,
+  valid : Int,
+  acceptable : Int,
+  invalid : Int,
+} deriving (Eq, Debug)
+
+-- | The counts of the cases of every suite whose counts are `cs` together.
+export
+sumCounts : List Counts -> Counts
+sumCounts cs = Counts {
+  total = sum (map (c => c.total) cs),
+  valid = sum (map (c => c.valid) cs),
+  acceptable = sum (map (c => c.acceptable) cs),
+  invalid = sum (map (c => c.invalid) cs),
+}
+
+export
+countsOf : List (Group, Case) -> Counts
+countsOf rows = Counts {
+  total = length rows,
+  valid = countOf Valid rows,
+  acceptable = countOf Acceptable rows,
+  invalid = countOf Invalid rows,
+}
+
+-- | One valid case with the byte length of one of its hex fields.
+public export data Entry = Entry {
+  testCase : Case,
+  fieldLength : Int,
+} deriving (Eq, Debug)
+
+-- | The valid cases among `rows`, each with the length of its hex `field`.
+export
+entriesOf : String -> List (Group, Case) -> Result String (List Entry)
+entriesOf field rows =
+  traverse
+    (c =>
+      map
+        (b => Entry { testCase = c, fieldLength = B.length b })
+        (hexField field c.fields))
+    (validCases rows)
+
+-- | How many of `entries` have a field length from `lo` to `hi`.
+export
+inClass : Int -> Int -> List Entry -> Int
+inClass lo hi entries =
+  count (e => e.fieldLength >= lo && e.fieldLength <= hi) entries
+
+-- | How many of `entries` carry the flag `flag`.
+export
+flaggedCount : String -> List Entry -> Int
+flaggedCount flag entries = count (e => elem flag e.testCase.flags) entries
+
+-- | `n` bytes of zeros.
+export
+zeros : Int -> Bytes
+zeros n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+-- | `n` bytes of the value `b`.
+export
+filled : Int -> Int -> Bytes
+filled n b = B.fromArrayAssumeByteDomain (arrayMakeWith n (_ => b))
+
+-- | The bytes a hex literal writes; a string that is not hex is the test's own
+-- bug, which stops.
+export
+unhex : String -> Bytes
+unhex text = resultOrPanic "a hex literal" (decode text)
+
+{- | The hex of `sqrt b` of the curve equation of secp256r1, the y of its point
+   with x zero (the value of a pure-Python computation). It is text, not
+   bytes: a top-level value built by `unhex` is a global whose initialiser
+   the native build cannot order against the modules of `tls`. -}
+export
+p256RootOfBHex : String
+p256RootOfBHex =
+  "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+
+-- | `n` bytes of the public pattern `(seed + stride * i) % 256`.
+export
+strided : Int -> Int -> Int -> Bytes
+strided seed stride n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + stride * i) % 256))
+
+-- | `n` bytes of the public pattern `(seed + 7 * i) % 256`, an input no
+-- vector supplies.
+export
+pattern : Int -> Int -> Bytes
+pattern seed n = strided seed 7 n
+
+{- | A number of exactly `bits` bits as big-endian bytes: the public pattern
+   `(seed + stride * i) % 256`, with the first byte keeping the low bits of
+   `seed` below the top bit and setting that bit. -}
+export
+patternBits : Int -> Int -> Int -> Bytes
+patternBits seed stride bits =
+  let top = shiftLeft 1 ((bits + 7) % 8)
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith ((bits + 7) / 8) (i =>
+      if i == 0 then
+        bitOr top (bitAnd seed (top - 1))
+      else
+        (seed + stride * i) % 256))
+
+{- | Labelled rows with a non-empty guard: an empty list of rows is a failure.
+   A failure names every failing row, each as its label and its own message,
+   so one run shows all that are wrong. -}
+export
+expectRows : List (String, Expectation) -> Expectation
+expectRows [] = Fail "expected at least one row but got none" "a row" "none"
+expectRows rs = match filterMap rowFailure rs
+  [] => pass
+  failed =>
+    Fail
+      "\{intToString (length failed)} of \{intToString (length rs)} rows failed:\n\{join "\n" failed}"
+      "every row passes"
+      "\{intToString (length failed)} failing"
+
+rowFailure : (String, Expectation) -> Option String
+rowFailure (label, Fail msg _ _) = Some "\{label}: \{msg}"
+rowFailure (_, Pass _ _) = None
+
+-- # A small DER builder
+
+-- | The bytes of `n`, big-endian and minimal.
+export
+bytesOf : Int -> List Int
+bytesOf n = if n < 256 then [n] else bytesOf (n / 256) ++ [n % 256]
+
+-- | The DER length field of `n`.
+export
+lenField : Int -> List Int
+lenField n =
+  if n < 128 then
+    [n]
+  else
+    let bs = bytesOf n
+    128 + length bs :: bs
+
+-- | A tag, the minimal length of `content`, and `content`.
+export
+tlv : Int -> List Int -> List Int
+tlv tag content = (tag :: lenField (length content)) ++ content
+
+export
+integerOf : List Int -> List Int
+integerOf = tlv 2
+
+export
+seqOf : List Int -> List Int
+seqOf = tlv 0x30
+
+-- | `SEQUENCE { INTEGER r, INTEGER s }` of the given contents.
+export
+sigOf : List Int -> List Int -> List Int
+sigOf r s = seqOf (integerOf r ++ integerOf s)
+
+export
+asBytes : List Int -> Bytes
+asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)

@@ -1,0 +1,624 @@
+{- | The blocking driver of `tls/shell/client.mdk` against live `openssl
+   s_server` servers, through `connect "localhost"`, trusting the root the
+   test authority made for each server (a `rootsFromPem` store of its PEM
+   file).
+
+   The rows: a P-256 leaf and an RSA-2048 leaf, each with a line sent and
+   its reversal received over `-rev`; ten lines sent one after the other,
+   each echoed reversed, so the server opens every record the one engine
+   sealed; the server's cookie HelloRetryRequest (`-stateless`); a client
+   certificate asked for (`-verify 1`); one required (`-Verify 1`), which is
+   the server's certificate_required alert, given again by a later `send`
+   and `recv`; a dial of `127.0.0.1`, which the leaf does not name, refused
+   for that name; a GET over `-www` read until `recv` is `None`, the
+   server's close_notify; `close` putting close_notify in the server's
+   `-msg` log; two connections sending different client randoms (the second
+   field of the server's key-log lines); a send after `close`, which is
+   `SessionClosed`; `withSession` giving the body's value and closing the
+   session, giving the body's error before the close's, and closing the
+   session after an error; a handshake against a listener that never
+   answers, which ends at its lowered deadline; a server of P-256 alone,
+   whose HelloRetryRequest the default offer answers with a P-256 share,
+   beside a server of OpenSSL's own groups, which keeps the X25519 share;
+   a TLS 1.2 server of an ECDSA P-256 leaf, which the default offer
+   completes since it lists P-256; and a TLS 1.2 server of P-256 alone, whose
+   ServerKeyExchange names P-256 and whose point the client answers with its
+   own, for an ECDSA leaf with ChaCha20-Poly1305 and with AES-128-GCM and
+   for an RSA-2048 leaf.
+
+   Each connection reads the clock after the server has made its
+   certificates, inside `connect`. Runs natively only: it spawns a process
+   and opens a socket. -}
+import bytes as B
+import bytes.{Bytes}
+import net as N
+import string.{contains}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectTrue,
+  fail,
+}
+import test_process.{underRoot}
+import time.{monotonic}
+import x509.lib.chain.{PathRefusal(..), Position(..)}
+import x509.lib.names.{NameRefusal(..), serverIdentity}
+import x509.lib.trust.{TrustStore}
+import x509.testkit.fixtures.{bundlePath}
+import lib.alert.{AlertDescription(..), fatal}
+import lib.client_hello.{Version(..)}
+import lib.drive.{ConnectOptions(..), TlsError(..), defaultConnectOptions}
+import lib.engine.{Negotiated(..)}
+import lib.extensions.{
+  secp256r1,
+  tlsEcdheEcdsaAes128GcmSha256,
+  tlsEcdheEcdsaChacha20Poly1305Sha256,
+  tlsEcdheRsaAes128GcmSha256,
+  tlsEcdheRsaChacha20Poly1305Sha256,
+  x25519,
+}
+import lib.messages.{tlsAes128GcmSha256, tlsChacha20Poly1305Sha256}
+import shell.client.{
+  Session,
+  close,
+  connect,
+  connectWith,
+  negotiated,
+  recv,
+  send,
+  withSession,
+}
+import testkit.authority.{LeafKey(..)}
+import testkit.live.{
+  AfterAlert(..),
+  asText,
+  closeNotifyRead,
+  deadlineOptions,
+  expectAlertSticks,
+  expectAtDeadline,
+  expectClosed,
+  expectDistinctRandoms,
+  expectPage,
+  liveRowOver,
+  maxReads,
+  plainShape,
+  randomsOver,
+  requiredAlert,
+  reversal,
+  shapeOf,
+  storeAt,
+  storeOf,
+  tenLines,
+}
+import testkit.record_engine.{openSslDefaultSuites}
+import testkit.openssl_server.{
+  ClientAuth(..),
+  Launched(..),
+  ServerEnd(..),
+  ServerInfo(..),
+  ServerMode(..),
+  ServerSetup(..),
+  ServerVersion(..),
+  defaultSetup,
+  withScratchServer,
+}
+
+-- # Sessions
+
+-- | Reads until the bytes received hold a newline, at most `left` reads.
+lineReply : Session h -> Int -> Bytes -> <Net h> Result TlsError String
+lineReply session left got =
+  if contains "\n" (B.decodeUtf8Lossy got) then
+    Ok (B.decodeUtf8Lossy got)
+  else if left <= 0 then
+    Ok (B.decodeUtf8Lossy got)
+  else do
+    next <- recv session
+    match next
+      None => Ok (B.decodeUtf8Lossy got)
+      Some more => lineReply session (left - 1) (B.concat [got, more])
+
+-- | Reads until `recv` is `None`, at most `left` reads.
+untilNone : Session h -> Int -> Bytes -> <Net h> Result TlsError (Bytes, Bool)
+untilNone session left got =
+  if left <= 0 then
+    Ok (got, False)
+  else do
+    next <- recv session
+    match next
+      None => Ok (got, True)
+      Some more => untilNone session (left - 1) (B.concat [got, more])
+
+-- | Sends `line` and a newline, and the reply the server gives.
+echoed : Session h -> String -> <Net h> Result TlsError String
+echoed session line = do
+  () <- send session (B.encodeUtf8 "\{line}\n")
+  lineReply session maxReads empty
+
+{- | A session with the server at `info` under `store`, `body` run over it and
+   the session closed: what the handshake agreed and what `body` returned. -}
+sessionOver : (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError (Negotiated, a)
+sessionOver body info store = do
+  session <- connect "localhost" info.port store
+  let agreed = negotiated session
+  value <- body session
+  () <- close session
+  Ok (agreed, value)
+
+-- | `check` of what `body` returns over a session with the server of `setup`
+-- and what the server left, or the failure to run it.
+liveRow : ServerSetup ->
+  (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ((Negotiated, a) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+liveRow setup body check = liveRowOver setup (sessionOver body) check
+
+-- | The row of one leaf key: a line sent and its reversal received.
+leafRow : LeafKey ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+leafRow key =
+  liveRow
+    { defaultSetup | leaf = key }
+    (session => echoed session "hello, tls")
+    ((agreed, reply) ended => expectAll [
+      expectEqual plainShape (shapeOf agreed),
+      expectEqual (reversal "hello, tls") reply,
+      expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+    ])
+
+test "live: a P-256 leaf, a line sent and its reversal received" =
+  leafRow EcLeaf
+
+test "live: an RSA-2048 leaf, a line sent and its reversal received" =
+  leafRow RsaLeaf
+
+-- | Each line sent and its reply, in order.
+echoAll : Session h -> List String -> <Net h> Result TlsError (List String)
+echoAll _ [] = Ok []
+echoAll session (line :: rest) = do
+  reply <- echoed session line
+  replies <- echoAll session rest
+  Ok (reply :: replies)
+
+test "live: ten lines sent one after the other, each echoed reversed" =
+  liveRow
+    defaultSetup
+    (session => echoAll session tenLines)
+    ((_, replies) _ => expectEqual (map reversal tenLines) replies)
+
+test "live: the server's cookie HelloRetryRequest is answered and the handshake completes" =
+  liveRow
+    { defaultSetup | mode = Stateless }
+    (_ => Ok ())
+    ((agreed, _) _ =>
+      expectEqual { plainShape | shapeRetried = True } (shapeOf agreed))
+
+test "live: a client certificate asked for is answered and the session carries data" =
+  liveRow
+    { defaultSetup | clientAuth = AskForCertificate }
+    (session => echoed session "asked")
+    ((agreed, reply) _ => expectAll [
+      expectEqual { plainShape | shapeAsked = True } (shapeOf agreed),
+      expectEqual (reversal "asked") reply,
+    ])
+
+{- | A session with the server at `info`: what its first `recv` gives, and
+   then a `send` and a `recv` after it. The server's alert comes after the
+   client's Finished, so `connect` completes first. -}
+afterAlert : ServerInfo ->
+  <Clock, FileRead, Net "localhost", Rand, Trust "custom"> Result String AfterAlert
+afterAlert info = do
+  store <- storeOf info
+  session <- asText (connect "localhost" info.port store)
+  let first = recv session
+  let sent = send session (B.encodeUtf8 "late\n")
+  let again = recv session
+  Ok AfterAlert { heardFirst = first, sentLater = sent, heardAgain = again }
+
+test "live: a client certificate required ends with the server's certificate_required alert, which sticks" =
+  match (withScratchServer
+    { defaultSetup | clientAuth = RequireCertificate }
+    afterAlert)
+    Err why => fail why
+    Ok ran => expectAlertSticks ran.launchedValue
+
+test "live: dialling 127.0.0.1, which the leaf does not name, is refused for the name dialled" =
+  let run =
+    info => do
+      store <- storeOf info
+      Ok (do
+        session <- connect "127.0.0.1" info.port store
+        close session)
+  match (withScratchServer defaultSetup run, serverIdentity "127.0.0.1")
+    (Err why, _) => fail why
+    (_, Err why) => fail "127.0.0.1 is not an identity: \{why}"
+    (Ok ran, Ok dialled) =>
+      expectEqual
+        (Err
+          (CertificateRefused
+            BadCertificate
+            (NameRefused (NoMatchingName dialled) Leaf)))
+        ran.launchedValue
+
+test "live: a GET over -www is read until recv is None, the server's close_notify" =
+  liveRow
+    { defaultSetup | mode = WebPage }
+    (session => do
+      () <- send session (B.encodeUtf8 "GET / HTTP/1.0\r\n\r\n")
+      untilNone session maxReads empty)
+    ((_, page) _ => expectPage page)
+
+-- | A connection to the server at `info` under `store`, opened and closed.
+connectOnce : ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError Unit
+connectOnce info store = do
+  session <- connect "localhost" info.port store
+  close session
+
+test "live: two connections send different client randoms" =
+  expectDistinctRandoms (randomsOver connectOnce) (randomsOver connectOnce)
+
+test "live: a send after close is SessionClosed, and so is a recv" =
+  let run =
+    info => do
+      store <- storeOf info
+      asText (do
+        session <- connect "localhost" info.port store
+        () <- close session
+        Ok (send session (B.encodeUtf8 "late\n"), recv session))
+  match withScratchServer defaultSetup run
+    Err why => fail why
+    Ok ran =>
+      let (sent, received) = ran.launchedValue
+      expectClosed sent received
+
+-- # withSession
+
+-- | The result of `withSession` over the server at `info` with `body`.
+usingSession : (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ServerInfo ->
+  <Clock, FileRead, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError a)
+usingSession body info = do
+  store <- storeOf info
+  Ok (withSession "localhost" info.port store body)
+
+-- | What `withSession` gave over `body` with the server of `setup`, and what
+-- the server left.
+sessionRow : ServerSetup ->
+  (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  (Result TlsError a -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+sessionRow setup body check = match withScratchServer setup (usingSession body)
+  Err why => fail why
+  Ok ran => check ran.launchedValue ran.leftBehind
+
+-- | The error the bodies of the error rows return themselves: a session's own
+-- error is another.
+bodyFailure : Result TlsError Unit
+bodyFailure = Err SessionClosed
+
+test "withSession: the body's value is the result, and the session is closed after it" =
+  sessionRow
+    defaultSetup
+    (session => echoed session "kept")
+    (result ended => expectAll [
+      expectEqual (Ok (reversal "kept")) result,
+      expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+    ])
+
+test "withSession: the body's error comes before the error of the close" =
+  sessionRow
+    { defaultSetup | clientAuth = RequireCertificate }
+    (session => match recv session
+      Err heard => if heard == requiredAlert then bodyFailure else Err heard
+      Ok _ => Ok ())
+    (result _ => expectEqual bodyFailure result)
+
+test "withSession: the session is closed after the body's error" =
+  sessionRow
+    defaultSetup
+    (_ => bodyFailure)
+    (result ended => expectAll [
+      expectEqual bodyFailure result,
+      expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+    ])
+
+-- # A silent peer
+
+{- | A handshake with a listener that never accepts, so the TCP connection
+   completes from its backlog and nothing is ever sent: the error and the
+   seconds it took. -}
+silentPeer : Unit ->
+  <Clock, Env "MEDAKA_ROOT", FileRead, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError (Session "localhost"), Float)
+silentPeer _ = N.withListener "localhost" 0 (lis => do
+  port <- N.listenPort lis
+  store <- storeAt (underRoot bundlePath)
+  let t0 = monotonic ()
+  let outcome = connectWith deadlineOptions "localhost" port store
+  Ok (outcome, monotonic () - t0))
+
+test "live: a handshake with a peer that sends nothing ends at its lowered deadline" =
+  match silentPeer ()
+    Err why => fail why
+    Ok (Err e, took) => expectAtDeadline e took
+    Ok (Ok session, _) =>
+      bestEffort "the row fails on the session" (close session)
+      fail "a silent peer gave a session"
+
+-- # TLS 1.2, the version floor and ALPN
+
+-- | The server of a TLS 1.2 session with an RSA-2048 leaf, replies reversed.
+server12 : ServerSetup
+server12 = { defaultSetup | speaks = SpeaksTls12, leaf = RsaLeaf }
+
+-- | `sessionOver` under `options` instead of the defaults.
+sessionWith : ConnectOptions ->
+  (Session "localhost" -> <Net "localhost"> Result TlsError a) ->
+  ServerInfo ->
+  TrustStore ->
+  <Clock, Net "localhost", Rand> Result TlsError (Negotiated, a)
+sessionWith options body info store = do
+  session <- connectWith options "localhost" info.port store
+  let agreed = negotiated session
+  value <- body session
+  () <- close session
+  Ok (agreed, value)
+
+-- | The options that offer `http/1.1`.
+offersHttp : ConnectOptions
+offersHttp = { defaultConnectOptions | alpnProtocols = ["http/1.1"] }
+
+-- | What a handshake named: the version, the suite, the group and the
+-- protocol of the application.
+data Named = Named {
+  namedVersion : Version,
+  namedSuite : Int,
+  namedGroup : Int,
+  namedProtocol : Option String,
+} deriving (Eq, Debug)
+
+-- | What a session of `version` names with `suite`, X25519 and `protocol`.
+namesOf : Version -> Int -> Option String -> Named
+namesOf version suite protocol = Named {
+  namedVersion = version,
+  namedSuite = suite,
+  namedGroup = x25519,
+  namedProtocol = protocol,
+}
+
+-- | What `agreed` named.
+namedBy : Negotiated -> Named
+namedBy agreed = Named {
+  namedVersion = agreed.protocolVersion,
+  namedSuite = agreed.cipherSuite,
+  namedGroup = agreed.group,
+  namedProtocol = agreed.applicationProtocol,
+}
+
+-- | A session over `options` with the server of `setup` that sends a line
+-- and reads its reversal: what the handshake named and the reply.
+echoRow : ServerSetup ->
+  ConnectOptions ->
+  ((Named, String) -> ServerEnd -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+echoRow setup options check =
+  liveRowOver
+    setup
+    (info store => do
+      (agreed, reply) <- sessionWith
+        options
+        (session => echoed session "hello, tls")
+        info
+        store
+      Ok (agreed, (namedBy agreed, reply)))
+    ((_, pair) ended => check pair ended)
+
+test "live: a TLS 1.2 server with an RSA-2048 leaf: the handshake names TLS 1.2, 0xcca8 and X25519, and a line sent comes back reversed" = echoRow
+  server12
+  defaultConnectOptions
+  ((named, reply) ended => expectAll [
+    expectEqual (namesOf Tls12 tlsEcdheRsaChacha20Poly1305Sha256 None) named,
+    expectEqual (reversal "hello, tls") reply,
+    expectTrue (contains "warning close_notify" (ended : ServerEnd).stdout),
+  ])
+
+test "live: a TLS 1.3 server names TLS 1.3 beside it, and a floor of TLS 1.3 reaches it as well" = expectAll
+  [
+    echoRow defaultSetup defaultConnectOptions ((named, _) _ =>
+      expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+    echoRow
+      defaultSetup
+      { defaultConnectOptions | minimumVersion = Tls13 }
+      ((named, _) _ =>
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+  ]
+
+test "live: http/1.1 offered through connectWith is the protocol both a TLS 1.2 and a TLS 1.3 server name" = expectAll
+  [
+    echoRow
+      { server12 | alpn = ["http/1.1"] }
+      offersHttp
+      ((named, _) _ =>
+        expectEqual
+          (namesOf Tls12 tlsEcdheRsaChacha20Poly1305Sha256 (Some "http/1.1"))
+          named),
+    echoRow
+      { defaultSetup | alpn = ["http/1.1"] }
+      offersHttp
+      ((named, _) _ =>
+        expectEqual
+          (namesOf Tls13 tlsChacha20Poly1305Sha256 (Some "http/1.1"))
+          named),
+  ]
+
+-- | What connecting with `options` to the server at `info` gave: the error,
+-- or nothing when the session opened and closed.
+attempt : ConnectOptions ->
+  ServerInfo ->
+  <Clock, FileRead, Net "localhost", Rand, Trust "custom"> Result String (Result TlsError Unit)
+attempt options info = do
+  store <- storeOf info
+  Ok (do
+    session <- connectWith options "localhost" info.port store
+    close session)
+
+-- | `check` of what `attempt` gave against the server of `setup`.
+attemptRow : ServerSetup ->
+  ConnectOptions ->
+  (Result TlsError Unit -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+attemptRow setup options check = match withScratchServer setup (attempt options)
+  Err why => fail why
+  Ok ran => check ran.launchedValue
+
+test "live: a server that names only h2, against an offer of http/1.1, is its fatal no_application_protocol, for a TLS 1.2 and a TLS 1.3 server" = expectAll
+  [
+    attemptRow
+      { server12 | alpn = ["h2"] }
+      offersHttp
+      (result =>
+        expectEqual (Err (PeerAlert (fatal NoApplicationProtocol))) result),
+    attemptRow
+      { defaultSetup | alpn = ["h2"] }
+      offersHttp
+      (result =>
+        expectEqual (Err (PeerAlert (fatal NoApplicationProtocol))) result),
+  ]
+
+test "live: a floor of TLS 1.3 against a server that speaks TLS 1.2 alone ends the connection, and the floor of TLS 1.2 reaches the same server" = expectAll
+  [
+    attemptRow
+      server12
+      { defaultConnectOptions | minimumVersion = Tls13 }
+      (result => expectEqual (Err (PeerAlert (fatal ProtocolVersion))) result),
+    attemptRow server12 defaultConnectOptions (result =>
+      expectEqual (Ok ()) result),
+  ]
+
+-- # AES-128-GCM
+
+-- | A TLS 1.3 server of AES-128-GCM alone, replies reversed.
+aesServer13 : ServerSetup
+aesServer13 = { defaultSetup | suites = Some "TLS_AES_128_GCM_SHA256" }
+
+-- | A TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf, replies reversed.
+aesServer12 : ServerSetup
+aesServer12 = { server12 | suites = Some "ECDHE-RSA-AES128-GCM-SHA256" }
+
+test "live: a TLS 1.3 server of AES-128-GCM alone is completed by the default offer, naming TLS_AES_128_GCM_SHA256, and a line sent comes back reversed; a server with OpenSSL's own list, which takes the client's order, keeps TLS_CHACHA20_POLY1305_SHA256" = expectAll
+  [
+    echoRow
+      aesServer13
+      defaultConnectOptions
+      ((named, reply) ended => expectAll [
+        expectEqual (namesOf Tls13 tlsAes128GcmSha256 None) named,
+        expectEqual (reversal "hello, tls") reply,
+        expectTrue (contains closeNotifyRead (ended : ServerEnd).stdout),
+      ]),
+    echoRow
+      { defaultSetup | suites = Some openSslDefaultSuites }
+      defaultConnectOptions
+      ((named, _) _ =>
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named),
+  ]
+
+test "live: a TLS 1.2 server of AES-128-GCM with an RSA-2048 leaf: the handshake names TLS 1.2, ECDHE-RSA-AES128-GCM-SHA256 and X25519, and a line sent comes back reversed" = echoRow
+  aesServer12
+  defaultConnectOptions
+  ((named, reply) ended => expectAll [
+    expectEqual (namesOf Tls12 tlsEcdheRsaAes128GcmSha256 None) named,
+    expectEqual (reversal "hello, tls") reply,
+    expectTrue (contains "warning close_notify" (ended : ServerEnd).stdout),
+  ])
+
+test "live: a TLS 1.2 server of AES-128-GCM with a P-256 leaf completes the default offer, which lists P-256, with the X25519 key exchange the client's order puts first: the handshake names TLS 1.2, ECDHE-ECDSA-AES128-GCM-SHA256 and X25519, and a line sent comes back reversed" =
+  echoRow
+    { aesServer12 |
+      leaf = EcLeaf,
+      suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+    }
+    defaultConnectOptions
+    ((named, reply) _ => expectAll [
+      expectEqual (namesOf Tls12 tlsEcdheEcdsaAes128GcmSha256 None) named,
+      expectEqual (reversal "hello, tls") reply,
+    ])
+
+-- # Groups
+
+-- | A session with the server of `setup` that sends a line and reads its
+-- reversal: what the handshake named, whether it was retried, and the
+-- reply.
+groupRow : ServerSetup ->
+  (Named -> Bool -> String -> Expectation) ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+groupRow setup check =
+  liveRow
+    setup
+    (session => echoed session "hello, groups")
+    ((agreed, reply) _ => check (namedBy agreed) agreed.retried reply)
+
+test "live: a server of P-256 alone answers the default offer's X25519 share with a HelloRetryRequest, and the second ClientHello's P-256 share completes: TLS 1.3, TLS_CHACHA20_POLY1305_SHA256 and P-256 after a retry, a line sent and its reversal received; a server of OpenSSL's own groups keeps the X25519 share with no retry" = expectAll
+  [
+    groupRow
+      { defaultSetup | groups = ["P-256"] }
+      (named retried reply => expectAll [
+        expectEqual
+          { namesOf Tls13 tlsChacha20Poly1305Sha256 None |
+            namedGroup = secp256r1,
+          }
+          named,
+        expectTrue retried,
+        expectEqual (reversal "hello, groups") reply,
+      ]),
+    groupRow
+      { defaultSetup | groups = [] }
+      (named retried reply => expectAll [
+        expectEqual (namesOf Tls13 tlsChacha20Poly1305Sha256 None) named,
+        expectFalse retried,
+        expectEqual (reversal "hello, groups") reply,
+      ]),
+  ]
+
+-- | A session with the TLS 1.2 server of `setup`, which agrees `suite` over
+-- `group` with no retry: a line sent and its reversal received.
+group12Row : ServerSetup ->
+  Int ->
+  Int ->
+  <Clock, Exec, FileRead, FileWrite, Net "localhost", Rand, Trust "custom"> Expectation
+group12Row setup suite group = groupRow
+  setup
+  (named retried reply => expectAll [
+    expectEqual { namesOf Tls12 suite None | namedGroup = group } named,
+    expectFalse retried,
+    expectEqual (reversal "hello, groups") reply,
+  ])
+
+test "live: a TLS 1.2 server of P-256 alone is completed by the default offer with a P-256 key made at the ClientKeyExchange, naming group 0x0017 with no retry: 0xcca9 with a P-256 leaf, 0xc02b with AES-128-GCM, 0xcca8 with an RSA-2048 leaf; a TLS 1.2 server of OpenSSL's own groups with a P-256 leaf keeps X25519" = expectAll
+  [
+    group12Row
+      { server12 | leaf = EcLeaf, groups = ["P-256"] }
+      tlsEcdheEcdsaChacha20Poly1305Sha256
+      secp256r1,
+    group12Row
+      { server12 |
+        leaf = EcLeaf,
+        groups = ["P-256"],
+        suites = Some "ECDHE-ECDSA-AES128-GCM-SHA256",
+      }
+      tlsEcdheEcdsaAes128GcmSha256
+      secp256r1,
+    group12Row
+      { server12 | groups = ["P-256"] }
+      tlsEcdheRsaChacha20Poly1305Sha256
+      secp256r1,
+    group12Row
+      { server12 | leaf = EcLeaf, groups = [] }
+      tlsEcdheEcdsaChacha20Poly1305Sha256
+      x25519,
+  ]

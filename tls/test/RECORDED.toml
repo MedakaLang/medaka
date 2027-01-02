@@ -1,0 +1,132 @@
+# The generated and recorded files of tls/test/recorded/, each held to its row
+# by tls/testkit/recorded_test.mdk. Never in VECTORS.toml.
+
+[[file]]
+path = "record_vectors.json"
+sha256 = "5c16af3a40416751b461b770ef15b2a90a854ad69a5d211f714ff5137d1cd00f"
+bytes = 4303245
+command = "python3 -I tls/testkit/gen/record_vectors.py"
+python = "3.13.5"
+library = "cryptography 43.0.0"
+entropy = "none"
+varies = "nothing"
+
+[[file]]
+path = "record_vectors12.json"
+sha256 = "b235c84a32b316097c28763c204365861ae05cecfc1ff7ff1bf02bd17448f3df"
+bytes = 5423
+command = "python3 -I tls/testkit/gen/record_vectors12.py"
+python = "3.13.5"
+library = "cryptography 43.0.0"
+entropy = "none"
+varies = "nothing"
+
+[[file]]
+path = "record_vectors_gcm.json"
+sha256 = "cd284c43d33e4a71ff972261b59453352aa7525bc2d9c62646af3f074815ad1b"
+bytes = 22012
+command = "python3 -I tls/testkit/gen/record_vectors_gcm.py"
+python = "3.13.5"
+library = "cryptography 43.0.0 (AESGCM and HKDFExpand); its AES-GCM is OpenSSL 3.5.7's, the library of the interop peer, so this file is not independent of OpenSSL"
+entropy = "none"
+varies = "nothing"
+
+[[file]]
+path = "openssl_session.json"
+sha256 = "da1347a8630f0103cb64186ab2f4bd2420885f77665f4df129623bb8c5df8f17"
+bytes = 6860
+command = "medaka build tls/testkit/record_loopback.mdk -o <binary> && MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_server -rev -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root, intermediate and leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) are SHA-256 of 'medaka tls loopback recorded 0', '... 1', '... 2', fixed in tls/testkit/record_loopback.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, signature, ticket nonces and ticket bytes; the three certificates, their keys, serial numbers and validity periods; the time (the clock of the machine at the end of the session, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log secrets change; the host, the entropy, the two request lines and the delivered plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "engine_sessions.json"
+sha256 = "8f5e0e254f0ce84b0c0cff90d0274dd23fcbd7dbb35149dd7be07dac797b70c5"
+bytes = 30569
+command = "medaka build tls/testkit/record_engine.mdk -o <binary> && MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 per session, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root, intermediate and leaf, or an RSA-2048 leaf, that tls/testkit/authority.mdk makes with openssl req and openssl x509; the sessions add -rev, or -stateless without -rev, or -verify 1)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) of each session are SHA-256 of 'medaka tls engine <name> 0', '... 1', '... 2', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, cookie, signature, ticket nonces and ticket bytes; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "openssl_client_alerts.json"
+sha256 = "2776b56956232971f7089ef1626a655a3302579d14caf689738210e01e20115c"
+bytes = 7284
+command = "python3 -I tls/testkit/gen/openssl_client_alerts.py tls/test/recorded/openssl_session.json tls/test/recorded/openssl_client_alerts.json, from the root of the tree"
+python = "3.13.5"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_client -tls1_3 -msg -servername localhost -groups X25519 -ciphersuites TLS_CHACHA20_POLY1305_SHA256, the offer read from the ClientHello of tls/test/recorded/openssl_session.json, answered by the scripted server of the generator on a loopback port); cryptography 43.0.0 (the X25519 shares of the crafted answers)"
+entropy = "the random bytes of each crafted answer (the server random and the X25519 share) are os.urandom and cryptography's X25519 key generation; s_client's own random and session id are OpenSSL's; the generator reads the session id s_client sent and echoes it"
+varies = "the random bytes of each crafted answer, s_client's random and session id and the loopback port, none of which reach the file: it holds the version of openssl, the s_client command line and each deviation's name and verdict, so a regeneration writes the same bytes and the sha256 and the byte count stay"
+
+[[file]]
+path = "engine_sessions12.json"
+sha256 = "5b8d50d1f00b2f9705c16fe5a98a92036485494e3fdaa1d09e09f94a3926ed5e"
+bytes = 12145
+command = "medaka build tls/testkit/record_engine.mdk -o <binary> && MEDAKA_RECORD=tls12 MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -tls1_2 -cipher ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305 -groups X25519 -rev per session, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root and intermediate and an RSA-2048 leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509; the second session adds -sigalgs RSA+SHA256)"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) of each session are SHA-256 of 'medaka tls engine <name> 0', '... 1', '... 2', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, session id and signature; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log's master secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "openssl_client_alerts12.json"
+sha256 = "ee8e234979b56fd7f80a88cf60e2c74b3f8fe9b74a2e341d541c473efb405598"
+bytes = 2812
+command = "python3 -I tls/testkit/gen/openssl_client_alerts12.py tls/test/recorded/engine_sessions12.json tls/test/recorded/openssl_client_alerts12.json, from the root of the tree"
+python = "3.13.5"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_client -msg -servername localhost -no_ticket -groups X25519 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -cipher ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305, default versions, the offer read from the ClientHello of tls/test/recorded/engine_sessions12.json, answered by the scripted server of the generator on a loopback port); cryptography 43.0.0 (the RSA-2048 key and self-signed certificate of the scripted server, its X25519 points and its RSASSA-PSS signatures)"
+entropy = "the random bytes of each crafted answer (the server random, the session id, the X25519 point, the RSA key and certificate, the signature) are os.urandom and cryptography's key generation; s_client's own random and session id are OpenSSL's; the generator reads the random and the session id s_client sent and signs and echoes them"
+varies = "the random bytes of each crafted answer, the certificate and its key, s_client's random and session id and the loopback port, none of which reach the file: it holds the version of openssl, the s_client command line and each deviation's name and verdict, so a regeneration writes the same bytes and the sha256 and the byte count stay"
+
+[[file]]
+path = "engine_sessions_aes.json"
+sha256 = "4aaa5a71e3d154821549f2ac05713abe187b372463258c5f4b487b997905531e"
+bytes = 21963
+command = "medaka build --allow-internal tls/testkit/record_engine.mdk -o <binary> && MEDAKA_RECORD=aes MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -groups X25519 -rev per session on 127.0.0.1, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root and intermediate and a P-256 or an RSA-2048 leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509; the first two sessions add -tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256, the third -tls1_2 -cipher ECDHE-RSA-AES128-GCM-SHA256 with the RSA-2048 leaf). The client offers the AEADs of the default offer of lib.engine.configFor and X25519 alone, so the server's choice is the AES-128-GCM suite alone. The AES records' Python oracle (cryptography 43.0.0, recorded in the row of record_vectors_gcm.json) is the same OpenSSL 3.5.7 library as this server, so the AES records here are not graded by anything independent of OpenSSL"
+entropy = "the client's 96 bytes (random, session id, X25519 private key) of each session are SHA-256 of 'medaka tls engine <name> 0', '... 1', '... 2', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's X25519 key, random, session id, signature, ticket nonces and ticket bytes, and the explicit nonces of the TLS 1.2 records; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log's secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "engine_sessions_p256.json"
+sha256 = "1192cdafb0dcacdbae30bb6ca7a69e9a799e70165ee63bcd56b56027ac56af61"
+bytes = 17299
+command = "medaka build --allow-internal tls/testkit/record_engine.mdk -o <binary> && MEDAKA_RECORD=p256 MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups P-256 -rev per session on 127.0.0.1, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root and intermediate and a P-256 or an RSA-2048 leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509). The client offers TLS 1.3 and ChaCha20-Poly1305 alone with the default groups of lib.engine.configFor, X25519 and then P-256, sharing X25519; the server answers with a HelloRetryRequest for P-256 and agrees P-256 on the second ClientHello. The key log is graded against the secrets the session's bytes derive (tls/testkit/scripted_peer.mdk, sessionSecretsOf), which agree with xcrypto.lib.key_share, the code under test, so the P-256 shared secret is held by OpenSSL's agreement, not by an independent oracle"
+entropy = "the client's 160 bytes (random, session id, X25519 private key, two P-256 private key candidates) of each session are SHA-256 of 'medaka tls engine <name> 0' to '... 4', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's P-256 key, random, signature, ticket nonces and ticket bytes; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log's secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "openssl_client_alerts_p256.json"
+sha256 = "e48101d16311442fc7169e90c2ac301444306febd9a051b1ead2507de3d98ef2"
+bytes = 2111
+command = "python3 -I tls/testkit/gen/openssl_client_alerts_p256.py tls/test/recorded/engine_sessions_p256.json tls/test/recorded/openssl_client_alerts_p256.json, from the root of the tree"
+python = "3.13.5"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_client -tls1_3 -msg -servername localhost -groups X25519:P-256 -ciphersuites TLS_CHACHA20_POLY1305_SHA256, the offer read from the first ClientHello of tls/test/recorded/engine_sessions_p256.json, answered by the scripted server of the generator on a loopback port); cryptography 43.0.0 (the X25519 and P-256 shares of the crafted answers)"
+entropy = "the random bytes of each crafted answer (the server random and the X25519 or P-256 share) are os.urandom and cryptography's key generation; s_client's own random and session id are OpenSSL's; the generator reads the session id s_client sent and echoes it"
+varies = "the random bytes of each crafted answer, s_client's random and session id and the loopback port, none of which reach the file: it holds the version of openssl, the s_client command line and each deviation's name and verdict, so a regeneration writes the same bytes and the sha256 and the byte count stay"
+
+[[file]]
+path = "engine_sessions12_p256.json"
+sha256 = "1c9580c49efd08dfe5551ff44ebebdca36e8d9ad36b25a9ebb8e12fe5d3f860a"
+bytes = 17608
+command = "medaka build --allow-internal tls/testkit/record_engine.mdk -o <binary> && MEDAKA_RECORD=p256_12 MEDAKA_ROOT=. <binary>, from the root of the tree"
+python = "not used"
+library = "OpenSSL 3.5.7 9 Jun 2026 (one openssl s_server -msg -tls1_2 -groups P-256 -rev per session on 127.0.0.1, -cert leaf.pem -key leaf.key -cert_chain inter.pem, serving the P-256 root and intermediate and a P-256 or an RSA-2048 leaf that tls/testkit/authority.mdk makes with openssl req and openssl x509; the first session adds -cipher ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-CHACHA20-POLY1305 with the P-256 leaf, the second the same with the RSA-2048 leaf, the third -cipher ECDHE-ECDSA-AES128-GCM-SHA256 with the P-256 leaf). The client lists X25519 and then P-256, shares X25519 alone, and the server's ServerKeyExchange names P-256 (03 00 17 41 04 ...); the client's ClientKeyExchange holds its P-256 point. The first and the second sessions offer ChaCha20-Poly1305 alone, the third the default AEADs. The key log's CLIENT_RANDOM master secret is graded against the one the session's bytes derive (tls/testkit/scripted_peer.mdk, derivedOf), which agrees with xcrypto.lib.key_share, the code under test, so the P-256 shared secret is held by OpenSSL's agreement, not by an independent oracle"
+entropy = "the client's 160 bytes (random, session id, X25519 private key, two P-256 private key candidates) of each session are SHA-256 of 'medaka tls engine <name> 0' to '... 4', fixed in tls/testkit/record_engine.mdk; the server's entropy is OpenSSL's own; the authority's keys are OpenSSL's own"
+varies = "everything the server and the authority choose: the server's P-256 key, random and signature; the three certificates of each session, their keys, serial numbers and validity periods; the time (the clock of the machine when the engine starts, ISO 8601) and the anchor (the DER of the new root). So every server byte and, through the shared keys, every protected client byte, and the key log's master secrets change; the host, the entropy, the script and the plaintext stay the same. The sha256 and the byte count change with each regeneration, so a regeneration needs a new row"
+
+[[file]]
+path = "openssl_client_alerts12_p256.json"
+sha256 = "c0d56bef4a4be04a6c0973e73d0ebcc99abab621108079581923384874cd4c2b"
+bytes = 1900
+command = "python3 -I tls/testkit/gen/openssl_client_alerts12_p256.py tls/test/recorded/engine_sessions12_p256.json tls/test/recorded/openssl_client_alerts12_p256.json, from the root of the tree"
+python = "3.13.5"
+library = "OpenSSL 3.5.7 9 Jun 2026 (openssl s_client -msg -servername localhost -no_ticket -groups X25519:P-256 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -cipher ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305, default versions, the offer read from the first ClientHello of tls/test/recorded/engine_sessions12_p256.json, answered by the scripted server of the generator on a loopback port); cryptography 43.0.0 (the RSA-2048 key and self-signed certificate of the scripted server, its RSASSA-PSS signatures and the P-256 points of the crafted answers)"
+entropy = "the random bytes of each crafted answer (the server random, the session id, the P-256 point, the RSA key and certificate, the signature) are os.urandom and cryptography's key generation; s_client's own random and session id are OpenSSL's; the generator reads the random and the session id s_client sent and signs and echoes them"
+varies = "the random bytes of each crafted answer, the certificate and its key, s_client's random and session id and the loopback port, none of which reach the file: it holds the version of openssl, the s_client command line and each deviation's name and verdict, so a regeneration writes the same bytes and the sha256 and the byte count stay"

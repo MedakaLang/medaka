@@ -1,0 +1,2474 @@
+{- | The engine of `lib.engine` against a hostile server: every deviation a
+   scripted peer makes is refused with the alert `lib.handshake_rules.alertFor`
+   names for its reason, the engine is silent afterwards, and every loop a
+   peer controls is bounded.
+
+   The peer is `testkit.scripted_peer`: the server stream of the recorded
+   session opened with the keys its recorded entropy derives, mutated at the
+   message level, sealed again. `testkit.build` writes the plaintext
+   messages the recording cannot give (a ServerHello that offers nothing
+   the client sent, a HelloRetryRequest). Every refusal row runs one
+   combinator, `refusal`: the step that refused outputs one alert and the
+   ending and nothing else, the alert opens under the client keys of the
+   moment and is fatal with the description `alertFor` gives the reason, and
+   a closed engine answers every later input with its ending alone.
+
+   What each test claims:
+
+   - classes of a recorded session: the classes that need a sealed record or
+     a certificate, each on a named mutation of the recorded flight.
+   - deviations: each ServerHello and HelloRetryRequest deviation of
+     `tls/test/recorded/openssl_client_alerts.json`, by name against the
+     verdict of `openssl s_client`, except the rows that name the clause of
+     RFC 8446 the engine follows where OpenSSL differs.
+   - deviations of the group retry: each row of
+     `tls/test/recorded/openssl_client_alerts_p256.json` (a HelloRetryRequest
+     for secp256r1, for the shared x25519 and for the unlisted secp384r1; a
+     second retry; a ServerHello of x25519 after a retry for secp256r1; a
+     P-256 share compressed, off the curve, of 64 and of 66 bytes, and with
+     X = p), by name against the verdict of `openssl s_client -groups
+     X25519:P-256`, to an engine of the default groups. The P-256 shares are
+     `testkit.scripted_peer`'s, made with the code under test.
+   - deviations of TLS 1.2 naming P-256: the well-formed flight of the
+     recorded session against a server of P-256 alone, and the same flight with
+     its ServerKeyExchange's point compressed, hybrid, off the curve, of 64 and
+     of 66 bytes, with X = p and one byte, and one naming secp384r1, each by
+     name against the verdict of `openssl s_client -groups X25519:P-256` in
+     `tls/test/recorded/openssl_client_alerts12_p256.json`, except the rows
+     that name the departure (a compressed or hybrid point, which OpenSSL's
+     client takes, the one byte it answers with internal_error, and a group
+     not listed). The points are `testkit.scripted_peer`'s, made with the code
+     under test.
+   - cost of the group retry: the shares every ClientHello the engine
+     transmits over a retry script carries, one P-256 share at most, and
+     whether the engine reached handshake keys.
+   - truncation: no prefix of the recorded server stream ends the handshake,
+     and the handshake ends with the last byte of the Finished.
+   - costs: one row for each bound the engine names, by count or by
+     `expectLinear`.
+   - named rows beside those: a message split over records with another
+     record between, a record under a key already discarded, and the rows
+     of classes the engine's own tests leave unheld.
+
+   The classes refused before any signature, over constructed plaintext
+   messages, are the rows of `alert_classes_test.mdk`, which run under both
+   engines.
+
+   Runs natively: a row that reaches a signature or opens thousands of
+   records is too slow under the interpreter. -}
+import bytes.{Bytes}
+import bytes as B
+import json.{Json(..), parse}
+import json as J
+import list.{drop, findIndex, get, head, lookup, replicate, reverse, take}
+import u8 as U8
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectLessThan,
+  expectNotEqual,
+  fail,
+  pass,
+}
+import test_process.{underRoot}
+import x509.lib.chain.{PathRefusal(..)}
+import x509.lib.signature.{SignatureRefusal(..)}
+import x509.testkit.shared.{expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..), fatal}
+import lib.codec_error.{CodecError(..)}
+import lib.engine.{
+  Config(..),
+  Ending(..),
+  EngineLimits(..),
+  Input(..),
+  Negotiated(..),
+  Output(..),
+  defaultEngineLimits,
+}
+import lib.handshake.{Frame(..), HandshakeType(..), headerSize, maxMessage}
+import lib.handshake_rules.{
+  Arrival(..),
+  Bound(..),
+  Holder(..),
+  Mismatch(..),
+  Reason(..),
+  hashLength,
+  offerOf,
+}
+import lib.messages.{
+  HandshakeMessage(..),
+  messageOf,
+}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  legacyRecordVersion,
+  maxPlaintext,
+}
+import lib.record_protection.{ProtectionError(..)}
+import testkit.build.{
+  certificateBody,
+  certificateBody12,
+  extensionBlockOf,
+  extensionOf,
+  handshakeOf,
+  keyExchangeBody,
+  none,
+  recordOf,
+  uint16,
+  uint24,
+  uint8,
+  vectorOf,
+}
+import testkit.engine_run.{replayChunk, transmittedIn}
+import testkit.engine_fixture as ES
+import testkit.engine_session.{
+  Seen(..),
+  endingIn,
+  frameOf,
+  defaultAeadsConfig,
+  defaultGroupsConfig,
+  isNoIssuer,
+  pinnedConfig,
+  recorded12Config,
+  recordEnds,
+  seenOf,
+  startFrom,
+  ticketMessage,
+  withLoaded,
+}
+import testkit.record_engine.{
+  Captured(..),
+  Row(..),
+  sessionsAt,
+  rowConfig,
+  rowsP256Tls12,
+  sessionsPath12,
+  sessionsPathAes,
+  sessionsPathP256Tls12,
+}
+import testkit.loopback.{Recording(..), member}
+import testkit.refusal.*
+import testkit.scripted_peer.{
+  Derived(..),
+  Epoch(..),
+  Peer(..),
+  Piece(..),
+  ServerFlight12(..),
+  derivedOf,
+  flight12Of,
+  flippedAt,
+  inRecords,
+  p256Deviations,
+  p256PointDeviations,
+  p256Share,
+  insertMessage,
+  peerOf,
+  recordedPieces,
+  refinish,
+  render,
+  renderClear,
+  replaceAt,
+  sealed,
+  serverSealed,
+  swapAt,
+  throughServerFinished,
+  withHello,
+}
+
+-- | The recording, what an engine starts from, and the peer rebuilt from it.
+data Scripted = Scripted {
+  recorded : Recording,
+  engineSetup : Setup,
+  peer : Peer,
+}
+
+-- | The session of the recorded fixture, or why it cannot be read.
+loaded : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted
+loaded () = do
+  shared <- ES.loaded ()
+  setup <- setupFor shared.given
+  peer <- peerOf setup.entropy shared.recording.client shared.recording.server
+  Ok Scripted { recorded = shared.recording, engineSetup = setup, peer = peer }
+
+-- | `check` of the recorded session, or the failure to read it.
+withSession : (Scripted -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withSession check = withLoaded (loaded ()) check
+
+-- # The recorded session
+
+-- | The index of the EncryptedExtensions in the flight of the recording.
+eeAt : Int
+eeAt = 0
+
+-- | The index of the Certificate.
+certificateAt : Int
+certificateAt = 1
+
+-- | The index of the CertificateVerify.
+verifyAt : Int
+verifyAt = 2
+
+-- | The index of the Finished.
+finishedAt : Int
+finishedAt = 3
+
+-- | The certificates of a Certificate message, as DER.
+derOf : Bytes -> Result String (List Bytes)
+derOf message = do
+  frame <- frameOf message
+  parsed <- mapErr
+    (why => "the Certificate is refused: \{debug why}")
+    (messageOf hashLength frame)
+  match parsed
+    CertificateMessage c => Ok (map (e => e.certData) c.entries)
+    _ => Err "the message is not a Certificate"
+
+-- | The message `i` of the peer's flight, or the failure.
+messageAt : Int -> Peer -> Result String Bytes
+messageAt i peer =
+  toResult
+    "the flight has no message \{intToString i}"
+    (head (drop i peer.flight))
+
+-- | The message `i` of the peer's flight; a flight without it fails the row.
+flightAt : Int -> Peer -> Bytes
+flightAt i peer = match messageAt i peer
+  Ok message => message
+  Err why => panic why
+
+-- | A Certificate message of the entries `ders` with no extensions.
+certificateOf : List Bytes -> Bytes
+certificateOf ders =
+  handshakeOf 11 (certificateBody none (map (d => (d, [])) ders))
+
+-- | The row of the recorded flight `change`d and sealed again, fed whole.
+flightRow : Scripted ->
+  String ->
+  Expected ->
+  (Peer -> Peer) ->
+  (String, Expectation)
+flightRow session name expected change =
+  let peer = change session.peer
+  refusedRow
+    name
+    session.peer
+    expected
+    (pinnedConfig session.engineSetup.anchors)
+    session.engineSetup
+    (render peer (recordedPieces peer))
+
+-- | The rows of the classes that need a sealed record or a certificate, each
+-- on a named mutation of the recorded flight.
+recordedClassRows : Scripted -> List (String, Expectation)
+recordedClassRows session =
+  let row = flightRow session
+  let signatureOf = flightAt verifyAt session.peer
+  let ders = match derOf (flightAt certificateAt session.peer)
+    Ok found => found
+    Err why => panic why
+  [
+    row
+      "codec syntax: EncryptedExtensions with one byte after its extension block"
+      (expecting DecodeError isTrailing)
+      (replaceAt eeAt (handshakeOf 8 (B.concat [uint16 0, uint8 0]))),
+    row
+      "codec rule: EncryptedExtensions with supported_groups twice"
+      (expecting IllegalParameter isDuplicate)
+      (replaceAt
+        eeAt
+        (handshakeOf
+          8
+          (extensionBlockOf
+            (replicate 2 (extensionOf 10 (vectorOf 2 (uint16 0x001d))))))),
+    row
+      "an offered extension in a message that may not hold it: signature_algorithms in EncryptedExtensions"
+      (expecting
+        IllegalParameter
+        (== ExtensionMisplaced InEncryptedExtensions 13))
+      (replaceAt
+        eeAt
+        (handshakeOf
+          8
+          (extensionBlockOf [extensionOf 13 (vectorOf 2 (uint16 0x0403))]))),
+    row
+      "an extension not offered: ALPN in EncryptedExtensions"
+      (expecting
+        UnsupportedExtension
+        (== ExtensionNotOffered InEncryptedExtensions 16))
+      (replaceAt
+        eeAt
+        (handshakeOf
+          8
+          (extensionBlockOf [
+            extensionOf 16 (vectorOf 2 (vectorOf 1 (B.encodeUtf8 "h2"))),
+          ]))),
+    row
+      "state: the Certificate before the EncryptedExtensions"
+      (expecting
+        UnexpectedMessage
+        (== OutOfState (MessageArrived CertificateType)))
+      (swapAt eeAt certificateAt),
+    row
+      "state: a NewSessionTicket before the Finished"
+      (expecting
+        UnexpectedMessage
+        (== OutOfState (MessageArrived NewSessionTicketType)))
+      (insertMessage finishedAt ticketMessage),
+    row
+      "state: a KeyUpdate before the Finished"
+      (expecting
+        UnexpectedMessage
+        (== OutOfState (MessageArrived KeyUpdateType)))
+      (insertMessage finishedAt keyUpdateMessage),
+    row
+      "missing extension: a CertificateRequest without signature_algorithms"
+      (expecting MissingExtension (== ExtensionMissing InCertificateRequest 13))
+      (insertMessage
+        certificateAt
+        (handshakeOf
+          13
+          (B.concat [
+            vectorOf 1 none,
+            extensionBlockOf [extensionOf 0x7777 none],
+          ]))),
+    row
+      "a context that is not empty: a CertificateRequest with a context of one byte"
+      (expecting IllegalParameter (== ContextNotEmpty CertificateRequestType 1))
+      (insertMessage
+        certificateAt
+        (handshakeOf
+          13
+          (B.concat [
+            vectorOf 1 (uint8 7),
+            extensionBlockOf [extensionOf 13 (vectorOf 2 (uint16 0x0403))],
+          ]))),
+    row
+      "a context that is not empty: a Certificate with a context of one byte"
+      (expecting IllegalParameter (== ContextNotEmpty CertificateType 1))
+      (replaceAt
+        certificateAt
+        (handshakeOf 11 (certificateBody (uint8 7) [(garbage 4, [])]))),
+    row
+      "decode error: a Certificate with an empty certificate_list"
+      (expecting DecodeError (== CertificateListEmpty))
+      (replaceAt certificateAt (certificateOf [])),
+    row
+      "decode error: a Certificate whose one entry is not a certificate"
+      (expecting DecodeError isUnreadable)
+      (replaceAt certificateAt (certificateOf [garbage 40])),
+    row
+      "path refused: the leaf alone, the intermediate dropped, has no issuer among the anchors"
+      (expecting UnknownCa isNoIssuer)
+      (replaceAt certificateAt (certificateOf (take 1 ders))),
+    row
+      "more certificates than the bound: one more than the bound of copies of the leaf"
+      (expecting
+        BadCertificate
+        (== TooManyCertificates maxCerts (maxCerts + 1)))
+      (replaceAt
+        certificateAt
+        (certificateOf (replicate (maxCerts + 1) (garbage 40)))),
+    row
+      "decrypt error: the last byte of the CertificateVerify signature changed"
+      (expecting DecryptError (== SignatureRefused SignatureInvalid))
+      (replaceAt verifyAt (flippedAt (B.length signatureOf - 1) signatureOf)),
+    row
+      "a scheme that does not fit the key: rsa_pss_rsae_sha256 over the P-256 signature"
+      (expecting IllegalParameter isSchemeMisfit)
+      (replaceAt
+        verifyAt
+        (handshakeOf
+          15
+          (B.concat [uint16 0x0804, B.drop (headerSize + 2) signatureOf]))),
+    row
+      "offer comparison: a CertificateVerify of rsa_pkcs1_sha256, kept for certificates"
+      (expecting
+        IllegalParameter
+        (== OfferMismatch (SchemeForCertificatesOnly 0x0401)))
+      (replaceAt
+        verifyAt
+        (handshakeOf
+          15
+          (B.concat [uint16 0x0401, B.drop (headerSize + 2) signatureOf]))),
+    row
+      "offer comparison: a CertificateVerify of ed25519, which was not offered"
+      (expecting IllegalParameter (== OfferMismatch (SchemeNotOffered 0x0807)))
+      (replaceAt
+        verifyAt
+        (handshakeOf
+          15
+          (B.concat [uint16 0x0807, B.drop (headerSize + 2) signatureOf]))),
+    row
+      "decrypt error: the last byte of the Finished changed, the Finished not recomputed"
+      (expecting DecryptError (== FinishedRefused))
+      (replaceAt
+        finishedAt
+        (flippedAt
+          (B.length (finishedOf session.peer) - 1)
+          (finishedOf session.peer))),
+  ]
+
+-- | The recorded Finished message.
+finishedOf : Peer -> Bytes
+finishedOf peer = flightAt finishedAt peer
+
+test "recorded session: each class that needs a sealed record or a certificate is refused with its alert, its class and silence after it, on a named mutation of the recorded flight" =
+  withSession (session => expectRows (recordedClassRows session))
+
+-- # Rows on the layout of the records
+
+-- | The bytes of the recorded handshake, from the ServerHello through the
+-- Finished, as the peer renders them.
+handshakeStream : Scripted -> Result String Bytes
+handshakeStream session = render session.peer (recordedPieces session.peer)
+
+-- | The ServerHello and the change_cipher_spec of the recorded layout: what
+-- every row on the sealed records after them keeps.
+openingPieces : Peer -> List Piece
+openingPieces peer = take 2 (recordedPieces peer)
+
+-- | A row on `pieces` after the opening of the recorded layout, sealed under
+-- the peer's keys: the refusal expected.
+piecesRow : Scripted ->
+  String ->
+  Expected ->
+  List Piece ->
+  (String, Expectation)
+piecesRow session name expected pieces =
+  refusedRow
+    name
+    session.peer
+    expected
+    (pinnedConfig session.engineSetup.anchors)
+    session.engineSetup
+    (render session.peer (openingPieces session.peer ++ pieces))
+
+-- | The EncryptedExtensions of the recorded flight.
+eeOf : Scripted -> Bytes
+eeOf session = flightAt eeAt session.peer
+
+-- | The Certificate of the recorded flight.
+certificateOfRecording : Scripted -> Bytes
+certificateOfRecording session = flightAt certificateAt session.peer
+
+-- | The rows of the classes a record, not a message, makes: a tag that does
+-- not verify, an inner plaintext over its limit, another type between the
+-- pieces of a message.
+recordRows : Scripted -> List (String, Expectation)
+recordRows session =
+  let ee = eeOf session
+  let certificate = certificateOfRecording session
+  let (front, back) = B.splitAt 100 certificate
+  let hs = UnderHandshakeKeys
+  let row = piecesRow session
+  [
+    row
+      "record protection: the last byte of the tag of the EncryptedExtensions record changed"
+      (expecting BadRecordMac isBadTag)
+      [Tampered (sealed hs Handshake ee)],
+    row
+      "inner plaintext over its limit: the EncryptedExtensions with padding to 2^14 + 2 bytes"
+      (expecting RecordOverflow isInnerTooLong)
+      [Sealed hs Handshake ee (16386 - (B.length ee + 1))],
+    row
+      "a handshake message split over records with an application record between"
+      (expecting
+        UnexpectedMessage
+        (== OutOfState (HandshakeInterleaved ApplicationData)))
+      [
+        sealed hs Handshake ee,
+        sealed hs Handshake front,
+        sealed hs ApplicationData (B.encodeUtf8 "x"),
+        sealed hs Handshake back,
+      ],
+  ]
+
+-- | The reaction of a fresh engine to the recorded ServerHello and
+-- change_cipher_spec records and then `pieces`, fed whole.
+afterHello : Scripted -> List Piece -> Result String Reaction
+afterHello session pieces = do
+  stream <- render session.peer (openingPieces session.peer ++ pieces)
+  Ok (reactionToStream session.engineSetup stream)
+
+test "records: the classes a record makes are refused with their alerts; an inner plaintext of exactly 2^14 + 1 bytes is read; a handshake message split over two records is read" = withSession
+  (session =>
+    let (front, back) = B.splitAt 100 (certificateOfRecording session)
+    let hs = UnderHandshakeKeys
+    expectAll [
+      expectRows (recordRows session),
+      expectEqual
+        (Ok Waits)
+        (afterHello session [
+          Sealed
+            hs
+            Handshake
+            (eeOf session)
+            (16385 - (B.length (eeOf session) + 1)),
+        ]),
+      expectEqual
+        (Ok Waits)
+        (afterHello session [
+          sealed hs Handshake (eeOf session),
+          sealed hs Handshake front,
+          sealed hs Handshake back,
+        ]),
+    ])
+
+-- # The scripted peer itself
+
+-- | The bytes of `server`, a recorded server stream, through the end of the
+-- Finished record of `peer`'s flight.
+handshakeThrough : Bytes -> Peer -> Result String Bytes
+handshakeThrough server peer = do
+  end <- toResult
+    "the recording has no record for every message of the flight"
+    (get (length peer.flight + 1) (recordEnds server))
+  Ok (B.take end server)
+
+-- | The recorded server stream through the end of its Finished record.
+recordedHandshake : Scripted -> Result String Bytes
+recordedHandshake session =
+  handshakeThrough session.recorded.server session.peer
+
+-- | The offset in the ServerHello of a byte of its random, which the
+-- transcript, and so every key after it, covers.
+randomOffset : Int
+randomOffset = 10
+
+-- | The reaction to the stream of a peer's recorded layout, fed whole.
+reactionToLayout : Scripted -> Peer -> Result String Reaction
+reactionToLayout session peer = do
+  stream <- render peer (recordedPieces peer)
+  Ok (reactionToStream session.engineSetup stream)
+
+test "scripted peer: an unchanged peer rebuilds the recorded handshake byte for byte and the engine establishes on it; the Finished recomputed is the recorded one; with the Finished changed and recomputed the engine establishes, and without it the engine refuses; a ServerHello changed in one byte changes the keys, so the flight opens and the CertificateVerify, signed over the old transcript, is refused" = withSession
+  (session =>
+    let peer = session.peer
+    let changed = withHello (flippedAt randomOffset peer.hello) peer
+    let spoiled =
+      replaceAt
+        finishedAt
+        (flippedAt (B.length (finishedOf peer) - 1) (finishedOf peer))
+        peer
+    expectAll [
+      expectEqual (recordedHandshake session) (handshakeStream session),
+      expectEqual (finishedAt + 1) (length peer.flight),
+      expectEqual (Ok peer.flight) (map (p => p.flight) (refinish peer)),
+      expectEqual
+        (Ok (Alerted DecryptError))
+        (reactionToLayout session spoiled),
+      expectEqual (Ok peer.flight) (map (p => p.flight) (refinish spoiled)),
+      expectEqual
+        (Ok 1)
+        (map
+          (stream =>
+            count
+              isEstablished
+              (outputsOf (received (fresh session.engineSetup) [stream])))
+          (handshakeStream session)),
+      expectEqual
+        (Ok (Alerted DecryptError))
+        (reactionToLayout session changed),
+      expectEqual
+        (Ok (Some (SignatureRefused SignatureInvalid)))
+        (map
+          (stream =>
+            head
+              (filterMap
+                (o => match endingIn o
+                  Some (AlertSent _ why) => Some why
+                  _ => None)
+                (received (fresh session.engineSetup) [stream]).last))
+          (render changed (recordedPieces changed))),
+    ])
+
+-- # After the handshake
+
+-- | The engine after the recorded handshake and then the pieces `later`,
+-- sealed under the peer's keys: the played run, whose last step is the one
+-- that took `later`.
+afterHandshakeWith : Config -> Scripted -> List Piece -> Result String Played
+afterHandshakeWith config session later = do
+  handshake <- handshakeStream session
+  whole <- render session.peer (recordedPieces session.peer ++ later)
+  let established = received (begin config session.engineSetup) [handshake]
+  if count isEstablished (outputsOf established) == 1 then
+    Ok (received established [B.drop (B.length handshake) whole])
+  else
+    Err "the recorded handshake did not establish"
+
+-- | `afterHandshakeWith` the default bounds.
+afterHandshake : Scripted -> List Piece -> Result String Played
+afterHandshake session later =
+  afterHandshakeWith (configOf session) session later
+
+-- | A row on the pieces after the handshake.
+laterRow : Scripted -> String -> Expected -> List Piece -> (String, Expectation)
+laterRow session name expected later = (
+  name,
+  withLoaded (afterHandshake session later) (played =>
+    refusal session.peer expected played),
+)
+
+-- | The first application keys of the server.
+application : Int -> Epoch
+application = UnderApplicationKeys
+
+-- | `count` NewSessionTickets under the first application keys.
+tickets : Int -> List Piece
+tickets count = replicate count (sealed (application 0) Handshake ticketMessage)
+
+-- | `count` KeyUpdates that ask for nothing, each under the keys the one
+-- before it turned to.
+keyUpdates : Int -> List Piece
+keyUpdates count =
+  map (g => sealed (application g) Handshake keyUpdateMessage) [0..count]
+
+-- | A record of the text `text` under application keys of generation `g`.
+dataUnder : Int -> String -> Piece
+dataUnder g text = sealed (application g) ApplicationData (B.encodeUtf8 text)
+
+-- | A row for a flood that ends at the bound: nothing is refused and the
+-- data after it is delivered.
+acceptedRow : Scripted -> String -> List Piece -> (String, Expectation)
+acceptedRow session name later = (
+  name,
+  withLoaded (afterHandshake session later) (played => match played.last
+    [Deliver text] => expectEqual (B.encodeUtf8 "ok") text
+    other => fail "expected the data alone, got \{debug (map describe other)}"),
+)
+
+-- | The rows of the bounds after the handshake and of the keys a record may
+-- not be sealed under.
+afterRows : Scripted -> List (String, Expectation)
+afterRows session =
+  let underFirst = Expected {
+    alert = UnexpectedMessage,
+    reason = (== OverBound PostHandshakeMessages maxRun),
+    under = application 0,
+  }
+  let discarded = Expected {
+    alert = BadRecordMac,
+    reason = isBadTag,
+    under = application 0,
+  }
+  [
+    acceptedRow
+      session
+      "a flood of NewSessionTickets at the bound, then data"
+      (tickets maxRun ++ [dataUnder 0 "ok"]),
+    laterRow
+      session
+      "a flood of NewSessionTickets one past the bound"
+      underFirst
+      (tickets (maxRun + 1)),
+    acceptedRow
+      session
+      "a flood of KeyUpdates at the bound, then data under the last generation"
+      (keyUpdates maxRun ++ [dataUnder maxRun "ok"]),
+    laterRow
+      session
+      "a flood of KeyUpdates one past the bound"
+      underFirst
+      (keyUpdates (maxRun + 1)),
+    laterRow
+      session
+      "a record under the handshake keys after the client Finished"
+      discarded
+      [sealed UnderHandshakeKeys Handshake ticketMessage],
+    laterRow
+      session
+      "a record under generation 0 after a KeyUpdate that turned the keys to generation 1"
+      discarded
+      [sealed (application 0) Handshake keyUpdateMessage, dataUnder 0 "late"],
+    laterRow
+      session
+      "a CertificateRequest after the handshake, which post_handshake_auth was never offered for"
+      Expected {
+        alert = UnexpectedMessage,
+        reason = (== OutOfState (MessageArrived CertificateRequestType)),
+        under = application 0,
+      }
+      [
+        sealed
+          (application 0)
+          Handshake
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 none,
+              extensionBlockOf [extensionOf 13 (vectorOf 2 (uint16 0x0403))],
+            ])),
+      ],
+  ]
+
+test "after the handshake: a flood of tickets and of KeyUpdates is read at the bound and refused one past it; a record under a key already discarded is refused; a CertificateRequest is refused" =
+  withSession (session => expectRows (afterRows session))
+
+-- # Deviations of the ServerHello and HelloRetryRequest
+
+{- | One scripted deviation: its name in the fixture, the records of each
+   stage the engine is given (a stage is one `Received`), and whether the
+   engine must have accepted the ServerHello at the end. -}
+data Deviation = Deviation {
+  deviationName : String,
+  stages : List (List Piece),
+  accepted : Bool,
+}
+
+-- | A deviation of one stage, whose ServerHello the engine accepts or not.
+oneStage : Bool -> String -> List Piece -> Deviation
+oneStage taken name pieces =
+  Deviation { deviationName = name, stages = [pieces], accepted = taken }
+
+-- | A deviation of one stage that the engine does not accept.
+refused : String -> List Piece -> Deviation
+refused name pieces = oneStage False name pieces
+
+-- | A deviation of one stage whose ServerHello the engine accepts.
+takenIn : String -> List Piece -> Deviation
+takenIn name pieces = oneStage True name pieces
+
+-- | A deviation of two stages: a HelloRetryRequest and then more.
+afterRetry : String -> Bytes -> List Piece -> Deviation
+afterRetry name retry second = Deviation {
+  deviationName = name,
+  stages = [[inClear retry], second],
+  accepted = False,
+}
+
+-- | The deviations, each answering the ClientHello with the session id
+-- `sid`.
+deviations : Bytes -> List Deviation
+deviations sid =
+  let shares = [selects13, shareOf 0x001d goodShare]
+  let withExt more = inClear (helloPlus sid more)
+  let retried exts = inClear (retryWith sid 0x1303 exts)
+  let askCookie = [selects13, cookieOf]
+  [
+    takenIn
+      "baseline: a well-formed ServerHello (the client then waits for encrypted records)"
+      [inClear (goodHello sid)],
+    refused "supported_versions selects 0x0303" [
+      inClear
+        (helloWith sid 0x1303 0 serverRandom [
+          extensionOf 43 (uint16 0x0303),
+          shareOf 0x001d goodShare,
+        ]),
+    ],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) with the downgrade sentinel"
+      [
+        inClear
+          (helloWith
+            sid
+            0xcca9
+            0
+            (B.concat [B.take 24 serverRandom, downgradeMark])
+            []),
+      ],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) without the sentinel"
+      [inClear (helloWith sid 0xcca9 0 serverRandom [])],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) with renegotiation_info alone (a 5-byte block)"
+      [inClear (helloWith sid 0xcca9 0 serverRandom [renegotiationInfo])],
+    refused
+      "a TLS 1.2 ServerHello (no supported_versions) with compression method 1"
+      [
+        inClear
+          (helloWith sid 0xcca9 1 serverRandom [
+            extendedMasterSecret,
+            renegotiationInfo,
+          ]),
+      ],
+    takenIn "a TLS 1.3 ServerHello whose random ends in the TLS 1.2 sentinel" [
+      inClear
+        (helloWith
+          sid
+          0x1303
+          0
+          (B.concat [B.take 24 serverRandom, downgradeMark])
+          shares),
+    ],
+    refused "cipher suite not offered (0x1301)" [
+      inClear (helloWith sid 0x1301 0 serverRandom shares),
+    ],
+    refused "legacy_session_id_echo differs" [
+      inClear
+        (helloPlus
+          (B.fromArrayAssumeByteDomain (arrayMakeWith (B.length sid) (_ => 0)))
+          []),
+    ],
+    refused "key_share names secp256r1, not offered" [
+      inClear
+        (helloWith sid 0x1303 0 serverRandom [
+          selects13,
+          shareOf 0x0017 (B.concat [uint8 4, garbage 64]),
+        ]),
+    ],
+    refused "no key_share" [
+      inClear (helloWith sid 0x1303 0 serverRandom [selects13]),
+    ],
+    refused "an extension not offered (server_name, empty)" [
+      withExt [extensionOf 0 none],
+    ],
+    refused
+      "an offered extension not allowed in a ServerHello (supported_groups)"
+      [withExt [extensionOf 10 (vectorOf 2 (uint16 0x001d))]],
+    refused "an X25519 share of all zeros" [
+      inClear
+        (helloWith sid 0x1303 0 serverRandom [
+          selects13,
+          shareOf
+            0x001d
+            (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (_ => 0))),
+        ]),
+    ],
+    refused "an X25519 share of 31 bytes" [
+      inClear
+        (helloWith sid 0x1303 0 serverRandom [
+          selects13,
+          shareOf 0x001d (garbage 31),
+        ]),
+    ],
+    refused "legacy_compression_method 1" [
+      inClear (helloWith sid 0x1303 1 serverRandom shares),
+    ],
+    refused "a ServerHello truncated by one byte (length field kept)" [
+      inClear (B.take (B.length (goodHello sid) - 1) (goodHello sid)),
+    ],
+    refused "an unassigned handshake type (99) first" [
+      inClear (handshakeOf 99 (uint8 0)),
+    ],
+    refused "a Finished first, in plaintext" [
+      inClear
+        (handshakeOf
+          20
+          (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (_ => 0)))),
+    ],
+    refused "HRR: cookie only" [retried askCookie],
+    refused "HRR: key_share selects x25519, whose share was sent" [
+      retried [selects13, extensionOf 51 (uint16 0x001d)],
+    ],
+    refused "HRR: key_share selects secp256r1, not offered" [
+      retried [selects13, extensionOf 51 (uint16 0x0017)],
+    ],
+    refused "HRR: nothing that changes the ClientHello" [retried [selects13]],
+    refused "HRR: cipher suite not offered" [
+      inClear (retryWith sid 0x1301 askCookie),
+    ],
+    refused "HRR: an extension not offered (server_name)" [
+      retried (askCookie ++ [extensionOf 0 none]),
+    ],
+    refused "an unknown extension type (0x1234)" [
+      withExt [extensionOf 0x1234 none],
+    ],
+    refused "ALPN (16), not offered" [
+      withExt [extensionOf 16 (vectorOf 2 (vectorOf 1 (B.encodeUtf8 "h2")))],
+    ],
+    refused "supported_versions twice" [
+      inClear
+        (helloWith sid 0x1303 0 serverRandom [
+          selects13,
+          selects13,
+          shareOf 0x001d goodShare,
+        ]),
+    ],
+    takenIn "two change_cipher_spec records, then a ServerHello" [
+      changeCipherSpec,
+      changeCipherSpec,
+      inClear (goodHello sid),
+    ],
+    takenIn "one change_cipher_spec record, then a ServerHello" [
+      changeCipherSpec,
+      inClear (goodHello sid),
+    ],
+    takenIn "a ServerHello, then two change_cipher_spec records" [
+      inClear (goodHello sid),
+      changeCipherSpec,
+      changeCipherSpec,
+    ],
+    refused "a change_cipher_spec of 02 before the ServerHello" [
+      Plain ChangeCipherSpec legacyRecordVersion (uint8 2),
+      inClear (goodHello sid),
+    ],
+    takenIn "a record version of 0x0000 on the ServerHello" [
+      Plain Handshake 0 (goodHello sid),
+    ],
+    refused "a warning-level alert (user_canceled) first" [
+      Plain AlertContent legacyRecordVersion (B.concat [uint8 1, uint8 0x5a]),
+    ],
+    refused
+      "a ServerHello with legacy_version 0x0300, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0300 sid 0x1303 0 serverRandom shares)],
+    takenIn
+      "a ServerHello with legacy_version 0x0301, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0301 sid 0x1303 0 serverRandom shares)],
+    takenIn
+      "a ServerHello with legacy_version 0x0304, supported_versions selecting TLS 1.3"
+      [inClear (helloVersioned 0x0304 sid 0x1303 0 serverRandom shares)],
+    refused "HRR: legacy_version 0x0300" [
+      inClear (helloVersioned 0x0300 sid 0x1303 0 retryRandom askCookie),
+    ],
+    refused "HRR: legacy_version 0x0301" [
+      inClear (helloVersioned 0x0301 sid 0x1303 0 retryRandom askCookie),
+    ],
+    refused "HRR: legacy_version 0x0304" [
+      inClear (helloVersioned 0x0304 sid 0x1303 0 retryRandom askCookie),
+    ],
+    refused "HRR: supported_versions 0x0303" [
+      inClear (retryWith sid 0x1303 [extensionOf 43 (uint16 0x0303), cookieOf]),
+    ],
+    refused "HRR: no supported_versions, a cookie alone" [
+      inClear (retryWith sid 0x1303 [cookieOf]),
+    ],
+    refused "HRR: no supported_versions, compression method 1 and a cookie" [
+      inClear (helloWith sid 0x1303 1 retryRandom [cookieOf]),
+    ],
+    refused
+      "HRR: no supported_versions, renegotiation_info alone (a 5-byte block)"
+      [inClear (retryWith sid 0x1303 [renegotiationInfo])],
+    refused
+      "HRR: no supported_versions, an unknown extension alone (a 4-byte block)"
+      [inClear (retryWith sid 0x1303 [extensionOf 0x1234 none])],
+    afterRetry "HRR then a second HRR" (retryWith sid 0x1303 askCookie) [
+      retried askCookie,
+    ],
+    afterRetry
+      "HRR (cookie) then a ServerHello with another cipher suite"
+      (retryWith sid 0x1303 askCookie)
+      [inClear (helloWith sid 0x1301 0 serverRandom shares)],
+  ]
+
+-- | A deviation held to a reaction of the engine other than OpenSSL's: the
+-- name of its row, the reaction, and the clause of the RFC that gives it.
+data Departure = Departure { named : String, shows : Reaction, clause : String }
+
+{- | The rows held to the engine's reaction instead of the verdict of the
+   fixture, where the engine follows a clause of RFC 8446 and OpenSSL does
+   not: the reaction the engine must show, and the clause. A row here is held
+   to differ from the verdict of the fixture; one that stops differing
+   fails. -}
+departures : List Departure
+departures = [
+  Departure {
+    named = "no key_share",
+    shows = Alerted MissingExtension,
+    clause = "RFC 8446 § 6.2: an extension a message needs is missing_extension",
+  },
+  Departure {
+    named = "an unknown extension type (0x1234)",
+    shows = Alerted UnsupportedExtension,
+    clause = "RFC 8446 § 4.2: an extension not offered is unsupported_extension",
+  },
+  Departure {
+    named = "HRR: legacy_version 0x0300",
+    shows = Alerted ProtocolVersion,
+    clause =
+      "RFC 8446 Appendix D.5: a hello with legacy_version 0x0300 is protocol_version",
+  },
+  Departure {
+    named = "HRR: no supported_versions, compression method 1 and a cookie",
+    shows = Alerted MissingExtension,
+    clause =
+      "RFC 8446 § 4.1.4: a HelloRetryRequest holds supported_versions, and one without it is missing_extension before any other of its faults",
+  },
+  Departure {
+    named =
+      "HRR: no supported_versions, renegotiation_info alone (a 5-byte block)",
+    shows = Alerted MissingExtension,
+    clause =
+      "RFC 8446 § 4.1.4: a HelloRetryRequest holds supported_versions, and one without it is missing_extension before any other of its faults",
+  },
+  Departure {
+    named = "one change_cipher_spec record, then a ServerHello",
+    shows = Waits,
+    clause = "RFC 8446 § 5: a change_cipher_spec of 01 is dropped",
+  },
+  Departure {
+    named = "two change_cipher_spec records, then a ServerHello",
+    shows = Waits,
+    clause =
+      "RFC 8446 § 5: a change_cipher_spec of 01 is dropped, up to the bound",
+  },
+  Departure {
+    named = "a record version of 0x0000 on the ServerHello",
+    shows = Waits,
+    clause = "RFC 8446 § 5.1: legacy_record_version is not checked",
+  },
+]
+
+-- | The OpenSSL verdicts of the fixture at `path` (under the root of the
+-- tree), as the reaction each shows.
+verdictsAt : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Reaction))
+verdictsAt path = do
+  text <- mapErr
+    (why => "could not read the verdicts: \{why}")
+    (readFile (underRoot path))
+  doc <- mapErr (why => "the verdicts do not parse: \{why}") (parse text)
+  rows <- match J.get "rows" doc
+    Some (JArray items) => Ok (toList items)
+    _ => Err "the verdicts file has no rows"
+  traverse verdictRow rows
+
+-- | The alerts a verdict can name.
+namedAlerts : List AlertDescription
+namedAlerts = [
+  HandshakeFailure,
+  InternalError,
+  UnexpectedMessage,
+  IllegalParameter,
+  ProtocolVersion,
+  UnsupportedExtension,
+  MissingExtension,
+  DecodeError,
+]
+
+-- | The reaction one row of the verdicts shows.
+verdictRow : Json -> Result String (String, Reaction)
+verdictRow row = do
+  name <- member "name" row
+  verdict <- member "verdict" row
+  reaction <- match verdict
+    "alert" => do
+      level <- member "level" row
+      alertName <- member "alert" row
+      found <- toResult
+        "the alert \{alertName} is not one a deviation draws"
+        (find (d => display d == alertName) namedAlerts)
+      if level == "fatal" then Ok (Alerted found) else Err "a warning alert"
+    "waits" => Ok Waits
+    "closed" => Ok Closes
+    "second_client_hello" => Ok Retried
+    "client_flight" => Ok Continued
+    other => Err "the verdict \{other} is not known"
+  Ok (name, reaction)
+
+-- | The engine of `config` after the stages of a deviation, each one
+-- `Received`.
+playStages : Config -> Setup -> List (List Piece) -> Result String Played
+playStages config setup stages = do
+  streams <- traverse renderClear stages
+  Ok (received (begin config setup) streams)
+
+-- | Whether the engine accepted the ServerHello: a record no key opens
+-- is then refused under the keys the ServerHello turned to.
+keyedAfter : Played -> Result String Bool
+keyedAfter played = do
+  junk <- renderClear [junkRecord]
+  Ok (reactionOf (fed played (Received junk)).last == Alerted BadRecordMac)
+
+-- | The row of one deviation to an engine of `config`: held to the verdict of
+-- the fixture, or to the reaction its departure names instead.
+deviationRow : Config ->
+  Setup ->
+  Peer ->
+  List (String, Reaction) ->
+  Deviation ->
+  (String, Expectation)
+deviationRow config setup peer verdicts d =
+  let departure = find (p => p.named == d.deviationName) departures
+  let label = match departure
+    Some p => "\{d.deviationName} (follows \{p.clause})"
+    None => d.deviationName
+  (
+    label,
+    match (lookup d.deviationName verdicts, playStages config setup d.stages)
+      (None, _) => fail "the fixture has no row of this name"
+      (_, Err why) => fail why
+      (Some openssl, Ok played) =>
+        let reaction = reactionOf played.last
+        expectAll [
+          match departure
+            Some p => expectAll [
+              expectEqual p.shows reaction,
+              if openssl /= p.shows then
+                pass
+              else
+                fail "OpenSSL now gives the same verdict, \{debug openssl}",
+            ]
+            None => expectEqual openssl (onTheWire reaction),
+          match reaction
+            Alerted alert =>
+              refusal peer (expectingClear alert (_ => True)) played
+            _ => pass,
+          if d.accepted then expectEqual (Ok True) (keyedAfter played) else pass,
+        ],
+  )
+
+-- | The rows of `recipes` to an engine of `config`, and for the names of one
+-- side without the other.
+deviationRows : Config ->
+  Setup ->
+  Peer ->
+  List Deviation ->
+  List (String, Reaction) ->
+  List (String, Expectation)
+deviationRows config setup peer recipes verdicts =
+  let recipeNames = map (d => d.deviationName) recipes
+  map (deviationRow config setup peer verdicts) recipes
+    ++ map
+      (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
+      (filter (n => not (elem n recipeNames)) (map fst verdicts))
+    ++ map
+      (name => ("the recipe \{name} has no fixture row", fail "no fixture row"))
+      (filter (n => not (elem n (map fst verdicts))) recipeNames)
+
+-- | `check` of the recorded session and the verdicts of the fixture at
+-- `path`.
+withVerdictsAt : String ->
+  (Scripted -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdictsAt path check = match (loaded (), verdictsAt path)
+  (Ok session, Ok verdicts) => check session verdicts
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+-- | `check` of the recorded session and the verdicts of the fixture of
+-- `s_client` offering X25519 alone.
+withVerdicts : (Scripted -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts check =
+  withVerdictsAt "tls/test/recorded/openssl_client_alerts.json" check
+
+test "deviations: each ServerHello and HelloRetryRequest deviation is held to the verdict of OpenSSL's s_client, or to the clause of RFC 8446 it follows instead, and refused with silence after it" = withVerdicts
+  (session verdicts =>
+    let setup = session.engineSetup
+    expectRows
+      (deviationRows
+        (pinnedConfig setup.anchors)
+        setup
+        session.peer
+        (deviations setup.legacyId)
+        verdicts))
+
+-- # The retry for a group
+
+-- | A HelloRetryRequest of 0x1303 answering `sid` that asks for `group`
+-- alone.
+groupRetry : Bytes -> Int -> Bytes
+groupRetry sid group =
+  retryWith sid 0x1303 [selects13, extensionOf 51 (uint16 group)]
+
+-- | A ServerHello of 0x1303 answering `sid` whose key_share holds `group` and
+-- `key`.
+groupHello : Bytes -> Int -> Bytes -> Piece
+groupHello sid group key =
+  inClear (helloWith sid 0x1303 0 serverRandom [selects13, shareOf group key])
+
+{- | The deviations of a HelloRetryRequest that names a group, and of the
+   ServerHello after one for secp256r1, each answering the ClientHello with
+   the session id `sid`. -}
+groupDeviations : Bytes -> List Deviation
+groupDeviations sid =
+  let asksFor = group => groupRetry sid group
+  let thenHello =
+    name group key =>
+      afterRetry name (asksFor 0x0017) [groupHello sid group key]
+  let taken =
+    thenHello
+      "HRR for secp256r1, then a ServerHello of secp256r1 (the client then waits for encrypted records)"
+      0x0017
+      p256Share
+  [
+      oneStage False "HRR: key_share selects secp256r1, listed and not shared" [
+        inClear (asksFor 0x0017),
+      ],
+      refused "HRR: key_share selects x25519, whose share was sent" [
+        inClear (asksFor 0x001d),
+      ],
+      refused "HRR: key_share selects secp384r1, not listed" [
+        inClear (asksFor 0x0018),
+      ],
+      { taken | accepted = True },
+      afterRetry "HRR for secp256r1, then a second HRR for secp256r1" (asksFor
+        0x0017) [
+        inClear (asksFor 0x0017),
+      ],
+      thenHello
+        "HRR for secp256r1, then a ServerHello of x25519"
+        0x001d
+        goodShare,
+    ]
+    ++ map
+      (pair =>
+        thenHello
+          "HRR for secp256r1, then a P-256 share \{fst pair}"
+          0x0017
+          (snd pair))
+      p256Deviations
+
+test "deviations of the group retry: a HelloRetryRequest for each group and each ServerHello after one for secp256r1, a P-256 share of every class RFC 8446 § 4.2.8.2 refuses included, are held to the verdict of OpenSSL's s_client offering X25519 and P-256, to an engine of the default groups, and refused with silence after it" = withVerdictsAt
+  "tls/test/recorded/openssl_client_alerts_p256.json"
+  (session verdicts =>
+    let setup = session.engineSetup
+    expectRows
+      (deviationRows
+        (defaultGroupsConfig setup.anchors)
+        setup
+        session.peer
+        (groupDeviations setup.legacyId)
+        verdicts))
+
+-- | The groups of the key shares of every ClientHello among the records
+-- `transmitted`, in order.
+sharesSent : List Bytes -> List Int
+sharesSent transmitted =
+  flatMap
+    (record => match B.get 5 record
+      Some first if U8.toInt first == 1 => match offerOf (B.drop 5 record)
+        Ok offer => offer.sentShares
+        Err _ => []
+      _ => [])
+    transmitted
+
+-- | Every `Transmit` of a played run, oldest first.
+transmittedBy : Played -> List Bytes
+transmittedBy played = flatMap transmittedIn (reverse played.steps)
+
+-- | What a run of the engine shows of its key exchange: the groups of the
+-- shares in the ClientHellos it transmitted, in order, and whether it turned
+-- to handshake keys.
+data RetryCost = RetryCost {
+  sharesTransmitted : List Int,
+  keysReached : Bool,
+} deriving (Eq, Debug)
+
+-- | What the engine of the default groups shows of its key exchange after
+-- `stages`.
+costOf : Setup -> List (List Piece) -> Result String RetryCost
+costOf setup stages = do
+  played <- playStages (defaultGroupsConfig setup.anchors) setup stages
+  keyed <- keyedAfter played
+  Ok RetryCost {
+    sharesTransmitted = sharesSent (transmittedBy played),
+    keysReached = keyed,
+  }
+
+-- The rows count the shares transmitted and whether handshake keys were
+-- reached, not the keys made or the agreements run; the bound on those is
+-- held by reading their callers. In `tls/lib`, `publicShare` is called only
+-- by `lib.client_hello.shareEntry`, the share entry of `clientHelloMessage`,
+-- and by `lib.engine.clientFlight12`, and `agree` only by
+-- `lib.engine.serverHello13` and `clientFlight12`.
+test "cost of the group retry: over a retry for secp256r1 and its ServerHello the ClientHellos the engine transmits hold one X25519 share and one P-256 share, and it reaches handshake keys; after a second retry, a retry for x25519 or a ServerHello of another group after the retry, no second P-256 share is transmitted and no handshake keys are reached" = withSession
+  (session =>
+    let setup = session.engineSetup
+    let sid = setup.legacyId
+    let asksFor = group => inClear (groupRetry sid group)
+    let helloOf = group key => groupHello sid group key
+    expectRows [
+      (
+        "a retry for secp256r1, then its ServerHello: one share of each group, handshake keys reached",
+        expectEqual
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = True,
+          })
+          (costOf setup [[asksFor 0x0017], [helloOf 0x0017 p256Share]]),
+      ),
+      (
+        "a retry for secp256r1, then a second retry: one share of each group, no handshake keys",
+        expectEqual
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = False,
+          })
+          (costOf setup [[asksFor 0x0017], [asksFor 0x0017]]),
+      ),
+      (
+        "a retry for x25519: no P-256 share, no handshake keys",
+        expectEqual
+          (Ok RetryCost { sharesTransmitted = [0x001d], keysReached = False })
+          (costOf setup [[asksFor 0x001d]]),
+      ),
+      (
+        "a retry for secp256r1, then a ServerHello of x25519: one share of each group, no handshake keys",
+        expectEqual
+          (Ok RetryCost {
+            sharesTransmitted = [0x001d, 0x0017],
+            keysReached = False,
+          })
+          (costOf setup [[asksFor 0x0017], [helloOf 0x001d goodShare]]),
+      ),
+      (
+        "no retry, a ServerHello of x25519: no P-256 share, handshake keys reached",
+        expectEqual
+          (Ok RetryCost { sharesTransmitted = [0x001d], keysReached = True })
+          (costOf setup [[helloOf 0x001d goodShare]]),
+      ),
+    ])
+
+-- # A TLS 1.2 server
+
+{- | The session of TLS 1.2 the rows below start from: the recording the
+   engine of the default floor replayed (`engine_sessions12.json`), the
+   setup of that engine, the secrets its bytes derive, and the server's
+   flight in the clear. -}
+data Scripted12 = Scripted12 {
+  captured12 : Captured,
+  setup12 : Setup,
+  engineConfig12 : Config,
+  secrets12 : Derived,
+  flight12 : ServerFlight12,
+}
+
+{- | The session of TLS 1.2 named `name` among `sessions`, started under the
+   configuration `offer` makes of its setup: the offer its recording was made
+   with. -}
+scripted12 : String ->
+  (Setup -> Config) ->
+  List Captured ->
+  Result String Scripted12
+scripted12 name offer sessions = do
+  c <- toResult
+    "no session of TLS 1.2 is named \{name}"
+    (find (s => s.name == name) sessions)
+  at <- startFrom c.anchors c.time c.host c.entropy
+  setup <- setupFor at
+  secrets <- derivedOf c.entropy c.client c.server
+  flight <- flight12Of secrets
+  Ok Scripted12 {
+    captured12 = c,
+    setup12 = setup,
+    engineConfig12 = offer setup,
+    secrets12 = secrets,
+    flight12 = flight,
+  }
+
+-- | The recorded session of TLS 1.2 with the PSS signature, or why it cannot
+-- be read.
+loaded12 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
+loaded12 () = do
+  sessions <- sessionsAt (sessionsPath12 ())
+  scripted12 "rsa_pss" (s => recorded12Config (s : Setup).anchors) sessions
+
+-- | `check` of the session of TLS 1.2, or the failure to read it.
+withSession12 : (Scripted12 -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withSession12 check = match loaded12 ()
+  Ok session => check session
+  Err why => fail why
+
+-- | The engine of `session` under the offer its recording was made with, fresh.
+engine12 : Scripted12 -> Played
+engine12 session = begin session.engineConfig12 session.setup12
+
+-- | The engine of `session` after `chunks`, received in order.
+reacting12 : Scripted12 -> List Bytes -> Played
+reacting12 session chunks = received (engine12 session) chunks
+
+-- | A refusal of the engine of TLS 1.2 in the clear: `alert`, whatever the
+-- reason, and silence after it.
+refusedClear12 : Scripted12 -> AlertDescription -> Played -> Expectation
+refusedClear12 session alert =
+  refusal12 session.secrets12.derivedBlock None alert (_ => True)
+
+-- | A deviation of the flight of TLS 1.2: its name, which is the name of a
+-- row of the fixture, and the pieces the server sends.
+data Deviation12 = Deviation12 { label12 : String, pieces12 : List Piece }
+
+-- | The ServerHello of TLS 1.2 that answers the session id `sid` with
+-- `version`, `random`, `suite`, `compression` and `exts`, in the clear.
+helloOf12 : Int -> Bytes -> Bytes -> Int -> Int -> List Bytes -> Piece
+helloOf12 version sid random suite compression exts =
+  inClear (helloVersioned version sid suite compression random exts)
+
+-- | The deviations of the flight of TLS 1.2, each as the fixture names it.
+deviations12 : Scripted12 -> List Deviation12
+deviations12 session =
+  let f = session.flight12
+  let sid = session.setup12.legacyId
+  let fresh12 = garbage 32
+  let good = [renegotiationInfo, extendedMasterSecret, pointFormats]
+  let rsaSuite = 0xcca8
+  let hello = exts => helloOf12 0x0303 fresh12 serverRandom rsaSuite 0 exts
+  let after =
+    map inClear [f.openingCertificate, f.openingExchange, f.openingDone]
+  let tail = map inClear [f.openingExchange, f.openingDone]
+  let first = inClear f.openingHello
+  let certificate = inClear f.openingCertificate
+  let exchangeOf = body => inClear (handshakeOf 12 body)
+  let params = f.openingParams
+  let baseline = [first, certificate] ++ tail
+  [
+    Deviation12 {
+      label12 =
+        "baseline: a well-formed flight (the client then sends its key exchange)",
+      pieces12 = baseline,
+    },
+    Deviation12 {
+      label12 =
+        "a ServerHello whose random ends in the TLS 1.3 downgrade sentinel",
+      pieces12 =
+        [
+            helloOf12
+              0x0303
+              fresh12
+              (B.concat [B.take 24 serverRandom, downgradeMark])
+              rsaSuite
+              0
+              good,
+          ]
+          ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with legacy_version 0x0302",
+      pieces12 =
+        [helloOf12 0x0302 fresh12 serverRandom rsaSuite 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello without renegotiation_info",
+      pieces12 = [hello [extendedMasterSecret, pointFormats]] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with a non-empty renegotiation_info",
+      pieces12 =
+        [
+            hello [
+              extensionOf 0xff01 (vectorOf 1 (asBytes [0xaa])),
+              extendedMasterSecret,
+              pointFormats,
+            ],
+          ]
+          ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello without extended_master_secret",
+      pieces12 = [hello [renegotiationInfo, pointFormats]] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello that echoes the session id of the ClientHello",
+      pieces12 = [helloOf12 0x0303 sid serverRandom rsaSuite 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with a session_ticket extension, not offered",
+      pieces12 = [hello (good ++ [extensionOf 0x23 none])] ++ after,
+    },
+    Deviation12 {
+      label12 = "a ServerHello with compression method 1",
+      pieces12 =
+        [helloOf12 0x0303 fresh12 serverRandom rsaSuite 1 good] ++ after,
+    },
+    Deviation12 {
+      label12 =
+        "a ServerHello of a TLS 1.3 suite (0x1303) without supported_versions",
+      pieces12 = [helloOf12 0x0303 fresh12 serverRandom 0x1303 0 good] ++ after,
+    },
+    Deviation12 {
+      label12 = "a change_cipher_spec after the ServerHello",
+      pieces12 = [first, changeCipherSpec],
+    },
+    Deviation12 {
+      label12 = "a ServerKeyExchange naming secp256r1",
+      pieces12 = [
+        first,
+        certificate,
+        exchangeOf
+          (keyExchangeBody
+            0x0017
+            (B.concat [uint8 4, garbage 64])
+            params.ecdheScheme
+            params.ecdheSignature),
+      ],
+    },
+    Deviation12 {
+      label12 = "a ServerKeyExchange of an explicit curve (curve_type 1)",
+      pieces12 =
+        [first, certificate, exchangeOf (B.concat [uint8 1, garbage 40])],
+    },
+    Deviation12 {
+      label12 =
+        "a ServerKeyExchange signed with an ECDSA scheme under an RSA certificate",
+      pieces12 = [
+        first,
+        certificate,
+        exchangeOf
+          (keyExchangeBody
+            params.ecdheGroup
+            params.ecdhePoint
+            0x0403
+            params.ecdheSignature),
+      ],
+    },
+    Deviation12 {
+      label12 = "a HelloRequest after the ServerHello",
+      pieces12 = [first, inClear (handshakeOf 0 none), certificate] ++ tail,
+    },
+    Deviation12 {
+      label12 =
+        "a CertificateStatus after the Certificate, status_request not offered",
+      pieces12 =
+        [
+            first,
+            certificate,
+            inClear (handshakeOf 22 (B.concat [uint8 1, uint24 0])),
+          ]
+          ++ tail,
+    },
+  ]
+
+{- | The rows held to the engine's reaction instead of the verdict of
+   `s_client`, where the engine follows a clause of the RFCs and OpenSSL does
+   not: the reaction the engine must show, and the clause. A row here is held
+   to differ from the verdict of the fixture; one that stops differing fails. -}
+departures12 : List Departure
+departures12 = [
+  Departure {
+    named = "a ServerHello with a non-empty renegotiation_info",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 5746 § 3.4: a client that sees a renegotiated_connection that is not empty on an initial handshake aborts it, with handshake_failure here and illegal_parameter in OpenSSL",
+  },
+  Departure {
+    named = "a ServerHello without extended_master_secret",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 7627 § 5.2: a client may abort a handshake whose ServerHello has no extended_master_secret, and this client always does, since the master secret of a session without it is the one RFC 7627 exists to replace",
+  },
+  Departure {
+    named = "a ServerHello that echoes the session id of the ClientHello",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 5246 § 7.4.1.3: an echoed session id is a resumption, which this client never offers; OpenSSL, with no session to resume, runs a full handshake",
+  },
+  Departure {
+    named = "a ServerKeyExchange naming secp256r1",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 8422 § 5.4: the curve must be one the client listed (X25519 alone here); a curve not listed is handshake_failure here and illegal_parameter in OpenSSL",
+  },
+  Departure {
+    named = "a HelloRequest after the ServerHello",
+    shows = Alerted UnexpectedMessage,
+    clause =
+      "RFC 5246 § 7.4.1.1 says a client ignores a HelloRequest; this client refuses one inside a handshake, where OpenSSL skips it",
+  },
+]
+
+-- | The row of one deviation of the flight of TLS 1.2: the reaction of the
+-- engine held to the verdict of `s_client`, or to the reaction of its
+-- departure; an alert is one alert in the clear and silence after it.
+deviationRow12 : List Departure ->
+  Scripted12 ->
+  List (String, Reaction) ->
+  Deviation12 ->
+  (String, Expectation)
+deviationRow12 table session verdicts d =
+  let departure = find (p => p.named == d.label12) table
+  let label = match departure
+    Some p => "\{d.label12} (follows \{p.clause})"
+    None => d.label12
+  (
+    label,
+    match (lookup d.label12 verdicts, renderClear d.pieces12)
+      (None, _) => fail "the fixture has no row of this name"
+      (_, Err why) => fail why
+      (Some openssl, Ok stream) =>
+        let played = reacting12 session [stream]
+        let reaction = reactionOf12 played.last
+        expectAll [
+          match departure
+            Some p => expectAll [
+              expectEqual p.shows reaction,
+              if openssl /= p.shows then
+                pass
+              else
+                fail "OpenSSL now gives the same verdict, \{debug openssl}",
+            ]
+            None => expectEqual openssl (onTheWire reaction),
+          match reaction
+            Alerted alert => refusedClear12 session alert played
+            _ => pass,
+        ],
+  )
+
+-- | The rows of the deviations `recipes`, held to the departures `table`, and
+-- a row for each name that only one of the recipes and the fixture holds.
+deviationRows12 : List Departure ->
+  List Deviation12 ->
+  Scripted12 ->
+  List (String, Reaction) ->
+  List (String, Expectation)
+deviationRows12 table recipes session verdicts =
+  let recipeNames = map (d => d.label12) recipes
+  map (deviationRow12 table session verdicts) recipes
+    ++ map
+      (name => ("the fixture row \{name} has no recipe", fail "no recipe"))
+      (filter (n => not (elem n recipeNames)) (map fst verdicts))
+    ++ map
+      (name => ("the recipe \{name} has no fixture row", fail "no fixture row"))
+      (filter (n => not (elem n (map fst verdicts))) recipeNames)
+
+-- | `check` of the session `load` reads and the verdicts of `s_client` at
+-- `path` on its deviations.
+withVerdicts12From : (Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12) ->
+  String ->
+  (Scripted12 -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts12From load path check = match (load (), verdictsAt path)
+  (Ok session, Ok verdicts) => check session verdicts
+  (Err why, _) => fail why
+  (_, Err why) => fail why
+
+-- | `check` of the session of TLS 1.2 and the verdicts of `s_client` on its
+-- deviations.
+withVerdicts12 : (Scripted12 -> List (String, Reaction) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVerdicts12 check =
+  withVerdicts12From
+    loaded12
+    "tls/test/recorded/openssl_client_alerts12.json"
+    check
+
+test "deviations of TLS 1.2: each deviation of the server's flight is held to the verdict of OpenSSL's s_client on the same recipe, or to the clause it departs on, and refused with one alert in the clear and silence after it" = withVerdicts12
+  (session verdicts =>
+    expectRows
+      (deviationRows12 departures12 (deviations12 session) session verdicts))
+
+-- # A TLS 1.2 server that names P-256
+
+{- | The recorded session of TLS 1.2 against a server of P-256 alone with the
+   RSA-2048 leaf, started under the offer its recording was made with (the
+   default groups), or why it cannot be read. -}
+loadedP256 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Scripted12
+loadedP256 () = do
+  sessions <- sessionsAt (sessionsPathP256Tls12 ())
+  row <- toResult
+    "no row of the servers of P-256 alone has the RSA-2048 leaf"
+    (find (r => r.slug == "p256_12_rsa_chacha") rowsP256Tls12)
+  scripted12 row.slug (s => rowConfig row (s : Setup).anchors) sessions
+
+-- | The deviations of a ServerKeyExchange that names a group, each as the
+-- fixture names it: the recorded flight with its ServerKeyExchange's group and
+-- point changed and its scheme and signature as the server sent them, which is
+-- refused before the signature is read.
+p256Deviations12 : Scripted12 -> List Deviation12
+p256Deviations12 session =
+  let f = session.flight12
+  let params = f.openingParams
+  let flightOf =
+    exchange => [
+      inClear f.openingHello,
+      inClear f.openingCertificate,
+      exchange,
+      inClear f.openingDone,
+    ]
+  let naming =
+    group point =>
+      flightOf
+        (inClear
+          (handshakeOf
+            12
+            (keyExchangeBody
+              group
+              point
+              params.ecdheScheme
+              params.ecdheSignature)))
+  [
+      Deviation12 {
+        label12 =
+          "baseline: a well-formed flight naming secp256r1 (the client then sends its key exchange)",
+        pieces12 = flightOf (inClear f.openingExchange),
+      },
+    ]
+    ++ map
+      (pair => Deviation12 {
+        label12 = pointRefusal (fst pair),
+        pieces12 = naming 0x0017 (snd pair),
+      })
+      p256PointDeviations
+    ++ [
+      Deviation12 {
+        label12 = "a ServerKeyExchange naming secp384r1, not listed",
+        pieces12 = naming 0x0018 (B.concat [uint8 4, garbage 96]),
+      },
+    ]
+
+-- | The name of the row of a ServerKeyExchange naming secp256r1 with a point
+-- of the class `point`.
+pointRefusal : String -> String
+pointRefusal point =
+  "a ServerKeyExchange naming secp256r1 with a point \{point}"
+
+{- | The rows of the ServerKeyExchange naming a group held to the engine's
+   reaction instead of the verdict of `s_client`, where the engine follows RFC
+   8446 § 4.2.8.2 (the one form of a P-256 point) or refuses a group it did
+   not list, and OpenSSL's client does not. A row here is held to differ from
+   the verdict of the fixture; one that stops differing fails. -}
+departuresNamingGroup : List Departure
+departuresNamingGroup = [
+  Departure {
+    named = pointRefusal "compressed: 02 or 03 and X, 33 bytes",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 8446 § 4.2.8.2 fixes the uncompressed form of a P-256 point, and this client takes no other in a TLS 1.2 ServerKeyExchange either; RFC 8422 § 5.4 (from memory) lets a TLS 1.2 server send a compressed point, which OpenSSL's client takes",
+  },
+  Departure {
+    named = pointRefusal "hybrid: 06 or 07, X and Y, 65 bytes",
+    shows = Alerted IllegalParameter,
+    clause =
+      "RFC 8446 § 4.2.8.2 fixes the uncompressed form of a P-256 point, and this client takes no other in a TLS 1.2 ServerKeyExchange either; OpenSSL's client takes a hybrid point",
+  },
+  Departure {
+    named = pointRefusal "the single byte 00",
+    shows = Alerted IllegalParameter,
+    clause =
+      "a point that is not an uncompressed point of 65 bytes is illegal_parameter here, as every other point this client refuses; OpenSSL's client answers a one-byte point with internal_error",
+  },
+  Departure {
+    named = "a ServerKeyExchange naming secp384r1, not listed",
+    shows = Alerted HandshakeFailure,
+    clause =
+      "RFC 8422 § 5.4 (from memory): the curve must be one the client listed (X25519 and secp256r1 here); a curve not listed is handshake_failure here and illegal_parameter in OpenSSL",
+  },
+]
+
+test "deviations of TLS 1.2 naming P-256: the ServerKeyExchange of a well-formed flight, and each with a point of a class this client refuses or a group it did not list, are held to the verdict of OpenSSL's s_client offering X25519 and P-256, or to the clause they depart on, and refused with one alert in the clear and silence after it" = withVerdicts12From
+  loadedP256
+  "tls/test/recorded/openssl_client_alerts12_p256.json"
+  (session verdicts =>
+    expectRows
+      (deviationRows12
+        departuresNamingGroup
+        (p256Deviations12 session)
+        session
+        verdicts))
+
+-- # Bounds of a TLS 1.2 server
+
+-- | The engine of `session` after the server's bytes through its Finished.
+connected12 : Scripted12 -> Played
+connected12 session =
+  reacting12 session [throughServerFinished session.captured12.server]
+
+-- | A handshake record of `messages`, joined, in the clear.
+plainOf12 : List Bytes -> Bytes
+plainOf12 messages = recordOf 22 legacyRecordVersion (B.concat messages)
+
+-- | A Certificate of TLS 1.2 of `count` entries that are not certificates.
+bigCertificate12 : Int -> Bytes
+bigCertificate12 count =
+  handshakeOf 11 (certificateBody12 (replicate count (garbage 8)))
+
+-- | A ServerKeyExchange whose body is `size` bytes: a named curve, an X25519
+-- point, a scheme and a signature of the length that fills the rest.
+exchangeOfSize : Scripted12 -> Int -> Bytes
+exchangeOfSize session size =
+  let params = session.flight12.openingParams
+  let overhead = 4 + 1 + 2 + 1 + B.length params.ecdhePoint + 2 + 2
+  handshakeOf
+    12
+    (keyExchangeBody
+      params.ecdheGroup
+      params.ecdhePoint
+      params.ecdheScheme
+      (garbage (size - overhead + 4)))
+
+test "bounds of TLS 1.2: a ServerKeyExchange of the largest size the codec reads is read whole and refused with one alert, one byte more is decode_error at its header, and a Certificate over maxCertificates entries is refused before any is read" = withSession12
+  (session =>
+    let f = session.flight12
+    let largest = maxMessage ServerKeyExchangeType
+    let stream =
+      messages => reacting12 session [plainOf12 ([f.openingHello] ++ messages)]
+    expectRows [
+      (
+        "a ServerKeyExchange of the largest size",
+        refusedClear12
+          session
+          DecryptError
+          (stream [f.openingCertificate, exchangeOfSize session largest]),
+      ),
+      (
+        "a ServerKeyExchange one byte over it",
+        refusedClear12
+          session
+          DecodeError
+          (stream [f.openingCertificate, exchangeOfSize session (largest + 1)]),
+      ),
+      (
+        "a Certificate of maxCertificates entries: the first is read and refused as unreadable",
+        refusal12
+          session.secrets12.derivedBlock
+          None
+          DecodeError
+          isUnreadable
+          (stream [bigCertificate12 maxCerts]),
+      ),
+      (
+        "a Certificate of one entry over: refused for its count, no entry read",
+        refusal12
+          session.secrets12.derivedBlock
+          None
+          BadCertificate
+          (== TooManyCertificates maxCerts (maxCerts + 1))
+          (stream [bigCertificate12 (maxCerts + 1)]),
+      ),
+    ])
+
+test "bounds of TLS 1.2: change_cipher_spec records before the ServerHello are dropped up to the bound and the flight then completes, one more is unexpected_message; a second change_cipher_spec after the server's is unexpected_message" = withSession12
+  (session =>
+    let server = session.captured12.server
+    let spec = renderedClear [changeCipherSpec]
+    let established =
+      played => count isEstablished (flatMap identity played.steps)
+    expectRows [
+      (
+        "maxCcs dropped, then the whole server stream",
+        expectEqual
+          1
+          (established (reacting12 session (replicate maxCcs spec ++ [server]))),
+      ),
+      (
+        "one more",
+        refusedClear12
+          session
+          UnexpectedMessage
+          (reacting12 session (replicate (maxCcs + 1) spec)),
+      ),
+      (
+        "a second one after the server's",
+        refusal12
+          session.secrets12.derivedBlock
+          (Some 1)
+          UnexpectedMessage
+          (== OutOfState (RecordArrived12 ChangeCipherSpec))
+          (reacting12 session [
+            plainOf12 session.secrets12.serverFlight,
+            spec,
+            spec,
+          ]),
+      ),
+    ])
+
+test "bounds of TLS 1.2: HelloRequests after the handshake are answered up to maxPostHandshakeRun in a run, and one more is unexpected_message under the client's keys" = withSession12
+  (session =>
+    let block = session.secrets12.derivedBlock
+    let hello = handshakeOf 0 none
+    let sealedAt =
+      n count =>
+        serverSealed block n [(Handshake, B.concat (replicate count hello))]
+    match (sealedAt 1 maxRun, sealedAt 2 1)
+      (Ok within, Ok over) =>
+        let answered = fed (connected12 session) (Received within)
+        expectAll [
+          expectEqual maxRun (count isTransmit answered.last),
+          refusal12
+            block
+            (Some (maxRun + 1))
+            UnexpectedMessage
+            (== OverBound PostHandshakeMessages maxRun)
+            (fed answered (Received over)),
+        ]
+      (Err why, _) => fail why
+      (_, Err why) => fail why)
+
+-- | A Certificate message of TLS 1.2 whose body is `size` bytes: one entry
+-- that is not a certificate.
+bigCertificateOf : Int -> Bytes
+bigCertificateOf size = handshakeOf 11 (certificateBody12 [garbage (size - 6)])
+
+test "cost of TLS 1.2: a Certificate and a ServerKeyExchange of the largest sizes the codec reads, each one byte per Received after the ServerHello, are read in time linear in their size" = withSession12
+  (session =>
+    let f = session.flight12
+    let started = reacting12 session [plainOf12 [f.openingHello]]
+    expectAll [
+      expectLinear
+        (size =>
+          dripped
+            (renderedClear
+              (inRecords maxPlaintext inClear (bigCertificateOf size))))
+        (chunks => reactionOf12 (received started chunks).last)
+        (_ => Alerted DecodeError)
+        (maxMessage CertificateType / 4),
+      expectLinear
+        (size =>
+          dripped
+            (renderedClear
+              (inClear f.openingCertificate
+                :: inRecords
+                  maxPlaintext
+                  inClear
+                  (exchangeOfSize session size))))
+        (chunks => reactionOf12 (received started chunks).last)
+        (_ => Alerted DecryptError)
+        (maxMessage ServerKeyExchangeType / 4),
+    ])
+
+-- # Truncation
+
+-- | The stream cut into chunks of one byte.
+dripped : Bytes -> List Bytes
+dripped stream = map (i => B.sliceClamped i (i + 1) stream) [0..B.length stream]
+
+-- | What the engine has shown by one prefix of a stream fed byte by byte.
+data Mark = Mark { sawAlert : Bool, sawEstablished : Bool }
+
+-- | The engine after each prefix of a stream fed byte by byte, and what it
+-- has shown by each, newest first.
+data Trace = Trace { played : Played, marks : List Mark }
+
+-- | Whether an output ends the connection with an alert the engine sent.
+isAlert : Output -> Bool
+isAlert (Closed (AlertSent _ _)) = True
+isAlert _ = False
+
+-- | The trace after one more byte.
+traced : Trace -> Bytes -> Trace
+traced trace byte =
+  let next = fed trace.played (Received byte)
+  let before = match trace.marks
+    mark :: _ => mark
+    [] => Mark { sawAlert = False, sawEstablished = False }
+  Trace {
+    played = next,
+    marks =
+      Mark {
+          sawAlert = before.sawAlert || any isAlert next.last,
+          sawEstablished = before.sawEstablished || any isEstablished next.last,
+        }
+        :: trace.marks,
+  }
+
+-- | The marks after each prefix of `stream`, byte by byte, in order.
+marksOf : Scripted -> Bytes -> List Mark
+marksOf session stream =
+  reverse
+    (fold
+      traced
+      Trace { played = fresh session.engineSetup, marks = [] }
+      (dripped stream)).marks
+
+-- | The 1-based length of the first prefix that satisfies `holds`.
+firstPrefix : (Mark -> Bool) -> List Mark -> Option Int
+firstPrefix holds marks = map (+ 1) (findIndex holds marks)
+
+test "truncation: no prefix of the recorded server stream makes an alert, and the handshake is established exactly when the last byte of the Finished arrives; the same stream with that byte changed is refused at it" = withSession
+  (session => match recordedHandshake session
+    Err why => fail why
+    Ok handshake =>
+      let server = session.recorded.server
+      let finishedEnd = B.length handshake
+      let changed = flippedAt (finishedEnd - 1) server
+      let ends = take (length session.peer.flight + 2) (recordEnds server)
+      let wholeAt cut =
+        (received (fresh session.engineSetup) [B.take cut server]).last
+      expectAll [
+        expectEqual
+          None
+          (firstPrefix (m => m.sawAlert) (marksOf session server)),
+        expectEqual
+          (Some finishedEnd)
+          (firstPrefix (m => m.sawEstablished) (marksOf session server)),
+        expectEqual
+          (Some finishedEnd)
+          (firstPrefix (m => m.sawAlert) (marksOf session changed)),
+        expectEqual
+          None
+          (firstPrefix (m => m.sawEstablished) (marksOf session changed)),
+        expectRows
+          (flatMap
+            (end =>
+              map
+                (cut => (
+                  "the first \{intToString cut} bytes in one chunk",
+                  expectEqual
+                    (end >= finishedEnd && cut >= finishedEnd)
+                    (any isEstablished (wholeAt cut)),
+                ))
+                [end - 1, end])
+            ends),
+      ])
+
+-- # Costs
+
+-- | The configuration of a recorded session with the default bounds.
+configOf : Scripted -> Config
+configOf session = pinnedConfig session.engineSetup.anchors
+
+-- | A Certificate message whose body is `size` bytes: one entry that is not a
+-- certificate, so the message is read whole and then refused as unreadable.
+bigCertificate : Int -> Bytes
+bigCertificate size =
+  handshakeOf 11 (certificateBody none [(garbage (size - 9), [])])
+
+-- | The stream the peer sends for the hello, the change_cipher_spec and the
+-- EncryptedExtensions, then `pieces`.
+afterFlightStart : Scripted -> List Piece -> Bytes
+afterFlightStart session pieces =
+  let layout =
+    openingPieces session.peer
+      ++ [sealed UnderHandshakeKeys Handshake (eeOf session)]
+      ++ pieces
+  match render session.peer layout
+    Ok stream => stream
+    Err why => panic why
+
+test "cost: a Certificate message of the largest size the codec reads, in records of one byte, is read in time linear in its size" = withSession
+  (session =>
+    let started = fresh session.engineSetup
+    let largest = maxMessage CertificateType
+    expectLinear
+      (size =>
+        afterFlightStart
+          session
+          (inRecords
+            1
+            (sealed UnderHandshakeKeys Handshake)
+            (bigCertificate size)))
+      (stream => reactionOf (fed started (Received stream)).last)
+      (_ => Alerted DecodeError)
+      (largest / 4))
+
+-- | An extension of type `t` with no data.
+emptyExtension : Int -> Bytes
+emptyExtension t = extensionOf t none
+
+-- | A ServerHello with `count` extensions of distinct types the client never
+-- offered, and then the first of them again.
+manyExtensions : Bytes -> Int -> Bytes
+manyExtensions sid count =
+  helloPlus
+    sid
+    (map ((0x4000 + _) >> emptyExtension) [0..count] ++ [emptyExtension 0x4000])
+
+test "cost: an extension list near the largest the codec reads, which ends in a repeat of its first extension, is read in time linear in its size, not quadratic" = withSession
+  (session =>
+    let started = fresh session.engineSetup
+    expectLinear
+      (count =>
+        let layout =
+          inRecords
+            maxPlaintext
+            inClear
+            (manyExtensions session.engineSetup.legacyId count)
+        match renderClear layout
+          Ok stream => stream
+          Err why => panic why)
+      (stream => reactionOf (fed started (Received stream)).last)
+      (_ => Alerted IllegalParameter)
+      4000)
+
+-- | A ServerHello padded with an unoffered extension to `size` bytes.
+paddedHello : Bytes -> Int -> Bytes
+paddedHello sid size = helloPlus sid [
+  extensionOf
+    0x2a2a
+    (garbage (size - B.length (helloPlus sid [extensionOf 0x2a2a none]))),
+]
+
+-- | The stream of pieces in the clear.
+renderedClear : List Piece -> Bytes
+renderedClear pieces = match renderClear pieces
+  Ok stream => stream
+  Err why => panic why
+
+test "cost: a record that arrives one byte per Received is read in time linear in its size" = withSession
+  (session =>
+    let started = fresh session.engineSetup
+    expectLinear
+      (size =>
+        dripped
+          (renderedClear [
+            inClear (paddedHello session.engineSetup.legacyId size),
+          ]))
+      (chunks => reactionOf (received started chunks).last)
+      (_ => Alerted UnsupportedExtension)
+      (maxPlaintext / 4))
+
+-- | A fresh engine given all but the last byte of a record of a ServerHello
+-- of `size` bytes, in one input.
+pending : Scripted -> Int -> Played
+pending session size =
+  let stream =
+    renderedClear [inClear (paddedHello session.engineSetup.legacyId size)]
+  fed
+    (fresh session.engineSetup)
+    (Received (B.take (B.length stream - 1) stream))
+
+-- | The reaction of `played` to `chunks`, and the bytes the program allocated
+-- while it was computed.
+allocatedBy : Played -> List Bytes -> <IO> (Float, Reaction)
+allocatedBy played chunks =
+  let before = allocBytes ()
+  match reactionOf (received played chunks).last
+    reaction => (allocBytes () - before, reaction)
+
+{- | Later inputs that complete nothing allocate what they allocate whatever
+   is waiting: a record whose bytes were joined once is not joined again. The
+   two sides run the same inputs behind a small record and behind the largest.
+   Joining the waiting record to an input allocates a block as long as the
+   record, so a join on every input would put the difference of the two
+   records' lengths, once per input, on the large side. The bound is a twentieth
+   of that, so a join on one input in twenty reaches it, and it sits
+   far above the few bytes by which the two sides differ when nothing is
+   joined. Allocation counts the same on an idle box and a busy one, where
+   a timing of the two sides would not. `expectLinear` over the number of
+   inputs cannot tell the two apart: one join per input stays under its
+   growth bound. -}
+test "cost: empty inputs after all but the last byte of the largest record allocate about what the same inputs allocate after all but the last byte of a small one" = withSession
+  (session =>
+    let smallRecord = 128
+    let count = 20000
+    let small = pending session smallRecord
+    let large = pending session maxPlaintext
+    let empties = replicate count none
+    let (smallBytes, smallReaction) = allocatedBy small empties
+    let (largeBytes, largeReaction) = allocatedBy large empties
+    let joinPerInput = intToFloat (count * (maxPlaintext - smallRecord))
+    expectAll [
+      expectEqual (Waits, Waits) (smallReaction, largeReaction),
+      expectLessThan (smallBytes + joinPerInput / 20.0) largeBytes,
+    ])
+
+-- | The rows of the bound on the certificates of a list: the first entry of a
+-- list at the bound is read, and a list one past it is refused before any is.
+certificateCountRows : Scripted -> List (String, Expectation)
+certificateCountRows session =
+  let unreadable count =
+    replaceAt certificateAt (certificateOf (replicate count (garbage 40)))
+  [
+    flightRow
+      session
+      "a list of the bound's size: the first entry is read and refused as unreadable"
+      (expecting DecodeError isUnreadable)
+      (unreadable maxCerts),
+    flightRow
+      session
+      "a list one past the bound: refused for its count, with no entry read"
+      (expecting
+        BadCertificate
+        (== TooManyCertificates maxCerts (maxCerts + 1)))
+      (unreadable (maxCerts + 1)),
+  ]
+
+test "cost: a Certificate of the bound's size reaches its first certificate, and one past it is refused before any is read" =
+  withSession (session => expectRows (certificateCountRows session))
+
+-- # Rows the engine's own tests leave unheld
+
+-- | A fresh engine of `session` that holds `limits`, fed `stream` whole.
+playedWith : Scripted -> EngineLimits -> Bytes -> Played
+playedWith session limits stream =
+  let config = configOf session
+  received (begin { config | limits = limits } session.engineSetup) [stream]
+
+-- | The rows of bounds that are negative: each reads as zero.
+negativeRows : Scripted -> List (String, Expectation)
+negativeRows session =
+  let below = 0 - 1
+  let flight = handshakeStream session
+  let certificates = match derOf (certificateOfRecording session)
+    Ok found => length found
+    Err why => panic why
+  let config = configOf session
+  let strict = { defaultEngineLimits | maxPostHandshakeRun = below }
+  let ticketRun =
+    afterHandshakeWith { config | limits = strict } session (tickets 1)
+  [
+    (
+      "maxCertificates below zero refuses the first certificate list",
+      withLoaded flight (stream =>
+        refusal
+          session.peer
+          (expecting BadCertificate (== TooManyCertificates 0 certificates))
+          (playedWith
+            session
+            { defaultEngineLimits | maxCertificates = below }
+            stream)),
+    ),
+    (
+      "maxDroppedCcs below zero refuses the first change_cipher_spec",
+      withLoaded (renderClear [changeCipherSpec]) (stream =>
+        refusal
+          session.peer
+          (expectingClear
+            UnexpectedMessage
+            (== OverBound DroppedChangeCipherSpecs 0))
+          (playedWith
+            session
+            { defaultEngineLimits | maxDroppedCcs = below }
+            stream)),
+    ),
+    (
+      "maxPostHandshakeRun below zero refuses the first ticket",
+      withLoaded ticketRun (played =>
+        refusal
+          session.peer
+          Expected {
+            alert = UnexpectedMessage,
+            reason = (== OverBound PostHandshakeMessages 0),
+            under = application 0,
+          }
+          played),
+    ),
+  ]
+
+-- | The row of an alert of the peer's: the connection ends with it, and the
+-- engine sends nothing.
+endedRow : Scripted -> String -> List Piece -> (String, Expectation)
+endedRow session name pieces = (
+  name,
+  withLoaded (render session.peer pieces) (stream =>
+    let played = received (fresh session.engineSetup) [stream]
+    match played.last
+      [Closed (AlertReceived alert)] => expectAll [
+        expectEqual (fatal HandshakeFailure) alert,
+        silentAfter played.engine (AlertReceived alert),
+      ]
+      other =>
+        fail "expected the ending alone, got \{debug (map describe other)}"),
+)
+
+-- | The alert a peer sends: fatal, handshake_failure.
+failureAlert : Bytes
+failureAlert = B.concat [uint8 2, uint8 40]
+
+-- | What a run of the server's stream, in chunks of `replayChunk` bytes,
+-- shows.
+replayOf : Scripted -> Bytes -> List Seen
+replayOf session stream =
+  map
+    seenOf
+    (outputsOf
+      (received
+        (fresh session.engineSetup)
+        (map
+          ((* replayChunk) >> (i => B.sliceClamped i (i + replayChunk) stream))
+          [0..(B.length stream + replayChunk - 1) / replayChunk])))
+
+test "unheld rows: an alert of the peer's ends the connection and sends nothing; a bound below zero reads as zero; a replay with one byte of the server stream changed does not give the same outputs, and a replay that is not changed does" = withSession
+  (session =>
+    let server = session.recorded.server
+    let inside = match get 3 (recordEnds server)
+      Some end => end - 10
+      None => panic "the recorded server stream has fewer than four records"
+    expectAll [
+      expectRows
+        (negativeRows session
+          ++ [
+            endedRow
+              session
+              "an alert of the peer's, sent sealed after the ServerHello"
+              (openingPieces session.peer
+                ++ [sealed UnderHandshakeKeys AlertContent failureAlert]),
+            endedRow
+              session
+              "an alert of the peer's, sent in the clear before the ServerHello"
+              [Plain AlertContent legacyRecordVersion failureAlert],
+          ]),
+      expectEqual (replayOf session server) (replayOf session server),
+      expectNotEqual
+        (replayOf session server)
+        (replayOf session (flippedAt inside server)),
+    ])
+
+-- # AES-128-GCM servers
+
+{- | The sessions of servers that speak AES-128-GCM alone, as the engine of
+   the default floor and AEADs replayed them, listing X25519 alone
+   (`engine_sessions_aes.json`): TLS 1.3 with the peer rebuilt from it, and
+   TLS 1.2 with the secrets its bytes derive. -}
+data AesSessions = AesSessions {
+  aesCaptured : Captured,
+  aesSetup : Setup,
+  aesPeer : Peer,
+  tls12Session : Scripted12,
+}
+
+-- | The AES-128-GCM sessions of TLS 1.3 (`aes_p256`) and TLS 1.2
+-- (`aes12_rsa`), or why they cannot be read.
+loadedAes : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String AesSessions
+loadedAes () = do
+  sessions <- sessionsAt (sessionsPathAes ())
+  c <- toResult
+    "no session of an AES-128-GCM server of TLS 1.3 is named aes_p256"
+    (find (s => s.name == "aes_p256") sessions)
+  at <- startFrom c.anchors c.time c.host c.entropy
+  setup <- setupFor at
+  peer <- peerOf setup.entropy c.client c.server
+  twelve <- scripted12
+    "aes12_rsa"
+    (s => defaultAeadsConfig (s : Setup).anchors)
+    sessions
+  Ok AesSessions {
+    aesCaptured = c,
+    aesSetup = setup,
+    aesPeer = peer,
+    tls12Session = twelve,
+  }
+
+-- | `check` of the AES-128-GCM sessions, or the failure to read them.
+withAes : (AesSessions -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withAes check = match loadedAes ()
+  Ok sessions => check sessions
+  Err why => fail why
+
+-- | The engine of the default floor and AEADs of the TLS 1.3 session, fresh.
+aesStart : AesSessions -> Played
+aesStart sessions =
+  begin (defaultAeadsConfig sessions.aesSetup.anchors) sessions.aesSetup
+
+-- | The stream of `pieces` the AES-128-GCM peer of TLS 1.3 renders; a piece it
+-- cannot render fails the row.
+aesStream : AesSessions -> List Piece -> Bytes
+aesStream sessions pieces = match render sessions.aesPeer pieces
+  Ok stream => stream
+  Err why => panic why
+
+-- | The engine of the TLS 1.3 session after the server's flight through its
+-- Finished.
+aesConnected : AesSessions -> Played
+aesConnected sessions =
+  fed
+    (aesStart sessions)
+    (Received (aesStream sessions (recordedPieces sessions.aesPeer)))
+
+-- | The application records of `contents`, each one record under the server's
+-- first application keys.
+aesRecords : List Bytes -> List Piece
+aesRecords contents =
+  map (sealed (UnderApplicationKeys 0) ApplicationData) contents
+
+-- | The bytes of application data the outputs of a run delivered.
+deliveredLength : Played -> Int
+deliveredLength played =
+  sum
+    (map
+      (o => match o
+        Deliver b => B.length b
+        _ => 0)
+      (outputsOf played))
+
+-- | One byte of application data.
+oneByte : Bytes
+oneByte = asBytes [0x61]
+
+-- | The refusal a tag that does not verify earns under the first application
+-- keys: bad_record_mac, sealed under the client's.
+badTagAtApplication : Expected
+badTagAtApplication = Expected {
+  alert = BadRecordMac,
+  reason = isBadTag,
+  under = UnderApplicationKeys 0,
+}
+
+test "AES-128-GCM peer of TLS 1.3: an unchanged peer rebuilds the recorded handshake byte for byte, the engine of the default floor and AEADs, listing X25519 alone, establishes on it, and an application record it seals is delivered" = withAes
+  (sessions =>
+    let peer = sessions.aesPeer
+    let connected = aesConnected sessions
+    expectAll [
+      expectEqual
+        (handshakeThrough sessions.aesCaptured.server peer)
+        (render peer (recordedPieces peer)),
+      expectEqual 1 (count isEstablished (outputsOf connected)),
+      expectEqual
+        1
+        (deliveredLength
+          (fed
+            connected
+            (Received (aesStream sessions (aesRecords [oneByte]))))),
+    ])
+
+test "AES-128-GCM records of TLS 1.3: a tag that does not verify ends the connection with exactly one bad_record_mac, in the handshake and after it, each beside the record that is read" = withAes
+  (sessions =>
+    let peer = sessions.aesPeer
+    let hs = UnderHandshakeKeys
+    let ee = flightAt eeAt peer
+    let config = defaultAeadsConfig sessions.aesSetup.anchors
+    let sealedEe = [sealed hs Handshake ee]
+    let tamperedApp = aesStream sessions [
+      Tampered (sealed (UnderApplicationKeys 0) ApplicationData oneByte),
+    ]
+    expectAll [
+      expectRows [
+        refusedRow
+          "the last byte of the tag of the EncryptedExtensions record changed"
+          peer
+          (expecting BadRecordMac isBadTag)
+          config
+          sessions.aesSetup
+          (render
+            peer
+            (openingPieces peer ++ [Tampered (sealed hs Handshake ee)])),
+      ],
+      expectEqual
+        Waits
+        (reactionOf
+          (received (aesStart sessions) [
+            aesStream sessions (openingPieces peer ++ sealedEe),
+          ]).last),
+      refusal
+        peer
+        badTagAtApplication
+        (fed (aesConnected sessions) (Received tamperedApp)),
+    ])
+
+-- | A one-byte application record of the TLS 1.2 session at sequence number
+-- `n`, as a stream of the server's records.
+sealed12 : Scripted12 -> Int -> List Bytes -> Bytes
+sealed12 session n contents =
+  let records = map (c => (ApplicationData, c)) contents
+  match serverSealed session.secrets12.derivedBlock n records
+    Ok stream => stream
+    Err why => panic why
+
+-- | Whether the refusal is a TLS 1.2 record whose tag does not verify.
+isBadTag12 : Reason -> Bool
+isBadTag12 (RecordRefused (BadTag12 _)) = True
+isBadTag12 _ = False
+
+test "AES-128-GCM records of TLS 1.2: a tag that does not verify ends the connection with exactly one bad_record_mac under the client's keys, beside the record that is read" = withAes
+  (sessions =>
+    let session = sessions.tls12Session
+    let connected = connected12 session
+    let good = sealed12 session 1 [oneByte]
+    let bad = flippedAt (B.length good - 1) good
+    expectAll [
+      expectEqual 1 (deliveredLength (fed connected (Received good))),
+      refusal12
+        session.secrets12.derivedBlock
+        (Some 1)
+        BadRecordMac
+        isBadTag12
+        (fed connected (Received bad)),
+    ])
+
+test "cost of AES-128-GCM records: one-byte application records after the handshake are read in time linear in their count, and one record of the largest size, one byte per Received, in time linear in its size, under TLS 1.3 and under TLS 1.2" = withAes
+  (sessions =>
+    let session = sessions.tls12Session
+    let connected13 = aesConnected sessions
+    let connected12 = connected12 session
+    expectAll [
+      expectLinear
+        (n => aesStream sessions (aesRecords (replicate n oneByte)))
+        (stream => deliveredLength (fed connected13 (Received stream)))
+        (n => n)
+        recordCount,
+      expectLinear
+        (n => aesStream sessions (aesRecords [garbage n]))
+        (stream => deliveredLength (received connected13 (dripped stream)))
+        (n => n)
+        (maxPlaintext / 4),
+      expectLinear
+        (n => sealed12 session 1 (replicate n oneByte))
+        (stream => deliveredLength (fed connected12 (Received stream)))
+        (n => n)
+        recordCount,
+      expectLinear
+        (n => sealed12 session 1 [garbage n])
+        (stream => deliveredLength (received connected12 (dripped stream)))
+        (n => n)
+        (maxPlaintext / 4),
+    ])
+
+-- | The number of one-byte records of the smaller of two sizes of a cost row.
+recordCount : Int
+recordCount = 1000

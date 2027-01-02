@@ -1,0 +1,875 @@
+{- | `lib.chain`: path building and the validation profile.
+
+   The `domain:` rows are pure and also run under the interpreter with
+   `medaka test --engines eval,native --filter domain:`: the text of every
+   refusal and the default limits.
+
+   The `recorded:` rows read `x509/test/recorded/signatures.json`: a chain of
+   an anchor and a leaf per row, validated whole, with the verdict and the
+   refusal class the row's `expected` member names.
+
+   The `limbo:` rows read the vendored x509-limbo corpus once and validate
+   named cases: each refusal class at the certificate it names, beside cases
+   the same rule accepts; the search's bounds at their edges; backtracking
+   past presented certificates that dead-end; the self-issued exemptions; and
+   the anchor rule. A row that changes a case says what it changes. The
+   `recorded:` and `limbo:` rows read files and run natively only. -}
+import bytes.{Bytes}
+import json.{Json}
+import list.{drop, take}
+import test.{Expectation, expectAll, expectEqual, fail}
+import lib.certificate.{
+  Certificate(..), Extension(..), Validity(..), certificateFromDer
+}
+import lib.der.{Oid, oidOf}
+import lib.extensions.{basicConstraintsId, keyUsageId}
+import lib.names.{NameRefusal(..), ServerIdentity, serverIdentity}
+import lib.parse_error.{ParseError(..)}
+import lib.chain.{
+  Budget(..),
+  Limits(..),
+  PathRefusal(..),
+  Position(..),
+  ValidPath,
+  checkAnchor,
+  defaultLimits,
+  pathCertificates,
+  verifyServerPath,
+}
+import lib.pem.{certificatesFromPem}
+import lib.signature.{SignatureRefusal(..)}
+import testkit.build.{
+  basicConstraintsValueOf, bitStringOf, oidElement, sequenceOf
+}
+import testkit.shared.{
+  Edge(..),
+  dt,
+  edgeName,
+  recordedArray,
+  recordedRead,
+  rowOf,
+  stringAt,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import testkit.fixtures.{RecordedChain(..), recordedChain}
+import testkit.limbo.{Case(..), Inputs(..), inputsWith, loadLimbo}
+
+-- # Refusal classes
+
+-- | The class of a refusal and the certificate it names, as the rows below write them.
+classOf : PathRefusal -> String
+classOf (ExtensionRefused _ at) = "ExtensionRefused at \{debug at}"
+classOf (ExtensionNotWellFormed _ _ at) =
+  "ExtensionNotWellFormed at \{debug at}"
+classOf (NoIssuer at) = "NoIssuer at \{debug at}"
+classOf (AlgorithmRefused _ at) = "AlgorithmRefused at \{debug at}"
+classOf (KeyUnread _ at) = "KeyUnread at \{debug at}"
+classOf (KeyOrSignatureRefused _ at) = "KeyOrSignatureRefused at \{debug at}"
+classOf (OutsideValidity _ _ at) = "OutsideValidity at \{debug at}"
+classOf (IssuerNotCa at) = "IssuerNotCa at \{debug at}"
+classOf (PathLengthExceeded _ _ at) = "PathLengthExceeded at \{debug at}"
+classOf (NoKeyCertSign at) = "NoKeyCertSign at \{debug at}"
+classOf KeyCertSignWithoutCa = "KeyCertSignWithoutCa"
+classOf (CaWithEmptySubject at) = "CaWithEmptySubject at \{debug at}"
+classOf CaAsLeaf = "CaAsLeaf"
+classOf NoDigitalSignature = "NoDigitalSignature"
+classOf (NoServerAuth at) = "NoServerAuth at \{debug at}"
+classOf (UnknownCriticalExtension _ at) =
+  "UnknownCriticalExtension at \{debug at}"
+classOf NameConstraintsInLeaf = "NameConstraintsInLeaf"
+classOf EmptySubjectWithoutCriticalSan = "EmptySubjectWithoutCriticalSan"
+classOf (NameRefused _ at) = "NameRefused at \{debug at}"
+classOf (TooManyIntermediates _) = "TooManyIntermediates"
+classOf (TooManySelfIssued _) = "TooManySelfIssued"
+classOf (BudgetExhausted budget _) = "BudgetExhausted \{debug budget}"
+
+-- | What a validation gave: `accepted`, or the class of its refusal.
+verdictOf : Result PathRefusal ValidPath -> String
+verdictOf (Ok _) = "accepted"
+verdictOf (Err why) = classOf why
+
+-- # The text of every refusal
+
+-- | An OID of the tests, built from its arcs.
+oidAt : List Int -> Oid
+oidAt arcs = match oidOf arcs
+  Some o => o
+  None => panic "the arcs \{debug arcs} are not an OID"
+
+-- | One row per refusal, labelled with its class: its `display` is exactly the
+-- text written here.
+displayRows : List (String, Expectation)
+displayRows =
+  let validity = Validity {
+    notBefore = dt 2024 3 1 0 0 1,
+    notAfter = dt 2024 4 1 0 0 0,
+  }
+  let parseError = Unsupported 7 "the thing"
+  let rows = [
+    (
+      ExtensionRefused parseError Leaf,
+      "an extension of the leaf is refused by its decoder: byte 7: not supported: the thing",
+    ),
+    (
+      ExtensionNotWellFormed (oidAt [1, 2, 3]) parseError (Intermediate 2),
+      "the value of extension 1.2.3 of intermediate 2 above the leaf is not one DER element: byte 7: not supported: the thing",
+    ),
+    (
+      NoIssuer (Intermediate 1),
+      "no anchor or presented certificate is the issuer of intermediate 1 above the leaf",
+    ),
+    (
+      AlgorithmRefused parseError Leaf,
+      "the signature algorithm of the leaf is refused: byte 7: not supported: the thing",
+    ),
+    (
+      KeyUnread parseError Anchor,
+      "the public key of the anchor is not read: byte 7: not supported: the thing",
+    ),
+    (
+      KeyOrSignatureRefused SignatureInvalid Leaf,
+      "the leaf: the signature does not verify",
+    ),
+    (
+      OutsideValidity (dt 2024 3 1 0 0 0) validity Anchor,
+      "the anchor is valid from 2024-03-01T00:00:01Z to 2024-04-01T00:00:00Z, not at 2024-03-01T00:00:00Z",
+    ),
+    (
+      IssuerNotCa (Intermediate 3),
+      "intermediate 3 above the leaf issues a certificate but has no basicConstraints with cA TRUE",
+    ),
+    (
+      PathLengthExceeded 0 1 (Intermediate 2),
+      "intermediate 2 above the leaf allows 0 intermediates below it that are not self-issued, and the path has 1",
+    ),
+    (
+      NoKeyCertSign Anchor,
+      "the anchor issues a certificate but its keyUsage does not assert keyCertSign",
+    ),
+    (
+      KeyCertSignWithoutCa,
+      "the leaf asserts keyCertSign without basicConstraints cA TRUE",
+    ),
+    (CaWithEmptySubject Anchor, "the anchor is a CA with an empty subject"),
+    (CaAsLeaf, "the leaf is a CA: its basicConstraints has cA TRUE"),
+    (
+      NoDigitalSignature,
+      "the leaf's keyUsage does not assert digitalSignature",
+    ),
+    (
+      NoServerAuth (Intermediate 1),
+      "the extendedKeyUsage of intermediate 1 above the leaf does not list serverAuth",
+    ),
+    (
+      UnknownCriticalExtension (oidAt [1, 3, 6, 1, 5, 5, 7, 1, 1]) Leaf,
+      "the leaf has the critical extension 1.3.6.1.5.5.7.1.1, which is not understood",
+    ),
+    (NameConstraintsInLeaf, "the leaf has nameConstraints"),
+    (
+      EmptySubjectWithoutCriticalSan,
+      "the leaf's subject is empty and its subjectAltName is not critical",
+    ),
+    (
+      NameRefused NoSubjectAltName Leaf,
+      "the names of the leaf are refused: the certificate has no subjectAltName, and its subject's common name is never matched",
+    ),
+    (
+      TooManyIntermediates 6,
+      "the path needs more than 6 intermediates that are not self-issued",
+    ),
+    (
+      TooManySelfIssued 1,
+      "the path needs more than 1 self-issued intermediates",
+    ),
+    (
+      BudgetExhausted SignatureChecks 100,
+      "the 100 signature verifications allowed are spent",
+    ),
+    (
+      BudgetExhausted SearchSteps 200000,
+      "the 200000 candidate certificates allowed are spent",
+    ),
+  ]
+  map
+    (row => (classOf (fst row), expectEqual (snd row) (display (fst row))))
+    rows
+
+test "domain: every refusal's text names the certificate or the value at fault" =
+  expectRows displayRows
+
+test "domain: the default limits are six intermediates and one self-issued intermediate, a hundred signature verifications and two hundred thousand candidates" =
+  expectEqual
+    Limits {
+      maxIntermediates = 6,
+      maxSelfIssued = 1,
+      signatureBudget = 100,
+      searchBudget = 200000,
+    }
+    defaultLimits
+
+-- # The recorded chains
+
+-- | The name of the edge a refusal of the chain stops at, as `signatures.json` writes it.
+edgeOf : Result PathRefusal ValidPath -> String
+edgeOf (Ok _) = edgeName Verified
+edgeOf (Err (AlgorithmRefused _ _)) = edgeName AlgorithmUnsupported
+edgeOf (Err (KeyUnread _ _)) = edgeName KeyUnsupported
+edgeOf (Err (KeyOrSignatureRefused (KeyRefused _) _)) =
+  edgeName KeyOutsidePolicy
+edgeOf (Err (KeyOrSignatureRefused (ModulusNotWholeBytes _) _)) =
+  edgeName ModulusBitsRefused
+edgeOf (Err (KeyOrSignatureRefused (HashNotOfCurve _ _) _)) =
+  edgeName HashRefusedForCurve
+edgeOf (Err (KeyOrSignatureRefused SignatureInvalid _)) =
+  edgeName SignatureFailed
+edgeOf (Err why) = classOf why
+
+-- | The whole chain of `row` validated: its anchor, its leaf, its time and its name.
+recordedVerdict : Json -> Result String (Result PathRefusal ValidPath)
+recordedVerdict row = do
+  chain <- recordedChain row
+  Ok
+    (verifyServerPath
+      defaultLimits
+      chain.chainTime
+      [chain.chainRoot]
+      []
+      chain.chainLeaf
+      chain.chainIdentity)
+
+-- | The row of one recorded chain: its verdict is the expected one, at the edge it names.
+recordedRow : Json -> (String, Expectation)
+recordedRow = rowOf (row => do
+  verdict <- recordedVerdict row
+  chain <- stringAt ["expected", "chain"] row
+  edge <- stringAt ["expected", "edge"] row
+  Ok
+    (expectAll [
+      expectEqual chain (if isOk verdict then "accept" else "refuse"),
+      expectEqual edge (edgeOf verdict),
+    ]))
+
+test "recorded: every recorded chain is accepted or refused as expected, a refusal at the edge the row names" =
+  match recordedArray "signatures.json" "rows"
+    Err e => fail e
+    Ok [] => fail "signatures.json holds no row"
+    Ok rows => expectRows (map recordedRow rows)
+
+-- # Named cases of x509-limbo
+
+-- | What `verifyServerPath` takes for one case, as `lib` reads it.
+type CaseInputs = Inputs Limits Certificate ServerIdentity
+
+{- | The inputs of the case `c`, every certificate of which has to read: a case
+   that does not is a fault of the test, not a verdict. -}
+inputsOf : Case -> Result String CaseInputs
+inputsOf c =
+  inputsWith limitsFor certificatesFromPem certificateFromDer serverIdentity c
+    |> mapErr (why => "\{c.id}: \{display why}")
+
+-- | The limits of a case: the default ones, with its chain depth as the most
+-- intermediates when it sets one. `limbo_test` holds the same function, as no
+-- module can hold it for both: a `*_test` module is not imported and
+-- `x509/testkit` imports no module of `x509/lib`.
+limitsFor : Option Int -> Limits
+-- lint-disable-next-line rule-duplicate-body
+limitsFor =
+  option defaultLimits (depth => { defaultLimits | maxIntermediates = depth })
+
+-- | The validation of `inputs`.
+validated : CaseInputs -> Result PathRefusal ValidPath
+validated inputs =
+  verifyServerPath
+    inputs.limits
+    inputs.time
+    inputs.anchors
+    inputs.presented
+    inputs.leaf
+    inputs.identity
+
+-- | `grade` over the inputs of the case `caseId` of `cases`, changed by `change`.
+onCase : List Case ->
+  String ->
+  (CaseInputs -> CaseInputs) ->
+  (CaseInputs -> Expectation) ->
+  Expectation
+onCase cases caseId change grade = match find (c => c.id == caseId) cases
+  None => fail "the corpus has no case \{caseId}"
+  Some c => match inputsOf c
+    Err e => fail e
+    Ok inputs => grade (change inputs)
+
+-- | A row: the case `caseId`, changed by `change`, gives `expected`.
+verdictRow : List Case ->
+  String ->
+  String ->
+  (CaseInputs -> CaseInputs) ->
+  String ->
+  (String, Expectation)
+verdictRow cases label caseId change expected = (
+  "\{caseId}\{label}",
+  onCase cases caseId change (inputs =>
+    expectEqual expected (verdictOf (validated inputs))),
+)
+
+-- | A row over the case as limbo gives it.
+asGiven : List Case -> String -> String -> (String, Expectation)
+asGiven cases caseId expected = verdictRow cases "" caseId identity expected
+
+{- | `cert` with the critical extension `id` of value `value`, in place of the
+   one it has or after its extensions. -}
+withExtension : Option Oid -> Bytes -> Certificate -> Certificate
+withExtension None _ _ = panic "an extension of the tests has no OID"
+withExtension (Some oid) value cert =
+  let added = Extension { extensionId = oid, critical = True, value = value }
+  let others = filter (e => e.extensionId /= oid) cert.extensions
+  { cert | extensions = others ++ [added] }
+
+-- | `cert` with a keyUsage of the one byte of bits `bits`, in place of the one it has or after its extensions.
+withKeyUsage : Int -> Certificate -> Certificate
+withKeyUsage bits = withExtension keyUsageId (bitStringOf (asBytes [bits]))
+
+-- | The keyUsage bit digitalSignature, in the first byte of the BIT STRING.
+digitalSignatureBit : Int
+digitalSignatureBit = 0x80
+
+-- | The keyUsage bit keyEncipherment, in the first byte of the BIT STRING.
+keyEnciphermentBit : Int
+keyEnciphermentBit = 0x20
+
+-- | `inputs` with the first presented certificate changed by `change`.
+firstPresented : (Certificate -> Certificate) -> CaseInputs -> CaseInputs
+firstPresented change inputs = match inputs.presented
+  c :: rest => { inputs | presented = change c :: rest }
+  [] => inputs
+
+-- | Each refusal class at the certificate it names, beside cases of the same rule that are accepted.
+classRows : List Case -> List (String, Expectation)
+classRows cases = [
+  asGiven cases "rfc5280::eku::ee-eku-empty" "ExtensionRefused at Leaf",
+  asGiven cases "rfc5280::san::malformed" "ExtensionNotWellFormed at Leaf",
+  asGiven cases "webpki::malformed-aia" "ExtensionNotWellFormed at Leaf",
+  asGiven
+    cases
+    "rfc5280::unknown-critical-extension-root"
+    "ExtensionNotWellFormed at Anchor",
+  asGiven cases "rfc5280::ee-aia" "accepted",
+  asGiven cases "rfc5280::chain-untrusted-root" "NoIssuer at Intermediate 2",
+  asGiven cases "rfc5280::ee-empty-issuer" "NoIssuer at Leaf",
+  asGiven
+    cases
+    "bettertls::pathbuilding::tc8"
+    "AlgorithmRefused at Intermediate 1",
+  asGiven cases "webpki::forbidden-dsa-root" "AlgorithmRefused at Leaf",
+  asGiven cases "webpki::forbidden-p192-root" "KeyUnread at Anchor",
+  asGiven cases "webpki::forbidden-dsa-leaf" "KeyUnread at Leaf",
+  asGiven
+    cases
+    "webpki::forbidden-weak-rsa-key-in-root"
+    "KeyOrSignatureRefused at Anchor",
+  asGiven
+    cases
+    "webpki::forbidden-rsa-key-not-divisible-by-8-in-leaf"
+    "KeyOrSignatureRefused at Leaf",
+  asGiven cases "online::google.com" "accepted",
+  asGiven cases "rfc5280::validity::expired-root" "OutsideValidity at Anchor",
+  asGiven
+    cases
+    "rfc5280::validity::expired-intermediate"
+    "OutsideValidity at Intermediate 1",
+  asGiven cases "rfc5280::validity::expired-leaf" "OutsideValidity at Leaf",
+  asGiven
+    cases
+    "rfc5280::validity::notbefore-fractional"
+    "OutsideValidity at Leaf",
+  asGiven cases "rfc5280::validity::notbefore-exact" "accepted",
+  asGiven cases "rfc5280::validity::notafter-exact" "accepted",
+  asGiven
+    cases
+    "rfc5280::intermediate-ca-without-ca-bit"
+    "IssuerNotCa at Intermediate 1",
+  asGiven
+    cases
+    "rfc5280::root-missing-basic-constraints"
+    "IssuerNotCa at Anchor",
+  asGiven
+    cases
+    "pathlen::intermediate-violates-pathlen-0"
+    "PathLengthExceeded at Intermediate 2",
+  asGiven cases "pathlen::intermediate-pathlen-may-increase" "accepted",
+  verdictRow
+    cases
+    ", its intermediate's keyUsage digitalSignature only"
+    "pathlen::ee-with-intermediate-pathlen-0"
+    (firstPresented (withKeyUsage digitalSignatureBit))
+    "NoKeyCertSign at Intermediate 1",
+  asGiven cases "pathlen::ee-with-intermediate-pathlen-0" "accepted",
+  asGiven cases "rfc5280::leaf-ku-keycertsign" "KeyCertSignWithoutCa",
+  asGiven cases "rfc5280::ca-empty-subject" "CaWithEmptySubject at Anchor",
+  asGiven cases "webpki::ca-as-leaf" "CaAsLeaf",
+  verdictRow
+    cases
+    ", its leaf's keyUsage keyEncipherment only"
+    "pathlen::ee-with-intermediate-pathlen-0"
+    (inputs => { inputs | leaf = withKeyUsage keyEnciphermentBit inputs.leaf })
+    "NoDigitalSignature",
+  verdictRow
+    cases
+    ", its leaf's keyUsage digitalSignature only"
+    "pathlen::ee-with-intermediate-pathlen-0"
+    (inputs => { inputs | leaf = withKeyUsage digitalSignatureBit inputs.leaf })
+    "accepted",
+  asGiven cases "rfc5280::no-keyusage" "accepted",
+  asGiven cases "rfc5280::no-basicconstraints" "accepted",
+  asGiven cases "rfc5280::eku::ee-wrong-eku" "NoServerAuth at Leaf",
+  asGiven cases "bettertls::pathbuilding::tc5" "NoServerAuth at Intermediate 1",
+  asGiven cases "rfc5280::eku::ee-without-eku" "accepted",
+  asGiven
+    cases
+    "rfc5280::ee-critical-aia-invalid"
+    "UnknownCriticalExtension at Leaf",
+  asGiven
+    cases
+    "rfc5280::aki::critical-aki"
+    "UnknownCriticalExtension at Anchor",
+  asGiven cases "rfc5280::unknown-critical-extension-unrelated-root" "accepted",
+  asGiven
+    cases
+    "rfc5280::unknown-critical-extension-unrelated-intermediate"
+    "accepted",
+  asGiven
+    cases
+    "rfc5280::nc::not-allowed-in-ee-critical"
+    "NameConstraintsInLeaf",
+  asGiven
+    cases
+    "rfc5280::san::noncritical-with-empty-subject"
+    "EmptySubjectWithoutCriticalSan",
+  asGiven cases "webpki::san::no-san" "NameRefused at Leaf",
+  asGiven cases "webpki::san::mismatch-domain-san" "NameRefused at Leaf",
+  asGiven
+    cases
+    "rfc5280::nc::intermediate-with-san-rejected-by-root-nc"
+    "NameRefused at Intermediate 2",
+  asGiven cases "rfc5280::nc::excluded-dns-match" "NameRefused at Leaf",
+  asGiven cases "pathological::nc-dos-1" "NameRefused at Leaf",
+  asGiven cases "rfc5280::nc::permitted-dns-match" "accepted",
+  asGiven cases "webpki::san::leftmost-wildcard-san" "accepted",
+  asGiven cases "pathlen::max-chain-depth-1-exhausted" "TooManyIntermediates",
+  asGiven
+    cases
+    "pathological::pathological-chain-distinct-subject-distinct-key"
+    "TooManyIntermediates",
+  asGiven cases "pathlen::max-chain-depth-1" "accepted",
+  asGiven
+    cases
+    "pathological::pathological-chain-same-subject-distinct-key"
+    "TooManySelfIssued",
+]
+
+-- | `inputs` under `defaultLimits` changed by `change`.
+limited : (Limits -> Limits) -> CaseInputs -> CaseInputs
+limited change inputs = { inputs | limits = change inputs.limits }
+
+{- | A row: the case `caseId`, changed by `change`, is refused with exactly
+   `expected`, its payloads included. -}
+refusalRow : List Case ->
+  String ->
+  String ->
+  (CaseInputs -> CaseInputs) ->
+  PathRefusal ->
+  (String, Expectation)
+refusalRow cases label caseId change expected = (
+  "\{caseId}\{label}",
+  onCase cases caseId change (inputs =>
+    expectEqual (Err expected) (discard (validated inputs))),
+)
+
+{- | A row: the case `caseId`, changed by `change`, is accepted on the path
+   `expected` gives for the changed inputs. -}
+pathRow : List Case ->
+  String ->
+  String ->
+  (CaseInputs -> CaseInputs) ->
+  (CaseInputs -> List Certificate) ->
+  (String, Expectation)
+pathRow cases label caseId change expected = (
+  "\{caseId}\{label}",
+  onCase cases caseId change (inputs =>
+    expectEqual
+      (Ok (expected inputs))
+      (map pathCertificates (validated inputs))),
+)
+
+-- | The bounds at their edges, on a case of one intermediate and two signatures, and on a direct path.
+boundRows : List Case -> List (String, Expectation)
+boundRows cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  let direct = "webpki::san::exact-dns-san"
+  [
+    asGiven cases direct "accepted",
+    verdictRow
+      cases
+      ", no intermediate allowed"
+      direct
+      (limited (l => { l | maxIntermediates = 0 }))
+      "accepted",
+    verdictRow
+      cases
+      ", a negative number of intermediates allowed"
+      direct
+      (limited (l => { l | maxIntermediates = -1 }))
+      "accepted",
+    refusalRow
+      cases
+      ", a negative number of intermediates allowed"
+      one
+      (limited (l => { l | maxIntermediates = -1 }))
+      (TooManyIntermediates 0),
+    refusalRow
+      cases
+      ", a negative number of candidates allowed"
+      direct
+      (limited (l => { l | searchBudget = -5 }))
+      (BudgetExhausted SearchSteps 0),
+    refusalRow
+      cases
+      ", a negative number of signature verifications allowed"
+      direct
+      (limited (l => { l | signatureBudget = -1 }))
+      (BudgetExhausted SignatureChecks 0),
+    verdictRow
+      cases
+      ", one candidate allowed, the anchor"
+      direct
+      (limited (l => { l | searchBudget = 1 }))
+      "accepted",
+    verdictRow
+      cases
+      ", no candidate allowed"
+      direct
+      (limited (l => { l | searchBudget = 0 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow
+      cases
+      ", one intermediate allowed"
+      one
+      (limited (l => { l | maxIntermediates = 1 }))
+      "accepted",
+    verdictRow
+      cases
+      ", no intermediate allowed"
+      one
+      (limited (l => { l | maxIntermediates = 0 }))
+      "TooManyIntermediates",
+    verdictRow
+      cases
+      ", two signature verifications allowed"
+      one
+      (limited (l => { l | signatureBudget = 2 }))
+      "accepted",
+    verdictRow
+      cases
+      ", one signature verification allowed"
+      one
+      (limited (l => { l | signatureBudget = 1 }))
+      "BudgetExhausted SignatureChecks",
+    verdictRow
+      cases
+      ", two candidates allowed, its intermediate and the anchor"
+      one
+      (limited (l => { l | searchBudget = 2 }))
+      "accepted",
+    verdictRow
+      cases
+      ", one candidate allowed"
+      one
+      (limited (l => { l | searchBudget = 1 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow
+      cases
+      ", no candidate allowed"
+      one
+      (limited (l => { l | searchBudget = 0 }))
+      "BudgetExhausted SearchSteps",
+  ]
+
+{- | The search's bounds on self-issued intermediates and on its steps. Most
+   rows run over limbo's group of one hundred self-issued certificates with
+   one subject, which no anchor issues, in a case where they share a key and a
+   case where they do not; `twelve` keeps the first twelve of the hundred
+   presented. Two rows run over other cases: one whose only intermediate is
+   self-issued, and one whose self-issued intermediates cycle. -}
+searchRows : List Case -> List (String, Expectation)
+searchRows cases =
+  let distinctKeys =
+    "pathological::pathological-chain-same-subject-distinct-key"
+  let sameKey = "pathological::pathological-chain-same-subject-same-key"
+  let twelve = inputs => { inputs | presented = take 12 inputs.presented }
+  [
+    asGiven cases "pathlen::max-chain-depth-1-self-issued" "accepted",
+    verdictRow
+      cases
+      ", no self-issued intermediate allowed: refused, and the refusal met deepest is the leaf's signature under its issuer that is not self-issued"
+      "pathlen::max-chain-depth-1-self-issued"
+      (limited (l => { l | maxSelfIssued = 0 }))
+      "KeyOrSignatureRefused at Leaf",
+    asGiven cases sameKey "NoIssuer at Intermediate 1",
+    verdictRow
+      cases
+      ", 150 candidates allowed: each scan of the group passes over every certificate on the path, at a step each"
+      sameKey
+      (limited (l => { l | searchBudget = 150 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow cases ", twelve of them" distinctKeys twelve "TooManySelfIssued",
+    verdictRow
+      cases
+      ", twelve of them, all twelve self-issued allowed and 1000 candidates: the budget alone ends the search"
+      distinctKeys
+      (inputs =>
+        twelve inputs
+          |> limited (l => { l | maxSelfIssued = 12, searchBudget = 1000 }))
+      "BudgetExhausted SearchSteps",
+    verdictRow
+      cases
+      ", two self-issued intermediates allowed: the cycle is not followed"
+      "pathological::intermediate-cycle-same-logical-ca"
+      (limited (l => { l | maxSelfIssued = 2 }))
+      "NoIssuer at Intermediate 2",
+  ]
+
+-- | `inputs` with each anchor changed by `change`.
+anchorsChanged : (Certificate -> Certificate) -> CaseInputs -> CaseInputs
+anchorsChanged change inputs = { inputs | anchors = map change inputs.anchors }
+
+-- | `cert` with a basicConstraints of cA TRUE and a pathLenConstraint of 0.
+pathLenZero : Certificate -> Certificate
+pathLenZero =
+  withExtension
+    basicConstraintsId
+    (basicConstraintsValueOf (Some True) (Some 0))
+
+{- | The anchor's own pathLenConstraint, the path ending at the first anchor
+   reached, and an anchor `checkAnchor` refuses never used. -}
+anchorPathRows : List Case -> List (String, Expectation)
+anchorPathRows cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  [
+    verdictRow
+      cases
+      ", its anchor's pathLenConstraint 0"
+      one
+      (anchorsChanged pathLenZero)
+      "PathLengthExceeded at Anchor",
+    verdictRow
+      cases
+      ", its anchor's pathLenConstraint 0"
+      "webpki::san::exact-dns-san"
+      (anchorsChanged pathLenZero)
+      "accepted",
+    pathRow
+      cases
+      ", its anchor's pathLenConstraint 0: the path goes through its self-issued intermediate"
+      "rfc5280::nc::permitted-self-issued"
+      (anchorsChanged pathLenZero)
+      (inputs => [inputs.leaf] ++ inputs.presented ++ inputs.anchors),
+    pathRow cases "" one identity (inputs =>
+      [inputs.leaf] ++ inputs.presented ++ inputs.anchors),
+    pathRow
+      cases
+      ", its intermediate trusted too: the path ends at the intermediate"
+      one
+      (inputs => { inputs | anchors = inputs.presented ++ inputs.anchors })
+      (inputs => [inputs.leaf] ++ inputs.presented),
+    pathRow
+      cases
+      ", an expired copy of its anchor trusted first: the path ends at the anchor that is valid"
+      one
+      (inputs =>
+        { inputs | anchors = map expired inputs.anchors ++ inputs.anchors })
+      (inputs => [inputs.leaf] ++ inputs.presented ++ drop 1 inputs.anchors),
+    verdictRow
+      cases
+      ", only an expired copy of its anchor trusted"
+      one
+      (anchorsChanged expired)
+      "OutsideValidity at Anchor",
+  ]
+
+-- | id-ce-certificatePolicies (RFC 5280 § 4.2.1.4), an extension `lib.extensions` does not decode.
+certificatePoliciesId : Option Oid
+certificatePoliciesId = oidOf [2, 5, 29, 32]
+
+-- | `cert` with a critical certificatePolicies of anyPolicy alone.
+withCriticalPolicies : Certificate -> Certificate
+withCriticalPolicies =
+  withExtension
+    certificatePoliciesId
+    (sequenceOf [sequenceOf [oidElement [2, 5, 29, 32, 0]]])
+
+-- | A critical extension that is not decoded refuses whichever certificate of the path carries it.
+unprocessedRow : List Case -> (String, Expectation)
+unprocessedRow cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  let refusedAs =
+    (change, expected) => onCase cases one change (inputs =>
+      expectEqual expected (verdictOf (validated inputs)))
+  (
+    "\{one}, a critical certificatePolicies on the leaf, on its intermediate, on its anchor",
+    expectAll
+      (map refusedAs [
+        (
+          inputs => { inputs | leaf = withCriticalPolicies inputs.leaf },
+          "UnknownCriticalExtension at Leaf",
+        ),
+        (
+          firstPresented withCriticalPolicies,
+          "UnknownCriticalExtension at Intermediate 1",
+        ),
+        (
+          anchorsChanged withCriticalPolicies,
+          "UnknownCriticalExtension at Anchor",
+        ),
+      ]),
+  )
+
+-- | `cert` valid only before the time of the cases with none set.
+expired : Certificate -> Certificate
+expired cert =
+  { cert | validity = { cert.validity | notAfter = dt 2000 1 1 0 0 0 } }
+
+-- | `cert` with the issuer `leaf` names, a name no anchor or presented certificate has.
+orphaned : Certificate -> Certificate -> Certificate
+orphaned leaf cert = { cert | issuer = leaf.subject }
+
+-- | The subjects' encodings of `certs`, in order.
+subjectsIn : List Certificate -> List Bytes
+subjectsIn = map (c => (c : Certificate).subject.encoding)
+
+-- | The subjects' encodings of a path, the leaf first.
+subjectsOf : Result PathRefusal ValidPath -> List Bytes
+subjectsOf (Ok path) = subjectsIn (pathCertificates path)
+subjectsOf (Err _) = []
+
+-- | Two presented certificates that dead-end, one refused itself and one with no issuer, before the one that works.
+backtrackRows : List Case -> List (String, Expectation)
+backtrackRows cases =
+  let one = "pathlen::ee-with-intermediate-pathlen-0"
+  let deadEnds =
+    inputs => match inputs.presented
+      [ica] => [expired ica, orphaned inputs.leaf ica]
+      _ => []
+  [
+    verdictRow
+      cases
+      ", an expired copy of its intermediate presented alone"
+      one
+      (firstPresented expired)
+      "OutsideValidity at Intermediate 1",
+    verdictRow
+      cases
+      ", a copy of its intermediate with no issuer presented alone"
+      one
+      (inputs => firstPresented (orphaned inputs.leaf) inputs)
+      "NoIssuer at Intermediate 1",
+    (
+      "\{one}, the two dead ends presented before its intermediate: the path goes through the intermediate",
+      onCase cases one identity (inputs =>
+        let tried = { inputs | presented = deadEnds inputs ++ inputs.presented }
+        expectAll [
+          expectEqual 2 (length (deadEnds inputs)),
+          expectEqual
+            (subjectsOf (validated inputs))
+            (subjectsOf (validated tried)),
+          expectEqual
+            (subjectsIn ([inputs.leaf] ++ inputs.presented ++ inputs.anchors))
+            (subjectsOf (validated tried)),
+        ]),
+    ),
+  ]
+
+-- | The self-issued exemptions, and the path ending at the first anchor.
+buildingRows : List Case -> List (String, Expectation)
+buildingRows cases = [
+  asGiven cases "pathlen::self-issued-certs-pathlen" "accepted",
+  asGiven cases "pathlen::max-chain-depth-1-self-issued" "accepted",
+  asGiven cases "rfc5280::nc::permitted-self-issued" "accepted",
+  asGiven
+    cases
+    "rfc5280::nc::excluded-self-issued-leaf"
+    "NameRefused at Intermediate 1",
+  asGiven cases "rfc5280::root-and-intermediate-swapped" "accepted",
+  (
+    "rfc5280::root-and-intermediate-swapped: the path ends at the anchor among the trusted certificates",
+    onCase cases "rfc5280::root-and-intermediate-swapped" identity (inputs =>
+      expectEqual
+        (subjectsIn (inputs.leaf :: inputs.anchors))
+        (subjectsOf (validated inputs))),
+  ),
+  asGiven cases "pathological::multiple-chains-expired-intermediate" "accepted",
+  asGiven
+    cases
+    "pathological::intermediate-cycle-same-logical-ca"
+    "TooManySelfIssued",
+  asGiven
+    cases
+    "pathological::intermediate-cycle-distinct-cas"
+    "NoIssuer at Intermediate 2",
+]
+
+-- | The anchor rule alone, on the anchors of named cases.
+anchorRows : List Case -> List (String, Expectation)
+anchorRows cases =
+  let anchorVerdict =
+    inputs => match inputs.anchors
+      [anchor] => match checkAnchor inputs.time anchor
+        Ok _ => "accepted"
+        Err why => classOf why
+      _ => "not one anchor"
+  let anchorRow =
+    caseId expected => (
+      "checkAnchor, the anchor of \{caseId}",
+      onCase cases caseId identity (inputs =>
+        expectEqual expected (anchorVerdict inputs)),
+    )
+  [
+    anchorRow "rfc5280::validity::expired-root" "OutsideValidity at Anchor",
+    anchorRow "rfc5280::root-missing-basic-constraints" "IssuerNotCa at Anchor",
+    anchorRow "rfc5280::ca-empty-subject" "CaWithEmptySubject at Anchor",
+    anchorRow "webpki::forbidden-p192-root" "KeyUnread at Anchor",
+    anchorRow "rfc5280::validity::expired-intermediate" "accepted",
+  ]
+
+test "limbo: named cases reach each refusal class at its certificate, the bounds at their edges, the search's steps, backtracking, the self-issued exemptions, an unprocessed critical extension and the anchor rule" =
+  match loadLimbo ()
+    Err e => fail e
+    Ok cases =>
+      expectRows
+        (classRows cases
+          ++ boundRows cases
+          ++ searchRows cases
+          ++ backtrackRows cases
+          ++ buildingRows cases
+          ++ anchorPathRows cases
+          ++ [unprocessedRow cases]
+          ++ anchorRows cases)
+
+-- | The anchor of the recorded row `id`, read.
+recordedAnchor : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String Certificate
+recordedAnchor id = do
+  rows <- recordedArray "signatures.json" "rows"
+  row <- toResult
+    "signatures.json has no row \{id}"
+    (find (r => stringAt ["id"] r == Ok id) rows)
+  recordedRead certificateFromDer "anchor" row
+
+test "recorded: an anchor signed with SHA-1 passes the anchor rule, whose time is checked" =
+  match recordedAnchor "anchor-signed-with-sha1"
+    Err e => fail e
+    Ok anchor => expectAll [
+      expectEqual (Ok ()) (checkAnchor (dt 2026 1 1 0 0 0) anchor),
+      expectEqual
+        (Err (OutsideValidity (dt 9999 1 1 0 0 0) anchor.validity Anchor))
+        (checkAnchor (dt 9999 1 1 0 0 0) anchor),
+    ]

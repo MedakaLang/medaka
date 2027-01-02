@@ -1,0 +1,150 @@
+{- | The ledger checker over tiny scratch trees: one control per finding class,
+   the clean case, and the inputs that must be an `Err` rather than an empty
+   report.
+
+   Each tree is a scratch directory holding `ledger.toml` and a `vectors`
+   directory; the ledger is outside the directory it describes, as the real
+   one is. A control asserts the text of its finding and how many findings
+   there are, so a control cannot pass by raising a different one. -}
+import string.{unlines}
+import test.{Expectation, expectErrContains}
+import testkit.boundary.{Report}
+import testkit.provenance.{checkLedger}
+import testkit.scratch.{
+  clean,
+  ledgerRow,
+  ledgerText,
+  oneFinding,
+  sourceTable,
+  withTree,
+}
+
+-- # Scratch trees
+
+-- | Builds `files` in a scratch directory and grades `checkLedger` over it.
+withLedger : List (String, String) ->
+  (Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withLedger files grade = withTree files (dir =>
+  grade (checkLedger "\{dir}/ledger.toml" "\{dir}/vectors"))
+
+-- | The SHA-256 of `abc`, and the one of `abd`.
+abcDigest : String
+abcDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+abdDigest : String
+abdDigest = "a52d159f262b2c6ddb724a61840befc36eb30c88877a4030b65cbe86298449c9"
+
+row : String -> String -> Int -> String
+row path digest size = ledgerRow path "up/\{path}" digest size
+
+ledgerOf : List String -> (String, String)
+ledgerOf rows = ("ledger.toml", ledgerText rows)
+
+-- # The controls
+
+test "clean: a file that matches its row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+    ]
+    (clean 1)
+
+test "clean: a row naming a file in a subdirectory" =
+  withLedger
+    [
+      ledgerOf [row "sub/a.txt" abcDigest 3],
+      ("vectors/sub/a.txt", "abc"),
+    ]
+    (clean 1)
+
+test "one byte changed: the digest differs and the size does not" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abd"),
+    ]
+    (oneFinding 1 ["a.txt", "sha256 is \{abdDigest}", abcDigest])
+
+test "a byte count that differs from the row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 4],
+      ("vectors/a.txt", "abc"),
+    ]
+    (oneFinding 1 ["a.txt", "3 bytes", "ledger says 4"])
+
+test "a file with no row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+      ("vectors/extra.txt", "abc"),
+    ]
+    (oneFinding 1 ["extra.txt", "no row in the ledger"])
+
+test "a row with no file" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3, row "gone.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+    ]
+    (oneFinding 2 ["gone.txt", "no such file exists"])
+
+-- # Inputs that cannot be checked
+
+test "a missing ledger is an Err" =
+  withLedger
+    [("vectors/a.txt", "abc")]
+    (expectErrContains "could not read the ledger")
+
+test "a ledger that does not parse is an Err" =
+  withLedger
+    [("ledger.toml", "[[file\npath = \n"), ("vectors/a.txt", "abc")]
+    (expectErrContains "could not parse the ledger")
+
+test "a row without a sha256 is an Err" =
+  withLedger
+    [
+      ledgerOf ["[[file]]\npath = \"a.txt\"\nupstream = \"u\"\nbytes = 3\n"],
+      ("vectors/a.txt", "abc"),
+    ]
+    (expectErrContains "needs path, upstream, sha256 and bytes")
+
+test "a row without an upstream is an Err naming the field" =
+  withLedger
+    [
+      ledgerOf [
+        "[[file]]\npath = \"a.txt\"\nsha256 = \"\{abcDigest}\"\nbytes = 3\n",
+      ],
+      ("vectors/a.txt", "abc"),
+    ]
+    (expectErrContains "upstream")
+
+-- | A ledger whose `[source]` table lacks `key`, over a file that matches.
+withoutSourceKey : String -> <Exec, IO, FileRead, FileWrite> Expectation
+withoutSourceKey key =
+  withLedger
+    [
+      (
+        "ledger.toml",
+        unlines [sourceTable key, row "a.txt" abcDigest 3],
+      ),
+      ("vectors/a.txt", "abc"),
+    ]
+    (expectErrContains "no `\{key}` under [source]")
+
+test "a ledger without [source] repo is an Err naming the key" =
+  withoutSourceKey "repo"
+
+test "a ledger without [source] commit is an Err naming the key" =
+  withoutSourceKey "commit"
+
+test "a ledger without [source] licence is an Err naming the key" =
+  withoutSourceKey "licence"
+
+test "a directory that does not exist is an Err" =
+  withLedger
+    [ledgerOf [row "a.txt" abcDigest 3]]
+    (expectErrContains "could not walk")

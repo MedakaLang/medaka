@@ -1,0 +1,249 @@
+{- | The constant-time probe for `lib.derive` and the `lib.hkdf` entries it
+   builds on, run by `xcrypto/test/constant_time_derive_test.mdk` under
+   `testkit.ct_audit`.
+
+   Every secret is a public pattern computed here and tainted byte by byte
+   with `ctTaint`: a PRK made by `prkFromBytes`, a salt made the same way, and
+   an X25519 private key made into a `KeyShare`. The `Iv`, the `TrafficKey`
+   of each `Aead` and the `MacKey` are derived from the tainted PRK, so they
+   are tainted too. `info`, the sequence numbers, the messages, the peer `u`,
+   the received tags and the expected bytes of each verdict are public.
+
+   For each `info` of 0, 13, 49 and 55 bytes (55 puts the first block's
+   inner hash in SHA-256's two-block padding class) it runs `expandPrk` into
+   `prkCheck`, `expandTrafficKey` of each `Aead` into `lib.aead.seal`,
+   `expandIv` into `ivCheck` and `expandMacKey` into `mac`. Each verdict
+   compares with the bytes `expand` gives under the public PRK of the same
+   pattern, so it is 1. For each sequence number of 0, 1, 255, 2^32 and
+   2^62 - 1 it runs `recordNonce` under the `Iv` of the 13-byte `info`, and
+   `seal` under a public key of each `Aead` and that nonce. For each explicit
+   part of `explicitSeeds` it runs `explicitNonce` under the same `Iv`, and
+   `seal` under a public AES-128-GCM key and that nonce. For each message of
+   0, 32 and 64 bytes it runs `mac` under the `MacKey` of the 13-byte `info`,
+   then `macCheck` with the tag the public `MacKey` of the same pattern gives
+   (1) and with its last byte changed (0).
+   For each seed in `sharedSeeds` it runs `shared` of the tainted X25519 key
+   share and the peer of the seed into `sharedCheck` (1), `publicShare` and
+   `extractShared` under the tainted salt, and `shared` of a P-256 key share
+   and a peer made from public bytes into `sharedCheck` and `extractShared`
+   under the same salt, each read back through `expand`. A P-256 key share
+   cannot be made from tainted bytes: `keyShareOf Secp256r1` branches on the
+   range verdict of each candidate, the declassification point of the key's
+   range, so the P-256 arm has the tainted salt for its taint and the row of
+   `lib.p256` for the tainted key. It also runs `extractWith` of a tainted
+   40-byte input. It never calls `agree`, `keyShareOf Secp256r1` with a
+   tainted input, `prkMatches`, `ivMatches` or `macVerify`, whose branches on
+   a bit are the declassification points (the module docs).
+
+   For each byte output it prints `taint <label>.first <vbits>` and
+   `taint <label>.last <vbits>` of its first and last byte, then
+   `out <label> <hex>` of a declassified copy; for each verdict it prints
+   `taint <label> <vbits>` and `out <label> <bit>`. At the end it prints
+   `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.aead.{Aead(..), keyLength, seal, trafficKeyFromBytes}
+import lib.chacha20_poly1305.{aeadNonceFromBytes}
+import lib.derive.{
+  expandIv,
+  expandMacKey,
+  expandPrk,
+  expandTrafficKey,
+  explicitNonce,
+  extractShared,
+  ivCheck,
+  mac,
+  macCheck,
+  recordNonce,
+}
+import lib.hkdf.{Prk, expand, extractWith, prkCheck, prkFromBytes}
+import lib.key_share.{
+  Group(..),
+  keyShareOf,
+  peerShareOf,
+  publicShare,
+  shared,
+  sharedCheck,
+}
+import lib.refusal.{Refusal}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (5 + 43 * seed + 19 * i) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+-- | `bytes` with its last byte xored with 1.
+flipLast : Bytes -> Bytes
+flipLast bytes =
+  let last = B.length bytes - 1
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i =>
+      if i == last then bitXor (U8.toInt bytes[i]) 1 else U8.toInt bytes[i]))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
+-- its tag is public.
+unwrap : Result Refusal a -> a
+unwrap result = resultOrPanic "derive_probe" result
+
+-- | The `info` of `n` bytes.
+infoOf : Int -> Bytes
+infoOf n = publicBytes (n + 10) n
+
+-- | The `info` lengths the probe runs.
+infoLengths : List Int
+infoLengths = [0, 13, 49, 55]
+
+-- | The sequence numbers the probe runs: 0, 1, 255, 2^32 and 2^62 - 1.
+sequences : List Int
+sequences = [0, 1, 255, 4294967296, 4611686018427387903]
+
+-- | The seeds of the explicit parts the probe runs through `explicitNonce`.
+explicitSeeds : List Int
+explicitSeeds = [5, 6]
+
+-- | The message lengths the probe runs through `mac` and `macCheck`.
+messageLengths : List Int
+messageLengths = [0, 32, 64]
+
+-- | The seeds of the peers whose shared secret goes into `extractWith`.
+sharedSeeds : List Int
+sharedSeeds = [4]
+
+-- | The taint of the first and last byte of `out`, then its hex declassified.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println
+    "out \{label} \{encode (B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) out)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | The label the probe prints for `stem` under `aead`: the stem itself for
+-- ChaCha20-Poly1305, with `gcm` before it for AES-128-GCM.
+labelOf : Aead -> String -> String
+labelOf ChaCha20Poly1305 stem = stem
+labelOf Aes128Gcm stem = "gcm\{stem}"
+
+-- | The expanders of the tainted `prk` over the `info` of `n` bytes.
+runInfo : Prk -> Prk -> Int -> <IO, FFI "c"> Unit
+runInfo prk publicPrk n =
+  let info = infoOf n
+  let nonce = unwrap (aeadNonceFromBytes (publicBytes 2 12))
+  reportBit
+    "prk.\{n}"
+    (prkCheck (expandPrk prk info) (unwrap (expand publicPrk info 32)))
+  each
+    (aead =>
+      report
+        "\{labelOf aead "key"}.\{n}"
+        (unwrap
+          (seal
+            (expandTrafficKey aead prk info)
+            nonce
+            (publicBytes 3 0)
+            (publicBytes 3 16))))
+    [ChaCha20Poly1305, Aes128Gcm]
+  reportBit
+    "iv.\{n}"
+    (ivCheck (expandIv prk info) (unwrap (expand publicPrk info 12)))
+  report "mac.\{n}" (mac (expandMacKey prk info) (publicBytes 4 32))
+
+-- | `seal` under a public key and the nonce of record `seq` under `iv`.
+runSequence : Prk -> Int -> <IO, FFI "c"> Unit
+runSequence prk seq =
+  let iv = expandIv prk (infoOf 13)
+  let nonce = unwrap (recordNonce iv seq)
+  each
+    (aead =>
+      let key =
+        unwrap (trafficKeyFromBytes aead (publicBytes 7 (keyLength aead)))
+      report
+        "\{labelOf aead "nonce"}.\{seq}"
+        (unwrap (seal key nonce (publicBytes 3 0) (publicBytes 8 16))))
+    [ChaCha20Poly1305, Aes128Gcm]
+
+-- | `seal` under a public AES-128-GCM key and the nonce `explicitNonce` makes
+-- of `iv` and the explicit part of `seed`.
+runExplicit : Prk -> Int -> <IO, FFI "c"> Unit
+runExplicit prk seed =
+  let iv = expandIv prk (infoOf 13)
+  let key = unwrap (trafficKeyFromBytes Aes128Gcm (publicBytes 7 16))
+  let nonce = unwrap (explicitNonce iv (publicBytes seed 8))
+  report
+    "explicit.\{seed}"
+    (unwrap (seal key nonce (publicBytes 3 0) (publicBytes 8 16)))
+
+-- | `mac` of the message of `m` bytes, then `macCheck` of the right tag and
+-- of the tag with its last byte changed.
+runMessage : Prk -> Prk -> Int -> <IO, FFI "c"> Unit
+runMessage prk publicPrk m =
+  let key = expandMacKey prk (infoOf 13)
+  let message = publicBytes (m + 20) m
+  let right = mac (expandMacKey publicPrk (infoOf 13)) message
+  report "tag.\{m}" (mac key message)
+  reportBit "ok.\{m}" (macCheck key message right)
+  reportBit "bad.\{m}" (macCheck key message (flipLast right))
+
+-- | The peer `u` of `seed`: the pattern with bit 255 clear.
+peerOf : Int -> Bytes
+peerOf seed =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i => if i == 31 then 0x35 else pattern seed i))
+
+-- | The verdict, the public share and `extractShared` of the shared secret of
+-- the tainted X25519 key share `secret` and the peer of `seed`, then the same
+-- for P-256 shares made from public bytes, whose only taint is the salt's.
+runShared : Prk -> Bytes -> Int -> <IO, FFI "c"> Unit
+runShared salt secret seed =
+  let key = unwrap (keyShareOf X25519 secret)
+  let secretValue = shared key (unwrap (peerShareOf X25519 (peerOf seed)))
+  reportBit "check.\{seed}" (sharedCheck secretValue)
+  report "pub.\{seed}" (publicShare key)
+  report
+    "shared.\{seed}"
+    (unwrap (expand (extractShared salt secretValue) (infoOf 13) 32))
+  let ours = unwrap (keyShareOf Secp256r1 (publicBytes (seed - 1) 64))
+  let theirs = unwrap (keyShareOf Secp256r1 (publicBytes seed 64))
+  let peer = unwrap (peerShareOf Secp256r1 (publicShare theirs))
+  let curveValue = shared ours peer
+  println "out check.p256.\{seed} \{sharedCheck curveValue}"
+  report
+    "p256shared.\{seed}"
+    (unwrap (expand (extractShared salt curveValue) (infoOf 13) 32))
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let prk = unwrap (prkFromBytes (secretBytes 1 32))
+  let publicPrk = unwrap (prkFromBytes (publicBytes 1 32))
+  each (runInfo prk publicPrk) infoLengths
+  each (runSequence prk) sequences
+  each (runExplicit prk) explicitSeeds
+  each (runMessage prk publicPrk) messageLengths
+  let salt = unwrap (prkFromBytes (secretBytes 2 32))
+  each (runShared salt (secretBytes 3 32)) sharedSeeds
+  report
+    "extract"
+    (unwrap (expand (extractWith salt (secretBytes 5 40)) (infoOf 13) 32))
+  println "gc \{ctGcCount 0 - gc0}"

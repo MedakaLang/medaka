@@ -1,0 +1,203 @@
+{- | The constant-time audit of `lib.aes_gcm` and `lib.ghash`, the `AES-GCM`
+   row.
+
+   The row audits `lib.aes_gcm` over `xcrypto/test/ct/aes_gcm_probe.mdk`, as
+   `lib.aes_gcm`, `lib.ghash`, `lib.aes`, `lib.words` and `u32`, at `O0` and
+   `O2`. The probe taints the key and the plaintext of `seal`, the key of
+   `tagCheck`, and the hash key, the data and the ciphertext of `ghash`, for
+   the lengths in `sealClasses` and `ghashClasses`. Both levels must be
+   clean, every taint line non-zero (the harness fails the audit otherwise),
+   the collector idle (`gc 0`), and the declassified outputs equal to the
+   library's in this process, the verdict bits being 1 and 0. `u64` is not
+   audited: every function of an audited module is a root of the division
+   arm, and `u64.decimal` divides by a non-literal radix; the `u64`
+   operations the modules call, `*` among them, are still judged as their
+   callees.
+
+   Three mutants follow, each made in a scratch copy of `xcrypto/` and
+   audited under the real probe: a tag comparison that returns at the first
+   differing byte (red at `O0` and `O2`), an `if` on a word of the GHASH
+   accumulator (red at `O0` in `step`), and GHASH by a table of 16 products
+   read at each nibble of the data, which gives the same bytes as the real
+   product, so no vector tells them apart (red at `O0` and `O2`). A branch
+   that `-O2` turns into a select is not seen at `O2`, which is why the
+   second is graded at `O0` alone.
+
+   The audit does not prove instruction timing: it finds a secret that
+   reaches a branch, an address or a division, and not an instruction whose
+   latency depends on its operands. `U64` `*` is such an instruction, and
+   the multiplier's timing is assumed, not shown.
+
+   Runs natively: the audit spawns the compiler, clang and valgrind, and the
+   interpreter binds no subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.aes_gcm.{gcmKeyFromBytes, gcmNonceFromBytes, seal}
+import lib.ghash.{ghash, hashKeyFromBytes}
+import lib.refusal.{Refusal}
+import test.{Expectation, expectAll, expectEqual}
+import test_process.{underRoot}
+import testkit.ct_audit.{Level(..), Probe(..)}
+import testkit.ct_rows.{
+  Auditor, mutantAudit, primitiveRow, redAudit, stdoutLines
+}
+import testkit.derive_fixtures.{bytes}
+
+gcmProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+gcmProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/aes_gcm_probe.mdk",
+  audited = ["lib.aes_gcm", "lib.ghash", "lib.aes", "lib.words", "u32"],
+}
+
+-- | The plaintext and data lengths `seal` and `tagCheck` run over, as pairs.
+sealClasses : List (Int, Int)
+sealClasses = flatMap (m => map (a => (m, a)) [0, 1, 17]) [0, 1, 16, 65, 130]
+
+-- | The lengths of data and of ciphertext `ghash` runs over, as pairs.
+ghashClasses : List (Int, Int)
+ghashClasses = [(0, 0), (1, 16), (17, 65), (16, 130)]
+
+{- | The `out` lines the probe prints for one plaintext length and data
+   length, computed in this process: the sealed bytes, then the bit 1 for the
+   unchanged sealed input and 0 for the one with its last byte changed. -}
+sealLines : (Int, Int) -> Result Refusal (List String)
+sealLines (m, a) = do
+  key <- gcmKeyFromBytes (bytes 1 16)
+  nonce <- gcmNonceFromBytes (bytes 2 12)
+  sealed <- seal key nonce (bytes (a + 5) a) (bytes (m + 7) m)
+  Ok [
+    "out seal.\{intToString m}.\{intToString a} \{encode sealed}",
+    "out ok.\{intToString m}.\{intToString a} 1",
+    "out bad.\{intToString m}.\{intToString a} 0",
+  ]
+
+-- | The `out` line the probe prints for one pair of lengths of `ghash`.
+ghashLine : (Int, Int) -> Result Refusal String
+ghashLine (a, c) = do
+  key <- hashKeyFromBytes (bytes 9 16)
+  Ok
+    "out ghash.\{intToString a}.\{intToString c} \{encode (ghash key (bytes (a + 11) a) (bytes (c + 13) c))}"
+
+-- | Every `out` line of the probe, in the order it prints them.
+gcmOut : Result Refusal (List String)
+gcmOut = do
+  sealed <- traverse sealLines sealClasses
+  hashed <- traverse ghashLine ghashClasses
+  Ok (flatMap identity sealed ++ hashed)
+
+-- | The taint lines: four for each pair of `sealClasses`, two for each of
+-- `ghashClasses`.
+taintLineCount : Int
+taintLineCount = 4 * length sealClasses + 2 * length ghashClasses
+
+{- | The probe ran `seal` over a tainted key and plaintext, `tagCheck` over a
+   tainted key for a good and a changed tag, and `ghash` over a tainted hash
+   key, data and ciphertext. Both levels are clean, every taint line is
+   non-zero, the collector did not run, and the declassified outputs equal
+   the library's. -}
+test "AES-GCM: seal, tagCheck and ghash over a tainted key and tainted data are clean at O0 and O2" =
+  primitiveRow "AES-GCM" (gcmProbe ()) gcmOut (Ok taintLineCount)
+
+-- # Mutants of the real modules
+
+-- | `mutantAudit` of the real probe with `edits` made in `path`.
+gcmMutant : String ->
+  List (String, String) ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+gcmMutant path edits grade =
+  mutantAudit
+    (gcmProbe ())
+    (filter (/= path) [
+      "lib/aes.mdk", "lib/ghash.mdk", "lib/aes_gcm.mdk", "lib/words.mdk",
+      "lib/refusal.mdk"
+    ])
+    Ok
+    path
+    edits
+    grade
+
+-- | A tag comparison that returns at the first differing byte, declared
+-- before `decrypt`.
+earlyCompare : String
+earlyCompare =
+  """earlyEqual : Bytes -> Bytes -> Int -> Int
+earlyEqual a b i =
+  if i == 16 then 1 else if a[i] == b[i] then earlyEqual a b (i + 1) else 0
+
+decrypt : GcmKey -> GcmNonce -> Bytes -> Option Bytes
+"""
+
+test "AES-GCM mutant: a tag comparison that returns at the first differing byte is red at O0 and O2" =
+  gcmMutant
+    "lib/aes_gcm.mdk"
+    [
+      (
+        "    Ok expected => equalBit expected (B.drop (size - tagLength) sealed)",
+        "    Ok expected => earlyEqual expected (B.drop (size - tagLength) sealed) 0",
+      ),
+      ("decrypt : GcmKey -> GcmNonce -> Bytes -> Option Bytes\n", earlyCompare),
+    ]
+    (audit => expectAll [
+      redAudit "the early-exit compare at O0" ["O0:", "lib.aes_gcm"] (audit O0),
+      redAudit "the early-exit compare at O2" ["O2:", "lib.aes_gcm"] (audit O2),
+    ])
+
+test "AES-GCM mutant: an if on a word of the GHASH accumulator is red at O0 in step" =
+  gcmMutant
+    "lib/ghash.mdk"
+    [
+      (
+        "  let y1 = xr y.y1 a\n",
+        "  let y1 = if U64.toIntTruncating (nd y.y1 1) == 1 then xr y.y1 a else xr y.y1 a\n",
+      ),
+    ]
+    (audit =>
+      redAudit
+        "the GHASH branch mutant at O0"
+        ["O0:", "in audited lib.ghash.step"]
+        (audit O0))
+
+-- | The product of two words by a table of the 16 products of `y` with a
+-- nibble, read at each nibble of `x`: the real product's value, by a read
+-- at an address the data decides.
+tableProduct : String
+tableProduct =
+  """bmul64 : U64 -> U64 -> U64
+bmul64 x y = nibbleProduct x y
+
+smallProduct : Int -> U64 -> U64
+smallProduct i y =
+  fold
+    (acc b =>
+      if bitAnd (shiftRight i b) 1 == 1 then xr acc (U64.shiftLeft y b) else acc)
+    0
+    [0..=3]
+
+nibbleProduct : U64 -> U64 -> U64
+nibbleProduct x y =
+  let table = arrayMakeWith 16 (i => smallProduct i y)
+  fold
+    (acc k =>
+      xr
+        acc
+        (U64.shiftLeft
+          table[U64.toIntTruncating (nd (U64.shiftRight x (4 * k)) 15)]
+          (4 * k)))
+    0
+    [0..=15]
+
+holesProduct : U64 -> U64 -> U64
+holesProduct x y =
+"""
+
+test "AES-GCM mutant: GHASH by a table of 16 products read at each nibble of the data is red at O0 and O2 and gives the real bytes" =
+  gcmMutant
+    "lib/ghash.mdk"
+    [("bmul64 : U64 -> U64 -> U64\nbmul64 x y =\n", tableProduct)]
+    (audit => expectAll [
+      redAudit "the nibble table at O0" ["O0:", "lib.ghash"] (audit O0),
+      redAudit "the nibble table at O2" ["O2:", "lib.ghash"] (audit O2),
+      expectEqual (mapErr display gcmOut) (stdoutLines "out " (audit O0)),
+    ])

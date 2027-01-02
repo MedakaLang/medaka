@@ -1,0 +1,189 @@
+{- | Drives a `lib.engine` engine over a transport, live or replayed, for the
+   tests of the `tls` project. The loop is `lib.drive`'s `driveUntil`, the
+   one the drivers of `tls/shell` run; this module adds the application's
+   inputs at their points.
+
+   A `Transport` is two functions: `out` sends bytes, and `inn` returns
+   some, an empty result being the end of the connection. `runEngine` sends
+   every `Transmit` of the engine, gives the application's `Input`s at the
+   points their `Cue`s name, and feeds each chunk the transport returns as
+   `Received`, until the engine closes or the transport ends. It returns the
+   engine, every output in order and every byte sent. Between two cues the
+   engine may receive `readBudget` of `lib.drive`'s default options; more is
+   an error.
+
+   `runOver` is the same loop over the two functions themselves, for a caller
+   that holds a socket: the loop never mentions the `Transport` type, whose
+   effect index the typechecker does not instantiate afresh at each use
+   (a module that uses it at one effect and runs another client at another
+   is refused).
+
+   An `Unsent` output (a `Send` or `UpdateKeys` given after the engine's own
+   close_notify) is kept among the run's outputs and sends nothing.
+
+   `replayTransport size stream` serves a recorded server stream in chunks
+   of `size` bytes (at least one) and sends nowhere: the run's record of the
+   bytes sent is what a replay compares. `replayFunctions` is its two
+   functions as plain pure functions. It reads no clock, socket or file, so
+   a replay is deterministic. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.drive.{
+  ConnectOptions(..),
+  Shown(..),
+  TlsError(..),
+  defaultConnectOptions,
+  driveUntil,
+  emitted,
+  emptyShown,
+  fed,
+  followedBy,
+  shownOutputs,
+  stepCell,
+}
+import lib.engine.{Engine, Input(..), Output(..)}
+
+-- | The two functions of a transport: send bytes, and receive some (empty
+-- at the end of the connection).
+public export data Transport (e : Effect) = Transport {
+  out : Bytes -> <e> Result String Unit,
+  inn : Unit -> <e> Result String Bytes,
+}
+
+-- | Where the application gives an input: before any byte is received, once
+-- the handshake is established, or once that many bytes have been delivered.
+public export data Point =
+  | AtStart
+  | OnEstablished
+  | OnDelivered Int
+  deriving (Eq, Debug)
+
+-- | An input the application gives at a point.
+public export data Cue = Cue { at : Point, input : Input } deriving (Eq, Debug)
+
+-- | What a run leaves: the engine, every output in order, every byte sent.
+public export data Run = Run {
+  engine : Engine,
+  outputs : List Output,
+  sent : Bytes,
+}
+
+-- | The chunk size of a replay unless a test names another: a record then
+-- straddles two chunks.
+export
+replayChunk : Int
+replayChunk = 97
+
+-- | Whether what was shown has reached a point.
+reached : Shown -> Point -> Bool
+reached _ AtStart = True
+reached shown OnEstablished = isSome shown.negotiation
+reached shown (OnDelivered n) = shown.deliveredLength >= n
+
+-- | Whether the first of `cues` is due once `shown` is shown.
+cueDue : List Cue -> Shown -> Bool
+cueDue [] _ = False
+cueDue (cue :: _) shown = reached shown cue.at
+
+-- | The bytes of the `Transmit` among outputs, if it is one.
+transmitted : Output -> Option Bytes
+transmitted (Transmit bytes) = Some bytes
+transmitted _ = None
+
+-- | The bytes of every `Transmit` among `outputs`, in order.
+export
+transmittedIn : List Output -> List Bytes
+transmittedIn outputs = filterMap transmitted outputs
+
+{- | Gives each cue when its point is reached, and between cues drives the
+   engine until the next is due, the engine closes or the transport ends. -}
+cued : (Input -> List Output) ->
+  (Bytes -> <e> Result TlsError Unit) ->
+  (Unit -> <e> Result TlsError Bytes) ->
+  List Cue ->
+  Shown ->
+  <e> Result TlsError Shown
+cued stepper send receive cues shown = go cues shown
+  where
+    go pending sofar =
+      if cueDue pending sofar then
+        given pending sofar
+      else if isSome sofar.fault || sofar.transportEnded then
+        Ok sofar
+      else do
+        let budget = defaultConnectOptions.readBudget
+        let due = later => cueDue pending (followedBy sofar later)
+        later <- driveUntil stepper send receive budget due
+        go pending (followedBy sofar later)
+    given [] sofar = Ok sofar
+    given (cue :: rest) sofar = do
+      next <- fed stepper send sofar cue.input
+      go rest next
+
+-- | The text of a run's failure: a transport's own text as it gave it.
+failureText : TlsError -> String
+failureText (TransportFailed why) = why
+failureText e = display e
+
+{- | The run of an engine and its first outputs, as `start` returns them,
+   over a transport given as its two functions, the application giving each
+   of `cues`, in order, at its point. -}
+export
+runOver : (Engine, List Output) ->
+  List Cue ->
+  (Bytes -> <e> Result String Unit) ->
+  (Unit -> <e> Result String Bytes) ->
+  <e> Result String Run
+runOver (engine, first) cues send receive =
+  let cell = Ref engine
+  let transmit = bytes => mapErr TransportFailed (send bytes)
+  let take = _ => mapErr TransportFailed (receive ())
+  let ran = do
+    opened <- emitted transmit emptyShown first
+    cued (stepCell cell) transmit take cues opened
+  match ran
+    Err e => Err (failureText e)
+    Ok shown =>
+      let outputs = shownOutputs shown
+      Ok Run {
+        engine = !cell,
+        outputs = outputs,
+        sent = B.concat (filterMap transmitted outputs),
+      }
+
+{- | `runOver` over a `Transport`. -}
+export
+runEngine : (Engine, List Output) ->
+  List Cue ->
+  Transport e ->
+  <e> Result String Run
+runEngine started cues (Transport { out = send, inn = receive }) =
+  runOver started cues send receive
+
+{- | The two functions of `replayTransport` as plain pure functions: a send
+   that sends nowhere, and a receive that serves `stream` in chunks of `size`
+   bytes (one at least), an empty result at its end. For a client written
+   over two functions rather than a `Transport`. -}
+export
+replayFunctions : Int ->
+  Bytes ->
+  (Bytes -> Result String Unit, Unit -> Result String Bytes)
+replayFunctions size stream =
+  let at = Ref 0
+  let width = max 1 size
+  (
+    _ => Ok (),
+    _ =>
+      let from = !at
+      let to = min (B.length stream) (from + width)
+      at := to
+      Ok (B.sliceClamped from to stream),
+  )
+
+-- | A transport that serves `stream` in chunks of `size` bytes (one at
+-- least) and sends nowhere.
+export
+replayTransport : Int -> Bytes -> Transport e
+replayTransport size stream =
+  let (send, receive) = replayFunctions size stream
+  Transport { out = send, inn = receive }

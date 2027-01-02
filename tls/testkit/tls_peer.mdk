@@ -1,0 +1,54 @@
+{- | The TLS peer of `tls_peer.py` for a test of a client that must control
+   every byte it writes, run through the bracket of `testkit.openssl_server`.
+
+   `withPeer words body` makes a test authority in a scratch directory
+   (`testkit.authority`), starts the peer with the mode and arguments `words`
+   (the modes are in the docstring of `tls_peer.py`), runs `body` with the
+   port it prints and a store that trusts the authority's root, and stops the
+   peer. The result is `body`'s value and what the peer left: its output is
+   in `stdout`. The directory is removed after it, and a directory that
+   cannot be removed is an `Err`.
+
+   `python3` missing is an `Err` that names the tool: the live test fails, it
+   never skips. -}
+import io.{runVerb}
+import test_process.{scratchDir, underRoot}
+import x509.lib.trust.{TrustStore}
+import testkit.authority.{LeafKey(..), makeAuthority}
+import testkit.live.{storeAt}
+import testkit.openssl_server.{Launch(..), Launched, withLaunch}
+
+-- | The seconds the peer has to exit by itself once a row is done.
+peerExitSeconds : Int
+peerExitSeconds = 20
+
+-- | The launch of the peer in `dir` with the mode and arguments `words`.
+export
+peerLaunch : String -> List String -> <Env "MEDAKA_ROOT"> Launch
+peerLaunch dir words = Launch {
+  peerName = "the Python TLS peer",
+  toolName = "python3",
+  arguments = ["-I", underRoot "tls/testkit/tls_peer.py", dir] ++ words,
+  workDir = dir,
+  holdsStdin = False,
+  waitSeconds = Some peerExitSeconds,
+  logPath = Some "\{dir}/keylog.txt",
+}
+
+{- | `body` over the port of the peer run with `words` and a store that trusts
+   its root, in a scratch directory removed after it; and what the peer
+   left. -}
+export
+withPeer : List String ->
+  (Int -> TrustStore -> <e> Result String a) ->
+  <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Trust "custom" | e> Result String (Launched a)
+withPeer words body = do
+  dir <- scratchDir ()
+  let ran = do
+    _ <- makeAuthority dir EcLeaf
+    store <- storeAt "\{dir}/root.pem"
+    withLaunch (peerLaunch dir words) (port => body port store)
+  match (ran, runVerb "rm" ["-rf", dir])
+    (_, Ok (0, _, _)) => ran
+    (Err why, _) => Err "\{why}; and \{dir} could not be removed"
+    (Ok _, _) => Err "\{dir} could not be removed"

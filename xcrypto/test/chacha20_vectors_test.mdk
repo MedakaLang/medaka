@@ -1,0 +1,200 @@
+{- | `lib.chacha20` against the vendored Wycheproof `chacha20_poly1305_test.json`.
+
+   RFC 8439 § 2.8 makes the AEAD ciphertext `msg` xored with the ChaCha20
+   keystream that starts at block 1, so for every `valid` case the `ct`
+   field is a known answer for `encrypt key nonce 1 msg`, with no vector byte
+   typed here (the suite's `Ktv` cases are the RFC's own vector). Every
+   `valid` case has a 96-bit nonce. The invalid cases concern the tag and the
+   nonce size, which are the AEAD's, so they are counted here and not graded.
+   The counts are asserted beside the findings, so a suite that loads empty
+   or loses a group cannot pass. The last test is the must-refuse fixture
+   for `Key` and `Nonce`: `==`, `debug`, interpolation and `hash` of either
+   fail `medaka check`. It and the loader read files and spawn `medaka`, so
+   the file runs natively. -}
+import bytes as B
+import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
+import lib.refusal.{Refusal(..)}
+import test.{expectAll, expectEqual, expectNoFindings}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import u32 as U32
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  aeadSuite,
+  countsOf,
+  entriesOf,
+  flaggedCount,
+  gradeRows,
+  gradeWith96BitNonce,
+  hexField,
+  inClass,
+  loadCases,
+  pattern,
+  validCases,
+  zeros,
+}
+
+-- | The finding for `c`, or none when `encrypt` from counter 1 gives its `ct`.
+gradeValid : Case -> Result String (List String)
+gradeValid c = do
+  let at = "tcId \{intToString c.tcId}"
+  key <- andThen (hexField "key" c.fields) (b =>
+    mapErr display (keyFromBytes b))
+  nonce <- andThen (hexField "iv" c.fields) (b =>
+    mapErr display (nonceFromBytes b))
+  msg <- hexField "msg" c.fields
+  ct <- hexField "ct" c.fields
+  out <- mapErr display (encrypt key nonce 1 msg)
+  Ok (if out == ct then [] else ["\{at}: ciphertext differs from ct"])
+
+test "every valid case of chacha20_poly1305_test.json: ct is msg xor the keystream from counter 1" =
+  let rows = loadCases aeadSuite
+  expectAll [
+    expectEqual
+      (Ok Counts { total = 325, valid = 256, acceptable = 0, invalid = 69 })
+      (map countsOf rows),
+    expectEqual (Ok 256) (map (rs => length (validCases rs)) rows),
+    expectNoFindings
+      "chacha20 vectors"
+      (andThen rows (gradeRows (gradeWith96BitNonce gradeValid))),
+  ]
+
+{- | How the valid cases cross: by `msg` length class (0, 1 to 63, exactly
+   one block, past one block) and by flag (a case can carry several, and the
+   flagged counts overlap the classes). A class or flag with no case would
+   make the grade above vacuous for it. -}
+test "the valid cases cross by message length class and by flag" =
+  let entries = andThen (loadCases aeadSuite) (entriesOf "msg")
+  expectAll [
+    expectEqual
+      (Ok [2, 111, 29, 114])
+      (map
+        (es => [
+          inClass 0 0 es,
+          inClass 1 63 es,
+          inClass 64 64 es,
+          inClass 65 100000 es,
+        ])
+        entries),
+    expectEqual
+      (Ok [120, 1, 24])
+      (map
+        (es => [
+          flaggedCount "Pseudorandom" es,
+          flaggedCount "Ktv" es,
+          flaggedCount "EdgeCaseCiphertext" es,
+        ])
+        entries),
+  ]
+
+-- | The length of the keystream block `block` gives from a key of `k` bytes and a nonce of `n` bytes.
+lengthWith : Int -> Int -> Result Refusal Int
+lengthWith k n = do
+  key <- keyFromBytes (pattern 1 k)
+  nonce <- nonceFromBytes (pattern 2 n)
+  Ok (B.length (block key nonce 0))
+
+test "a key of 32 bytes and a nonce of 12 are the only ones accepted" = expectAll
+  [
+    expectEqual (Ok 64) (lengthWith 32 12),
+    expectEqual (Err (WrongLength "chacha20 key" 32 31)) (lengthWith 31 12),
+    expectEqual (Err (WrongLength "chacha20 key" 32 33)) (lengthWith 33 12),
+    expectEqual (Err (WrongLength "chacha20 key" 32 0)) (lengthWith 0 12),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 11)) (lengthWith 32 11),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 13)) (lengthWith 32 13),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 8)) (lengthWith 32 8),
+  ]
+
+-- | `encrypt` from `counter` of `n` message bytes, reduced to its length.
+encryptedLength : Int -> Int -> Result Refusal Int
+encryptedLength counter n = do
+  key <- keyFromBytes (pattern 1 32)
+  nonce <- nonceFromBytes (pattern 2 12)
+  out <- encrypt key nonce (U32.truncate counter) (pattern 3 n)
+  Ok (B.length out)
+
+{- | The counter is 32 bits: the last block, 4294967295, is the last one
+   `encrypt` may reach. -}
+test "encrypt refuses a message that runs past block 4294967295" = expectAll [
+  expectEqual (Ok 64) (encryptedLength 4294967295 64),
+  expectEqual (Ok 0) (encryptedLength 4294967295 0),
+  expectEqual
+    (Err (CounterExhausted 4294967295 2))
+    (encryptedLength 4294967295 65),
+  expectEqual (Ok 129) (encryptedLength 4294967293 129),
+  expectEqual
+    (Err (CounterExhausted 4294967293 4))
+    (encryptedLength 4294967293 193),
+]
+
+{- | `encrypt` of a message of zeros is the keystream itself, block after
+   block: this holds the block counter's step and the truncation to the
+   message length without a vector. -}
+test "encrypt of zeros is the keystream of consecutive blocks, cut to the message" =
+  let stream = do
+    key <- keyFromBytes (pattern 1 32)
+    nonce <- nonceFromBytes (pattern 2 12)
+    out <- encrypt key nonce 5 (zeros 150)
+    Ok (
+      out,
+      B.take
+        150
+        (B.concat [block key nonce 5, block key nonce 6, block key nonce 7]),
+    )
+  expectEqual (map fst stream) (map snd stream)
+
+-- # A `Key` and a `Nonce` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of the types that must be refused: `==`, `debug`, interpolation and `hash`.
+misuseSource : String
+misuseSource =
+  r"""import lib.chacha20.{Key, Nonce}
+
+sameKey : Key -> Key -> Bool
+sameKey k l = k == l
+
+shownKey : Key -> String
+shownKey k = debug k
+
+interpolatedKey : Key -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : Key -> Int
+hashedKey k = hash k
+
+sameNonce : Nonce -> Nonce -> Bool
+sameNonce k l = k == l
+
+shownNonce : Nonce -> String
+shownNonce k = debug k
+
+interpolatedNonce : Nonce -> String
+interpolatedNonce k = "\{k}"
+
+hashedNonce : Nonce -> Int
+hashedNonce k = hash k
+"""
+
+-- | The one use `lib.chacha20` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.chacha20.{block, keyFromBytes, nonceFromBytes}
+import lib.refusal.{Refusal}
+
+stream : Bytes -> Bytes -> Result Refusal Bytes
+stream k n = do
+  key <- keyFromBytes k
+  nonce <- nonceFromBytes n
+  Ok (block key nonce 0)
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "chacha20",
+    deps = ["words", "refusal"],
+    types = ["Key", "Nonce"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

@@ -1,0 +1,94 @@
+{
+  "client": "openssl s_client -connect 127.0.0.1:<port> -msg -servername localhost -no_ticket -groups X25519 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -cipher ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305",
+  "openssl": "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)",
+  "rows": [
+    {
+      "name": "baseline: a well-formed flight (the client then sends its key exchange)",
+      "verdict": "client_flight"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerHello whose random ends in the TLS 1.3 downgrade sentinel",
+      "verdict": "alert"
+    },
+    {
+      "alert": "protocol_version",
+      "level": "fatal",
+      "name": "a ServerHello with legacy_version 0x0302",
+      "verdict": "alert"
+    },
+    {
+      "alert": "handshake_failure",
+      "level": "fatal",
+      "name": "a ServerHello without renegotiation_info",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerHello with a non-empty renegotiation_info",
+      "verdict": "alert"
+    },
+    {
+      "name": "a ServerHello without extended_master_secret",
+      "verdict": "client_flight"
+    },
+    {
+      "name": "a ServerHello that echoes the session id of the ClientHello",
+      "verdict": "client_flight"
+    },
+    {
+      "alert": "unsupported_extension",
+      "level": "fatal",
+      "name": "a ServerHello with a session_ticket extension, not offered",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerHello with compression method 1",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerHello of a TLS 1.3 suite (0x1303) without supported_versions",
+      "verdict": "alert"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "a change_cipher_spec after the ServerHello",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange of an explicit curve (curve_type 1)",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange signed with an ECDSA scheme under an RSA certificate",
+      "verdict": "alert"
+    },
+    {
+      "name": "a HelloRequest after the ServerHello",
+      "verdict": "client_flight"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "a CertificateStatus after the Certificate, status_request not offered",
+      "verdict": "alert"
+    }
+  ]
+}

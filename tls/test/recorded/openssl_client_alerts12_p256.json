@@ -1,0 +1,54 @@
+{
+  "client": "openssl s_client -connect 127.0.0.1:<port> -msg -servername localhost -no_ticket -groups X25519:P-256 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -cipher ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305",
+  "openssl": "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)",
+  "rows": [
+    {
+      "name": "baseline: a well-formed flight naming secp256r1 (the client then sends its key exchange)",
+      "verdict": "client_flight"
+    },
+    {
+      "name": "a ServerKeyExchange naming secp256r1 with a point compressed: 02 or 03 and X, 33 bytes",
+      "verdict": "client_flight"
+    },
+    {
+      "name": "a ServerKeyExchange naming secp256r1 with a point hybrid: 06 or 07, X and Y, 65 bytes",
+      "verdict": "client_flight"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1 with a point off the curve: the last byte of Y changed",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1 with a point of 64 bytes: X and Y without the 04",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1 with a point of 66 bytes: a zero byte after Y",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1 with a point with X = p",
+      "verdict": "alert"
+    },
+    {
+      "alert": "internal_error",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp256r1 with a point the single byte 00",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "a ServerKeyExchange naming secp384r1, not listed",
+      "verdict": "alert"
+    }
+  ]
+}

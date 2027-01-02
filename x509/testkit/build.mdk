@@ -1,0 +1,426 @@
+{- | A DER and OID builder for the tests of the x509 project.
+
+   It writes the bytes a reader is graded against, so it imports no module of
+   `x509/lib`: what it builds is never produced by the code it checks. It
+   takes the stdlib and, for the minimal length field and the bytes of a
+   list, `xcrypto.testkit.wycheproof`. Every function builds one TLV or one
+   structure of RFC 5280, from parts the caller chose, and builds no
+   signature: a test starts from a vendored key's parts, or from a public
+   byte pattern, and rebuilds the structure with a part changed.
+
+   Lengths are the minimal definite form. An OBJECT IDENTIFIER is built from
+   its arcs here, by its own base-128 encoder, so the OIDs a reader holds as
+   constants are held against this encoder and against the OIDs inside the
+   vendored keys. -}
+import array as A
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import list.{drop, reverse}
+import xcrypto.testkit.wycheproof.{asBytes, lenField, pattern}
+
+-- # TLVs
+
+-- | The minimal DER length field of `n` (X.690 § 10.1).
+export
+lengthField : Int -> Bytes
+lengthField n = asBytes (lenField n)
+
+-- | An element: the identifier byte `tag`, the minimal length of `content`, and `content`.
+export
+tlv : Int -> Bytes -> Bytes
+tlv tag content =
+  B.concat [asBytes [tag], lengthField (B.length content), content]
+
+-- | A SEQUENCE of `parts`, each already an element.
+export
+sequenceOf : List Bytes -> Bytes
+sequenceOf parts = tlv 0x30 (B.concat parts)
+
+-- | An INTEGER whose content is exactly `content`, with no minimality fix-up.
+export
+integerOf : Bytes -> Bytes
+integerOf content = tlv 0x02 content
+
+-- | The index of the first byte of `raw` from `i` that is not zero, else its length.
+firstNonZero : Array Int -> Int -> Int
+firstNonZero raw i =
+  if i >= arrayLength raw || raw[i] /= 0 then i else firstNonZero raw (i + 1)
+
+{- | A non-negative INTEGER from its big-endian magnitude: leading zero bytes
+   dropped, and one zero byte added when the top bit would read as a sign; no
+   magnitude is zero. -}
+export
+unsignedInteger : Bytes -> Bytes
+unsignedInteger magnitude =
+  let raw = B.toArray magnitude
+  let skip = firstNonZero raw 0
+  let digits =
+    B.fromArrayAssumeByteDomain (A.sliceClamped skip (arrayLength raw) raw)
+  if skip == arrayLength raw then
+    integerOf (asBytes [0])
+  else if raw[skip] >= 0x80 then
+    integerOf (B.concat [asBytes [0], digits])
+  else
+    integerOf digits
+
+-- | A BIT STRING of `bytes` with `unused` unused bits in the last byte, not checked.
+export
+bitStringUnused : Int -> Bytes -> Bytes
+bitStringUnused unused bytes = tlv 0x03 (B.concat [asBytes [unused], bytes])
+
+-- | A BIT STRING of `bytes` with no unused bits.
+export
+bitStringOf : Bytes -> Bytes
+bitStringOf bytes = bitStringUnused 0 bytes
+
+-- | An OCTET STRING of `bytes`.
+export
+octetStringOf : Bytes -> Bytes
+octetStringOf bytes = tlv 0x04 bytes
+
+-- | NULL.
+export
+nullOf : Bytes
+nullOf = tlv 0x05 (asBytes [])
+
+-- # OBJECT IDENTIFIER
+
+-- | The base-128 bytes of `n`, most significant first, every byte but the last with its top bit set.
+base128 : Int -> List Int
+base128 n = reverse (low n :: highs (n / 128))
+  where
+    low m = m % 128
+    highs m = if m == 0 then [] else m % 128 + 128 :: highs (m / 128)
+
+-- | The content of the OBJECT IDENTIFIER of `arcs`, `None` when no OID has them.
+export
+oidContent : List Int -> Option Bytes
+oidContent (first :: second :: rest) =
+  if first < 0 || first > 2 || second < 0 || first < 2 && second >= 40 then
+    None
+  else if any (< 0) rest then
+    None
+  else
+    Some (asBytes (flatMap base128 (first * 40 + second :: rest)))
+oidContent _ = None
+
+-- | The OBJECT IDENTIFIER element of `arcs`.
+export
+oidOf : List Int -> Option Bytes
+oidOf arcs = map (tlv 0x06) (oidContent arcs)
+
+-- | The OBJECT IDENTIFIER element of `arcs`, or why no OID has them.
+export
+oidChecked : List Int -> Result String Bytes
+oidChecked arcs = match oidOf arcs
+  None => Err "no OBJECT IDENTIFIER has the arcs \{debug arcs}"
+  Some element => Ok element
+
+{- | The OBJECT IDENTIFIER element of `arcs`, for a test that types its arcs:
+   arcs that no OID has are a fault of the test, which stops. -}
+export
+oidElement : List Int -> Bytes
+oidElement arcs = match oidChecked arcs
+  Err why => panic why
+  Ok element => element
+
+-- | The arcs of the basicConstraints extension (RFC 5280 § 4.2.1.9).
+export
+basicConstraintsArcs : List Int
+basicConstraintsArcs = [2, 5, 29, 19]
+
+-- | The arcs of the keyUsage extension (RFC 5280 § 4.2.1.3).
+export
+keyUsageArcs : List Int
+keyUsageArcs = [2, 5, 29, 15]
+
+-- | The arcs of the subjectAltName extension (RFC 5280 § 4.2.1.6).
+export
+subjectAltNameArcs : List Int
+subjectAltNameArcs = [2, 5, 29, 17]
+
+-- # Structures
+
+{- | An AlgorithmIdentifier: `oid` (an OBJECT IDENTIFIER element) and, when
+   given, `parameters` (one element). -}
+export
+algorithmIdentifierOf : Bytes -> Option Bytes -> Bytes
+algorithmIdentifierOf oid parameters = sequenceOf (oid :: toList parameters)
+
+-- | An AlgorithmIdentifier of the OID of `arcs` and, when given, `parameters`.
+export
+identifierOf : List Int -> Option Bytes -> Bytes
+identifierOf arcs parameters =
+  algorithmIdentifierOf (oidElement arcs) parameters
+
+{- | An RSAPublicKey: the unsigned INTEGERs of the modulus and the exponent,
+   given as big-endian magnitudes. -}
+export
+rsaPublicKey : Bytes -> Bytes -> Bytes
+rsaPublicKey modulus exponent =
+  sequenceOf [unsignedInteger modulus, unsignedInteger exponent]
+
+-- | A SubjectPublicKeyInfo: an AlgorithmIdentifier element and the BIT STRING of `key`.
+export
+subjectPublicKeyInfo : Bytes -> Bytes -> Bytes
+subjectPublicKeyInfo algorithm key = sequenceOf [algorithm, bitStringOf key]
+
+-- # Names, times and extensions
+
+-- | A BOOLEAN of `b`: `ff` for True, `00` for False.
+export
+booleanOf : Bool -> Bytes
+booleanOf b = tlv 0x01 (asBytes [if b then 0xff else 0])
+
+-- | A BOOLEAN whose one content byte is exactly `content`, with no fix-up.
+export
+booleanByte : Int -> Bytes
+booleanByte content = tlv 0x01 (asBytes [content])
+
+-- | An AttributeTypeAndValue from its OID element and its value element.
+export
+attributeOf : Bytes -> Bytes -> Bytes
+attributeOf typeOid value = sequenceOf [typeOid, value]
+
+-- | An RDN, a SET of the given attributes in the given order.
+export
+rdnOf : List Bytes -> Bytes
+rdnOf attributes = tlv 0x31 (B.concat attributes)
+
+-- | A Name, a SEQUENCE of the given RDNs.
+export
+nameOf : List Bytes -> Bytes
+nameOf rdns = sequenceOf rdns
+
+-- | A UTCTime element with the text `text` as its content.
+export
+utcTimeOf : String -> Bytes
+utcTimeOf text = tlv 0x17 (encodeUtf8 text)
+
+-- | A GeneralizedTime element with the text `text` as its content.
+export
+generalizedTimeOf : String -> Bytes
+generalizedTimeOf text = tlv 0x18 (encodeUtf8 text)
+
+-- | A Validity from its two time elements.
+export
+validityOf : Bytes -> Bytes -> Bytes
+validityOf notBefore notAfter = sequenceOf [notBefore, notAfter]
+
+-- | The `[0]` EXPLICIT version field holding INTEGER `n`, for `n` from 0 to 127.
+export
+versionOf : Int -> Bytes
+versionOf n = tlv 0xa0 (integerOf (asBytes [n]))
+
+{- | An Extension from its OID element, its BOOLEAN element when given, and
+   the bytes its OCTET STRING holds. -}
+export
+extensionOf : Bytes -> Option Bytes -> Bytes -> Bytes
+extensionOf extnId critical value =
+  sequenceOf (extnId :: toList critical ++ [octetStringOf value])
+
+-- | The `[3]` EXPLICIT field holding a SEQUENCE of the given Extension elements.
+export
+extensionsOf : List Bytes -> Bytes
+extensionsOf extensions = tlv 0xa3 (sequenceOf extensions)
+
+-- # GeneralNames and the values of extensions
+
+{- | An otherName: the OBJECT IDENTIFIER element `typeId`, then `value` (one
+   element of any type) inside the `[0]` EXPLICIT that RFC 5280 § 4.2.1.6 gives it. -}
+export
+otherNameOf : Bytes -> Bytes -> Bytes
+otherNameOf typeId value = tlv 0xa0 (B.concat [typeId, tlv 0xa0 value])
+
+-- | An rfc822Name, `[1]`, holding the UTF-8 bytes of `text`.
+export
+rfc822NameOf : String -> Bytes
+rfc822NameOf text = tlv 0x81 (encodeUtf8 text)
+
+-- | A dNSName, `[2]`, holding the UTF-8 bytes of `text`.
+export
+dnsNameOf : String -> Bytes
+dnsNameOf text = tlv 0x82 (encodeUtf8 text)
+
+-- | An x400Address, `[3]`, whose content is the given elements.
+export
+x400AddressOf : List Bytes -> Bytes
+x400AddressOf parts = tlv 0xa3 (B.concat parts)
+
+-- | A directoryName, `[4]` EXPLICIT, holding the Name element `name`.
+export
+directoryNameOf : Bytes -> Bytes
+directoryNameOf name = tlv 0xa4 name
+
+-- | An ediPartyName, `[5]`, whose content is the given elements.
+export
+ediPartyNameOf : List Bytes -> Bytes
+ediPartyNameOf parts = tlv 0xa5 (B.concat parts)
+
+-- | A uniformResourceIdentifier, `[6]`, holding the UTF-8 bytes of `text`.
+export
+uriNameOf : String -> Bytes
+uriNameOf text = tlv 0x86 (encodeUtf8 text)
+
+-- | An iPAddress, `[7]`, holding exactly `octets`.
+export
+ipNameOf : Bytes -> Bytes
+ipNameOf octets = tlv 0x87 octets
+
+-- | A registeredID, `[8]`, holding the content `oid` of an OBJECT IDENTIFIER.
+export
+registeredIdOf : Bytes -> Bytes
+registeredIdOf oid = tlv 0x88 oid
+
+{- | A GeneralSubtree: the base GeneralName element, and the content of a
+   `[0]` minimum and a `[1]` maximum when given, each of one byte. -}
+export
+subtreeOf : Bytes -> Option Int -> Option Int -> Bytes
+subtreeOf base lower upper =
+  sequenceOf
+    ([base]
+      ++ toList (map (n => tlv 0x80 (asBytes [n])) lower)
+      ++ toList (map (n => tlv 0x81 (asBytes [n])) upper))
+
+-- | An INTEGER of the one byte `n`, for `n` from -128 to 127.
+export
+smallIntegerOf : Int -> Bytes
+smallIntegerOf n = integerOf (asBytes [bitAnd n 0xff])
+
+{- | A basicConstraints value: the cA BOOLEAN and the pathLenConstraint
+   INTEGER, each only when given. -}
+export
+basicConstraintsValueOf : Option Bool -> Option Int -> Bytes
+basicConstraintsValueOf isCa pathLen =
+  sequenceOf
+    (toList (map booleanOf isCa) ++ toList (map smallIntegerOf pathLen))
+
+-- | The byte of a BIT STRING that holds the bits among `bits` whose index is in byte `j`.
+bitsByte : List Int -> Int -> Int
+bitsByte bits j =
+  fold
+    bitOr
+    0
+    (map (i => shiftRight 0x80 (i % 8)) (filter (i => i / 8 == j) bits))
+
+{- | A keyUsage value whose BIT STRING has the bits with the indices `bits` set
+   (0 is digitalSignature), in the fewest bytes and with the last byte's unused
+   bits counted; no bit is the empty BIT STRING. -}
+export
+keyUsageValueOf : List Int -> Bytes
+keyUsageValueOf bits = match maximum bits
+  None => bitStringOf (asBytes [])
+  Some top =>
+    bitStringUnused (7 - top % 8) (asBytes (map (bitsByte bits) [0..=top / 8]))
+
+-- | An extendedKeyUsage value: a SEQUENCE of the OBJECT IDENTIFIERs of the given arcs.
+export
+extendedKeyUsageValueOf : List (List Int) -> Bytes
+extendedKeyUsageValueOf purposes = sequenceOf (map oidElement purposes)
+
+-- | A subjectAltName value: a SEQUENCE of the given GeneralName elements.
+export
+subjectAltNameValueOf : List Bytes -> Bytes
+subjectAltNameValueOf names = sequenceOf names
+
+{- | A nameConstraints value: the subtree elements of `[0]` permitted and `[1]`
+   excluded, each field only when given (`Some []` is an empty field). -}
+export
+nameConstraintsValueOf : Option (List Bytes) -> Option (List Bytes) -> Bytes
+nameConstraintsValueOf permitted excluded =
+  sequenceOf
+    (toList (map (subtrees => tlv 0xa0 (B.concat subtrees)) permitted)
+      ++ toList (map (subtrees => tlv 0xa1 (B.concat subtrees)) excluded))
+
+-- # Certificates
+
+{- | The fields of a TBSCertificate, each already an element, in RFC 5280's
+   order; `trailer` holds what follows the key (unique identifiers, the
+   extensions field, or stray bytes), as given. -}
+public export data TbsParts = TbsParts {
+  version : Bytes,
+  serial : Bytes,
+  signature : Bytes,
+  issuer : Bytes,
+  validity : Bytes,
+  subject : Bytes,
+  publicKey : Bytes,
+  trailer : List Bytes,
+}
+
+-- | The TBSCertificate SEQUENCE of `parts`.
+export
+tbsOf : TbsParts -> Bytes
+tbsOf p =
+  sequenceOf
+    ([
+        p.version,
+        p.serial,
+        p.signature,
+        p.issuer,
+        p.validity,
+        p.subject,
+        p.publicKey,
+      ]
+      ++ p.trailer)
+
+{- | A Certificate from its TBSCertificate element, its signatureAlgorithm
+   element and its signatureValue element. -}
+export
+certificateOf : Bytes -> Bytes -> Bytes -> Bytes
+certificateOf tbs algorithm signature = sequenceOf [tbs, algorithm, signature]
+
+-- | A SubjectPublicKeyInfo of an uncompressed-looking P-256 point from a public pattern.
+export
+publicKeyPattern : Bytes
+publicKeyPattern =
+  subjectPublicKeyInfo
+    (identifierOf
+      [1, 2, 840, 10045, 2, 1]
+      (Some (oidElement [1, 2, 840, 10045, 3, 1, 7])))
+    (B.concat [asBytes [4], pattern 5 64])
+
+{- | A v3 certificate of fixed fields under ecdsa-with-SHA256, with a
+   public-pattern signature that nothing verifies, holding the given Extension
+   elements; none is a certificate with no `[3]` field. -}
+export
+plainCertificateOf : List Bytes -> Bytes
+plainCertificateOf extensions =
+  let algorithm = identifierOf [1, 2, 840, 10045, 4, 3, 2] None
+  let name = nameOf [
+    rdnOf [
+      attributeOf (oidElement [2, 5, 4, 3]) (tlv 0x0c (encodeUtf8 "plain")),
+    ],
+  ]
+  let validity =
+    validityOf (utcTimeOf "250101000000Z") (generalizedTimeOf "20500601120000Z")
+  let trailer = match extensions
+    [] => []
+    _ => [extensionsOf extensions]
+  certificateOf
+    (tbsOf TbsParts {
+      version = versionOf 2,
+      serial = integerOf (asBytes [1]),
+      signature = algorithm,
+      issuer = name,
+      validity = validity,
+      subject = name,
+      publicKey = publicKeyPattern,
+      trailer = trailer,
+    })
+    algorithm
+    (bitStringOf (pattern 11 64))
+
+-- | The sizes of nested SEQUENCEs, outermost first, with one more around the head.
+grow : List Int -> List Int
+grow (s :: rest) = s + 1 + length (lenField s) :: s :: rest
+grow [] = [2]
+
+{- | `depth` SEQUENCEs, each the only element of the one around it, the
+   innermost empty: built from the sizes, so its cost is linear in `depth`. -}
+export
+nestedSequences : Int -> Bytes
+nestedSequences depth =
+  let sizes = fold (acc _ => grow acc) [2] [1..=depth - 1]
+  let headers = flatMap (s => 0x30 :: lenField s) (drop 1 sizes)
+  asBytes (headers ++ [0x30, 0])

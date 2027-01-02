@@ -1,0 +1,101 @@
+{- | The constant-time probe for `lib.field25519`, run by
+   `xcrypto/test/constant_time_x25519_test.mdk` under `testkit.ct_audit`.
+
+   Every element is the encoding of a public pattern computed here, tainted
+   byte by byte with `ctTaint`: one below `p`, one in `[p, 2^255)` (`p + 5`),
+   one with bit 255 set, and zero. It calls each export directly: `fromBytes`
+   and `toBytes` on the three encodings; `add`, `sub` and `mul`, with an
+   `add` result as an operand of `sub` and of `mul`; `square`; `mulSmall` by
+   121665; `invert` of zero and of a non-zero element; and `cswap` under a
+   tainted mask of 0 and of all ones. For each result it prints
+   `taint <label>.first <vbits>` and `taint <label>.last <vbits>` of its
+   encoding, then `out <label> <hex>` of a declassified copy. At the end it
+   prints `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.field25519.{
+  add,
+  cswap,
+  fromBytes,
+  invert,
+  mul,
+  mulSmall,
+  square,
+  sub,
+  toBytes,
+}
+import u64 as U64
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (13 + 59 * seed + 23 * i) % 256
+
+-- | `bytes` with the low byte of every element marked undefined.
+taintedBytes : Bytes -> <FFI "c"> Bytes
+taintedBytes bytes = B.map (b => U8.truncate (ctTaint (U8.toInt b))) bytes
+
+-- | 32 tainted bytes: 31 of the pattern for `seed`, then `top`.
+tainted : Int -> Int -> <FFI "c"> Bytes
+tainted seed top =
+  taintedBytes
+    (B.fromArrayAssumeByteDomain
+      (arrayMakeWith 32 (i => if i == 31 then top else pattern seed i)))
+
+-- | The tainted encoding of `p + k`, for `k` below 19: `0xed + k`, thirty
+-- bytes `0xff`, then `0x7f`.
+taintedPastP : Int -> <FFI "c"> Bytes
+taintedPastP k =
+  taintedBytes
+    (B.fromArrayAssumeByteDomain
+      (arrayMakeWith 32 (i =>
+        if i == 0 then 0xed + k else if i == 31 then 0x7f else 0xff)))
+
+-- | A tainted mask: 0 for `bit` 0, all ones for `bit` 1.
+taintedMask : Int -> <FFI "c"> U64
+taintedMask bit = 0 - U64.bitAnd (U64.truncate (ctTaint bit)) 1
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+-- | The taint of the first and last byte of `encoded`, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label encoded =
+  println "taint \{label}.first \{ctVbits (U8.toInt encoded[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt encoded[31])}"
+  println "out \{label} \{encode (B.map declassifyByte encoded)}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let low = fromBytes (tainted 1 0x35)
+  let high = fromBytes (taintedPastP 5)
+  let top = fromBytes (tainted 2 0xd3)
+  let none =
+    fromBytes (taintedBytes (B.fromArrayAssumeByteDomain (arrayMake 32 0)))
+  report "enc.low" (toBytes low)
+  report "enc.high" (toBytes high)
+  report "enc.top" (toBytes top)
+  report "add" (toBytes (add low top))
+  report "sub" (toBytes (sub low high))
+  report "sub.loose" (toBytes (sub low (add high top)))
+  report "mul" (toBytes (mul low high))
+  report "mul.loose" (toBytes (mul (add low top) (add high high)))
+  report "square" (toBytes (square top))
+  report "small" (toBytes (mulSmall high 121665))
+  report "inv.zero" (toBytes (invert none))
+  report "inv" (toBytes (invert low))
+  let (kept0, kept1) = cswap (taintedMask 0) low top
+  report "swap0.first" (toBytes kept0)
+  report "swap0.second" (toBytes kept1)
+  let (swapped0, swapped1) = cswap (taintedMask 1) low top
+  report "swap1.first" (toBytes swapped0)
+  report "swap1.second" (toBytes swapped1)
+  println "gc \{ctGcCount 0 - gc0}"

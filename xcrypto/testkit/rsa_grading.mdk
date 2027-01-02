@@ -1,0 +1,203 @@
+{- | What the PKCS #1 and PSS vector tests share, over the loader of
+   `testkit.wycheproof`.
+
+   The loader reads a suite without knowing a verifier. This module holds the
+   part that does: a Wycheproof hash name as a `HashAlg`, a group's
+   `RsaPublicKey`, the grading of one case under a verifier, and a `Sample`,
+   one valid case of a vendored suite that the domain rows derive their
+   signatures and messages from. The `expect*Rows` helpers are those domain
+   rows, each over the sample of one suite file and a verifier given as an
+   argument, so a PKCS #1 and a PSS test state each class once. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{Expectation, expectAll, expectEach, expectEqual, expectNotEqual}
+import testkit.wycheproof.{
+  Case(..),
+  Group,
+  Verdict(..),
+  caseAt,
+  entriesOf,
+  groupSha,
+  hexField,
+  inClass,
+  loadCases,
+  pattern,
+  rsaKeyParts,
+  zeros,
+}
+import vartime.digest.{HashAlg(..)}
+import vartime.nat.{Nat, add, fromBytesBE, one, sub, toBytesBE}
+import vartime.rsa.{RsaPublicKey, publicKeyFromParts}
+
+-- | An RSA signature verifier: a hash, a key, a message and a signature.
+export type Verifier = HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool
+
+-- | The `HashAlg` a Wycheproof hash name (`SHA-256`, `SHA-384`, `SHA-512`) stands for.
+export
+hashOf : String -> Result String HashAlg
+hashOf "SHA-256" = Ok Sha256
+hashOf "SHA-384" = Ok Sha384
+hashOf "SHA-512" = Ok Sha512
+hashOf other = Err "unknown hash \"\{other}\""
+
+-- | The key of an RSA group, or an `Err` naming the refusal.
+export
+keyOf : Group -> Result String RsaPublicKey
+keyOf g = do
+  parts <- rsaKeyParts g
+  mapErr display (publicKeyFromParts (fst parts) (snd parts))
+
+{- | The findings of one RSA case under `verify`: a valid signature must
+   verify, an acceptable or invalid one must not. -}
+export
+gradeRsaCase : Verifier -> (Group, Case) -> Result String (List String)
+gradeRsaCase verify (g, c) = do
+  name <- groupSha g
+  alg <- hashOf name
+  key <- keyOf g
+  msg <- hexField "msg" c.fields
+  sig <- hexField "sig" c.fields
+  let accepted = verify alg key msg sig
+  Ok (match c.verdict
+    Valid =>
+      if accepted then [] else ["\{caseAt c}: a valid signature is refused"]
+    Acceptable =>
+      if accepted then
+        ["\{caseAt c}: an acceptable signature (\{debug c.flags}) is accepted"]
+      else
+        []
+    Invalid =>
+      if accepted then
+        ["\{caseAt c}: an invalid signature (\{debug c.comment}) is accepted"]
+      else
+        [])
+
+-- | One valid RSA case of a vendored suite with the key it verifies under, the key's modulus bytes, the message and the signature.
+public export data Sample = Sample {
+  alg : HashAlg,
+  key : RsaPublicKey,
+  modulus : Bytes,
+  msg : Bytes,
+  sig : Bytes,
+}
+
+-- | The first valid case of the suite `file` with a non-empty message, read through the loader.
+export
+sampleOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
+sampleOf file = do
+  rows <- loadCases file
+  let hasMessage r = map B.length (hexField "msg" (snd r).fields) /= Ok 0
+  row <- toResult
+    "\{file}: no valid case with a message"
+    (find (r => (snd r).verdict == Valid && hasMessage r) rows)
+  name <- groupSha (fst row)
+  alg <- hashOf name
+  key <- keyOf (fst row)
+  parts <- rsaKeyParts (fst row)
+  msg <- hexField "msg" (snd row).fields
+  sig <- hexField "sig" (snd row).fields
+  Ok Sample {
+    alg = alg,
+    key = key,
+    modulus = fst parts,
+    msg = msg,
+    sig = sig,
+  }
+
+-- # The domain rows
+
+-- | The answers of `verify` over `sigs` for the sample's hash, key and message.
+export
+answers : Verifier -> Sample -> List Bytes -> List Bool
+answers verify s sigs = map (sg => verify s.alg s.key s.msg sg) sigs
+
+-- | `x` as `k` bytes (`k` the sample's signature length), or empty when it does not fit.
+export
+asK : Sample -> Nat -> Bytes
+asK s x = optionOr empty (toBytesBE (B.length s.sig) x)
+
+-- | The signature of the sample's length with every byte `ff`.
+allOnes : Sample -> Bytes
+allOnes s = B.fromArrayAssumeByteDomain (arrayMake (B.length s.sig) 255)
+
+{- | Only the signature of length `k` verifies, among lengths 0, `k - 1`, `k`,
+   `k + 1` with a leading zero and `k + 1` with a trailing zero; `k` is 256
+   for the 2048-bit suites. -}
+export
+expectLengthRows : Verifier ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+expectLengthRows verify file =
+  let sample = sampleOf file
+  let lengths s = answers verify s [
+    empty,
+    B.drop 1 s.sig,
+    s.sig,
+    B.concat [zeros 1, s.sig],
+    B.concat [s.sig, zeros 1],
+  ]
+  expectAll [
+    expectEqual (Ok [False, False, True, False, False]) (map lengths sample),
+    expectEqual (Ok 256) (map (s => B.length s.sig) sample),
+  ]
+
+{- | No `k`-byte signature of the value `n`, `n + 1`, `n - 1`, 0, 1 or all ones
+   verifies. -}
+export
+expectValueRows : Verifier ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+expectValueRows verify file =
+  let values s =
+    let n = fromBytesBE s.modulus
+    answers verify s [
+      asK s n,
+      asK s (add n one),
+      asK s (optionOr n (sub n one)),
+      zeros (B.length s.sig),
+      B.concat [zeros (B.length s.sig - 1), B.fromArrayAssumeByteDomain [|1|]],
+      allOnes s,
+    ]
+  expectEqual
+    (Ok [False, False, False, False, False, False])
+    (map values (sampleOf file))
+
+{- | The sample's signature does not verify over an empty message or a
+   300-byte one (no signer exists here, so these classes are only refused),
+   and verifies over its own; and the suite holds a valid case with an empty
+   message. -}
+export
+expectMessageRows : Verifier ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+expectMessageRows verify file =
+  let others s =
+    map (m => verify s.alg s.key m s.sig) [empty, pattern 9 300, s.msg]
+  let emptyMessages =
+    map (inClass 0 0) (andThen (loadCases file) (entriesOf "msg"))
+  expectAll [
+    expectEqual (Ok [False, False, True]) (map others (sampleOf file)),
+    expectNotEqual (Ok 0) emptyMessages,
+  ]
+
+{- | The same signature under each of `Sha256`, `Sha384` and `Sha512` verifies
+   only under the hash it was made with, for the sample of each of the three
+   suite files (one per hash, in that order). -}
+export
+expectHashMatrix : Verifier ->
+  String ->
+  String ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+expectHashMatrix verify file256 file384 file512 =
+  let hashes = [Sha256, Sha384, Sha512]
+  let matrix file =
+    map (s => map (a => verify a s.key s.msg s.sig) hashes) (sampleOf file)
+  let row (label, file, own) =
+    (label, expectEqual (Ok (map (== own) hashes)) (matrix file))
+  expectEach
+    (map row [
+      ("sha256", file256, Sha256),
+      ("sha384", file384, Sha384),
+      ("sha512", file512, Sha512),
+    ])

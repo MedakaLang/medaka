@@ -1,0 +1,184 @@
+{- | `lib.record_protection` over the protected records of the vendored RFC 8448
+   ("Example Handshake Traces for TLS 1.3"), which NSS made with
+   AES-128-GCM (TLS_AES_128_GCM_SHA256, 0x1301) in every one of its five
+   traces.
+
+   Each `complete record` of type application_data is opened with the key and
+   IV that `lib.record_protection.protectionOf Aes128Gcm` makes from a
+   traffic secret of its trace: the secrets are the `expanded` blocks of the
+   steps `derive secret "tls13 c e traffic"`, `c hs traffic`, `s hs traffic`,
+   `c ap traffic` and `s ap traffic`, read by `testkit.schedule_trace`, and a
+   record is tried only under the secrets of the side that sent it. The text
+   does not say under which secret a record is sealed, so the test finds it:
+   each secret has a counter, a record is opened at the next number of each
+   candidate, and it must open under exactly one. The counter of that secret
+   then advances, so the records of one key are read in order. What it opens
+   to is the `payload` block of the text and the type its `send` line names,
+   and `protect` of that payload at that number gives the record's bytes
+   again.
+
+   Nothing here is typed from the RFC but the labels and the census of
+   `testkit.rfc8448`; the secrets, the payloads and the records are read from
+   the vendored text. Runs natively: it reads a file. -}
+import bytes.{Bytes}
+import list.{lookup}
+import test.{Expectation, expectAll, expectEqual, fail}
+import u8 as U8
+import xcrypto.lib.aead.{Aead(..)}
+import xcrypto.lib.hkdf.{Prk, prkFromBytes}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.record.{ContentType(..), Record, nextRecord}
+import lib.record_protection.{Protection, protect, protectionAt, unprotect}
+import lib.wire.{readerOf}
+import testkit.rfc8448.{
+  RecordPair(..),
+  protectedRecordCount,
+  recordsOf,
+  withVendoredBlocks,
+}
+import testkit.schedule_trace.{Step(..), blockOf, labelOf, stepsOf}
+
+-- | The labels of the traffic secrets a client seals under, and a server.
+clientLabels : List String
+clientLabels = ["c e traffic", "c hs traffic", "c ap traffic"]
+
+serverLabels : List String
+serverLabels = ["s hs traffic", "s ap traffic"]
+
+-- | Whether a record is of type application_data, as the protected ones are.
+isProtected : RecordPair -> Bool
+isProtected p = U8.toInt p.record[0] == 23
+
+-- | The type of the content a `send` line names.
+contentTypeOf : String -> Option ContentType
+contentTypeOf "send handshake record:" = Some Handshake
+contentTypeOf "send application_data record:" = Some ApplicationData
+contentTypeOf "send alert record:" = Some AlertContent
+contentTypeOf _ = None
+
+-- | The labels of the secrets the sender of `pair` seals under.
+labelsOf : RecordPair -> List String
+labelsOf pair = if pair.sender == "client" then clientLabels else serverLabels
+
+-- | A traffic secret of a trace: the name its counter goes by, and the secret.
+data Candidate = Candidate { candidateName : String, candidateSecret : Prk }
+
+-- | `Some` of an `Ok`, `None` of an `Err`.
+fromOk : Result e a -> Option a
+fromOk (Ok v) = Some v
+fromOk (Err _) = None
+
+-- | The traffic secrets of `labels` that the steps of the trace `section`
+-- state, each by its first `expanded` block.
+candidatesOf : List Step -> Int -> List String -> List Candidate
+candidatesOf steps section labels =
+  filterMap
+    (label => do
+      step <- find
+        (s => (s : Step).section == section && labelOf s == Some label)
+        steps
+      bytes <- blockOf "expanded" step
+      secret <- fromOk (prkFromBytes bytes)
+      Some Candidate {
+        candidateName = "\{intToString section} \{label}",
+        candidateSecret = secret,
+      })
+    labels
+
+-- | The record `bytes` holds, whole.
+recordOfBytes : Bytes -> Option Record
+recordOfBytes bytes = match nextRecord (readerOf bytes)
+  Ok (Some (r, _)) => Some r
+  _ => None
+
+-- | The protection of the candidate's secret under AES-128-GCM at number `n`.
+aesAt : Candidate -> Int -> Protection
+aesAt c n = match protectionAt Aes128Gcm c.candidateSecret n
+  Ok state => state
+  Err e => panic "aesAt: \{debug e}"
+
+-- | What opening a record under one candidate at its next number gave: the
+-- name of the secret, the number, the type and the content.
+data Hit = Hit {
+  hitName : String,
+  hitNumber : Int,
+  hitType : ContentType,
+  hitContent : Bytes,
+}
+
+-- | The number a candidate's next record carries.
+nextNumber : List (String, Int) -> Candidate -> Int
+nextNumber counters c = optionOr 0 (lookup c.candidateName counters)
+
+-- | The openings of `record` under each candidate at its next number.
+hitsOf : List (String, Int) -> List Candidate -> Record -> List Hit
+hitsOf counters candidates record =
+  filterMap
+    (c =>
+      let n = nextNumber counters c
+      match unprotect (aesAt c n) record
+        Ok (ct, content, _) => Some Hit {
+          hitName = c.candidateName,
+          hitNumber = n,
+          hitType = ct,
+          hitContent = content,
+        }
+        Err _ => None)
+    candidates
+
+-- | `pair`'s record sealed again under the candidate `hit` names, at its
+-- number, as `protect` makes it.
+resealed : List Candidate -> RecordPair -> Hit -> Result String Bytes
+resealed candidates pair hit =
+  match find (c => c.candidateName == hit.hitName) candidates
+    None => Err "no candidate named \{hit.hitName}"
+    Some c => match protect (aesAt c hit.hitNumber) hit.hitType pair.payload 0
+      Ok (made, _) => Ok made
+      Err e => Err "protect refused with \{debug e}"
+
+-- | The label of the row of one record.
+labelOfPair : RecordPair -> String
+labelOfPair pair =
+  "trace \{intToString pair.trace} \{pair.sender} \{pair.sending}"
+
+-- | The row of one record: it opens under exactly one candidate, to the
+-- payload of the text and the type of its `send` line, and seals again to its
+-- bytes.
+gradeRecord : List Candidate -> RecordPair -> List Hit -> Expectation
+gradeRecord candidates pair [hit] = expectAll [
+  expectEqual (contentTypeOf pair.sending) (Some hit.hitType),
+  expectEqual pair.payload hit.hitContent,
+  expectEqual (Ok pair.record) (resealed candidates pair hit),
+]
+gradeRecord _ _ hits =
+  fail
+    "opens under \{intToString (length hits)} keys, not one: \{debug (map (h => h.hitName) hits)}"
+
+-- | The counters after a record that opened under the one `hits`.
+advanced : List (String, Int) -> List Hit -> List (String, Int)
+advanced counters [hit] =
+  (hit.hitName, hit.hitNumber + 1)
+    :: filter (c => fst c /= hit.hitName) counters
+advanced counters _ = counters
+
+-- | The row of each record of `pairs`, in order, with the counters so far.
+walk : List Step ->
+  List RecordPair ->
+  List (String, Int) ->
+  List (String, Expectation)
+walk _ [] _ = []
+walk steps (pair :: rest) counters =
+  let candidates = candidatesOf steps pair.trace (labelsOf pair)
+  let hits = match recordOfBytes pair.record
+    Some record => hitsOf counters candidates record
+    None => []
+  (labelOfPair pair, gradeRecord candidates pair hits)
+    :: walk steps rest (advanced counters hits)
+
+test "vendored: each of the protected records of RFC 8448 opens under AES-128-GCM with one traffic secret of its trace, in order for each key, to its payload, and seals again to its bytes" = withVendoredBlocks
+  (blocks =>
+    let protectedPairs = filter isProtected (recordsOf blocks)
+    expectAll [
+      expectEqual protectedRecordCount (length protectedPairs),
+      expectRows (walk (stepsOf blocks) protectedPairs []),
+    ])

@@ -1,0 +1,360 @@
+{- | `lib.poly1305` against the vendored Wycheproof `chacha20_poly1305_test.json`.
+
+   RFC 8439 § 2.8 makes the AEAD tag Poly1305 over `aad`, zeros to a multiple
+   of 16, `ct`, zeros to a multiple of 16, the 8-byte little-endian length of
+   `aad` and of `ct`, under the one-time key that is the first 32 bytes of
+   the ChaCha20 block with counter 0. So for every `valid` case the `tag`
+   field is a known answer for `mac`, with no vector byte typed here. Every
+   `valid` case has a 96-bit nonce. The invalid cases concern the tag and the
+   nonce size, which are the AEAD's, so they are counted here and not graded.
+   The counts are asserted beside the findings, so a suite that loads empty
+   or loses a group cannot pass. The last test is the must-refuse fixture
+   for `OneTimeKey`: `==`, `debug`, interpolation and `hash` of one fail
+   `medaka check`. It and the loader read files and spawn `medaka`, so the
+   file runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.chacha20.{block, keyFromBytes, nonceFromBytes}
+import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import lib.refusal.{Refusal(..)}
+import list.{chunks, drop, mapWithIndex}
+import test.{Expectation(..), expectAll, expectEqual, expectNoFindings}
+import testkit.refnum.{
+  Whole,
+  fromBytesLE,
+  ofInt,
+  inverse,
+  plus,
+  reduceMersenne,
+  times,
+  toBytesLE,
+}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Entry(..),
+  Verdict(..),
+  aeadSuite,
+  countOf,
+  countsOf,
+  entriesOf,
+  flaggedCount,
+  gradeRows,
+  gradeWith96BitNonce,
+  hexField,
+  inClass,
+  loadCases,
+  pattern,
+  strided,
+  validCases,
+  zeros,
+}
+
+-- | Zeros up to the next multiple of 16 (none when already at one).
+padTo16 : Bytes -> Bytes
+padTo16 b = zeros ((16 - B.length b % 16) % 16)
+
+-- | The 8-byte little-endian encoding of a length.
+lengthLE : Int -> Bytes
+lengthLE n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 8 (i => bitAnd (shiftRight n (8 * i)) 255))
+
+{- | The input RFC 8439 § 2.8 hands Poly1305. This is a second, independent
+   encoding of it: `lib.chacha20_poly1305` builds the same input with its own
+   unexported `macInput` and a length encoder over `storeLE`, so these vectors
+   pass only when `mac` and two separately written § 2.8 inputs agree. -}
+macInput : Bytes -> Bytes -> Bytes
+macInput aad ct = B.concat [
+  aad,
+  padTo16 aad,
+  ct,
+  padTo16 ct,
+  lengthLE (B.length aad),
+  lengthLE (B.length ct),
+]
+
+-- | The tag of `case` computed from its own key, nonce, `aad` and `ct`.
+tagOf : Case -> Result String Bytes
+tagOf c = do
+  key <- andThen (hexField "key" c.fields) (b =>
+    mapErr display (keyFromBytes b))
+  nonce <- andThen (hexField "iv" c.fields) (b =>
+    mapErr display (nonceFromBytes b))
+  aad <- hexField "aad" c.fields
+  ct <- hexField "ct" c.fields
+  oneTime <- mapErr
+    display
+    (oneTimeKeyFromBytes (B.take 32 (block key nonce 0)))
+  Ok (mac oneTime (macInput aad ct))
+
+-- | The finding for `c`, or none when `mac` gives its `tag`.
+gradeValid : Case -> Result String (List String)
+gradeValid c = do
+  let at = "tcId \{intToString c.tcId}"
+  expected <- hexField "tag" c.fields
+  out <- tagOf c
+  Ok (if out == expected then [] else ["\{at}: tag differs"])
+
+test "every valid case of chacha20_poly1305_test.json: tag is Poly1305 over the RFC 8439 section 2.8 input" =
+  let rows = loadCases aeadSuite
+  expectAll [
+    expectEqual
+      (Ok Counts { total = 325, valid = 256, acceptable = 0, invalid = 69 })
+      (map countsOf rows),
+    expectEqual (Ok 256) (map (rs => length (validCases rs)) rows),
+    expectNoFindings
+      "poly1305 vectors"
+      (andThen rows (gradeRows (gradeWith96BitNonce gradeValid))),
+  ]
+
+-- | The valid cases whose `ct` is a positive multiple of 16 bytes.
+wholeBlocks : List Entry -> Int
+wholeBlocks entries =
+  count (e => e.fieldLength > 0 && e.fieldLength % 16 == 0) entries
+
+{- | How the valid cases cross: by `ct` length class (empty, 1 to 15,
+   exactly one block, past one block, and the positive multiples of 16 among
+   them) and by flag. The two edge-case flags name the suite's Poly1305
+   boundary cases (a tag reduction at or near the prime, a one-time key at
+   the clamp's edge); a flag with no case would make the grade above vacuous
+   for it. The flags overlap the classes. -}
+test "the valid cases cross by ciphertext length class and by flag" =
+  let entries = andThen (loadCases aeadSuite) (entriesOf "ct")
+  expectAll [
+    expectEqual
+      (Ok [2, 30, 32, 192, 167])
+      (map
+        (es => [
+          inClass 0 0 es,
+          inClass 1 15 es,
+          inClass 16 16 es,
+          inClass 17 100000 es,
+          wholeBlocks es,
+        ])
+        entries),
+    expectEqual
+      (Ok [84, 20, 1])
+      (map
+        (es => [
+          flaggedCount "EdgeCasePoly1305" es,
+          flaggedCount "EdgeCasePolyKey" es,
+          flaggedCount "Ktv" es,
+        ])
+        entries),
+  ]
+
+{- | The invalid cases are counted, not graded: the tag verdict is the AEAD's. -}
+test "the invalid cases are counted" =
+  expectEqual (Ok 69) (map (countOf Invalid) (loadCases aeadSuite))
+
+-- | The length of the tag `mac` gives under a key of `k` bytes.
+tagLength : Int -> Result Refusal Int
+tagLength k =
+  map
+    (key => B.length (mac key (pattern 3 20)))
+    (oneTimeKeyFromBytes (pattern 1 k))
+
+test "a one-time key of 32 bytes is the only one accepted and the tag has 16" = expectAll
+  [
+    expectEqual (Ok 16) (tagLength 32),
+    expectEqual
+      (Err (WrongLength "poly1305 one-time key" 32 31))
+      (tagLength 31),
+    expectEqual
+      (Err (WrongLength "poly1305 one-time key" 32 33))
+      (tagLength 33),
+    expectEqual (Err (WrongLength "poly1305 one-time key" 32 0)) (tagLength 0),
+  ]
+
+{- | RFC 8439 § 2.5: the tag of the empty message is the pad `s`, the last 16
+   bytes of the key, since the accumulator stays zero. -}
+test "the tag of the empty message is the second half of the key" =
+  let key = pattern 9 32
+  expectEqual
+    (Ok (B.drop 16 key))
+    (map (k => mac k (zeros 0)) (oneTimeKeyFromBytes key))
+
+-- | `n` bytes: `first`, then `rest` for each of the others.
+firstThen : Int -> Int -> Int -> Bytes
+firstThen first rest n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith n (i => if i == 0 then first else rest))
+
+{- | The suite's vectors do not reach the final reduction's two sides, so this
+   test builds both. Under the key whose `r` is 2 and whose pad is zero, the
+   one full block with value `m` leaves the accumulator `2 * (m + 2^128)`.
+   For `m = 2^128 - 1` that is `2^130 - 2`, which is at least `p = 2^130 - 5`
+   and reduces to 3; for `m = 2^128 - 2` it is `2^130 - 4`, which reduces to
+   1; for `m = 2^128 - 3` it is `2^130 - 6`, below `p`, so the tag is its
+   low 128 bits, `2^128 - 6`. A reduction that never subtracts `p` gives
+   `2^128 - 2` and `2^128 - 4` for the first two. -}
+test "the final reduction subtracts p exactly when the accumulator is at least p" =
+  let tagOfBlock first =
+    map
+      (k => mac k (firstThen first 255 16))
+      (oneTimeKeyFromBytes (firstThen 2 0 32))
+  expectAll [
+    expectEqual (Ok (firstThen 3 0 16)) (tagOfBlock 255),
+    expectEqual (Ok (firstThen 1 0 16)) (tagOfBlock 254),
+    expectEqual (Ok (firstThen 250 255 16)) (tagOfBlock 253),
+  ]
+
+-- | The bytes of `b` as a list.
+byteList : Bytes -> List Int
+byteList b = toList (B.toArray b)
+
+fromByteList : List Int -> Bytes
+fromByteList bs = B.fromArrayAssumeByteDomain (arrayFromList bs)
+
+-- | RFC 8439 § 2.5.1: the top four bits of bytes 3, 7, 11 and 15 and the
+-- low two bits of bytes 4, 8 and 12 are cleared.
+clampedR : List Int -> List Int
+clampedR = mapWithIndex (i b =>
+  if elem i [3, 7, 11, 15] then
+    bitAnd b 15
+  else if elem i [4, 8, 12] then
+    bitAnd b 252
+  else
+    b)
+
+-- | `n` modulo Poly1305's prime `2^130 - 5`.
+modP : Whole -> Whole
+modP = reduceMersenne 130 5
+
+-- | The clamped `r` of a 16-byte half key.
+clampedNumber : Bytes -> Whole
+clampedNumber half = half |> byteList |> clampedR |> fromByteList |> fromBytesLE
+
+{- | An independent Poly1305 (RFC 8439 § 2.5) over `testkit.refnum`, which
+   shares no limb width, carry chain or mask with `lib.poly1305`: the clamp
+   is applied to bytes as the RFC states it, and the accumulator is reduced
+   by `2^130 = 5 (mod p)` after every block. -}
+referenceTag : Bytes -> Bytes -> Bytes
+referenceTag key message =
+  let r = clampedNumber (B.take 16 key)
+  let s = fromBytesLE (B.drop 16 key)
+  let acc =
+    fold
+      (a block =>
+        modP (times (plus a (fromBytesLE (fromByteList (block ++ [1])))) r))
+      (ofInt 0)
+      (chunks 16 (byteList message))
+  toBytesLE 16 (plus acc s)
+
+{- | A key and a one-block message whose tag is `target`, for the key whose
+   `r` bytes are `strided seed stride 16` and whose pad `s` is zero. The
+   block value `m + 2^128` must be `target / r (mod p)`; it lies in
+   `[2^128, 2^129)` exactly when byte 16 of that number is 1, and `m` is its
+   low 16 bytes. An `Err` when it does not. -}
+blockFor : Int -> Int -> Int -> Result String (Bytes, Bytes)
+blockFor seed stride target =
+  let key = B.concat [strided seed stride 16, zeros 16]
+  let r = clampedNumber (B.take 16 key)
+  let value = toBytesLE 17 (modP (times (ofInt target) (inverse 130 5 r)))
+  if drop 16 (byteList value) == [1] then
+    Ok (key, B.take 16 value)
+  else
+    Err
+      "no one-block message: seed \{intToString seed} stride \{intToString stride} target \{intToString target}"
+
+-- | `mac` and the reference both give the 16 little-endian bytes of `target`.
+tagIsTarget : (Int, Int, Int) -> Expectation
+tagIsTarget (seed, stride, target) = match blockFor seed stride target
+  Err e => Fail e "a block" "none"
+  Ok (key, msg) =>
+    let want = toBytesLE 16 (ofInt target)
+    expectEqual
+      [Ok want, Ok want]
+      [
+        map (k => mac k msg) (oneTimeKeyFromBytes key),
+        Ok (referenceTag key msg),
+      ]
+
+{- | The reference reproduces the suite's own tags, so it is a reference and
+   not a second copy of a guess. -}
+test "the reference tag is the suite's tag for every valid case" =
+  let refTag c = do
+    key <- andThen (hexField "key" c.fields) (b =>
+      mapErr display (keyFromBytes b))
+    nonce <- andThen (hexField "iv" c.fields) (b =>
+      mapErr display (nonceFromBytes b))
+    aad <- hexField "aad" c.fields
+    ct <- hexField "ct" c.fields
+    expected <- hexField "tag" c.fields
+    let got = referenceTag (B.take 32 (block key nonce 0)) (macInput aad ct)
+    Ok (if got == expected then [] else ["tcId \{intToString c.tcId}"])
+  expectNoFindings
+    "reference tags"
+    (andThen (loadCases aeadSuite) (rs => gradeRows refTag (validCases rs)))
+
+{- | Final carries `mac` takes that no vector reaches. A key is built from a
+   public stride pattern (`strided`), its `r` clamped, and the block value
+   `(m + 2^128) * r` is chosen to be `target` modulo `p`, so the tag is
+   `target` itself and no tag byte is typed here. The triples are those a
+   search over `(seed, stride, target)` found, by running `lib.poly1305`'s
+   limb schedule, to leave the accumulator in its upper representative
+   `p + target` before the final reduction: the first eight, with a
+   `target` above 2^26, also carry out of limb 1 there (`b1 = low a1 + high
+   b0`), and the last four, with a `target` of 1 to 4, put the final
+   subtraction on other limbs than the suite's. The search is not repeated
+   here: each triple is asserted against the reference above, which does
+   not share the schedule. -}
+test "constructed inputs reach freeze's b0 carry and the final subtraction on other limbs" =
+  expectAll
+    (map tagIsTarget [
+      (1, 1, 67108867),
+      (3, 1, 67108864),
+      (4, 1, 67108867),
+      (9, 1, 67108867),
+      (15, 1, 67108867),
+      (19, 1, 67108867),
+      (22, 1, 67108867),
+      (26, 1, 67108864),
+      (0, 1, 2),
+      (0, 1, 3),
+      (1, 1, 1),
+      (2, 1, 4),
+    ])
+
+-- # A `OneTimeKey` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of a `OneTimeKey` that the type must refuse: `==`, `debug`, interpolation and `hash`.
+misuseSource : String
+misuseSource =
+  r"""import lib.poly1305.{OneTimeKey}
+
+same : OneTimeKey -> OneTimeKey -> Bool
+same k l = k == l
+
+shown : OneTimeKey -> String
+shown k = debug k
+
+interpolated : OneTimeKey -> String
+interpolated k = "\{k}"
+
+hashed : OneTimeKey -> Int
+hashed k = hash k
+"""
+
+-- | The one use `lib.poly1305` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import lib.refusal.{Refusal}
+
+tag : Bytes -> Bytes -> Result Refusal Bytes
+tag k m = map (key => mac key m) (oneTimeKeyFromBytes k)
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a OneTimeKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "poly1305",
+    deps = ["words", "refusal"],
+    types = ["OneTimeKey"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

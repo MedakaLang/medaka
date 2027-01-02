@@ -1,0 +1,173 @@
+{- | Signature verification: a certificate's `PublicKey` becomes a
+   `VerifyingKey`, and a signature over a message is verified under a
+   `SignatureAlgorithm`, through `xcrypto/vartime`. This is the one module of
+   `x509/lib` that imports `xcrypto`.
+
+   # The key policy
+
+   `verifyingKeyOf` applies to every key a validator meets, a leaf's included.
+   An RSA key is taken as `xcrypto.vartime.rsa.publicKeyFromParts` admits it
+   (2048 to 8192 bits, an odd modulus, an odd exponent from 3 below 2^33) and
+   its modulus must be a whole number of bytes, as ring and webpki require. An
+   EC key is a point on P-256 or P-384 that `pointFromSec1` admits (an
+   uncompressed point, each coordinate below the field prime, on the curve).
+   Every other key, other curves included, is already refused when
+   `publicKeyOf` reads it.
+
+   # The schemes
+
+   `verifySignature key scheme message signature` takes the message, never a
+   digest. An RSA scheme needs an RSA key and takes the `k` bytes of the
+   signature (RSASSA-PKCS1-v1_5, or RSASSA-PSS with MGF1 over the scheme's
+   hash and a salt of the hash's length). An ECDSA scheme needs an EC key and
+   takes a DER `ECDSA-Sig-Value`; `xcrypto` verifies a curve with its own hash
+   only, so ECDSA with SHA-256 is for P-256 and with SHA-384 for P-384, and
+   ECDSA with SHA-512 is for no curve. A scheme that does not fit its key is a
+   refusal, not a `False`.
+
+   No SHA-1 scheme exists here: a SHA-1 signature is refused when its
+   identifier is read. -}
+import bytes.{Bytes}
+import lib.algorithms.{NamedCurve(..), PublicKey(..), SignatureAlgorithm(..)}
+import xcrypto.lib.refusal.{Refusal}
+import xcrypto.vartime.digest.{HashAlg(..)}
+import xcrypto.vartime.ec.{Curve(..), Point, pointFromSec1}
+import xcrypto.vartime.ecdsa.{curveHash, verifyEcdsa}
+import xcrypto.vartime.rsa.{
+  RsaPublicKey,
+  modulusBits,
+  publicKeyFromParts,
+  verifyPkcs1v15,
+  verifyPss,
+}
+
+-- # Keys
+
+{- | A public key as `xcrypto` holds it: an RSA key whose modulus is a whole
+   number of bytes, or a point with its curve. -}
+export data VerifyingKey =
+  | RsaVerifying RsaPublicKey
+  | EcVerifying NamedCurve Point
+  deriving (Eq, Debug)
+
+-- | Why a key or a signature was not accepted.
+public export data SignatureRefusal =
+  | KeyRefused Refusal
+  | ModulusNotWholeBytes Int
+  | EcdsaSchemeOnRsaKey SignatureAlgorithm
+  | RsaSchemeOnEcKey SignatureAlgorithm NamedCurve
+  | HashNotOfCurve SignatureAlgorithm NamedCurve
+  | SignatureInvalid
+  deriving (Eq, Debug)
+
+-- | The curve of `xcrypto` that a named curve is.
+curveOf : NamedCurve -> Curve
+curveOf Secp256r1 = P256
+curveOf Secp384r1 = P384
+
+-- | The name of a curve as the TLS registry spells it.
+curveName : NamedCurve -> String
+curveName Secp256r1 = "P-256"
+curveName Secp384r1 = "P-384"
+
+-- | The name of the hash of a curve's scheme.
+curveHashName : NamedCurve -> String
+curveHashName Secp256r1 = "SHA-256"
+curveHashName Secp384r1 = "SHA-384"
+
+-- | The name of a scheme: the identifier's name for ECDSA and PKCS #1, the TLS one for PSS.
+schemeName : SignatureAlgorithm -> String
+schemeName EcdsaSha256 = "ecdsa-with-SHA256"
+schemeName EcdsaSha384 = "ecdsa-with-SHA384"
+schemeName EcdsaSha512 = "ecdsa-with-SHA512"
+schemeName RsaPkcs1Sha256 = "sha256WithRSAEncryption"
+schemeName RsaPkcs1Sha384 = "sha384WithRSAEncryption"
+schemeName RsaPkcs1Sha512 = "sha512WithRSAEncryption"
+schemeName RsaPssSha256 = "rsa_pss_rsae_sha256"
+schemeName RsaPssSha384 = "rsa_pss_rsae_sha384"
+schemeName RsaPssSha512 = "rsa_pss_rsae_sha512"
+
+impl Display SignatureRefusal where
+  display (KeyRefused why) = "the public key is refused: \{why}"
+  display (ModulusNotWholeBytes bits) =
+    "the RSA modulus is \{bits} bits, not a whole number of bytes"
+  display (EcdsaSchemeOnRsaKey scheme) =
+    "\{schemeName scheme} is an ECDSA scheme and cannot verify under an RSA key"
+  display (RsaSchemeOnEcKey scheme curve) =
+    "\{schemeName scheme} is an RSA scheme and cannot verify under a \{curveName curve} key"
+  display (HashNotOfCurve scheme curve) =
+    "\{schemeName scheme} does not pair with \{curveName curve}, which is verified with \{curveHashName curve}"
+  display SignatureInvalid = "the signature does not verify"
+
+{- | The verifying key of `key`, or the refusal of the first rule it breaks.
+   The parts of an RSA key and the point of an EC key are checked by
+   `xcrypto`; an RSA modulus of a bit length that is not a multiple of 8 is
+   `ModulusNotWholeBytes`. -}
+export
+verifyingKeyOf : PublicKey -> Result SignatureRefusal VerifyingKey
+verifyingKeyOf (RsaKey { modulus = modulus, exponent = exponent }) = do
+  key <- mapErr KeyRefused (publicKeyFromParts modulus exponent)
+  let bits = modulusBits key
+  if bits % 8 == 0 then
+    Ok (RsaVerifying key)
+  else
+    Err (ModulusNotWholeBytes bits)
+verifyingKeyOf (EcKey { curve = curve, point = point }) =
+  mapErr KeyRefused (pointFromSec1 (curveOf curve) point)
+    |> map (EcVerifying curve)
+
+-- # Verifying
+
+{- | The verifier of an RSA scheme, over the message and the signature; `None`
+   for an ECDSA scheme. -}
+rsaVerifier : SignatureAlgorithm ->
+  Option (RsaPublicKey -> Bytes -> Bytes -> Bool)
+rsaVerifier RsaPkcs1Sha256 = Some (verifyPkcs1v15 Sha256)
+rsaVerifier RsaPkcs1Sha384 = Some (verifyPkcs1v15 Sha384)
+rsaVerifier RsaPkcs1Sha512 = Some (verifyPkcs1v15 Sha512)
+rsaVerifier RsaPssSha256 = Some (verifyPss Sha256)
+rsaVerifier RsaPssSha384 = Some (verifyPss Sha384)
+rsaVerifier RsaPssSha512 = Some (verifyPss Sha512)
+rsaVerifier EcdsaSha256 = None
+rsaVerifier EcdsaSha384 = None
+rsaVerifier EcdsaSha512 = None
+
+-- | The hash of an ECDSA scheme; `None` for an RSA scheme.
+ecdsaHash : SignatureAlgorithm -> Option HashAlg
+ecdsaHash EcdsaSha256 = Some Sha256
+ecdsaHash EcdsaSha384 = Some Sha384
+ecdsaHash EcdsaSha512 = Some Sha512
+ecdsaHash RsaPkcs1Sha256 = None
+ecdsaHash RsaPkcs1Sha384 = None
+ecdsaHash RsaPkcs1Sha512 = None
+ecdsaHash RsaPssSha256 = None
+ecdsaHash RsaPssSha384 = None
+ecdsaHash RsaPssSha512 = None
+
+-- | `Ok ()` for a signature that verified.
+verdict : Bool -> Result SignatureRefusal Unit
+verdict True = Ok ()
+verdict False = Err SignatureInvalid
+
+{- | `Ok ()` when `signature` is a signature of `message` under `key` with
+   `scheme`; else the refusal of a scheme that does not fit the key, or
+   `SignatureInvalid`. `signature` is a DER `ECDSA-Sig-Value` for an ECDSA
+   scheme and the `k` bytes of the modulus' length for an RSA one. -}
+export
+verifySignature : VerifyingKey ->
+  SignatureAlgorithm ->
+  Bytes ->
+  Bytes ->
+  Result SignatureRefusal Unit
+verifySignature (RsaVerifying key) scheme message signature =
+  match rsaVerifier scheme
+    None => Err (EcdsaSchemeOnRsaKey scheme)
+    Some verify => verdict (verify key message signature)
+verifySignature (EcVerifying curve point) scheme message signature =
+  match ecdsaHash scheme
+    None => Err (RsaSchemeOnEcKey scheme curve)
+    Some hash =>
+      if hash == curveHash (curveOf curve) then
+        verdict (verifyEcdsa point message signature)
+      else
+        Err (HashNotOfCurve scheme curve)

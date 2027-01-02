@@ -1,0 +1,1226 @@
+{- | `lib.der` over constructed encodings: every row of its domain table,
+   each refusal's `ParseError` pinned, and the scaling and nesting rows.
+
+   The inputs are built from public patterns with the small DER builder of
+   `xcrypto.testkit.wycheproof` (`tlv`, `lenField`) or written as the bytes
+   of a constructed structure; no vector value is typed. Every test whose
+   name starts `domain:` is pure and also runs under the interpreter
+   (`medaka test --engines eval,native --filter domain:`). The others run
+   natively only: the `vendored:` row reads the rsaEncryption OID out of a
+   Wycheproof SPKI file, the `large:` rows recurse once per byte or level of
+   a 1 MiB or 10^5-deep input, past the interpreter's call depth, which has
+   no tail calls, and the `scaling:` row times two runs. -}
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import list.{replicate}
+import string.{repeat}
+import test.{Expectation(..), expectAll, expectEqual}
+import time.{DateTime}
+import lib.der.{
+  BitString(..),
+  Der,
+  Element(..),
+  Oid,
+  Tag(..),
+  TagClass(..),
+  bitString,
+  boolean,
+  contextTag,
+  derOf,
+  element,
+  expect,
+  finish,
+  generalizedTime,
+  integer,
+  integerTag,
+  isEmpty,
+  null,
+  octetStringTag,
+  octets,
+  oid,
+  oidOf,
+  oidTag,
+  oidText,
+  optional,
+  sequenceTag,
+  smallInteger,
+  time,
+  unsigned,
+  utcTime,
+  wellFormed,
+  windowBytes,
+  windowOffset,
+}
+import lib.parse_error.{ParseError(..)}
+import testkit.build.{nestedSequences}
+import testkit.shared.{
+  digest,
+  dt,
+  expectLinear,
+  firstPublicKey,
+  mebibyte,
+}
+import xcrypto.testkit.wycheproof.{
+  asBytes,
+  expectRows,
+  lenField,
+  pattern,
+  tlv,
+}
+
+-- # Helpers (test-local)
+
+-- | The whole of `xs` as a window.
+win : List Int -> Der
+win xs = derOf (asBytes xs)
+
+-- | The bytes of `s`, in ASCII.
+ascii : String -> List Int
+ascii s = toList (B.toArray (encodeUtf8 s))
+
+-- | What a read element shows: its tag, its content's offset and bytes, and
+-- the rest's offset and bytes.
+data Seen = Seen {
+  kind : Tag,
+  contentAt : Int,
+  body : Bytes,
+  restAt : Int,
+  after : Bytes,
+} deriving (Eq, Debug)
+
+seen : (Element, Der) -> Seen
+seen (e, rest) = Seen {
+  kind = e.tag,
+  contentAt = windowOffset e.content,
+  body = windowBytes e.content,
+  restAt = windowOffset rest,
+  after = windowBytes rest,
+}
+
+-- | `element` over `xs`, as `seen` shows it.
+el : List Int -> Result ParseError Seen
+el xs = map seen (element (win xs))
+
+-- | What `optional` shows: the element's tag and content bytes when there is
+-- one, and the rest's offset and bytes.
+seenOptional : (Option Element, Der) -> (Option (Tag, Bytes), Int, Bytes)
+seenOptional (found, rest) = (
+  map (e => (e.tag, windowBytes e.content)) found,
+  windowOffset rest,
+  windowBytes rest,
+)
+
+-- | The tag of the identifier byte `b`, built from its parts.
+tagOf : TagClass -> Bool -> Int -> Tag
+tagOf c k n = Tag { tagClass = c, constructed = k, number = n }
+
+-- | The test kit's `pattern` of `n` bytes, as a list.
+patternList : Int -> Int -> List Int
+patternList seed n = toList (B.toArray (pattern seed n))
+
+utc : String -> Result ParseError DateTime
+utc s = utcTime (win (ascii s))
+
+gen : String -> Result ParseError DateTime
+gen s = generalizedTime (win (ascii s))
+
+-- | `time` of the first element of `xs`.
+timeOf : List Int -> Result ParseError DateTime
+timeOf xs = do
+  (e, _) <- element (win xs)
+  time e
+
+-- | A `BadContent` refusal of a UTCTime or a GeneralizedTime.
+utcBad : Int -> String -> Result ParseError DateTime
+utcBad at rule = Err (BadContent at "UTCTime" rule)
+
+genBad : Int -> String -> Result ParseError DateTime
+genBad at rule = Err (BadContent at "GeneralizedTime" rule)
+
+-- | `wellFormed` of the first element of `input`.
+valueIn : Bytes -> Result ParseError Unit
+valueIn input = do
+  (e, _) <- element (derOf input)
+  wellFormed e
+
+-- | `wellFormed` of the first element of `xs`.
+valueOf : List Int -> Result ParseError Unit
+valueOf xs = valueIn (asBytes xs)
+
+-- # Elements: tag and length
+
+test "domain: element refuses a truncated input, the high-tag form and every length DER forbids, before any length becomes an Int" = expectRows
+  [
+    ("empty", expectEqual (Err (Truncated 0 "a tag")) (el [])),
+    ("30", expectEqual (Err (Truncated 1 "a length")) (el [0x30])),
+    (
+      "30 05 01",
+      expectEqual (Err (Truncated 2 "the content")) (el [0x30, 5, 1]),
+    ),
+    (
+      "04 02 01: the content one byte short",
+      expectEqual (Err (Truncated 2 "the content")) (el [4, 2, 1]),
+    ),
+    (
+      "04 05 01 02: the content length is checked against the window",
+      expectEqual (Err (Truncated 2 "the content")) (el [4, 5, 1, 2]),
+    ),
+    (
+      "1f 01 00: the high-tag-number form",
+      expectEqual (Err (HighTagNumber 0)) (el [0x1f, 1, 0]),
+    ),
+    (
+      "3f 81 00 00",
+      expectEqual (Err (HighTagNumber 0)) (el [0x3f, 0x81, 0, 0]),
+    ),
+    (
+      "30 80 02 01 05 00 00: the indefinite form",
+      expectEqual
+        (Err (ForbiddenLength 1 "the indefinite form"))
+        (el [0x30, 0x80, 2, 1, 5, 0, 0]),
+    ),
+    (
+      "30 81 05 + 5 bytes: a long form below 128",
+      expectEqual
+        (Err (ForbiddenLength 1 "a long form below 128"))
+        (el ([0x30, 0x81, 5] ++ patternList 1 5)),
+    ),
+    (
+      "30 82 00 85 + 133 bytes: a long form with a leading zero byte",
+      expectEqual
+        (Err (ForbiddenLength 1 "a long form with a leading zero byte"))
+        (el ([0x30, 0x82, 0, 0x85] ++ patternList 1 133)),
+    ),
+    (
+      "30 85 01 00 00 00 00",
+      expectEqual
+        (Err (ForbiddenLength 1 "more than four length bytes"))
+        (el [0x30, 0x85, 1, 0, 0, 0, 0]),
+    ),
+    (
+      "30 84 80 00 00 00 (2^31)",
+      expectEqual
+        (Err (Truncated 6 "the content"))
+        (el [0x30, 0x84, 0x80, 0, 0, 0]),
+    ),
+    (
+      "30 84 7f ff ff ff (2^31 - 1)",
+      expectEqual
+        (Err (Truncated 6 "the content"))
+        (el [0x30, 0x84, 0x7f, 0xff, 0xff, 0xff]),
+    ),
+    (
+      "30 84 ff ff ff ff (2^32 - 1)",
+      expectEqual
+        (Err (Truncated 6 "the content"))
+        (el [0x30, 0x84, 0xff, 0xff, 0xff, 0xff]),
+    ),
+    (
+      "30 82 01 + one byte: the length ends early",
+      expectEqual (Err (Truncated 1 "a length")) (el [0x30, 0x82, 1]),
+    ),
+  ]
+
+test "domain: element refuses length fields of 2^63 - 1, 2^64 - 1, 2^64 and 127 bytes without a panic" = expectRows
+  [
+    (
+      "30 88 7f ff ff ff ff ff ff ff (2^63 - 1)",
+      expectEqual
+        (Err (ForbiddenLength 1 "more than four length bytes"))
+        (el ([0x30, 0x88, 0x7f] ++ replicate 7 0xff)),
+    ),
+    (
+      "30 88 ff ff ff ff ff ff ff ff (2^64 - 1)",
+      expectEqual
+        (Err (ForbiddenLength 1 "more than four length bytes"))
+        (el ([0x30, 0x88] ++ replicate 8 0xff)),
+    ),
+    (
+      "30 89 01 + 8 zeros (2^64)",
+      expectEqual
+        (Err (ForbiddenLength 1 "more than four length bytes"))
+        (el ([0x30, 0x89, 1] ++ replicate 8 0)),
+    ),
+    (
+      "30 ff + 127 bytes of ff",
+      expectEqual
+        (Err (ForbiddenLength 1 "more than four length bytes"))
+        (el ([0x30, 0xff] ++ replicate 127 0xff)),
+    ),
+  ]
+
+test "domain: element reads the short and long forms, an empty content, and leaves the rest" =
+  let octetString = tagOf Universal False 4
+  let b128 = patternList 3 128
+  let b256 = patternList 5 256
+  expectRows [
+    (
+      "04 81 80 + 128 bytes",
+      expectEqual
+        (Ok Seen {
+          kind = octetString,
+          contentAt = 3,
+          body = asBytes b128,
+          restAt = 131,
+          after = asBytes [],
+        })
+        (el ([4, 0x81, 0x80] ++ b128)),
+    ),
+    (
+      "04 82 01 00 + 256 bytes",
+      expectEqual
+        (Ok Seen {
+          kind = octetString,
+          contentAt = 4,
+          body = asBytes b256,
+          restAt = 260,
+          after = asBytes [],
+        })
+        (el ([4, 0x82, 1, 0] ++ b256)),
+    ),
+    (
+      "04 00",
+      expectEqual
+        (Ok Seen {
+          kind = octetString,
+          contentAt = 2,
+          body = asBytes [],
+          restAt = 2,
+          after = asBytes [],
+        })
+        (el [4, 0]),
+    ),
+    (
+      "04 02 01 05: the content ends where the window does",
+      expectEqual
+        (Ok Seen {
+          kind = octetString,
+          contentAt = 2,
+          body = asBytes [1, 5],
+          restAt = 4,
+          after = asBytes [],
+        })
+        (el [4, 2, 1, 5]),
+    ),
+    (
+      "02 01 05 05 00: the rest is the NULL",
+      expectEqual
+        (Ok Seen {
+          kind = tagOf Universal False 2,
+          contentAt = 2,
+          body = asBytes [5],
+          restAt = 3,
+          after = asBytes [5, 0],
+        })
+        (el [2, 1, 5, 5, 0]),
+    ),
+    (
+      "a0 03 02 01 02: a context-specific constructed tag",
+      expectEqual
+        (Ok Seen {
+          kind = contextTag True 0,
+          contentAt = 2,
+          body = asBytes [2, 1, 2],
+          restAt = 5,
+          after = asBytes [],
+        })
+        (el [0xa0, 3, 2, 1, 2]),
+    ),
+    (
+      "c1 00: a private primitive tag",
+      expectEqual
+        (Ok Seen {
+          kind = tagOf Private False 1,
+          contentAt = 2,
+          body = asBytes [],
+          restAt = 2,
+          after = asBytes [],
+        })
+        (el [0xc1, 0]),
+    ),
+    (
+      "61 00: an application constructed tag",
+      expectEqual
+        (Ok Seen {
+          kind = tagOf Application True 1,
+          contentAt = 2,
+          body = asBytes [],
+          restAt = 2,
+          after = asBytes [],
+        })
+        (el [0x61, 0]),
+    ),
+  ]
+
+test "domain: element refuses a content that runs one byte past the window it is read from" =
+  let inside xs = do
+    (outer, _) <- element (win xs)
+    map seen (element outer.content)
+  expectRows [
+    (
+      "30 03 04 02 01 05: the 05 is outside the SEQUENCE",
+      expectEqual
+        (Err (Truncated 4 "the content"))
+        (inside [0x30, 3, 4, 2, 1, 5]),
+    ),
+    (
+      "30 04 04 02 01 05: the same bytes inside a SEQUENCE one byte longer",
+      expectEqual
+        (Ok Seen {
+          kind = tagOf Universal False 4,
+          contentAt = 4,
+          body = asBytes [1, 5],
+          restAt = 6,
+          after = asBytes [],
+        })
+        (inside [0x30, 4, 4, 2, 1, 5]),
+    ),
+  ]
+
+test "domain: an element's encoding and content are windows of the input, at their offsets" =
+  match element (win [0x30, 3, 2, 1, 5])
+    Err e => Fail "the element was refused: \{e}" "an element" "an Err"
+    Ok (e, _) => expectAll [
+      expectEqual
+        (asBytes [0x30, 3, 2, 1, 5], 0)
+        (windowBytes e.encoding, windowOffset e.encoding),
+      expectEqual
+        (asBytes [2, 1, 5], 2)
+        (windowBytes e.content, windowOffset e.content),
+    ]
+
+-- # expect, optional, finish
+
+test "domain: expect compares the whole tag, optional reads only a matching tag, finish refuses what is left" =
+  let maybe xs = map seenOptional (optional (contextTag True 0) (win xs))
+  expectRows [
+    (
+      "02 01 05 against integerTag",
+      expectEqual
+        (Ok Seen {
+          kind = integerTag,
+          contentAt = 2,
+          body = asBytes [5],
+          restAt = 3,
+          after = asBytes [],
+        })
+        (map seen (expect integerTag (win [2, 1, 5]))),
+    ),
+    (
+      "02 01 05 against sequenceTag",
+      expectEqual
+        (Err (UnexpectedTag 0 "30" 2))
+        (map seen (expect sequenceTag (win [2, 1, 5]))),
+    ),
+    (
+      "24 00 against octetStringTag: the constructed bit is compared",
+      expectEqual
+        (Err (UnexpectedTag 0 "04" 0x24))
+        (map seen (expect octetStringTag (win [0x24, 0]))),
+    ),
+    (
+      "optional [0] on a0 03 02 01 02",
+      expectEqual
+        (Ok (Some (contextTag True 0, asBytes [2, 1, 2]), 5, asBytes []))
+        (maybe [0xa0, 3, 2, 1, 2]),
+    ),
+    (
+      "optional [0] on 02 01 00: None and the window unchanged",
+      expectEqual (Ok (None, 0, asBytes [2, 1, 0])) (maybe [2, 1, 0]),
+    ),
+    (
+      "optional [0] on empty",
+      expectEqual (Ok (None, 0, asBytes [])) (maybe []),
+    ),
+    (
+      "optional [0] on a0 05 02 01: malformed under a matching tag",
+      expectEqual (Err (Truncated 2 "the content")) (maybe [0xa0, 5, 2, 1]),
+    ),
+    ("finish on empty", expectEqual (Ok ()) (finish (win []))),
+    (
+      "finish on 00: a byte left",
+      expectEqual (Err (TrailingBytes 0)) (finish (win [0])),
+    ),
+    (
+      "finish after 02 01 05: the offset of the byte left",
+      expectEqual (Err (TrailingBytes 3)) (do
+        (_, rest) <- element (win [2, 1, 5, 0])
+        finish rest),
+    ),
+  ]
+
+-- # Content readers
+
+test "domain: boolean takes one byte, 00 or ff" = expectRows [
+  ("00", expectEqual (Ok False) (boolean (win [0]))),
+  ("ff", expectEqual (Ok True) (boolean (win [0xff]))),
+  (
+    "01: any non-zero byte is not TRUE",
+    expectEqual
+      (Err (BadContent 0 "BOOLEAN" "neither 00 nor ff"))
+      (boolean (win [1])),
+  ),
+  (
+    "7f",
+    expectEqual
+      (Err (BadContent 0 "BOOLEAN" "neither 00 nor ff"))
+      (boolean (win [0x7f])),
+  ),
+  (
+    "empty",
+    expectEqual (Err (BadContent 0 "BOOLEAN" "not one byte")) (boolean (win [])),
+  ),
+  (
+    "ff ff",
+    expectEqual
+      (Err (BadContent 0 "BOOLEAN" "not one byte"))
+      (boolean (win [0xff, 0xff])),
+  ),
+]
+
+test "domain: integer is non-empty and minimal; unsigned and smallInteger read what it accepts" =
+  let redundant = Err (BadContent 0 "INTEGER" "a redundant leading byte")
+  let ints xs = integer (win xs)
+  expectRows [
+    ("00", expectEqual (Ok (asBytes [0])) (ints [0])),
+    ("7f", expectEqual (Ok (asBytes [0x7f])) (ints [0x7f])),
+    ("80", expectEqual (Ok (asBytes [0x80])) (ints [0x80])),
+    ("00 80", expectEqual (Ok (asBytes [0, 0x80])) (ints [0, 0x80])),
+    ("ff 7f", expectEqual (Ok (asBytes [0xff, 0x7f])) (ints [0xff, 0x7f])),
+    ("00 7f: a redundant leading 00", expectEqual redundant (ints [0, 0x7f])),
+    (
+      "ff 80: a redundant leading ff",
+      expectEqual redundant (ints [0xff, 0x80]),
+    ),
+    ("empty", expectEqual (Err (BadContent 0 "INTEGER" "empty")) (ints [])),
+    (
+      "unsigned 80",
+      expectEqual
+        (Err (Unsupported 0 "a negative INTEGER"))
+        (unsigned (win [0x80])),
+    ),
+    (
+      "unsigned 00 80",
+      expectEqual (Ok (asBytes [0x80])) (unsigned (win [0, 0x80])),
+    ),
+    (
+      "unsigned 00: zero is empty",
+      expectEqual (Ok (asBytes [])) (unsigned (win [0])),
+    ),
+    ("unsigned 00 7f", expectEqual redundant (unsigned (win [0, 0x7f]))),
+    ("smallInteger 02", expectEqual (Ok 2) (smallInteger (win [2]))),
+    ("smallInteger ff", expectEqual (Ok (-1)) (smallInteger (win [0xff]))),
+    ("smallInteger 80", expectEqual (Ok (-128)) (smallInteger (win [0x80]))),
+    (
+      "smallInteger 7f ff ff ff ff ff ff (2^55 - 1)",
+      expectEqual
+        (Ok 36028797018963967)
+        (smallInteger (win (0x7f :: replicate 6 0xff))),
+    ),
+    (
+      "smallInteger 80 00 00 00 00 00 00 (-2^55)",
+      expectEqual
+        (Ok (-36028797018963968))
+        (smallInteger (win (0x80 :: replicate 6 0))),
+    ),
+    (
+      "smallInteger of 8 bytes",
+      expectEqual
+        (Err (Unsupported 0 "an INTEGER of more than 7 bytes"))
+        (smallInteger (win (0x7f :: replicate 7 0xff))),
+    ),
+  ]
+
+test "large: a 1 MiB INTEGER is read, and refused by smallInteger without a panic" =
+  let big = B.fromArrayAssumeByteDomain (arrayMakeWith mebibyte (_ => 1))
+  expectRows [
+    (
+      "integer",
+      expectEqual (Ok (digest big)) (map digest (integer (derOf big))),
+    ),
+    (
+      "smallInteger",
+      expectEqual
+        (Err (Unsupported 0 "an INTEGER of more than 7 bytes"))
+        (smallInteger (derOf big)),
+    ),
+  ]
+
+test "domain: null is empty" = expectRows [
+  ("empty", expectEqual (Ok ()) (null (win []))),
+  ("00", expectEqual (Err (BadContent 0 "NULL" "not empty")) (null (win [0]))),
+]
+
+-- # OBJECT IDENTIFIER
+
+-- | `oidText` of what `oid` reads from `xs`.
+oidTextOf : List Int -> Result ParseError String
+oidTextOf xs = map oidText (oid (win xs))
+
+test "domain: oid takes minimal subidentifiers that end with the content" =
+  let bad at rule = Err (BadContent at "OBJECT IDENTIFIER" rule)
+  expectRows [
+    ("2a 86 48", expectEqual (Ok "1.2.840") (oidTextOf [0x2a, 0x86, 0x48])),
+    (
+      "88 37 03 (X.690 § 8.19.5)",
+      expectEqual (Ok "2.999.3") (oidTextOf [0x88, 0x37, 3]),
+    ),
+    ("empty", expectEqual (bad 0 "empty") (oidTextOf [])),
+    (
+      "2a 80 01: a leading 80 byte",
+      expectEqual
+        (bad 1 "a subidentifier with a leading 80 byte")
+        (oidTextOf [0x2a, 0x80, 1]),
+    ),
+    (
+      "80 01",
+      expectEqual
+        (bad 0 "a subidentifier with a leading 80 byte")
+        (oidTextOf [0x80, 1]),
+    ),
+    (
+      "2a 86: the content ends inside a subidentifier",
+      expectEqual (bad 1 "ends inside a subidentifier") (oidTextOf [0x2a, 0x86]),
+    ),
+  ]
+
+test "domain: oidText renders an arc in decimal while it fits an Int, and in hex past that" =
+  let arc bytes = oidTextOf (0x2a :: bytes)
+  let zeros n = replicate n 0x80
+  expectRows [
+    (
+      "an arc of 2^56, nine bytes",
+      expectEqual (Ok "1.2.72057594037927936") (arc ([0x81] ++ zeros 7 ++ [0])),
+    ),
+    (
+      "an arc of 2^62 - 1",
+      expectEqual
+        (Ok "1.2.4611686018427387903")
+        (arc ([0xbf] ++ replicate 7 0xff ++ [0x7f])),
+    ),
+    (
+      "an arc of 2^62",
+      expectEqual (Ok "1.2.0x4000000000000000") (arc ([0xc0] ++ zeros 7 ++ [0])),
+    ),
+    (
+      "an arc of 2^63, ten bytes",
+      expectEqual (Ok "1.2.0x8000000000000000") (arc ([0x81] ++ zeros 8 ++ [0])),
+    ),
+    (
+      "an arc of 2^200, 29 bytes",
+      expectEqual
+        (Ok ("1.2.0x1" ++ repeat 50 "0"))
+        (arc ([0x90] ++ replicate 27 0x80 ++ [0])),
+    ),
+    (
+      "2.84.4423227965036400551, from its arcs",
+      expectEqual
+        (Some "2.84.4423227965036400551")
+        (map oidText (oidOf [2, 84, 4423227965036400551])),
+    ),
+    (
+      "the second arc after 2 at the Int bound",
+      expectEqual
+        (Some "2.4611686018427387903")
+        (map oidText (oidOf [2, intMaxBound])),
+    ),
+    (
+      "the second arc 2^62, in the first subidentifier",
+      expectEqual
+        (Ok "2.0x4000000000000000")
+        (oidTextOf ([0xc0] ++ zeros 7 ++ [0x50])),
+    ),
+    (
+      "the second arc 2^63, in the first subidentifier",
+      expectEqual
+        (Ok "2.0x8000000000000000")
+        (oidTextOf ([0x81] ++ zeros 8 ++ [0x50])),
+    ),
+    (
+      "2.25 and an arc of 2^200 (29 bytes)",
+      expectEqual
+        (Ok ("2.25.0x1" ++ repeat 50 "0"))
+        (oidTextOf ([0x69, 0x90] ++ replicate 27 0x80 ++ [0])),
+    ),
+  ]
+
+{- | 1 MiB of `81` then `01` is one subidentifier whose base-128 digits are
+   all 1: in hex, `0204081` repeated, every four digits, under a top digit 1.
+   As a first subidentifier it is the arc 2 and its value less 80. -}
+test "large: a 1 MiB OID is read, and oidText renders it in hex" =
+  let n = mebibyte
+  let long = arrayMakeWith (n + 1) (i => if i < n then 0x81 else 1)
+  expectEqual
+    (Ok ("2.0x1" ++ repeat 262143 "0204081" ++ "0204031"))
+    (map oidText (oid (derOf (B.fromArrayAssumeByteDomain long))))
+
+test "domain: oidOf encodes arcs as oid reads them, and refuses what X.690 cannot encode" = expectRows
+  [
+    (
+      "[2, 999, 3] is the OID of 88 37 03",
+      expectEqual
+        (map Some (oid (win [0x88, 0x37, 3])))
+        (Ok (oidOf [2, 999, 3])),
+    ),
+    (
+      "[1, 2, 840, 113549, 1, 1, 1] round-trips",
+      expectEqual
+        (Some "1.2.840.113549.1.1.1")
+        (map oidText (oidOf [1, 2, 840, 113549, 1, 1, 1])),
+    ),
+    ("[0, 39]", expectEqual (Some "0.39") (map oidText (oidOf [0, 39]))),
+    ("[1, 39]", expectEqual (Some "1.39") (map oidText (oidOf [1, 39]))),
+    ("[2, 40]", expectEqual (Some "2.40") (map oidText (oidOf [2, 40]))),
+    ("[]", expectEqual None (oidOf [])),
+    ("[1]", expectEqual None (oidOf [1])),
+    ("[3, 1]", expectEqual None (oidOf [3, 1])),
+    ("[1, 40]", expectEqual None (oidOf [1, 40])),
+    ("[0, -1]", expectEqual None (oidOf [0, -1])),
+  ]
+
+{- | One row of the first subidentifier: the arcs `first.second`, the
+   subidentifier bytes their encoding gives, and their text. -}
+firstArcRow : List Int -> List Int -> String -> (String, Expectation)
+firstArcRow arcs bytes text = (
+  "\{text} is the subidentifier \{debug bytes}",
+  expectAll [
+    expectEqual (Ok (oidOf arcs)) (map Some (oid (win bytes))),
+    expectEqual (Ok text) (oidTextOf bytes),
+    expectEqual (Some text) (map oidText (oidOf arcs)),
+  ],
+)
+
+test "domain: the first subidentifier holds 40 times the first arc plus the second, and oidOf and oidText agree at each boundary" = expectRows
+  [
+    firstArcRow [0, 0] [0] "0.0",
+    firstArcRow [0, 39] [39] "0.39",
+    firstArcRow [1, 0] [40] "1.0",
+    firstArcRow [1, 39] [79] "1.39",
+    firstArcRow [2, 0] [80] "2.0",
+    firstArcRow [2, 39] [119] "2.39",
+    firstArcRow [2, 40] [120] "2.40",
+    firstArcRow [2, 47] [127] "2.47",
+    firstArcRow [2, 48] [0x81, 0] "2.48",
+    firstArcRow [2, 79] [0x81, 0x1f] "2.79",
+    firstArcRow [2, 80] [0x81, 0x20] "2.80",
+    firstArcRow [2, 999] [0x88, 0x37] "2.999",
+  ]
+
+-- | The OID of the AlgorithmIdentifier of the SubjectPublicKeyInfo `spki`.
+spkiAlgorithm : Bytes -> Result ParseError Oid
+spkiAlgorithm spki = do
+  (outer, _) <- expect sequenceTag (derOf spki)
+  (alg, _) <- expect sequenceTag outer.content
+  (o, _) <- expect oidTag alg.content
+  oid o.content
+
+test "vendored: oidOf of rsaEncryption's arcs is the OID inside a Wycheproof RSA SPKI" =
+  match firstPublicKey "rsa_signature_2048_sha256_test.json"
+    Err e => Fail "could not read the vendored key: \{e}" "a key" "an Err"
+    Ok spki =>
+      expectEqual
+        (Ok (oidOf [1, 2, 840, 113549, 1, 1, 1]))
+        (map Some (spkiAlgorithm spki))
+
+-- # BIT STRING
+
+test "domain: bitString takes 0 to 7 unused bits, zero padding, and octets none" =
+  let bad at rule = Err (BadContent at "BIT STRING" rule)
+  expectRows [
+    (
+      "00",
+      expectEqual
+        (Ok BitString { unusedBits = 0, bits = asBytes [] })
+        (bitString (win [0])),
+    ),
+    ("01", expectEqual (bad 0 "unused bits and no byte") (bitString (win [1]))),
+    (
+      "08 00: 8 unused bits",
+      expectEqual (bad 0 "more than 7 unused bits") (bitString (win [8, 0])),
+    ),
+    (
+      "01 01: an unused bit that is set",
+      expectEqual (bad 1 "an unused bit set") (bitString (win [1, 1])),
+    ),
+    (
+      "01 02",
+      expectEqual
+        (Ok BitString { unusedBits = 1, bits = asBytes [2] })
+        (bitString (win [1, 2])),
+    ),
+    (
+      "07 80",
+      expectEqual
+        (Ok BitString { unusedBits = 7, bits = asBytes [0x80] })
+        (bitString (win [7, 0x80])),
+    ),
+    ("empty", expectEqual (bad 0 "empty") (bitString (win []))),
+    (
+      "octets 00 aa bb",
+      expectEqual (Ok (asBytes [0xaa, 0xbb])) (octets (win [0, 0xaa, 0xbb])),
+    ),
+    (
+      "octets 01 aa",
+      expectEqual
+        (Err (Unsupported 0 "a BIT STRING with unused bits"))
+        (octets (win [1, 0xaa])),
+    ),
+  ]
+
+-- # Times
+
+test "domain: utcTime reads YYMMDDHHMMSSZ, 50 to 99 in the 1900s, against the calendar" =
+  let form = "not YYMMDDHHMMSSZ"
+  let day = "a day the month does not have"
+  expectRows [
+    (
+      "250101000000Z",
+      expectEqual (Ok (dt 2025 1 1 0 0 0)) (utc "250101000000Z"),
+    ),
+    (
+      "491231235959Z: 49 is 2049",
+      expectEqual (Ok (dt 2049 12 31 23 59 59)) (utc "491231235959Z"),
+    ),
+    (
+      "500101000000Z: 50 is 1950",
+      expectEqual (Ok (dt 1950 1 1 0 0 0)) (utc "500101000000Z"),
+    ),
+    ("2501010000Z", expectEqual (utcBad 0 form) (utc "2501010000Z")),
+    (
+      "250101000000+0000",
+      expectEqual (utcBad 0 form) (utc "250101000000+0000"),
+    ),
+    (
+      "250101000000z",
+      expectEqual (utcBad 12 "not ending in Z") (utc "250101000000z"),
+    ),
+    ("250101000000.5Z", expectEqual (utcBad 0 form) (utc "250101000000.5Z")),
+    (
+      "month 00",
+      expectEqual (utcBad 2 "a month outside 1 to 12") (utc "250001000000Z"),
+    ),
+    (
+      "month 13",
+      expectEqual (utcBad 2 "a month outside 1 to 12") (utc "251301000000Z"),
+    ),
+    ("day 00", expectEqual (utcBad 4 day) (utc "250100000000Z")),
+    ("day 32", expectEqual (utcBad 4 day) (utc "250132000000Z")),
+    (
+      "0431: April has 30 days",
+      expectEqual (utcBad 4 day) (utc "250431000000Z"),
+    ),
+    ("0230", expectEqual (utcBad 4 day) (utc "250230000000Z")),
+    (
+      "230229000000Z: 2023 is not leap",
+      expectEqual (utcBad 4 day) (utc "230229000000Z"),
+    ),
+    (
+      "240229000000Z",
+      expectEqual (Ok (dt 2024 2 29 0 0 0)) (utc "240229000000Z"),
+    ),
+    (
+      "hour 24",
+      expectEqual (utcBad 6 "an hour outside 0 to 23") (utc "250101240000Z"),
+    ),
+    (
+      "minute 60",
+      expectEqual (utcBad 8 "a minute outside 0 to 59") (utc "250101006000Z"),
+    ),
+    (
+      "second 60",
+      expectEqual (utcBad 10 "a second outside 0 to 59") (utc "250101000060Z"),
+    ),
+    (
+      "a non-digit",
+      expectEqual (utcBad 4 "a byte that is not a digit") (utc "2501a1000000Z"),
+    ),
+    ("12 bytes", expectEqual (utcBad 0 form) (utc "250101000000")),
+    ("14 bytes", expectEqual (utcBad 0 form) (utc "2501010000000Z")),
+  ]
+
+test "domain: generalizedTime reads YYYYMMDDHHMMSSZ for any year, with the Gregorian century rule" =
+  let form = "not YYYYMMDDHHMMSSZ"
+  expectRows [
+    (
+      "20500101000000Z",
+      expectEqual (Ok (dt 2050 1 1 0 0 0)) (gen "20500101000000Z"),
+    ),
+    (
+      "19000229000000Z: 1900 is not leap",
+      expectEqual
+        (genBad 6 "a day the month does not have")
+        (gen "19000229000000Z"),
+    ),
+    (
+      "20000229000000Z",
+      expectEqual (Ok (dt 2000 2 29 0 0 0)) (gen "20000229000000Z"),
+    ),
+    (
+      "99991231235959Z",
+      expectEqual (Ok (dt 9999 12 31 23 59 59)) (gen "99991231235959Z"),
+    ),
+    (
+      "20250101000000.000Z",
+      expectEqual (genBad 0 form) (gen "20250101000000.000Z"),
+    ),
+    (
+      "00000101000000Z: year 0",
+      expectEqual (Ok (dt 0 1 1 0 0 0)) (gen "00000101000000Z"),
+    ),
+    ("14 bytes", expectEqual (genBad 0 form) (gen "20250101000000")),
+    ("16 bytes", expectEqual (genBad 0 form) (gen "202501010000000Z")),
+  ]
+
+test "domain: time reads either type by the element's tag and refuses another" = expectRows
+  [
+    (
+      "a UTCTime element",
+      expectEqual
+        (Ok (dt 2025 1 1 0 0 0))
+        (timeOf (tlv 0x17 (ascii "250101000000Z"))),
+    ),
+    (
+      "a GeneralizedTime element",
+      expectEqual
+        (Ok (dt 2050 1 1 0 0 0))
+        (timeOf (tlv 0x18 (ascii "20500101000000Z"))),
+    ),
+    (
+      "a UTCTime element's refusal names its offset in the input",
+      expectEqual
+        (utcBad 4 "a month outside 1 to 12")
+        (timeOf (tlv 0x17 (ascii "251301000000Z"))),
+    ),
+    (
+      "a constructed UTCTime, 37",
+      expectEqual
+        (Err (UnexpectedTag 0 "17 or 18" 0x37))
+        (timeOf (tlv 0x37 (ascii "250101000000Z"))),
+    ),
+    (
+      "a constructed GeneralizedTime, 38",
+      expectEqual
+        (Err (UnexpectedTag 0 "17 or 18" 0x38))
+        (timeOf (tlv 0x38 (ascii "20500101000000Z"))),
+    ),
+    (
+      "an element of tag 13",
+      expectEqual
+        (Err (UnexpectedTag 0 "17 or 18" 0x13))
+        (timeOf [0x13, 1, 0x41]),
+    ),
+  ]
+
+-- # A value of any type
+
+-- | The refusal at `at` of a primitive universal type that DER encodes only constructed.
+primitiveOnlyConstructed : Int -> Result ParseError Unit
+primitiveOnlyConstructed at =
+  Err
+    (BadContent
+      at
+      "element"
+      "a primitive universal type that is always constructed (X.690 § 8.9.1, § 8.12.1)")
+
+-- | The refusal of a constructed universal type other than SEQUENCE and SET at `at`.
+constructedUniversal : Int -> Result ParseError Unit
+constructedUniversal at =
+  Err
+    (BadContent
+      at
+      "element"
+      "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)")
+
+test "domain: wellFormed takes the values listed here, strings unchecked" = expectRows
+  [
+    (
+      "UTF8String abc",
+      expectEqual (Ok ()) (valueOf [0x0c, 3, 0x61, 0x62, 0x63]),
+    ),
+    (
+      "PrintableString with a byte outside its alphabet",
+      expectEqual (Ok ()) (valueOf [0x13, 1, 0x40]),
+    ),
+    (
+      "an IA5String with a byte over 7f",
+      expectEqual (Ok ()) (valueOf [0x16, 1, 0xff]),
+    ),
+    (
+      "a BMPString of an odd length",
+      expectEqual (Ok ()) (valueOf [0x1e, 1, 0x41]),
+    ),
+    ("an empty UTF8String", expectEqual (Ok ()) (valueOf [0x0c, 0])),
+    ("BOOLEAN ff", expectEqual (Ok ()) (valueOf [1, 1, 0xff])),
+    ("INTEGER 80", expectEqual (Ok ()) (valueOf [2, 1, 0x80])),
+    ("NULL", expectEqual (Ok ()) (valueOf [5, 0])),
+    (
+      "an OBJECT IDENTIFIER",
+      expectEqual (Ok ()) (valueOf [6, 3, 0x2a, 0x86, 0x48]),
+    ),
+    ("BIT STRING 01 02", expectEqual (Ok ()) (valueOf [3, 2, 1, 2])),
+    (
+      "an OCTET STRING of any bytes",
+      expectEqual (Ok ()) (valueOf [4, 2, 0xff, 0]),
+    ),
+    (
+      "a UTCTime",
+      expectEqual (Ok ()) (valueOf (tlv 0x17 (ascii "250101000000Z"))),
+    ),
+    (
+      "a GeneralizedTime",
+      expectEqual (Ok ()) (valueOf (tlv 0x18 (ascii "20500101000000Z"))),
+    ),
+    ("an empty SEQUENCE", expectEqual (Ok ()) (valueOf [0x30, 0])),
+    ("an empty SET", expectEqual (Ok ()) (valueOf [0x31, 0])),
+    (
+      "a SEQUENCE of an INTEGER and a NULL",
+      expectEqual (Ok ()) (valueOf [0x30, 5, 2, 1, 5, 5, 0]),
+    ),
+    (
+      "a SET holding a SEQUENCE holding an INTEGER",
+      expectEqual (Ok ()) (valueOf [0x31, 5, 0x30, 3, 2, 1, 5]),
+    ),
+    (
+      "a context-specific primitive [1] of any bytes",
+      expectEqual (Ok ()) (valueOf [0x81, 2, 0xff, 0xff]),
+    ),
+    (
+      "a private primitive of any bytes",
+      expectEqual (Ok ()) (valueOf [0xc1, 1, 0]),
+    ),
+    (
+      "an application constructed element of one INTEGER",
+      expectEqual (Ok ()) (valueOf [0x61, 3, 2, 1, 5]),
+    ),
+    (
+      "a context-specific constructed [0] of one UTF8String",
+      expectEqual (Ok ()) (valueOf [0xa0, 5, 0x0c, 3, 0x61, 0x62, 0x63]),
+    ),
+    (
+      "a context-specific [0] with no content: only a universal tag number 0 is end-of-contents",
+      expectEqual (Ok ()) (valueOf [0x80, 0]),
+    ),
+  ]
+
+test "domain: wellFormed refuses what BER allows and DER does not, each at its element" = expectRows
+  [
+    (
+      "00 00, end-of-contents",
+      expectEqual
+        (Err
+          (BadContent
+            0
+            "element"
+            "the end-of-contents tag, which DER does not use"))
+        (valueOf [0, 0]),
+    ),
+    (
+      "a constructed UTF8String of characters, 2c 0f",
+      expectEqual
+        (constructedUniversal 0)
+        (valueOf (tlv 0x2c (ascii "x509-limbo-root"))),
+    ),
+    (
+      "a constructed UTF8String of a valid UTF8String, 2c 05 0c 03 abc",
+      expectEqual
+        (constructedUniversal 0)
+        (valueOf [0x2c, 5, 0x0c, 3, 0x61, 0x62, 0x63]),
+    ),
+    (
+      "a constructed OCTET STRING, 24 00",
+      expectEqual (constructedUniversal 0) (valueOf [0x24, 0]),
+    ),
+    (
+      "a constructed BOOLEAN, 21 03 01 01 ff",
+      expectEqual (constructedUniversal 0) (valueOf [0x21, 3, 1, 1, 0xff]),
+    ),
+    (
+      "a constructed UTCTime, 37",
+      expectEqual
+        (constructedUniversal 0)
+        (valueOf (tlv 0x37 (ascii "250101000000Z"))),
+    ),
+    (
+      "a primitive SEQUENCE, 10 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x10, 0]),
+    ),
+    (
+      "a primitive SET, 11 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x11, 0]),
+    ),
+    (
+      "a primitive CHARACTER STRING, 1d 01 61",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x1d, 1, 0x61]),
+    ),
+    (
+      "a primitive EXTERNAL, 08 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x08, 0]),
+    ),
+    (
+      "a primitive EMBEDDED PDV, 0b 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x0b, 0]),
+    ),
+    (
+      "a primitive SEQUENCE inside a SEQUENCE, at its own offset",
+      expectEqual
+        (primitiveOnlyConstructed 2)
+        (valueOf [0x30, 4, 0x10, 2, 0xff, 0xff]),
+    ),
+    (
+      "a constructed string inside a SET, at its own offset",
+      expectEqual
+        (constructedUniversal 2)
+        (valueOf [0x31, 5, 0x2c, 3, 0x0c, 1, 0x61]),
+    ),
+    (
+      "a context-specific [12] holding bytes that are not elements, ac 04 x509",
+      expectEqual
+        (Err (Truncated 4 "the content"))
+        (valueOf [0xac, 4, 0x78, 0x35, 0x30, 0x39]),
+    ),
+    (
+      "BOOLEAN 01",
+      expectEqual
+        (Err (BadContent 2 "BOOLEAN" "neither 00 nor ff"))
+        (valueOf [1, 1, 1]),
+    ),
+    (
+      "INTEGER 00 01",
+      expectEqual
+        (Err (BadContent 2 "INTEGER" "a redundant leading byte"))
+        (valueOf [2, 2, 0, 1]),
+    ),
+    (
+      "an empty INTEGER",
+      expectEqual (Err (BadContent 2 "INTEGER" "empty")) (valueOf [2, 0]),
+    ),
+    (
+      "NULL holding a byte",
+      expectEqual (Err (BadContent 2 "NULL" "not empty")) (valueOf [5, 1, 0]),
+    ),
+    (
+      "an OBJECT IDENTIFIER with a subidentifier of 80 01",
+      expectEqual
+        (Err
+          (BadContent
+            3
+            "OBJECT IDENTIFIER"
+            "a subidentifier with a leading 80 byte"))
+        (valueOf [6, 3, 0x2a, 0x80, 1]),
+    ),
+    (
+      "a BIT STRING of 1 unused bit and no byte",
+      expectEqual
+        (Err (BadContent 2 "BIT STRING" "unused bits and no byte"))
+        (valueOf [3, 1, 1]),
+    ),
+    (
+      "a UTCTime of month 13",
+      expectEqual
+        (Err (BadContent 4 "UTCTime" "a month outside 1 to 12"))
+        (valueOf (tlv 0x17 (ascii "251301000000Z"))),
+    ),
+    (
+      "a refusal two levels down is at its own offset",
+      expectEqual
+        (Err (BadContent 6 "INTEGER" "a redundant leading byte"))
+        (valueOf [0x30, 6, 0x30, 4, 2, 2, 0, 1]),
+    ),
+    (
+      "a byte after the last child: a tag without a length",
+      expectEqual (Err (Truncated 6 "a length")) (valueOf [0x30, 4, 2, 1, 5, 0]),
+    ),
+    (
+      "a child that ends one byte past its parent, the byte being in the input",
+      expectEqual
+        (Err (Truncated 4 "the content"))
+        (valueOf [0x30, 3, 2, 2, 5, 0]),
+    ),
+    (
+      "a child with a non-minimal length",
+      expectEqual
+        (Err (ForbiddenLength 3 "a long form below 128"))
+        (valueOf [0x30, 4, 4, 0x81, 1, 5]),
+    ),
+    (
+      "a child with a high tag number",
+      expectEqual (Err (HighTagNumber 2)) (valueOf [0x30, 3, 0x1f, 1, 0]),
+    ),
+  ]
+
+-- | The offset of the element at nesting level `level` in `nestedSequences n`: the headers around it.
+levelStart : Int -> Int -> Int
+levelStart n level =
+  B.length (nestedSequences n) - B.length (nestedSequences (n - level + 1))
+
+test "domain: wellFormed reads 16 nested levels and refuses the 17th as unsupported" =
+  let tooDeep =
+    Unsupported (levelStart 17 17) "an element nested deeper than 16 levels"
+  expectRows [
+    ("16 SEQUENCEs", expectEqual (Ok ()) (valueIn (nestedSequences 16))),
+    ("17 SEQUENCEs", expectEqual (Err tooDeep) (valueIn (nestedSequences 17))),
+  ]
+
+test "large: wellFormed refuses a 10^5-deep value at its 17th level, as it refuses 17" =
+  let n = 100000
+  expectEqual
+    (Err
+      (Unsupported (levelStart n 17) "an element nested deeper than 16 levels"))
+    (valueIn (nestedSequences n))
+
+-- # Nesting and scaling
+
+-- | How many SEQUENCEs are nested from `d`, each read with one `expect`.
+depthOf : Der -> Int -> Result ParseError Int
+depthOf d n = match expect sequenceTag d
+  Err e => Err e
+  Ok (e, _) =>
+    if isEmpty e.content then Ok (n + 1) else depthOf e.content (n + 1)
+
+test "large: a 10^5-deep nesting costs element one read, and reads to its depth one level at a time" =
+  let input = nestedSequences 100000
+  expectAll [
+    expectEqual
+      (Ok (sequenceTag, 5))
+      (map
+        (r => ((fst r).tag, windowOffset (fst r).content))
+        (element (derOf input))),
+    expectEqual (Ok 100000) (depthOf (derOf input) 0),
+  ]
+
+-- | The content of a SEQUENCE of `n` INTEGERs 05.
+integersOf : Int -> Bytes
+integersOf n =
+  let body = arrayMakeWith (3 * n) (i =>
+    if i % 3 == 0 then 2 else if i % 3 == 1 then 1 else 5)
+  B.concat [
+    asBytes (0x30 :: lenField (3 * n)),
+    B.fromArrayAssumeByteDomain body,
+  ]
+
+-- | The INTEGERs from `d` added onto `acc`, each read with one `expect`.
+sumIntegers : Der -> Int -> Result ParseError Int
+sumIntegers d acc =
+  if isEmpty d then
+    Ok acc
+  else match expect integerTag d
+    Err e => Err e
+    Ok (e, rest) => match smallInteger e.content
+      Err err => Err err
+      Ok v => sumIntegers rest (acc + v)
+
+-- | The sum of the INTEGERs of the one SEQUENCE `input` holds.
+readAll : Bytes -> Result ParseError Int
+readAll input = do
+  (s, rest) <- expect sequenceTag (derOf input)
+  finish rest
+  sumIntegers s.content 0
+
+{- | A linear reader's cost grows with the elements it reads, so 4 times the
+   elements cost 4 times; one that copies the rest of the input once per
+   element grows with the square, 16 times. -}
+test "scaling: a SEQUENCE of 2^k INTEGERs read element by element is linear: 4 times the elements cost under 10 times" =
+  expectLinear integersOf readAll (n => Ok (5 * n)) 32768
+
+test "scaling: wellFormed over a SEQUENCE of 2^k INTEGERs is linear: 4 times the elements cost under 10 times" =
+  expectLinear integersOf valueIn (_ => Ok ()) 32768

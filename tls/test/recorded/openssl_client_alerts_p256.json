@@ -1,0 +1,68 @@
+{
+  "client": "openssl s_client -connect 127.0.0.1:<port> -tls1_3 -msg -servername localhost -groups X25519:P-256 -ciphersuites TLS_CHACHA20_POLY1305_SHA256",
+  "openssl": "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)",
+  "rows": [
+    {
+      "name": "HRR: key_share selects secp256r1, listed and not shared",
+      "verdict": "second_client_hello"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: key_share selects x25519, whose share was sent",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR: key_share selects secp384r1, not listed",
+      "verdict": "alert"
+    },
+    {
+      "name": "HRR for secp256r1, then a ServerHello of secp256r1 (the client then waits for encrypted records)",
+      "verdict": "waits"
+    },
+    {
+      "alert": "unexpected_message",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a second HRR for secp256r1",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a ServerHello of x25519",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a P-256 share compressed: 02 or 03 and X, 33 bytes",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a P-256 share off the curve: the last byte of Y changed",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a P-256 share of 64 bytes: X and Y without the 04",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a P-256 share of 66 bytes: a zero byte after Y",
+      "verdict": "alert"
+    },
+    {
+      "alert": "illegal_parameter",
+      "level": "fatal",
+      "name": "HRR for secp256r1, then a P-256 share with X = p",
+      "verdict": "alert"
+    }
+  ]
+}
