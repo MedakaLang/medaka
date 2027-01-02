@@ -1,6 +1,7 @@
-// docs.js — what every page does with script: the theme control and the menu of
-// the header; and on a rendered documentation page copy buttons and tab stops for
-// the blocks that scroll. Every page reads and navigates without it. playground/guide_render_test.mjs imports the
+// docs.js — what every page does with script: the theme control, the menu and the
+// search shortcut of the header; and on a rendered documentation page copy
+// buttons, tab stops for the blocks that scroll, and a mark on the contents entry
+// of the section being read. Every page reads and navigates without it. playground/guide_render_test.mjs imports the
 // functions below; the last line starts them in a browser.
 
 export const THEME_KEY = 'medaka-theme';   // THEME_INIT in site_shell.mjs reads it
@@ -19,19 +20,125 @@ export function applyTheme(root, theme) {
 }
 
 function themeControl(doc) {
-  const select = doc.getElementById('theme-select');
-  if (!select) return;
+  const selects = [...doc.querySelectorAll('.theme-control select')];
   const storage = () => doc.defaultView.localStorage;
-  select.value = savedTheme(storage);
-  select.addEventListener('change', () => {
-    applyTheme(doc.documentElement, select.value);
-    try {
-      if (select.value === 'system') storage().removeItem(THEME_KEY);
-      else storage().setItem(THEME_KEY, select.value);
-    } catch { /* the choice lasts for this page */ }
+  for (const select of selects) {
+    select.value = savedTheme(storage);
+    select.addEventListener('change', () => {
+      applyTheme(doc.documentElement, select.value);
+      for (const other of selects) other.value = select.value;
+      try {
+        if (select.value === 'system') storage().removeItem(THEME_KEY);
+        else storage().setItem(THEME_KEY, select.value);
+      } catch { /* the choice lasts for this page */ }
+    });
+    // The control does nothing without script, so the page ships it hidden.
+    select.closest('.theme-control').hidden = false;
+  }
+}
+
+// Ctrl+K or Cmd+K. The playground's editor binds Ctrl+K itself, so a key pressed
+// there is left alone.
+export function isSearchKey(e) {
+  return (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k'
+    && !e.target?.closest?.('#editor');
+}
+
+function searchShortcut(doc) {
+  const field = doc.querySelector('.site-search input, .search-form input');
+  if (!field) return;
+  const win = doc.defaultView;
+  field.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+  // A touch screen has no such keys to name, and a narrow field has room only
+  // for the keys.
+  if (!win.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+    const keys = /Mac|iPhone|iPad/.test(win.navigator.platform) ? '⌘K' : 'Ctrl+K';
+    const narrow = win.matchMedia('(max-width: 44em)');
+    const name = () => { field.placeholder = narrow.matches ? keys : `Search (${keys})`; };
+    narrow.addEventListener('change', name);
+    name();
+  }
+  doc.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || !isSearchKey(e)) return;
+    e.preventDefault();
+    field.focus();
+    field.select();
   });
-  // The control does nothing without script, so the page ships it hidden.
-  select.closest('.theme-control').hidden = false;
+}
+
+// The heading a reader is in: the last of `tops` (distances from the top of the
+// window) at or above `line`, or -1 above the first.
+export function currentIndex(tops, line) {
+  let at = -1;
+  while (at + 1 < tops.length && tops[at + 1] <= line) at++;
+  return at;
+}
+
+// Marks the entry of the section being read in the contents beside the page, and
+// opens the group that holds it. It moves nothing in the page, and a group the
+// reader closed stays closed until the address names something in it.
+function currentSection(doc) {
+  const toc = doc.querySelector('.toc-side');
+  if (!toc) return;
+  const win = doc.defaultView;
+  const links = [...toc.querySelectorAll('a[href^="#"]')];
+  const headings = links.map((a) => doc.getElementById(a.getAttribute('href').slice(1)));
+  const closedByReader = new Set();
+  toc.addEventListener('click', (e) => {
+    const summary = e.target.closest('summary');
+    if (!summary) return;
+    const group = summary.parentElement;
+    // The click changes `open` after this handler.
+    if (group.open) closedByReader.add(group);
+    else closedByReader.delete(group);
+  });
+  const open = (link) => {
+    const group = link?.closest('details');
+    if (group && !closedByReader.has(group)) group.open = true;
+  };
+  let current = null;
+  const update = () => {
+    // A heading reached by its address lands `scroll-padding-top` down.
+    const line = parseFloat(win.getComputedStyle(doc.documentElement).scrollPaddingTop || 0) + 8;
+    const at = currentIndex(headings.map((h) => h?.getBoundingClientRect().top ?? Infinity), line);
+    const link = at < 0 ? null : links[at];
+    if (link === current) return;
+    current?.removeAttribute('aria-current');
+    current = link;
+    if (!link) return;
+    link.setAttribute('aria-current', 'location');
+    open(link);
+    // Keeps the mark in view in the list's own scroll, which the page does not feel.
+    if (toc.matches(':hover, :focus-within')) return;
+    const box = toc.getBoundingClientRect();
+    const mark = link.getBoundingClientRect();
+    if (mark.height && (mark.top < box.top || mark.bottom > box.bottom)) {
+      toc.scrollTop += mark.top - box.top - box.height / 3;
+    }
+  };
+  // The address may name an entry that has no line of its own in the contents:
+  // its group is that of the last heading before it.
+  const followAddress = () => {
+    const id = decodeURIComponent(win.location.hash.slice(1));
+    const target = id && doc.getElementById(id);
+    if (!target) return;
+    const link = links[currentIndex(headings.map((h) =>
+      (h && (h === target || h.compareDocumentPosition(target) & 4) ? 0 : 1)), 0)];
+    const group = link?.closest('details');
+    if (group) closedByReader.delete(group);
+    open(link);
+  };
+  let waiting = false;
+  const schedule = () => {
+    if (waiting) return;
+    waiting = true;
+    win.requestAnimationFrame(() => { waiting = false; update(); });
+  };
+  win.addEventListener('scroll', schedule, { passive: true });
+  win.addEventListener('resize', schedule);
+  win.addEventListener('hashchange', () => { followAddress(); schedule(); });
+  followAddress();
+  schedule();
 }
 
 // A scrolling block must be a tab stop, or the arrow keys cannot reach its right
@@ -119,11 +226,13 @@ export function titleEmbeds(doc) {
 function start(doc) {
   themeControl(doc);
   siteMenu(doc);
+  searchShortcut(doc);
   // The front page has none of the rest, and its editor and console change often.
   const article = doc.querySelector('article');
   if (!article) return;
   copyButtons(doc);
   scrollStops(doc);
+  currentSection(doc);
   titleEmbeds(doc);
   new MutationObserver(() => titleEmbeds(doc)).observe(article, { childList: true, subtree: true });
 }

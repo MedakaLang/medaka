@@ -75,10 +75,10 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { contentsList, renderDocSet, classifyRunnable, decodeEntities, fillTemplate, shippedModules, TEMPLATES } from './render_docs.mjs';
+import { contentsList, wrapLines, renderDocSet, classifyRunnable, decodeEntities, fillTemplate, shippedModules, TEMPLATES } from './render_docs.mjs';
 import { frontPageFaults, pageFaults } from './site_check.mjs';
 import { THEME_INIT, siteNav } from './site_shell.mjs';
-import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds } from './docs.js';
+import { THEME_KEY, applyTheme, copyBlock, savedTheme, setScrollable, titleEmbeds, isSearchKey, currentIndex } from './docs.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
@@ -486,7 +486,7 @@ try {
   // Group 5 is the `<code>` BODY, which since F-guide-syntax-highlight is no
   // longer plain-escaped text but token `<span>`s (playground/highlight_medaka.mjs).
   // Check 10 grades it against group 4 (`data-source`); the footer is now group 6.
-  const BLOCK_RE = /<div class="codeblock kind-([a-z]+)" data-lang="([^"]*)" data-fence="([^"]*)" data-source="([\s\S]*?)"(?: data-copy="[^"]*")?>(?:<p class="codeblock-caption">Output<\/p>)?<pre[^>]*><code[^>]*>([\s\S]*?)<\/code><\/pre>([\s\S]*?)<\/div>\n/g;
+  const BLOCK_RE = /<div class="codeblock kind-([a-z]+)" data-lang="([^"]*)" data-fence="([^"]*)" data-source="([\s\S]*?)"(?: data-copy="[^"]*")?>(?:<p class="codeblock-caption[^"]*">[^<]*<\/p>)?<pre[^>]*><code[^>]*>([\s\S]*?)<\/code><\/pre>([\s\S]*?)<\/div>\n/g;
 
   for (const page of pages) {
     const html = readFileSync(join(out, page.outFile), 'utf8');
@@ -630,7 +630,7 @@ try {
     //     check and deliberately not scoped to `kind-medaka`.
     for (const b of blocks) {
       const [, kind, lang, , rawSource, codeBody] = b;
-      const stripped = codeBody.replace(/<span class="tok-[A-Za-z]+">/g, '').replace(/<\/span>/g, '');
+      const stripped = codeBody.replace(/<span class="(?:tok-[A-Za-z]+|wrap)">/g, '').replace(/<\/span>/g, '');
       check(stripped === rawSource,
         `${where}: kind-${kind} codeblock (${lang}) highlighting is lossless ` +
         `(stripped body ${stripped === rawSource ? 'matches' : 'DIFFERS from'} data-source)`);
@@ -641,7 +641,7 @@ try {
         // Non-source kinds must not be highlighted at all: `medaka-expect` is
         // documented stdout, `toml`/`plain` are not Medaka source. A stray span
         // here means the kind partition in `code()` drifted.
-        check(!codeBody.includes('<span'),
+        check(!codeBody.includes('<span class="tok-'),
           `${where}: kind-${kind} codeblock (${lang}) body carries no token spans`);
       }
     }
@@ -791,11 +791,61 @@ try {
     'probe: a complete `medaka` program keeps its ▶ footer');
   check(probeBlocks[1] === '' && probeBlocks[2] === '',
     'probe: neither a `medaka-nocheck` block nor one without `main` has a footer');
-  check((probeBlocks[3] ?? '').includes('This example uses <code>args</code>, which does not work in the browser.'),
+  check((probeBlocks[3] ?? '').includes('This example uses <code>args</code>, which reads command-line arguments, so it does not run in the browser.'),
     'probe: a whole program the browser cannot run says why');
   check((probeBlocks[4] ?? 'x') === '',
     'probe: a `> `-prompt doctest transcript gets NO footer — in a doc set that is neither the guide nor the stdlib');
   note('doctest footer suppression is keyed on the fence, not on --src');
+
+  // A block that is meant to fail says how, in text, on the page and in the
+  // Markdown copy. A fragment says nothing.
+  const fails = join(scratch, 'fails');
+  mkdirSync(fails, { recursive: true });
+  const notes = [['T-TYPE-MISMATCH', 'Does not compile'], ['E-DIV-ZERO', 'Fails when run'],
+    ['W-NONEXHAUSTIVE', 'Compiles with a warning'], ['W-MAIN-MISSING', 'Does not run'],
+    ['the program is refused, and the diagnostic is what the example is for', 'Does not compile'],
+    ['the program is stopped at run time', 'Fails when run'],
+    ['one module of a multi-project example', null]];
+  writeFileSync(join(fails, 'a.md'), '# Fails\n\n## S\n\n'
+    + notes.map(([n]) => `\`\`\`medaka-nocheck: ${n}\nx = 1\n\`\`\`\n\n`).join('')
+    + '> ```medaka-nocheck: P-PARSE\n> x =\n> ```\n');
+  const failsOut = join(scratch, 'failsout');
+  renderDocSet({ src: fails, out: failsOut, exclude: [], title: 'Fails', repoUrl: '', repoRoot: REPO_ROOT });
+  const labels = [...readFileSync(join(failsOut, 'a.html'), 'utf8').matchAll(BLOCK_RE)]
+    .map((b) => b[0].match(/codeblock-failure">([^<]*)</)?.[1] ?? null);
+  check(labels.join('|') === [...notes.map(([, l]) => l), 'Does not compile'].join('|'),
+    `failing blocks: each is labelled by what happens to it, a fragment is not (got ${labels.join('|')})`);
+  const failsMd = readFileSync(join(failsOut, 'a.md'), 'utf8');
+  check(failsMd.includes('Does not compile:\n\n```medaka-nocheck: T-TYPE-MISMATCH\n')
+      && failsMd.includes('> Does not compile:\n>\n> ```medaka-nocheck: P-PARSE\n')
+      && !failsMd.includes(':\n\n```medaka-nocheck: one module'),
+    'failing blocks: the Markdown copy says the same above the fence');
+  for (const [program, part] of [
+    ['import process.{run}\n\nmain = run "git" x', '<code>run</code>, which starts another program'],
+    ['import net as Net\n\nmain = Net.connect "localhost" 80', '<code>Net.connect</code>, which uses the network'],
+    ['import fs.{copyFile}\n\nmain = copyFile "a.toml" "b" |> resultOrPanic "copy"', 'reads <code>a.toml</code>'],
+    ['import fs.{readFile, writeFile}\n\nmain =\n  resultOrPanic "w" (writeFile "a" "x")\n  println (resultOrPanic "r" (readFile "a"))', null],
+    ['main = println "exit and args are words here"  -- exit', null],
+  ]) {
+    const { note: why, runnable } = classifyRunnable('medaka', program, null);
+    check(part === null ? runnable : why?.includes(part), `browser support: ${program.split('\n')[0]} gives ${part ?? 'a link'} (got ${why})`);
+  }
+  note('failing blocks are labelled, and a program the browser cannot run says why');
+
+  const message = 'main.mdk:1:8: error: a long message [T-X]\n  |\n1 | main = 1 + "a"\n  |        ^\n  help: <do> this';
+  const wrapped = wrapLines(message);
+  check(wrapped.split('\n').map((l) => l.startsWith('<span class="wrap">')).join() === 'true,false,false,false,true'
+      && wrapped.replace(/<\/?span[^>]*>/g, '').includes('1 | main = 1 + &quot;a&quot;'),
+    'wrapping: a message wraps, and its quoted source and carets do not');
+  note('compiler messages wrap and keep their carets in columns');
+
+  const key = (over, inEditor = false) => isSearchKey({ key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+    target: { closest: () => (inEditor ? {} : null) }, ...over });
+  check(key({}) && key({ ctrlKey: false, metaKey: true }) && !key({ ctrlKey: false }) && !key({ shiftKey: true }) && !key({}, true),
+    'docs.js: the search keys are Ctrl+K and Cmd+K, outside the editor');
+  check([[-5, 10], [50, 60], [-9, -1]].map((tops) => currentIndex(tops, 8)).join() === '0,-1,1',
+    'docs.js: the section being read is the last heading above the line');
+  note('the search shortcut and the contents mark decide as documented');
 
   // Link-preview tags, run-link suppression, and the pager. Two chapters, the
   // second with its own description and card image; one rendering with every
