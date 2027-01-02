@@ -336,6 +336,9 @@ evalModulesOutputRunFacts facts preludeDecls modules =
   -- The caller prints [output] after the program has ended, so the program's
   -- write to stdout is logged here.
   markPerformed (if output == "" then "end" else "call\tputStr\nend")
+  -- The text is the caller's from here. Left in the runtime's list as well, it would
+  -- be written twice by a signal that ends the process while the caller prints it.
+  resetOutput ()
   output
 
 -- The three functions below run one program as the only module of its graph: the

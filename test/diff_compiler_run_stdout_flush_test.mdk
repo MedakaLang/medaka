@@ -466,6 +466,113 @@ test "run and build+exec hand standard output over before another stream, a read
         (runVerb "rm" ["-rf", dir])
       result
 
+-- # An end by SIGTERM or SIGINT
+--
+-- Standard output is a file here, so what is printed waits in a buffer.  A
+-- process that is stopped writes it, and then dies of the signal.
+
+-- Prints, says in the file it is given that it has, and never ends.  The tree
+-- evaluator counts a loop's turns as calls, so its loop is many short ones.
+stoppedSource : String
+stoppedSource =
+  """
+spin : Int -> Int
+spin n = spin (n + 1 - 1)
+
+down : Int -> Int
+down 0 = 0
+down n = down (n - 1)
+
+main = match args ()
+  [ready, engine] =>
+    println "printed"
+    print "no line end"
+    let _ = writeFile ready ""
+    if engine == "eval" then
+      println (fold (n _ => n + down 20000) 0 [1..=1000000])
+    else
+      println (spin 1)
+  _ => println "usage"
+"""
+
+-- A program in a pipe's background has SIGINT ignored by `sh`, so that signal
+-- comes from `timeout`, which answers 124 for a child that it stopped.
+stoppedScript : String
+stoppedScript =
+  """
+stopped() {
+  rm -f "$seen.ready"
+  "$@" > "$seen" & pid=$!
+  until [ -e "$seen.ready" ]; do sleep 0.05; done
+  kill -TERM $pid; wait $pid 2>/dev/null; echo "TERM $?"; cat "$seen"; echo
+  timeout -s INT 4 "$@" > "$seen"; echo "INT $?"; cat "$seen"; echo
+}
+seen=$4
+stopped "$3" "$seen.ready" built 2>/dev/null
+stopped "$1" run "$2" "$seen.ready" vm 2>/dev/null
+stopped "$1" run --engine eval "$2" "$seen.ready" eval 2>/dev/null
+rm -f "$seen.ready"
+"""
+
+-- Prints for ever, with collections on the way.
+endlessSource : String
+endlessSource =
+  """
+go : Int -> List Int -> <Stdout> Unit
+go n kept =
+  println "line \\{n} abcdefghijklmnopqrstuvwxyz"
+  go (n + 1) (map (+ 1) kept)
+
+main = go 0 [1..=300]
+"""
+
+-- What a program stopped after some milliseconds wrote is the start of what it
+-- writes when it is left alone.  One that nobody reads ends within the second
+-- it is given: `timeout` would kill it after three, and answer 137.
+endlessScript : String
+endlessScript =
+  """
+"$3" | head -c 60000000 > "$4.whole"
+for i in $(seq 11 70); do
+  timeout -s TERM "0.0$i" "$3" > "$4"
+  [ $? = 124 ] || echo "stop $i: the program ended otherwise"
+  head -c "$(wc -c < "$4")" "$4.whole" | cmp -s - "$4" || echo "stop $i: not a start of the output"
+done
+[ -s "$4" ] && echo "60 stops"
+rm -f "$4.whole"
+{ timeout -k 3 -s TERM 1 "$3"; echo "unread $?" >&2; } | sleep 6
+"""
+
+test "a program stopped by SIGTERM or SIGINT writes what it printed and dies of the signal" =
+  match freshDirFor ()
+    Err e => fail "no scratch directory: \{e}"
+    Ok dir =>
+      let once =
+        """
+        TERM 143
+        printed
+        no line end
+        INT 124
+        printed
+        no line end
+        """
+      let result = expectEach [
+        (
+          "what was printed",
+          expectEqual
+            (Ok (once ++ once ++ once, ""))
+            (streamRun dir "stopped" stoppedSource stoppedScript),
+        ),
+        (
+          "stops at any moment",
+          expectEqual
+            (Ok ("60 stops\n", "unread 124\n"))
+            (streamRun dir "endless" endlessSource endlessScript),
+        ),
+      ]
+      bestEffort "a scratch directory left behind" (runVerb "rm" ["-rf", dir])
+      result
+
 -- # A standard stream that is closed from the start
 --
 -- The first files a program opens would get the numbers of its closed standard

@@ -1638,7 +1638,7 @@ static void mdk_flush_run_stdout_on_abort(void);
 static noreturn __attribute__((noinline)) void mdk_rgn_die(const char *what) {
   /* abort() leaves what stdio has buffered unwritten. */
   mdk_flush_run_stdout_on_abort();
-  fflush(stdout);
+  mdk_stdout_sync();
   fprintf(stderr, "medaka: region: %s\n", what);
   abort();
 }
@@ -3096,9 +3096,17 @@ noreturn void mdk_slice_oob_at(long long lo, long long hi_incl, unsigned long lo
 
 noreturn void mdk_slice_oob(long long lo, long long hi_incl) { mdk_slice_oob_at(lo, hi_incl, 0); }
 
+/* Around every libc call on stdout; defined with the rest of the output code. */
+static inline void mdk_stdout_enter(void);
+static inline void mdk_stdout_leave(void);
+
 /* Print an Int.  Matches the tree-walker oracle: Eval.pp_value (VInt n) =
  * string_of_int n, then eval_probe adds a trailing newline. */
-void mdk_print_int(long long v) { printf("%lld\n", v); }
+void mdk_print_int(long long v) {
+  mdk_stdout_enter();
+  printf("%lld\n", v);
+  mdk_stdout_leave();
+}
 
 /* Print a Bool for the VALUE-MAIN auto-print (emitPrint LTBool -> the sole caller;
  * llvm_emit.mdk's `if mainIsUnit e mty then () else emitPrint e mv mty`).
@@ -3118,7 +3126,11 @@ void mdk_print_int(long long v) { printf("%lld\n", v); }
  * (test/bin/llvm_emit_main), where no `println` is in scope and the wrap cannot
  * fire.  That is why test/diff_compiler_llvm.sh was grading a rendering no
  * `medaka build` binary can ever emit. */
-void mdk_print_bool(long long v) { printf(v ? "True\n" : "False\n"); }
+void mdk_print_bool(long long v) {
+  mdk_stdout_enter();
+  printf(v ? "True\n" : "False\n");
+  mdk_stdout_leave();
+}
 
 /* Render the canonical Medaka float lexeme into `out` (needs >= 32 bytes).
  *
@@ -3235,7 +3247,9 @@ static void mdk_float_lexeme(double d, char *out) {
 void mdk_print_float(double d) {
   char buf[96];
   mdk_float_lexeme(d, buf);
+  mdk_stdout_enter();
   printf("%s\n", buf);
+  mdk_stdout_leave();
 }
 
 /* ── Strings (native extern catalog, slice 1) ────────────────────────────────
@@ -3310,7 +3324,11 @@ static long long mdk_box_u64(unsigned long long x) {
 
 /* The auto-print sink for a `U64` result: the decimal value, as the
  * interpreter's `ppValue (VU64 …)` renders it. */
-void mdk_print_u64(long long w) { printf("%llu\n", mdk_u64_payload(w)); }
+void mdk_print_u64(long long w) {
+  mdk_stdout_enter();
+  printf("%llu\n", mdk_u64_payload(w));
+  mdk_stdout_leave();
+}
 
 /* I64 REPRESENTATION — the boxed 64-bit signed integer behind the `I64` builtin:
  * U64's cell shape and payload, the 64 bits read in two's complement, under a
@@ -3346,7 +3364,11 @@ static long long mdk_i64_mod(long long a, long long b) {
 }
 
 /* The auto-print sink for an `I64` result: the signed decimal value. */
-void mdk_print_i64(long long w) { printf("%lld\n", mdk_i64_payload(w)); }
+void mdk_print_i64(long long w) {
+  mdk_stdout_enter();
+  printf("%lld\n", mdk_i64_payload(w));
+  mdk_stdout_leave();
+}
 
 /* Byte-block content discriminators, used by mdk_value_eq / mdk_value_cmp_raw /
  * mdk_append below; defined with the rest of the byte-block family, beside the
@@ -3533,8 +3555,10 @@ long long mdk_value_eq(long long a, long long b) {
 void mdk_print_str(long long w) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
+  mdk_stdout_enter();
   fwrite(cell + 24, 1, (size_t)byte_len, stdout);
   putchar('\n');
+  mdk_stdout_leave();
 }
 
 /* intToString : Int -> String  (LEAF, RUNTIME-DESIGN.md §5).  The argument is a
@@ -3612,53 +3636,78 @@ long long mdk_float_to_significant(long long digits, double d) {
 }
 
 /* ---------------------------------------------------------------------------
- * BUILD-BINARY STDOUT-LOSS FIX (companion to the `medaka run` "drops stdout on
- * panic" fix below, but for a COMPILED, non-interpreter `medaka build` binary).
+ * STANDARD OUTPUT WHEN THE PROCESS ENDS BY A SIGNAL
  *
- * A compiled binary's println/print write straight through LIBC's BUFFERED
- * stdout (mdk_fwrite_str -> fwrite(..., stdout)). Every EXIT()-based abort path
- * (mdk_panic, mdk_div_zero, mdk_oob, ...) already gets that buffer out for free,
- * since libc's exit() runs stdio's atexit flush. But the SIGSEGV/SIGBUS fault
- * handler below must call _exit(), never exit() (async-signal-safety: fflush/
- * fwrite are not on the POSIX async-signal-safe list, and calling them from a
- * signal handler risks deadlocking on stdio's lock if the crashing thread
- * already held it mid-fwrite) — and _exit() skips that flush entirely. So a
- * compiled binary that prints, then recurses into a genuine stack overflow,
- * lost every byte still sitting in libc's stdout buffer (confirmed empirically:
- * exit 134, empty stdout).
+ * println and print write through libc's stdout, which is block buffered when
+ * it is no terminal.  The abort paths that leave by exit() have the buffer
+ * written by libc.  A process that ends by a signal has not: a fault
+ * (SIGSEGV, SIGBUS, the exhausted heap) leaves by _exit, and a SIGTERM or
+ * SIGINT kills.  There the runtime writes what the buffer holds itself, by
+ * write(2), since fflush may not be called from a handler.
  *
- * Fix mirrors mdk_flush_run_stdout_on_abort's approach (below) exactly, adapted
- * for a native buffer instead of a GC-owned Medaka string cell: every stdout
- * write ALSO copies its bytes into a plain malloc'd, doubling-growth C buffer
- * (mdk_build_stdout_track — allocation/copy happens only in NORMAL execution,
- * NEVER inside the signal handler) and updates a pointer+length pair with plain
- * word stores. At abort time mdk_flush_build_stdout_on_fatal_signal reads that
- * pointer+length and write(2)s it — no allocation, no stdio, no locks, the same
- * discipline as mdk_flush_run_stdout_on_abort. It is called ONLY from the two
- * _exit() paths below (mdk_fault_handler's stack-overflow branch and
- * mdk_chain_previous's no-previous-handler branch) — NEVER from the exit()-based
- * abort paths, which already work correctly for a compiled binary via libc's own
- * flush; calling it there too would DOUBLE-print (once via libc's real flush,
- * once via this raw write(2)). The buffer is plain malloc/realloc, NOT
- * GC_malloc/mdk_alloc — it holds no pointers, needs no scanning, and must
- * survive independent of the GC heap.
+ * libc's own record of the buffer says what is still to be written, so no byte is
+ * written twice, provided the record is not being changed.  Every libc call
+ * the runtime makes on stdout is between mdk_stdout_enter and
+ * mdk_stdout_leave, and SIGTERM and SIGINT are acted on only outside them
+ * (mdk_signal_end, with the signals below).  A fault is acted on at once: one
+ * inside such a call is the stack's end, met on the way into a function, where
+ * the record is as the function found it.
  *
- * The buffer holds only the bytes written since stdout was last flushed, so it
- * stays bounded in a program that runs indefinitely. mdk_flushstdout empties
- * it after its fflush, since those bytes have left libc and replaying them
- * would print them twice. A program that never flushes is flushed here once
- * the buffer passes MDK_BUILD_STDOUT_TRACK_MAX, which bounds its memory too;
- * that program's replay can still repeat up to that many bytes libc wrote on
- * its own when its buffer filled.
+ * Foreign C code that prints is not between the two calls.  A signal that
+ * lands inside its printf can find the record half changed.
  * ------------------------------------------------------------------------- */
-#define MDK_BUILD_STDOUT_TRACK_MAX (1LL << 20)
-static char *mdk_build_stdout_buf = NULL;
-static long long mdk_build_stdout_len = 0;
-static long long mdk_build_stdout_cap = 0;
+static volatile int mdk_stdout_busy = 0;
+/* The signal that is ending the process, once the thread that writes standard
+   output has taken it up; 0 before. */
+static atomic_int mdk_stdout_ending = 0;
+static void mdk_stdout_end_now(void);
 
-/* Everything written so far has been handed to write(2) by fflush, so none of
-   it is left for the fatal-signal path to replay. */
-static void mdk_build_stdout_flushed(void) { mdk_build_stdout_len = 0; }
+/* Only the thread that writes standard output calls these. */
+static inline void mdk_stdout_enter(void) {
+  mdk_stdout_busy = mdk_stdout_busy + 1;
+  atomic_signal_fence(memory_order_seq_cst);
+}
+static inline void mdk_stdout_leave(void) {
+  atomic_signal_fence(memory_order_seq_cst);
+  mdk_stdout_busy = mdk_stdout_busy - 1;
+  atomic_signal_fence(memory_order_seq_cst);
+  if (__builtin_expect(atomic_load_explicit(&mdk_stdout_ending, memory_order_relaxed), 0)
+      && mdk_stdout_busy == 0)
+    mdk_stdout_end_now();
+}
+
+/* Writes all of the bytes by write(2), for a path that leaves without libc.
+   With `wait` a full pipe or a descriptor that does not block is waited for;
+   the caller has seen to it that the wait ends. */
+static int mdk_stdout_raw(const char *bytes, long long len, int wait) {
+  while (len > 0) {
+    ssize_t n = write(1, bytes, (size_t)len);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && wait && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      struct pollfd ready = {1, POLLOUT, 0};
+      poll(&ready, 1, -1);
+      continue;
+    }
+    if (n <= 0) return 0;
+    bytes += n;
+    len -= n;
+  }
+  return 1;
+}
+
+/* What libc's stdout buffer holds that has not been written.  Another libc
+   than these two keeps its record to itself, and there nothing is written. */
+static int mdk_stdout_raw_pending(int wait) {
+#if defined(__GLIBC__)
+  const char *from = stdout->_IO_write_base, *to = stdout->_IO_write_ptr;
+#elif defined(__APPLE__)
+  const char *from = (const char *)stdout->_bf._base, *to = (const char *)stdout->_p;
+  if (!(stdout->_flags & __SWR)) to = from;
+#else
+  const char *from = NULL, *to = NULL;
+#endif
+  return !from || to <= from || mdk_stdout_raw(from, to - from, wait);
+}
 
 /* The first error a write to standard output met, or 0.  A program whose
    output did not all arrive must not exit 0 (mdk_stdout_report_at_exit). */
@@ -3694,81 +3743,36 @@ static void mdk_stdout_note_error(void) {
    as C++ ties cout to cin and cerr.  A program that only prints keeps its
    full buffering. */
 void mdk_stdout_sync(void) {
+  mdk_stdout_enter();
   if (fflush(stdout) != 0) mdk_stdout_note_error();
-  mdk_build_stdout_flushed();
-}
-
-/* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush, below).  In
-   that mode the only stdout bytes this process writes during the program are
-   the ones eval.mdk flushes at once (pByteBlockWriteStdoutIO), and the run
-   stash is the one record of what is still unwritten; replaying this tracker
-   on a fatal signal would print those flushed bytes a second time. */
-static volatile int mdk_run_stdout_flush_enabled = 0;
-
-static void mdk_build_stdout_track(const char *bytes, long long n) {
-  if (n <= 0 || mdk_run_stdout_flush_enabled) return;
-  if (mdk_build_stdout_len > 0
-      && mdk_build_stdout_len + n > MDK_BUILD_STDOUT_TRACK_MAX) {
-    fflush(stdout);
-    mdk_build_stdout_flushed();
-  }
-  if (mdk_build_stdout_len + n > mdk_build_stdout_cap) {
-    long long newcap = mdk_build_stdout_cap == 0 ? 4096 : mdk_build_stdout_cap;
-    while (newcap < mdk_build_stdout_len + n) newcap *= 2;
-    char *nb = (char *)realloc(mdk_build_stdout_buf, (size_t)newcap);
-    if (!nb) return; /* best-effort safety net: never sacrifice the real print for it */
-    mdk_build_stdout_buf = nb;
-    mdk_build_stdout_cap = newcap;
-  }
-  memcpy(mdk_build_stdout_buf + mdk_build_stdout_len, bytes, (size_t)n);
-  mdk_build_stdout_len += n;
-}
-
-/* Async-signal-safe: word reads + write(2) only, no allocation, no stdio, no
-   locks. Mirrors mdk_flush_run_stdout_on_abort but for the native build-stdout
-   buffer above; see the block comment there for why the two must stay separate
-   flush entry points despite doing the same thing. */
-static void mdk_flush_build_stdout_on_fatal_signal(void) {
-  if (mdk_run_stdout_flush_enabled) return;
-  const char *bytes = mdk_build_stdout_buf;
-  long long len = mdk_build_stdout_len;
-  while (len > 0) {
-    ssize_t n = write(1, bytes, (size_t)len);
-    if (n <= 0) break;
-    bytes += n;
-    len -= n;
-  }
+  mdk_stdout_leave();
 }
 
 /* IO-output externs (native extern catalog slice 3).
    mdk_fwrite_str reads the string cell (bytes at offset 24, byte_len at offset 8)
-   and writes to the given FILE; appends '\n' iff nl != 0. Tracks stdout writes
-   (not stderr) into the fatal-signal safety-net buffer above. */
+   and writes to the given FILE; appends '\n' iff nl != 0. */
 static void mdk_fwrite_str(long long w, FILE *out, int nl) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
-  if (out == stdout) mdk_build_stdout_track(cell + 24, byte_len);
+  if (out == stdout) mdk_stdout_enter();
   else mdk_stdout_sync();
   if (fwrite(cell + 24, 1, (size_t)byte_len, out) != (size_t)byte_len && out == stdout)
     mdk_stdout_note_error();
-  if (nl) {
-    if (out == stdout) mdk_build_stdout_track("\n", 1);
-    if (fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
-  }
+  if (nl && fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
+  if (out == stdout) mdk_stdout_leave();
 }
 
 /* mdk_byteblock_write_stdout writes a ByteBlock cell's bytes ([i64 tag | i64
    count | count bytes], count at offset 8, bytes at offset 16 -- no
    string-specific fields) straight to stdout, byte-for-byte, no NUL or UTF-8
-   assumption. Tracks the write into the fatal-signal safety-net buffer above,
-   same as mdk_fwrite_str, so a crash right after this call still flushes
-   these bytes via the existing stack-overflow/signal path. */
+   assumption. */
 void mdk_byteblock_write_stdout(long long bb) {
   mdk_performed_extern("byteBlockWriteStdout", 0);
   const char *cell = (const char *)bb;
   long long n = ((const long long *)cell)[1];
-  mdk_build_stdout_track(cell + 16, n);
+  mdk_stdout_enter();
   if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
+  mdk_stdout_leave();
 }
 
 /* mdk_byteblock_write_stderr writes a ByteBlock cell's bytes to standard error
@@ -3795,7 +3799,11 @@ void mdk_flushstdout(long long w) {
   (void)w;
   mdk_stdout_sync();
 }
-void mdk_print_unit(void)       { printf("()\n"); }
+void mdk_print_unit(void) {
+  mdk_stdout_enter();
+  printf("()\n");
+  mdk_stdout_leave();
+}
 
 /* ---------------------------------------------------------------------------
  * "run drops stdout on panic" fix.  `medaka run`'s tree-walking interpreter
@@ -3831,6 +3839,9 @@ void mdk_print_unit(void)       { printf("()\n"); }
  * already flushes automatically), so the flag stays 0 and every check below
  * is a no-op for it.
  */
+/* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush). */
+static volatile int mdk_run_stdout_flush_enabled = 0;
+
 /* The stash is a chunk list, oldest first: each non-empty call appends the
    string's bytes (pointer+length into a GC-owned, immutable cell kept alive by
    eval.mdk's outputChunks).  The empty string clears the list, so the caller
@@ -3861,13 +3872,19 @@ void mdk_stash_run_stdout(long long w) {
   if (mdk_run_chunks_full) return;
   if (mdk_run_chunk_count == mdk_run_chunk_cap) {
     long long cap = mdk_run_chunk_cap ? mdk_run_chunk_cap * 2 : 256;
+    /* A signal's handler reads the list, which realloc may have freed. */
+    mdk_stdout_enter();
     mdk_run_chunk *grown = realloc(mdk_run_chunks, (size_t)cap * sizeof *grown);
-    if (!grown) { mdk_run_chunks_full = 1; return; }
-    mdk_run_chunks = grown;
-    mdk_run_chunk_cap = cap;
+    if (grown) {
+      mdk_run_chunks = grown;
+      mdk_run_chunk_cap = cap;
+    } else mdk_run_chunks_full = 1;
+    mdk_stdout_leave();
+    if (!grown) return;
   }
   mdk_run_chunks[mdk_run_chunk_count].bytes = cell + 24;
   mdk_run_chunks[mdk_run_chunk_count].len = byte_len;
+  atomic_signal_fence(memory_order_seq_cst);
   mdk_run_chunk_count++;
 }
 
@@ -3899,21 +3916,21 @@ void mdk_set_abort_report(long long note, long long tmpl) {
    stdio.  Clears the stash first so a re-entrant abort during the flush
    itself (or a later abort path, e.g. mdk_exit after this already ran)
    can't double-print. */
-static void mdk_flush_run_stdout_on_abort(void) {
+static void mdk_stdout_raw_run(int wait) {
   if (!mdk_run_stdout_flush_enabled) return;
   mdk_run_chunk *chunks = mdk_run_chunks;
   long long count = mdk_run_chunk_count;
   mdk_run_chunk_count = 0;
-  for (long long i = 0; i < count; i++) {
-    const char *bytes = chunks[i].bytes;
-    long long len = chunks[i].len;
-    while (len > 0) {
-      ssize_t n = write(1, bytes, (size_t)len);
-      if (n <= 0) return;
-      bytes += n;
-      len -= n;
-    }
-  }
+  for (long long i = 0; i < count; i++)
+    if (!mdk_stdout_raw(chunks[i].bytes, chunks[i].len, wait)) return;
+}
+static void mdk_flush_run_stdout_on_abort(void) { mdk_stdout_raw_run(0); }
+
+/* All that the program has printed and the process has not written, for an
+   ending that libc has no part in.  What libc holds is the older: eval.mdk
+   empties its own list whenever it hands text to libc.  Async-signal-safe. */
+static void mdk_stdout_raw_all(int wait) {
+  if (mdk_stdout_raw_pending(wait)) mdk_stdout_raw_run(wait);
 }
 
 /* What `medaka run` owes standard error when its program ends the process
@@ -3939,8 +3956,7 @@ static void mdk_run_end_fatal(void) {
 static void *mdk_gc_oom(size_t bytes) {
   struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
   mdk_abuf_u64(&a, (unsigned long long)bytes);
-  mdk_flush_run_stdout_on_abort();
-  mdk_flush_build_stdout_on_fatal_signal();
+  mdk_stdout_raw_all(0);
   mdk_abort_coded(0, "E-OUT-OF-MEMORY", "out of memory (could not allocate ", a.b, a.n,
                   " bytes)");
   mdk_run_end_fatal();
@@ -4778,7 +4794,10 @@ static int mdk_utf8_encode(long long cp, char *out) {
 }
 void mdk_print_char(long long tagged) {
   char buf[4]; int n = mdk_utf8_encode(tagged >> 1, buf);
-  fwrite(buf, 1, (size_t)n, stdout); putchar('\n');
+  mdk_stdout_enter();
+  fwrite(buf, 1, (size_t)n, stdout);
+  putchar('\n');
+  mdk_stdout_leave();
 }
 long long mdk_char_to_str(long long tagged) {
   char buf[4]; int n = mdk_utf8_encode(tagged >> 1, buf);
@@ -12645,7 +12664,7 @@ __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
    earlier write (mdk_stdout_note_error).  The report is written without the
    recover path: nothing is left to resume. */
 static void mdk_stdout_report_at_exit(void) {
-  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  mdk_stdout_sync();
   if (!mdk_stdout_errno && !ferror(stdout)) return;
   int failure = mdk_stdout_errno ? mdk_stdout_errno : EIO;
   const char *why = strerror(failure);
@@ -13122,6 +13141,11 @@ long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
  * When a signal arrives, every open watch that asked for it gets it; else an
  * open channel that holds it does; else it has its default effect.
  *
+ * The default effect of a SIGINT or SIGTERM here is that the process writes
+ * what it has printed and then dies of the signal (mdk_signal_end, below), so
+ * those two have this handler from the program's first step on, asked for or
+ * not.  A process the runtime forks without an exec has the system's own default.
+ *
  * Only a signal with its default effect is taken. One that is ignored stays
  * ignored, so `nohup` works, and is never reported. One that has another
  * handler in the process keeps that handler.
@@ -13211,10 +13235,118 @@ static void mdk_signal_set_default(int sig) {
   sigemptyset(&dfl.sa_mask);
   sigaction(sig, &dfl, NULL);
 }
+
+/* ── An end by SIGINT or SIGTERM ──
+ *
+ * One thread writes standard output: the program's, and before it starts and
+ * after it has returned the process's first (mdk_stdout_thread).  Only that
+ * thread ends the process, so that nothing is printed while the last of the
+ * output is written.  A handler on another thread passes the signal on.
+ *
+ * On that thread the handler has interrupted either the program, and then
+ * libc's record of the unwritten output can be read and is written here, or
+ * one of the runtime's libc calls on stdout.  Then the handler returns, and
+ * mdk_stdout_leave ends the process once the call is done.
+ *
+ * Both can wait on a full pipe for as long as its reader likes, so an alarm
+ * goes off a second after the signal and the process dies of the signal
+ * there, whatever it is doing: every byte has been given to write(2) once, in
+ * order, so a write cut off leaves the start of the output.
+ *
+ * SIGALRM is taken only now, when nothing of the program is to run again.
+ * Where the program was started with SIGALRM blocked no alarm could end a
+ * wait, so nothing is waited for: a call in progress is cut off at once. */
+enum { MDK_SIGNAL_END_SECONDS = 1 };
+static _Atomic(pthread_t) mdk_stdout_thread;
+static volatile pid_t mdk_signal_end_process;
+static volatile int mdk_signal_end_set, mdk_signal_end_unalarmed;
+/* The first such signal to arrive, or 0. */
+static atomic_int mdk_signal_end_asked;
+
+static _Noreturn void mdk_signal_die(int sig) {
+  sigset_t one;
+  mdk_signal_set_default(sig);
+  sigemptyset(&one);
+  sigaddset(&one, sig);
+  pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+  raise(sig);
+  /* The first process of a container does not die of a signal. */
+  _exit(128 + sig);
+}
+
+static void mdk_signal_end_late(int alarm) {
+  (void)alarm;
+  mdk_signal_die(atomic_load(&mdk_signal_end_asked));
+}
+
+static void mdk_stdout_end_now(void) {
+  mdk_stdout_raw_all(!mdk_signal_end_unalarmed);
+  mdk_signal_die(atomic_load(&mdk_stdout_ending));
+}
+
+/* On the thread that writes standard output, once. */
+static void mdk_signal_end_here(int in_handler) {
+  int none = 0;
+  if (!atomic_compare_exchange_strong(&mdk_stdout_ending, &none, atomic_load(&mdk_signal_end_asked)))
+    return;
+  if (in_handler && mdk_stdout_busy) {
+    if (mdk_signal_end_unalarmed) mdk_signal_die(atomic_load(&mdk_stdout_ending));
+    return;
+  }
+  mdk_stdout_end_now();
+}
+
+static void mdk_signal_end(int sig) {
+  int none = 0;
+  if (atomic_compare_exchange_strong(&mdk_signal_end_asked, &none, sig)) {
+    struct sigaction late;
+    struct itimerval once = {{0, 0}, {MDK_SIGNAL_END_SECONDS, 0}};
+    memset(&late, 0, sizeof late);
+    late.sa_handler = mdk_signal_end_late;
+    sigemptyset(&late.sa_mask);
+    sigaction(SIGALRM, &late, NULL);
+    setitimer(ITIMER_REAL, &once, NULL);
+  }
+  pthread_t writer = atomic_load(&mdk_stdout_thread);
+  if (pthread_equal(pthread_self(), writer)) mdk_signal_end_here(1);
+  else pthread_kill(writer, sig);
+}
+
+static int mdk_signal_present(int sig);
+static void mdk_signal_take(int set);
+
+/* Called by the program's thread before its first step. */
+static void mdk_signal_end_install(void) {
+  sigset_t blocked;
+  mdk_signal_end_unalarmed =
+      pthread_sigmask(SIG_BLOCK, NULL, &blocked) != 0 || sigismember(&blocked, SIGALRM);
+  atomic_store(&mdk_stdout_thread, pthread_self());
+  mdk_signal_end_process = getpid();
+  int set = 0;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if ((mdk_signal_numbers[i] == SIGINT || mdk_signal_numbers[i] == SIGTERM)
+        && mdk_signal_present(mdk_signal_numbers[i]) == 0) set |= 1 << i;
+  mdk_signal_end_set = set;
+  mdk_signal_take(set);
+}
+
+/* The program's thread has printed its last and hands the output to `next`.
+ * A signal passed to it since and not yet delivered would be lost with it. */
+static void mdk_signal_end_hand_over(pthread_t next) {
+  atomic_store(&mdk_stdout_thread, next);
+  if (atomic_load(&mdk_signal_end_asked)) mdk_signal_end_here(0);
+}
+
 /* In a handler the signal is blocked, so it ends the process on return. The
    default effect of SIGWINCH is none. */
 static void mdk_signal_default_effect(int sig) {
   if (sig == SIGWINCH) return;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if (mdk_signal_numbers[i] == sig && (mdk_signal_end_set >> i & 1)
+        && getpid() == mdk_signal_end_process) {
+      mdk_signal_end(sig);
+      return;
+    }
   mdk_signal_set_default(sig);
   raise(sig);
 }
@@ -13276,6 +13408,7 @@ static void mdk_signal_take(int set) {
 /* Called once the one who leaves no longer asks for the signals of `set`. */
 static void mdk_signal_give_back(int set) {
   set &= ~atomic_load(&mdk_signal_channel_holds);
+  if (getpid() == mdk_signal_end_process) set &= ~mdk_signal_end_set;
   for (int i = 0; i < MDK_SIGNAL_WATCHES; i++)
     set &= ~MDK_WATCH_ASKED(atomic_load(&mdk_signal_watches[i].word));
   for (int i = 0; i < MDK_SIGNALS; i++)
@@ -15036,6 +15169,7 @@ struct mdk_main_args {
   int argc;
   char **argv;
   int ret;
+  pthread_t maker;
 };
 
 /* ---------------------------------------------------------------------------
@@ -15107,14 +15241,8 @@ static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
     return;
   }
   /* No previous handler: no silent death — print generic and exit nonzero.
-     mdk_flush_run_stdout_on_abort is async-signal-safe (word reads + write(2)
-     only, no allocation, no stdio) — see its definition near mdk_putstr.
-     mdk_flush_build_stdout_on_fatal_signal is its build-binary counterpart
-     (same discipline; see its definition near mdk_fwrite_str) — both are
-     no-ops unless the corresponding engine actually populated their buffer, so
-     calling both here is safe regardless of which engine is running. */
-  mdk_flush_run_stdout_on_abort();
-  mdk_flush_build_stdout_on_fatal_signal();
+     mdk_stdout_raw_all is async-signal-safe: word reads and write(2) alone. */
+  mdk_stdout_raw_all(0);
   mdk_abort_coded(0, "E-FATAL-SIGNAL", "fatal memory fault (segmentation fault)", 0, 0, 0);
   _exit(139);
 }
@@ -15150,8 +15278,7 @@ void mdk_session_withheld(const char *what, const char *instead) {
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_fault_is_stack_overflow(info ? info->si_addr : NULL, uctx)) {
-    mdk_flush_run_stdout_on_abort();
-    mdk_flush_build_stdout_on_fatal_signal();
+    mdk_stdout_raw_all(0);
     /* No frame below this handler can be resumed. */
     mdk_active_recover = NULL;
     mdk_abort_coded(0, "E-STACK-OVERFLOW", "stack overflow (recursion too deep)", 0, 0, 0);
@@ -15242,7 +15369,9 @@ static pid_t mdk_unit_maker = 0;
 
 int64_t medakaUnitFork(void) {
   pid_t self = getpid();
+  mdk_stdout_enter();
   fflush(NULL);
+  mdk_stdout_leave();
   GC_atfork_prepare();
   pid_t pid = fork();
   if (pid == 0) {
@@ -15259,7 +15388,9 @@ int64_t medakaUnitFork(void) {
 }
 
 static int64_t mdk_unit_try(const char *said) {
+  mdk_stdout_enter();
   fflush(NULL);
+  mdk_stdout_leave();
   GC_atfork_prepare();
   pid_t pid = fork();
   if (pid == 0) {
@@ -15413,7 +15544,9 @@ static void *mdk_main_thread(void *p) {
   struct mdk_main_args *a = (struct mdk_main_args *)p;
   mdk_record_stack_bounds();
   mdk_install_fault_handler();
+  mdk_signal_end_install();
   a->ret = mdk_program_main(a->argc, a->argv);
+  mdk_signal_end_hand_over(a->maker);
   return NULL;
 }
 
@@ -15430,6 +15563,7 @@ int main(int argc, char **argv) {
   a.argc = argc;
   a.argv = argv;
   a.ret = 0;
+  a.maker = pthread_self();
 
   pthread_attr_t attr;
   if (pthread_attr_init(&attr) != 0) {
