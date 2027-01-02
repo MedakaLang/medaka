@@ -3968,6 +3968,34 @@ test "medaka check --changed from below a project finds the importers above of a
     "exit 1",
   ]
 
+test "medaka check --changed in a repository with no commit compares with the empty tree" = changedSays
+  r#"printf 'main = println "x"\n' > a.mdk && printf 'main = 1 + "x"\n' > b.mdk && git add a.mdk"#
+  [
+    "The repository has no commit yet, so this compares with the empty tree",
+    "Changed: a.mdk, b.mdk",
+    "b.mdk:1:7",
+    "exit 1",
+  ]
+
+-- The help is the command's own: the MCP tool's arguments are no options of it.
+test "medaka check --changed --since a commit that is not there says what to give" = withScratchDir
+  (dir => match boundedVerbSeconds 60 "sh" [
+    "-c",
+    "cd \"$1\" && git init -q . && \"$2\" check --changed --since nope",
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) =>
+      expectEqual
+        (
+          1,
+          "",
+          "medaka check --changed: `nope` names no commit of the repository, so which files changed is not known. Give `--since` a commit, such as `origin/main`, or name the files: `medaka check <file.mdk>...`\n",
+        )
+        (code, out, err))
+
 -- The walk of a project stops after 100000 directory entries.  Here 101 links
 -- to a directory of 1000 files sort before the sources, so no source is read.
 test "medaka check --changed says so when the project has more files than it reads" = changedSays

@@ -4,13 +4,13 @@
 import driver.interface_files.{PreludeInputs(..)}
 import fs.{makeDirAll, createSymlink, removeFile, withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
-import list.{reverse, sort}
+import list.{last, reverse, sort}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectNotEqual, expectOk, expectSatisfies, expectTextContainsAll, fail,
   expectTrue, expectFalse
 }
-import string.{contains, endsWith, unlines}
+import string.{contains, endsWith, startsWith, unlines}
 import support.path.{baseOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
@@ -25,6 +25,7 @@ import tools.mcp_changed.{
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
 import tools.refindex_order.{enumerateWithin}
+import tools.repo_listing.{Base(..)}
 
 -- `util` is the one beside the entry, and `shared` uses it in a way that is wrong for
 -- each, with another message.
@@ -213,9 +214,13 @@ ran args = match runCommand "git" args
   Ok (0, _, _) => True
   _ => False
 
--- What differs from the last commit under [dir].
+-- What differs from the last commit under [dir], with no word of that commit, whose
+-- hash is another in each run.
 sinceHead : String -> <IO> Result String Change
-sinceHead dir = changedSince (toolchain ()).pnStdlibDir dir "HEAD"
+sinceHead dir =
+  map
+    (c => { c | chBase = None })
+    (changedSince (toolchain ()).pnStdlibDir dir None)
 
 change : List String -> List String -> List String -> Change
 change files manifests gone = { changeOf files manifests | chGone = gone }
@@ -1569,15 +1574,15 @@ test "the files that changed are those that differ from the commit, and the untr
           "changed",
           expectEqual
             (Ok ["\{dir}/edited.mdk", "\{dir}/new.mdk"])
-            (changedFiles dir "HEAD"),
+            (map snd (changedFiles dir None)),
         ),
         (
           "an option is not a commit",
-          expectTrue (isErr (changedFiles dir "--output=x")),
+          expectTrue (isErr (changedFiles dir (Some "--output=x"))),
         ),
         (
           "an unknown commit is said",
-          expectTrue (isErr (changedFiles dir "no-such-commit")),
+          expectTrue (isErr (changedFiles dir (Some "no-such-commit"))),
         ),
       ]
     else
@@ -3369,6 +3374,85 @@ test "a submodule that is not checked out and holds files is named" =
       other => fail (debug other))
   resultOrElse (_ => fail "cannot make the directory") result
 
+test "with no commit yet, every file is the change, and a commit that is asked for is still missed" =
+  let files = [
+    ("medaka.toml", package "p"),
+    ("main.mdk", usesShout "util"),
+    ("util.mdk", shoutOf "String"),
+    (".gitignore", "util.mdk\n"),
+  ]
+  let result = withTempDir "medaka-changed-" (dir =>
+    if all isOk (map (writeIn dir) files)
+      && ran ["-C", dir, "init", "-q"]
+      && ran [
+        "-C", dir, "add", "main.mdk"
+      ] then match changedSince (toolchain ()).pnStdlibDir dir None
+      Err why => fail why
+      Ok found => expectAll [
+        expectEqual ["\{dir}/main.mdk"] found.chFiles,
+        expectEqual ["\{dir}/medaka.toml"] found.chManifests,
+        expectEqual
+          (Some ("the empty tree", True))
+          (map (b => (b.bsName, b.bsUnborn)) found.chBase),
+        expectEqual
+          (Err "`HEAD` names no commit of the repository")
+          (map
+            (_ => ())
+            (changedSince (toolchain ()).pnStdlibDir dir (Some "HEAD"))),
+      ]
+    else
+      fail "cannot make the repository")
+  resultOrElse (_ => fail "cannot make the directory") result
+
+test "a branch whose commit git cannot read is not one with no commit yet" =
+  withRepository
+      [("util.mdk", shoutOf "String")]
+      (dir => do
+        _ <- mapErr debug (writeIn dir (".git/refs/heads/bad", "no commit\n"))
+        _ <- mapErr debug (writeIn dir (".git/HEAD", "ref: refs/heads/bad\n"))
+        Ok (map (_ => ()) (sinceHead dir)))
+    |> expectEqual (Ok (Err "`HEAD` names no commit of the repository"))
+
+-- The errors of an answer end it, so a project with none comes first, and the tests
+-- are few enough not to hide them.
+test "an answer with an error ends with its errors" =
+  let testOf n = (
+    "t\{intToString n}_test.mdk",
+    """
+    import test.{expectEqual}
+    import util.{shout}
+
+    test "shouts" = expectEqual "x" (shout "x")
+    """,
+  )
+  afterEdit
+    ([
+        ("medaka.toml", package "app"),
+        ("util.mdk", shoutOf "String"),
+        ("main.mdk", usesShout "util"),
+        ("z/medaka.toml", package "z"),
+        ("z/fine.mdk", "main = println 1\n"),
+      ]
+      ++ map testOf [1..=5])
+    nothing
+    (dir =>
+      isOk (writeIn dir ("util.mdk", shoutOf "Int"))
+        && isOk (writeIn dir ("z/fine.mdk", "main = println 2\n")))
+    (dir found =>
+      let text = found.cdLines
+      let named = filter (startsWith "Tests that reach these files: ") text
+      expectAll [
+        expectSatisfies
+          "ends with an error or its help"
+          (any (l => startsWith "\{dir}/" l || startsWith "  help: " l))
+          (last text),
+        expectEqual
+          ["In \{dir}/z:", "In \{dir}:"]
+          (filter (startsWith "In \{dir}") text),
+        expectEqual 1 (length named),
+        expectTextContainsAll [" and 2 more"] (unlines named),
+      ])
+
 -- What `changedSince` says of an edited file when counted from [since].
 sinceIs : String -> <IO> Result String Change
 sinceIs since =
@@ -3376,7 +3460,7 @@ sinceIs since =
     [("util.mdk", shoutOf "String")]
     (dir =>
       if isOk (writeIn dir ("util.mdk", shoutOf "Int")) then
-        changedSince (toolchain ()).pnStdlibDir dir since
+        changedSince (toolchain ()).pnStdlibDir dir (Some since)
       else
         Err "cannot edit the file")
 
@@ -3399,13 +3483,13 @@ test "`since` is one commit, and a range is refused with what to give instead" =
     (
       "a range to the head",
       expectEqual
-        "`HEAD..` is a range, and `since` is one commit: give `HEAD`"
+        "`HEAD..` is a range and not one commit: give `HEAD`"
         (refusal "HEAD.."),
     ),
     (
       "a range from where two commits parted",
       expectEqual
-        "`main...HEAD` is a range, and `since` is one commit: for what differs from where the two parted, give the commit that `git merge-base main HEAD` prints"
+        "`main...HEAD` is a range and not one commit: for what differs from where the two parted, give the commit that `git merge-base main HEAD` prints"
         (refusal "main...HEAD"),
     ),
     (

@@ -428,6 +428,10 @@ Each is checked with the files of its project that depend on it. A `medaka.toml`
 that changed counts as a change to every file of its project. It exits 1 on an
 error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
 
+In a repository with no commit yet, or on a new branch with none, the comparison is
+with the empty tree, so every file git does not ignore is in the change, and the
+answer's first line says so. A `--since` that names no commit is an error there too.
+
 ## Formatter, doc, and lint flags
 
 ```sh

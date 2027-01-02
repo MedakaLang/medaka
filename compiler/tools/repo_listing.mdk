@@ -248,17 +248,62 @@ anyEdited (repo :: rest) =
   if not (isEmpty repo.rpOthers) then
     Ok True
   else do
-    found <- differencesIn repo.rpAt "HEAD"
+    last <- baseNamed repo.rpAt None
+    found <- differencesIn repo.rpAt last.bsTree
     if isEmpty found then anyEdited rest else Ok True
+
+-- What a change is counted from: [bsTree], the id of a commit or of git's empty tree,
+-- and what an answer calls it.  [bsUnborn] is set for the empty tree, which stands for
+-- the last commit where there is none.
+public export data Base = Base {
+  bsTree : String,
+  bsName : String,
+  bsUnborn : Bool,
+} deriving (Eq, Debug)
+
+-- The commit [since] names in the repository of the directory [dir], and the last one
+-- when it is None.
+export
+baseNamed : String -> Option String -> <IO> Result String Base
+baseNamed dir since =
+  let named = optionOr "HEAD" since
+  let ofCommit commit =
+    Base { bsTree = commit, bsName = named, bsUnborn = False }
+  match map ofCommit (commitNamed dir named)
+    Err why if isNone since
+      && isUnborn
+        dir => match gitLine dir ["hash-object", "-t", "tree", "/dev/null"]
+      Some tree =>
+        Ok Base { bsTree = tree, bsName = "the empty tree", bsUnborn = True }
+      None => Err why
+    found => found
+
+-- Whether the branch checked out in [dir] has no commit yet.  A branch whose ref git
+-- cannot read fails the first question, so it is not taken for a new one.
+isUnborn : String -> <IO> Bool
+isUnborn dir =
+  isSome (gitLine dir ["symbolic-ref", "--quiet", "HEAD"])
+    && isNone (gitLine dir ["rev-parse", "--verify", "--quiet", "HEAD"])
+
+-- Why which files changed is not known, for a command that was given `--since` [since],
+-- and what to call instead; [files] is the command with files.
+export
+changeUnknown : Option String -> String -> String -> String
+changeUnknown since files why =
+  let other =
+    if isSome since then
+      "Give `--since` a commit, such as `origin/main`, or name the files"
+    else
+      "Name the files"
+  "\{why}, so which files changed is not known. \{other}: `\{files}`"
 
 -- The commit that [since] names in the repository of the directory [dir].  git reads a
 -- range as two commits to compare with each other, which says nothing of the files as
 -- they are.
-export
 commitNamed : String -> String -> <IO> Result String String
 commitNamed dir since =
   if startsDash since || trim since == "" then
-    Err "`since` names a commit, such as `HEAD` or `origin/main`"
+    Err "`\{since}` names no commit: give one, such as `HEAD` or `origin/main`"
   else match gitLine dir ["rev-parse", "--verify", since]
     Some named if isNone (stripPrefix "^" named) =>
       optionOr
@@ -279,9 +324,9 @@ startsDash since = isSome (stripPrefix "-" since)
 notOneCommit : String -> String
 notOneCommit since = match (splitOnce "..." since, splitOnce ".." since)
   (Some (from, to), _) =>
-    "`\{since}` is a range, and `since` is one commit: for what differs from where the two parted, give the commit that `git merge-base \{orHead from} \{orHead to}` prints"
+    "`\{since}` is a range and not one commit: for what differs from where the two parted, give the commit that `git merge-base \{orHead from} \{orHead to}` prints"
   (None, Some (from, _)) =>
-    "`\{since}` is a range, and `since` is one commit: give `\{orHead from}`"
+    "`\{since}` is a range and not one commit: give `\{orHead from}`"
   _ => "`\{since}` names no commit of the repository"
 
 orHead : String -> String

@@ -454,7 +454,7 @@ lintChangedTargets : Args -> <IO> Option ChangedTargets
 lintChangedTargets a =
   if not (flag "--changed" a) then
     None
-  else match changedTargets (optionOr "HEAD" (flagValue "--since" a))
+  else match changedTargets (flagValue "--since" a)
     Err why =>
       dieMsg "medaka lint --changed: \{why}"
       None

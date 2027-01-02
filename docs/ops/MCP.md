@@ -426,9 +426,10 @@ a tool error. The server continues handling subsequent requests.
   and reported its error: whether it depends on the change is not known. A project
   is read by a walk of its directory that stops after 100000 entries, ignored
   files and directories included. When it stops, an `INCOMPLETE:` line says that
-  some files of the project were not read, and the project's member of the document
-  has `fileLimitReached`: a file that was not read is no dependent of the change
-  here. A test file depends on the file it is the sibling of when it imports it, as
+  some files of the project or of its dependencies were not read, and the project's
+  member of the document has `fileLimitReached`: a file that was not read is no
+  dependent of the change here, and nothing found of such a project is kept for the
+  next call. A test file depends on the file it is the sibling of when it imports it, as
   any file does. A program
   that was checked only as a module of another load, so that its `main` was not
   judged, is listed on a line of its own
@@ -438,8 +439,11 @@ a tool error. The server continues handling subsequent requests.
   which is `null` unless time stopped the call. `medaka check --changed` has no bound
   of time. Files whose types were not checked, because a name does not resolve, are
   listed too.
-- **Tests.** A last line names the `_test.mdk` files among the files checked and their
+- **Tests.** A line names the `_test.mdk` files among the files checked and their
   dependents. The check does not run them.
+- **Errors end the answer.** When a check found one, the lines about tests and about
+  files that were not typed come before the errors and name at most 3 files each, and a
+  project with an error comes after those with none. The document has the whole lists.
 - **`fix: true`** formats the changed files in place before checking them, and its
   report comes first. Without `fix`, the files that are not formatted are named and
   nothing is written.
@@ -455,14 +459,15 @@ check of a file alone starts over. A change of `area` that one caller no longer 
 ```
 Changed: shapes.mdk
 Checked 1 file and the 2 files that depend on it, with this compiler and no target profile: 2 errors.
+Tests that reach these files: shapes_test.mdk
 shapes_test.mdk:3:14-3:27 error T-TYPE-MISMATCH: type mismatch: Bool vs Expectation
 main.mdk:3:7-3:14 error T-NO-IMPL: no impl of Display for (Int -> Int)
-Tests that reach these files: shapes_test.mdk
 ```
 
 The command line has the same check as `medaka check --changed [--since REV]`. It
 prints the same text and exits 1 when the text holds an error. It takes no file and
-no other flag.
+no other flag. In a repository with no commit, either compares with the empty tree
+and says so, unless a commit is asked for.
 
 **Position addressing (#849).** Where a tool takes a position, give `line` plus
 `col` or `symbol` (a name to locate on that line, so a caller that
