@@ -55,7 +55,7 @@ Key support files: `compiler/driver/loader.mdk` (dep walk, `medaka.toml` walk-up
 over grep/Bash** (`docs/ops/MCP.md`).
 
 **Stdlib:** `core.mdk` is the **only auto-prelude**; `runtime.mdk` is the extern catalog.
-**"Does the stdlib have X" → [`docs/stdlib/index.md`](docs/stdlib/index.md)** (generated).
+**"Does the stdlib have X" → grep [`docs/stdlib/all-names.md`](docs/stdlib/all-names.md)** (generated; modules by purpose: `index.md`).
 Doc-comment register: `stdlib/README.md` § "Writing documentation".
 
 Imports: `import map.{Map, get}` · `import map.*` · `import map as M` (then `M.get`, `M.Map`,

@@ -29,7 +29,7 @@ Import limits: a rule module imports `lint_core`, `lint_shared` (and `lint_dup` 
 duplicate facts) plus frontend/support modules. It may NOT import another rule module, the
 registry or the runner (`lint_walk`). A helper two rules need moves to `lint_shared` and is
 exported only once a second module reads it. Rule-name constants live in `lint_shared.mdk`. Reach for `stdlib/` and
-`compiler/support/` helpers before writing one (`docs/stdlib/index.md`).
+`compiler/support/` helpers before writing one (`docs/stdlib/all-names.md`).
 
 ## 2. The registry line
 

@@ -102,7 +102,7 @@ binary data), `parser` (parser combinators over characters, for text), `io.mdk` 
 layer over `runtime.mdk` IO), `args` (one CLI argument parser — a verb's flag vocabulary is a
 VALUE that the `(known: …)` roster and the parser are unified renderings of;
 `docs/design/ARGS-DESIGN.md`). **For "does the stdlib have X" ask the generated reference,
-[`docs/stdlib/index.md`](../../docs/stdlib/index.md)** (`./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk`)
+[`docs/stdlib/all-names.md`](../../docs/stdlib/all-names.md)** (`./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk`)
 — name-by-name, regenerated from source, never hand-maintained. **Writing or
 editing a stdlib doc comment? The register is `stdlib/README.md` § "Writing
 documentation"** — what renders (marked blocks only), what a doc comment

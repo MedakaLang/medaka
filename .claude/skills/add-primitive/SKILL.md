@@ -165,7 +165,7 @@ the tree before you act on the item.
    `grep -n "sorted$" -A2 test/lib_engines_differential.sh` and
    `grep -n "vm_autoprint_main" test/gates.toml`.
 8. **The rest that moves.** The LEG A golden of each touched `compiler/eval/` module,
-   such as `test/selfproc_goldens/legA/eval.externs.golden`, `docs/stdlib/index.md`,
+   such as `test/selfproc_goldens/legA/eval.externs.golden`, `docs/stdlib/all-names.md`,
    `docs/stdlib/runtime.md`, `docs/stdlib/inventory.json`, `docs/stdlib/ENGINES.md`
    (`make engines-doc`), and the snapshots of every touched compiler file. A new wasm function can trip the function ceiling in
    `test/wasm/diff_wasm_emitted_size.sh`, so check it whenever a wasm lowering is added.
