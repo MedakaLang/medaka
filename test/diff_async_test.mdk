@@ -937,12 +937,14 @@ test "diff_async: a deadlock counts its tasks by what they wait on" = withScratc
       writeFile path mixedDeadlockSrc
       boundedVerbSeconds 30 (medakaBin ()) ["run", path]
     expectOkThen
-      ((_, _, err) =>
+      ((code, _, err) => expectAll [
+        expectEqual 1 code,
         expectTextContainsAll
           [
             "wake it: 3 on an event (of a task, a channel, a semaphore or a scope), 1 on a flag",
           ]
-          err)
+          err,
+      ])
       ran)
 
 test "diff_async: each scope fixture under `medaka run` exits 1 with its coded line" =

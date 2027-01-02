@@ -79,7 +79,7 @@ test "`medaka doc --check` names the file and line, and `--except` excuses" = wi
     let source = "\{dir}/unshown.mdk"
     let excused = "\{dir}/excused.txt"
     let check args =
-      boundedVerbSeconds 60 (medakaBin ()) ("doc" :: "--check" :: args)
+      boundedVerbSeconds 60 (medakaBin ()) (["doc", "--check"] ++ args)
     let ran = do
       writeFile source unshownSrc
       writeFile excused "unshown\thidden\ta test\n"

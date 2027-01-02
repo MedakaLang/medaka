@@ -821,7 +821,7 @@ a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"cfg/
 a pattern through a link, a name beneath: Ok, Ok
 a link to a directory inside: Err EEXIST, Ok
 a link that leads out: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"], Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
-an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it, Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/ld/\"] cannot admit it
+an exact element that ends in a slash: Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/*\", \"link/*\"] cannot admit it, Err ENOTCAPABLE: cfg/ld/ $unresolved [\"cfg/*\", \"link/*\"] cannot admit it
 an exact element that is the name: Err EEXIST, Err ENOTDIR"
 confine_case slash_entry . "plant: Ok
 a pattern through a link, its directory: Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"], Err ENOTCAPABLE: link/ $outside [\"cfg/*\", \"link/*\"]
