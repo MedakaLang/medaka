@@ -1698,6 +1698,17 @@ and MUST be rejected as ambiguous, save where OD4 applies.
   that accepts a goal without binding it.
 
 **OD4 — the impl-channel exemption from OD3 is load-bearing, and is not a mode fork.**
+  A **local** binding keeps no predicate that none of its uses could discharge. Its
+  uses are all in its own block, where the instances and the givens are those in scope
+  at the binding, so a predicate no given could become, and whose shape no instance
+  head has at any types, or has only with an effect row the predicate's own can never be
+  (§3 compares shapes; EFFECTS-SEMANTICS §6.9 holds the rows), is refused where it was
+  posed, whether or not the binding is used. A row that is still open can gain a label
+  and never loses one, which is what makes the second answer final. A predicate that the
+  binding's annotation states, or one around it, is asked of the uses as it is written. A predicate over
+  bare variables is never refused so. A **top-level** binding with no signature keeps
+  such a predicate: a module that imports it can have the instance.
+
 Predicates arising from **interface-method occurrences** are recorded on a separate
 channel from those arising from **instantiating a constrained binding**. On the
 method-occurrence channel a non-ground predicate defers *unconditionally*: OD3 is NOT

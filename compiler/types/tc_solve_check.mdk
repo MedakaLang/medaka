@@ -19,7 +19,7 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_solve.{
-  builtinClassPresent, goalDefersOpenWorld, goalWindowOf,
+  builtinClassPresent, givenReachable, goalDefersOpenWorld, goalWindowOf,
   methodReturnAmbiguousWithoutGiven, methodReturnResolutionValid,
   methodReturnWanted, noteMethodReturnTrace, noteWalkGoalJudged,
   pushLocalDictApp, reqToObligation, solveExactReturnOnce, uOblArgs,
@@ -54,7 +54,7 @@ import types.tc_solve_entail.{
   determinedGoalInstance, goalCandidates, goalRows, noteNumericPredicateTrace,
   reqWalkEnter, reqWalkGoals, reqWalkStart, findMatchingImplReqsU,
   selectableHead, goalsClosed, goalIsProjection, heldRowReqs, headScopeAt,
-  reportHeadQualifiers, reportHeadRowsDiffer, reportHeadDiffers,
+  reportHeadQualifiers, reportHeadRowsDiffer, reportHeadDiffers, rowsCouldAgree,
   settleGoalQualifiers, implMatchesU, univConcreteBucket, univHeadless
 }
 import types.tc_decl_envs.{
@@ -71,11 +71,11 @@ import types.tc_decls_types.{fromAstTypeE}
 import types.tc_state.{renderEvidenceBinder, wWindow}
 import types.tc_goal_preds.{PredAt(..), goalPredsOver}
 import types.tc_mono.{
-  headTyconNameMono, locSpanKey, allConcreteHeads, cohApply, dedupI,
-  headTyconMono, matchTyMono, monoTyvarIds, monoUnboundIds, monoVarCells,
-  monoVectorClosed, oncePerVars, schemeIds, schemeMono, sigCellsOf,
-  spineHeadMono, substMono, tconBuiltin, tyvarId, sigTvarIds, oblArgKey,
-  unrigidSig, isUnboundTvar
+  headTyconNameMono, idSetInsertAll, locSpanKey, allConcreteHeads, cohApply,
+  dedupI, headTyconMono, matchTyMono, monoTyvarIds, monoUnboundIds,
+  monoVarCells, monoVectorClosed, oncePerVars, schemeIds, schemeMono,
+  sigCellsOf, spineHeadMono, substMono, tconBuiltin, tyvarId, sigTvarIds,
+  oblArgKey, unrigidSig, isUnboundTvar
 }
 import types.tc_residual.{
   predsLeftOver, reqWalkReported, superGoalsEntered, reqObligationsFor,
@@ -86,7 +86,7 @@ import types.tc_impl_env.{ieRowTys}
 import types.tc_env.{builtinIfaceRef, oblIfaceKey, sameIfaceDecl}
 import types.tc_undetermined.{
   goalIsAmbiguous, reportRefusedGoal, undeterminedGoalExempt,
-  reportUndeterminedGoal, verdictReach
+  reportUndeterminedGoal, reportUndeterminedNoImpl, verdictReach
 }
 import types.tc_held.{JoinContext(..)}
 import types.tc_slot_tables.{
@@ -97,14 +97,15 @@ import types.tc_slot_tables.{
 }
 import types.tc_decls.{ImplHeadVars(..), methodDictArityOf}
 import types.tc_bindings.{ScopedScheme}
-import types.tc_vars.{isPoisoned}
+import types.tc_vars.{isPoisoned, poisonVars}
 import types.tc_walks.{
   HeadScope(..), HeadUse(..), GoalReach(..), ReqWalk, ReqStep(..),
   SuperGoalEntry(..)
 }
 import types.tc_solve_givens.{
-  knownPredicateSlot, givenAtOtherIndex, goalGivenAt, predicateSlotKnownArgs,
-  predicateSlotKnownSupers, registerSlotPredGivens
+  annotatedTypesAt, contextVectorsAt, knownPredicateSlot, givenAtOtherIndex,
+  goalGivenAt, predicateSlotKnownArgs, predicateSlotKnownSupers,
+  registerSlotPredGivens
 }
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
@@ -885,6 +886,53 @@ holdDeterminedGoal window below (at@(ReqSite sx _ _ scope)) (goal@(PredAt iface 
             (PredAt iface (argsReaching mctx row unifying args) loc)
             row
         ReachNone | ReachMany => ()
+
+-- The goals of a closing local binding over variables its [schemes] quantify that no
+-- use can discharge (DICT-SEMANTICS §4.2 OD2): no instance has the goal's shape at any
+-- types, or each that has it writes a row the goal cannot take.  The instances in scope
+-- are all the binding's uses can have, as they are not for a top-level one, so the
+-- verdict is given where the goal was posed, used or not.  A given the goal can be
+-- instantiated to leaves it to the uses, and so does an annotation around it that writes a
+-- predicate of its types: what the annotation states is asked of its uses, and a row it
+-- writes otherwise is the written context's to report (`checkWrittenContext`).  This runs
+-- before the scheme's variables are declared rigid, since a use may still choose them.  A
+-- refused goal's variables are explained, and it leaves the scheme's context with them.
+export
+refuseUnanswerable : ModuleCtx -> List Scheme -> List UObligation -> Unit
+refuseUnanswerable mctx schemes goals =
+  let structured = filterList (o => not (isOverVariables o)) goals
+  if isNonEmptyL structured then
+    let quantified = idSetInsertAll (flatMap schemeIds schemes) IdMap.empty
+    each (refuseIfUnanswerable mctx quantified) structured
+  where
+    isOverVariables o =
+      allList isUnboundTvar (map normalize (uOblArgs mctx.mcGraph o))
+
+refuseIfUnanswerable : ModuleCtx -> IdMap.Map Int Unit -> UObligation -> Unit
+refuseIfUnanswerable mctx quantified o =
+  let iface = o.pred.iface
+  let args = map normalize (uOblArgs mctx.mcGraph o)
+  let ids = flatMap monoUnboundIds args
+  let own = filterList (id => IdMap.has id quantified) ids
+  if isNonEmptyL own
+    && not (anyList (isPoisoned mctx) ids)
+    && isEmptyL (contextVectorsAt mctx iface args o.uoScope)
+    && isEmptyL (annotatedTypesAt mctx iface args o.uoScope)
+    && not (givenReachable mctx omEmpty iface args o.uoScope) then
+    let rows = goalRows mctx iface args
+    if not
+      (goalIsProjection
+        args
+        rows) then match map fst (goalCandidates mctx omEmpty args rows)
+      [] => reportUndeterminedNoImpl mctx (PredAt iface args o.loc)
+      reached@(first :: _) =>
+        if not (anyList (rowsCouldAgree mctx args) reached) then
+          reportHeadRowsDiffer
+            { siteFor mctx | sxSite = o.loc }
+            iface
+            (ieRowTys first)
+            args
+          poisonVars mctx own
 
 -- [args] at the types the unification that reached [row] gave their variables.
 -- The unification held the declared variables rigid and answers with their

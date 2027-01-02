@@ -12,11 +12,7 @@
 # Fails when
 #   * the compiler accepts a case whose run leaves its declared row (a hole);
 #   * the compiler accepts a case the model refuses (either a hole on a path no
-#     run took, or the model is coarser than the compiler there: read the case),
-#     unless the model refuses only inside local functions nothing uses that
-#     name a method (the generator marks the case `:unused`): the compiler
-#     settles the instance of a method named there at a use of the local
-#     function, and no run enters it;
+#     run took, or the model is coarser than the compiler there: read the case);
 #   * a case went wrong in the tool itself: a run of the model got stuck, a
 #     driver ran otherwise on the terms the checker was given than on the
 #     bodies printed, the run that cuts long texts and stops at a limit
@@ -245,7 +241,7 @@ esc_print="$(count '$6 ~ /\/print/')"
 narrowed="$(count '$4 != "-"')"
 arg_changed="$(count '$4 ~ /\.arg$/')"
 holes="$(count '$5 == "escapes" && $8 == "accept"')"
-suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/')"
+suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept"')"
 unused="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unused$/')"
 coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
 other="$(count '$10 == "other"')"
@@ -290,8 +286,7 @@ if [ "$other" -gt 0 ]; then
   awk -F '\t' '$10 == "other" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
 fi
 echo "  compiler accepts, a run leaves the row  $holes"
-echo "  compiler accepts, model refuses         $suspects"
-echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
+echo "  compiler accepts, model refuses         $suspects  ($unused of them only in local functions nothing uses that name a method)"
 
 fail=0
 if [ "$holes" -gt 0 ]; then
@@ -301,7 +296,7 @@ if [ "$holes" -gt 0 ]; then
 fi
 if [ "$suspects" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $suspects case(s) the model refuses. Each is a hole on a path no run took, or a place where the model is coarser than the compiler."
-  show '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 !~ /:unused$/'
+  show '$2 == "refuse" && $5 == "inside" && $8 == "accept"'
   fail=1
 fi
 if [ "$unsound_model" -gt 0 ]; then
