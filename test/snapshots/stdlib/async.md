@@ -1,5 +1,5 @@
 # META
-source_lines=1906
+source_lines=1928
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -16,6 +16,11 @@ stages=DESUGAR,MARK
    write it back with no other task in between, do both in one step. A
    `let` line above the block's first step runs when the task is built, not
    when it is driven: read a `Ref` inside a `liftIO` step instead.
+
+   Each `deferThen` and `deferMap` on an `Async` is a step, even on a value
+   that is already there, so adding a `deferMap` to one task can change the
+   order in which two tasks run. The same holds for a task that is woken:
+   other tasks may run between what woke it and the code after its wait.
 
    `sleep` parks a task for a duration. `scope` is how a task starts
    others: it hands its body a `Scope`, the operations of `async.scope`
@@ -1695,7 +1700,7 @@ wake sched block =
     let alsoReady = askPoller sched limit ready
     requeue sched alsoReady
   else if idle then
-    sleepThrough now soonest
+    sleepThrough sched now soonest
   else
     requeue sched ready
 
@@ -1785,12 +1790,29 @@ readNow (Some (Due _ (Timer now _))) = Some (now ())
 
 -- Nothing is runnable and no descriptor is being watched: sleep through the
 -- nearest deadline, or report the deadlock when there is no deadline either.
-sleepThrough : Option Instant -> Option (Due e) -> <e> Unit
-sleepThrough (Some now) (Some (Due t (Timer _ sleepFor))) =
+sleepThrough : Scheduler e -> Option Instant -> Option (Due e) -> <e> Unit
+sleepThrough _ (Some now) (Some (Due t (Timer _ sleepFor))) =
   sleepFor (millisUntil now t)
-sleepThrough _ _ =
-  panic
-    "async: every remaining task is waiting on a task that can never finish (deadlock)"
+sleepThrough sched _ _ =
+  let onFlags = count (task => !task.live) !sched.polled
+  panic (deadlockText (!sched.parked - onFlags) onFlags)
+
+-- What a deadlock of tasks parked on events and of tasks parked on flags says.
+-- Joining a task, a channel, a semaphore and a scope all wait on an event, which
+-- does not know what it belongs to.
+deadlockText : Int -> Int -> String
+deadlockText onEvents onFlags =
+  let events =
+    "\{intToString onEvents} on an event (of a task, a channel, a semaphore or a scope)"
+  let flags = "\{intToString onFlags} on a flag"
+  let waits =
+    if onFlags == 0 then
+      events
+    else if onEvents == 0 then
+      flags
+    else
+      "\{events}, \{flags}"
+  "async: deadlock: every remaining task waits and nothing is left to wake it: \{waits}"
 
 -- A zero timeout while something is still runnable; otherwise wait for the
 -- nearest deadline, or indefinitely when nothing parked is waiting on time.
@@ -1909,6 +1931,7 @@ endWatching sched = match !sched.poller
    3
 -}
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseAlias ("heap") "H"))
@@ -2219,7 +2242,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "unpark" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyApp (TyCon "Parked") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "unpark" ((PVar "sched") (PVar "task")) (EBlock (DoExpr (EApp (EApp (EVar "settle") (EVar "sched")) (EVar "task"))) (DoExpr (EIf (EBinOp ">=" (EUnOp "!" (EFieldAccess (EVar "task") "slot")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "tellPoller") (EVar "sched")) (EApp (EVar "Unwatch") (EUnOp "!" (EFieldAccess (EVar "task") "slot"))))) (DoExpr (EApp (EApp (EVar "freeSlot") (EVar "sched")) (EUnOp "!" (EFieldAccess (EVar "task") "slot"))))) (ELit LUnit)))))
 (DTypeSig false "wake" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "wake" ((PVar "sched") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "nextAlarm") (EVar "sched"))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "fired") (EUnOp "!" (EFieldAccess (EVar "sched") "woken"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sched") "woken")) (EListLit))) (DoLet false false (PVar "ready") (EApp (EApp (EVar "takePolled") (EVar "sched")) (EApp (EApp (EApp (EVar "takeDue") (EVar "sched")) (EVar "now")) (EVar "fired")))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EVar "isEmpty") (EVar "ready")))) (DoLet false false PWild (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "unsent")) (ELit (LInt 64)))) (EApp (EVar "sendChanges") (EVar "sched")) (ELit LUnit))) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (DoLet false false (PVar "alsoReady") (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (EVar "limit")) (EVar "ready"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "alsoReady")))) (EIf (EVar "idle") (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")) (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "ready")))))))
+(DFunDef false "wake" ((PVar "sched") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "nextAlarm") (EVar "sched"))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "fired") (EUnOp "!" (EFieldAccess (EVar "sched") "woken"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sched") "woken")) (EListLit))) (DoLet false false (PVar "ready") (EApp (EApp (EVar "takePolled") (EVar "sched")) (EApp (EApp (EApp (EVar "takeDue") (EVar "sched")) (EVar "now")) (EVar "fired")))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EVar "isEmpty") (EVar "ready")))) (DoLet false false PWild (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "unsent")) (ELit (LInt 64)))) (EApp (EVar "sendChanges") (EVar "sched")) (ELit LUnit))) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (DoLet false false (PVar "alsoReady") (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (EVar "limit")) (EVar "ready"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "alsoReady")))) (EIf (EVar "idle") (EApp (EApp (EApp (EVar "sleepThrough") (EVar "sched")) (EVar "now")) (EVar "soonest")) (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "ready")))))))
 (DTypeSig false "sendChanges" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
 (DFunDef false "sendChanges" ((PVar "sched")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (ELit (LInt 0))) (EListLit))) (DoExpr (ELit LUnit))))
 (DTypeSig false "nextAlarm" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e")))))
@@ -2243,9 +2266,11 @@ endWatching sched = match !sched.poller
 (DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PCon "Due" PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
-(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "sleepThrough" ((PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
-(DFunDef false "sleepThrough" (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: every remaining task is waiting on a task that can never finish (deadlock)"))))
+(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "sleepThrough" (PWild (PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
+(DFunDef false "sleepThrough" ((PVar "sched") PWild PWild) (EBlock (DoLet false false (PVar "onFlags") (EApp (EApp (EVar "count") (ELam ((PVar "task")) (EUnOp "!" (EFieldAccess (EVar "task") "live")))) (EUnOp "!" (EFieldAccess (EVar "sched") "polled")))) (DoExpr (EApp (EVar "panic") (EApp (EApp (EVar "deadlockText") (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "sched") "parked")) (EVar "onFlags"))) (EVar "onFlags"))))))
+(DTypeSig false "deadlockText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "deadlockText" ((PVar "onEvents") (PVar "onFlags")) (EBlock (DoLet false false (PVar "events") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "onEvents")))) (ELit (LString " on an event (of a task, a channel, a semaphore or a scope)")))) (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "onFlags")))) (ELit (LString " on a flag")))) (DoLet false false (PVar "waits") (EIf (EBinOp "==" (EVar "onFlags") (ELit (LInt 0))) (EVar "events") (EIf (EBinOp "==" (EVar "onEvents") (ELit (LInt 0))) (EVar "flags") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "events"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "flags"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "async: deadlock: every remaining task waits and nothing is left to wake it: ")) (EApp (EVar "$core.display") (EVar "waits"))) (ELit (LString ""))))))
 (DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyCon "Int")))))
 (DFunDef false "pollTimeout" ((PCon "False") PWild PWild) (ELit (LInt 0)))
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))
@@ -2268,6 +2293,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "endWatching" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
 (DFunDef false "endWatching" ((PVar "sched")) (EMatch (EUnOp "!" (EFieldAccess (EVar "sched") "poller")) (arm (PCon "Some" (PCon "Poller" PWild (PVar "end"))) ((GBool (EBinOp "/=" (EUnOp "!" (EFieldAccess (EVar "sched") "watchSet")) (ELit (LInt 0))))) (EApp (EVar "end") (EUnOp "!" (EFieldAccess (EVar "sched") "watchSet")))) (arm PWild () (ELit LUnit))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseAlias ("heap") "H"))
@@ -2578,7 +2604,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "unpark" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyApp (TyCon "Parked") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "unpark" ((PVar "sched") (PVar "task")) (EBlock (DoExpr (EApp (EApp (EVar "settle") (EVar "sched")) (EVar "task"))) (DoExpr (EIf (EBinOp ">=" (EUnOp "!" (EFieldAccess (EVar "task") "slot")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "tellPoller") (EVar "sched")) (EApp (EVar "Unwatch") (EUnOp "!" (EFieldAccess (EVar "task") "slot"))))) (DoExpr (EApp (EApp (EVar "freeSlot") (EVar "sched")) (EUnOp "!" (EFieldAccess (EVar "task") "slot"))))) (ELit LUnit)))))
 (DTypeSig false "wake" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "wake" ((PVar "sched") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "nextAlarm") (EVar "sched"))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "fired") (EUnOp "!" (EFieldAccess (EVar "sched") "woken"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sched") "woken")) (EListLit))) (DoLet false false (PVar "ready") (EApp (EApp (EVar "takePolled") (EVar "sched")) (EApp (EApp (EApp (EVar "takeDue") (EVar "sched")) (EVar "now")) (EVar "fired")))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EMethodRef "isEmpty") (EVar "ready")))) (DoLet false false PWild (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "unsent")) (ELit (LInt 64)))) (EApp (EVar "sendChanges") (EVar "sched")) (ELit LUnit))) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (DoLet false false (PVar "alsoReady") (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (EVar "limit")) (EVar "ready"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "alsoReady")))) (EIf (EVar "idle") (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")) (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "ready")))))))
+(DFunDef false "wake" ((PVar "sched") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "nextAlarm") (EVar "sched"))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "fired") (EUnOp "!" (EFieldAccess (EVar "sched") "woken"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sched") "woken")) (EListLit))) (DoLet false false (PVar "ready") (EApp (EApp (EVar "takePolled") (EVar "sched")) (EApp (EApp (EApp (EVar "takeDue") (EVar "sched")) (EVar "now")) (EVar "fired")))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EMethodRef "isEmpty") (EVar "ready")))) (DoLet false false PWild (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "unsent")) (ELit (LInt 64)))) (EApp (EVar "sendChanges") (EVar "sched")) (ELit LUnit))) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "sched") "watching")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (DoLet false false (PVar "alsoReady") (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (EVar "limit")) (EVar "ready"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "alsoReady")))) (EIf (EVar "idle") (EApp (EApp (EApp (EVar "sleepThrough") (EVar "sched")) (EVar "now")) (EVar "soonest")) (EApp (EApp (EVar "requeue") (EVar "sched")) (EVar "ready")))))))
 (DTypeSig false "sendChanges" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
 (DFunDef false "sendChanges" ((PVar "sched")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EVar "askPoller") (EVar "sched")) (ELit (LInt 0))) (EListLit))) (DoExpr (ELit LUnit))))
 (DTypeSig false "nextAlarm" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e")))))
@@ -2602,9 +2628,11 @@ endWatching sched = match !sched.poller
 (DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PCon "Due" PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
-(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit")))))
-(DFunDef false "sleepThrough" ((PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
-(DFunDef false "sleepThrough" (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: every remaining task is waiting on a task that can never finish (deadlock)"))))
+(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Scheduler") (TyVar "e")) (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))))
+(DFunDef false "sleepThrough" (PWild (PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
+(DFunDef false "sleepThrough" ((PVar "sched") PWild PWild) (EBlock (DoLet false false (PVar "onFlags") (EApp (EApp (EDictApp "count") (ELam ((PVar "task")) (EUnOp "!" (EFieldAccess (EVar "task") "live")))) (EUnOp "!" (EFieldAccess (EVar "sched") "polled")))) (DoExpr (EApp (EVar "panic") (EApp (EApp (EVar "deadlockText") (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "sched") "parked")) (EVar "onFlags"))) (EVar "onFlags"))))))
+(DTypeSig false "deadlockText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "deadlockText" ((PVar "onEvents") (PVar "onFlags")) (EBlock (DoLet false false (PVar "events") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "onEvents")))) (ELit (LString " on an event (of a task, a channel, a semaphore or a scope)")))) (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "onFlags")))) (ELit (LString " on a flag")))) (DoLet false false (PVar "waits") (EIf (EBinOp "==" (EVar "onFlags") (ELit (LInt 0))) (EVar "events") (EIf (EBinOp "==" (EVar "onEvents") (ELit (LInt 0))) (EVar "flags") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "events"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "flags"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "async: deadlock: every remaining task waits and nothing is left to wake it: ")) (EApp (EVar "$core.display") (EVar "waits"))) (ELit (LString ""))))))
 (DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Due") (TyVar "e"))) (TyCon "Int")))))
 (DFunDef false "pollTimeout" ((PCon "False") PWild PWild) (ELit (LInt 0)))
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PCon "Due" (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))

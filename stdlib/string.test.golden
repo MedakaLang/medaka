@@ -71,6 +71,13 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk: replaceExactly 2 "l" "L" "hello"
   ok   stdlib/string.mdk: replaceExactly 2 "l" "L" "help"
   ok   stdlib/string.mdk: replaceExactly 0 "z" "Z" "hello"
+  ok   stdlib/string.mdk: replaceWordExactly 2 "n" "m" "n + n in"
+  ok   stdlib/string.mdk: replaceWordExactly 1 "cat" "dog" "concat cats"
+  ok   stdlib/string.mdk: replaceWordExactly 1 "--old" "--new" "a --old b"
+  ok   stdlib/string.mdk: replaceLines 2 3 "b" "x\n" "a\nb\nc\nd\n"
+  ok   stdlib/string.mdk: replaceLines 2 2 "b" "" "a\nb\nc\n"
+  ok   stdlib/string.mdk: replaceLines 1 2 "b" "" "a\nb\nc\n"
+  ok   stdlib/string.mdk: replaceLines 2 9 "b" "" "a\nb\nc\n"
   ok   stdlib/string.mdk: replaceEach [("a", "b"), ("c", "d")] "a c"
   ok   stdlib/string.mdk: replaceEach [("a", "c"), ("c", "d")] "a"
   ok   stdlib/string.mdk: replaceEach [("a", "b"), ("z", "d")] "a c"
@@ -136,4 +143,4 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk: toList (toSeq "héllo")
   ok   stdlib/string.mdk: sliceBetween (startCursor "héllo") (startCursor "héllo")
 
-stdlib/string.mdk: 136/136 passed
+stdlib/string.mdk: 143/143 passed

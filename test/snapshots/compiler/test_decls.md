@@ -1,5 +1,5 @@
 # META
-source_lines=200
+source_lines=202
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
@@ -11,7 +11,9 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import tools.doctest.{ExResult(..), Engine, TestRow(..), engineName}
+import tools.doctest.{
+  ExResult(..), Engine, TestRow(..), engineName, unrunWhenSaid
+}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
 import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
@@ -200,13 +202,13 @@ testRowsForPins : List (Engine, TestRow) -> List (String, String, Int, ExResult)
 testRowsForPins rows =
   map
     ((engine, TestRow name line result) =>
-      (engineName engine, name, line, result))
+      (engineName engine, name, line, unrunWhenSaid result))
     rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false) (mem "unrunWhenSaid" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
@@ -249,12 +251,12 @@ testRowsForPins rows =
 (DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "TestRow"))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
 (DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EApp (EVar "unrunWhenSaid") (EVar "result"))))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false) (mem "unrunWhenSaid" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
@@ -297,4 +299,4 @@ testRowsForPins rows =
 (DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "TestRow"))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
 (DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EApp (EVar "unrunWhenSaid") (EVar "result"))))) (EVar "rows")))

@@ -1,5 +1,5 @@
 # META
-source_lines=2418
+source_lines=2438
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -84,7 +84,7 @@ import tools.doc_groups.{
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import frontend.import_qualifier.{moduleQualifier}
 import json.{Json(..), jObject, jArray, render}
-import args.{ArgSpec, spec, value, withStrictDash}
+import args.{ArgSpec, spec, switch, value, withStrictDash}
 import list.{findMap, last, lookup, partition, unique, zip}
 import map as M
 import set as S
@@ -103,13 +103,21 @@ docHelpText : String
 docHelpText = stringConcat [
   "medaka doc — Generate Markdown documentation for a file or module library\n",
   "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
-  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
+  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n",
+  "  medaka doc --check [--except FILE] <file.mdk> [<file.mdk> ...]\n", "\n",
   "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
   "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
   "Library mode (--out DIR) writes one Markdown page per module, an\n",
   "index.md linking them, and an inventory.json (every name with its\n",
   "kind, signature, documentation and page) into DIR.\n", "\n",
-  "  --out DIR   output directory; enables library mode\n"
+  "Check mode (--check) writes nothing. It reads the page of each module of\n",
+  "the standard library given and reports, with exit 1, every name its prose\n",
+  "has in backticks that the page does not show: neither a name of the page\n",
+  "or the prelude, nor one written with its module's path, as in `list.sort`.\n",
+  "\n", "  --out DIR      output directory; enables library mode\n",
+  "  --check        check the names in the prose of each page\n",
+  "  --except FILE  with --check, spans that are no names: a line for each, with\n",
+  "                 the module, a tab and the span\n"
 ]
 
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
@@ -120,6 +128,8 @@ docArgSpec =
   withStrictDash
     (spec "doc" [
       value ["--out"] "DIR" "output directory; enables library mode",
+      switch ["--check"] "check the names in the prose of each page",
+      value ["--except"] "FILE" "with --check, spans that are no names",
     ])
 
 -- ── doc_entry ──────────────────────────────────────────────────────────────
@@ -1510,6 +1520,16 @@ implHomes mds = M.fromList (flatMap homesOf mds)
         ((DocEntry name _ _ _ _ line) => ((name, line), moduleName))
         (filter isImpl entries)
 
+-- The modules that may hold the page of an impl [md] declares, by the names of its
+-- impls' types in lower case (`rebucketLibraryImpls`).
+export
+implPageNames : ModuleDoc -> List String
+implPageNames (ModuleDoc _ _ _ entries _) = filterMap pageName entries
+  where
+    pageName (DocEntry _ _ _ _ (KImplOn (Some head)) _) =
+      Some (toLowerAscii head)
+    pageName _ = None
+
 -- `Types: [`Option`](core.md#option)`, for the types a signature names that have
 -- an entry to link to.  `Int`, `List` and the other built-in types have none, so a
 -- signature of those alone gets no line.
@@ -2442,7 +2462,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
@@ -2450,9 +2470,9 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false "findMatch") (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "  medaka doc --check [--except FILE] <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "Check mode (--check) writes nothing. It reads the page of each module of\n")) (ELit (LString "the standard library given and reports, with exit 1, every name its prose\n")) (ELit (LString "has in backticks that the page does not show: neither a name of the page\n")) (ELit (LString "or the prelude, nor one written with its module's path, as in `list.sort`.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR      output directory; enables library mode\n")) (ELit (LString "  --check        check the names in the prose of each page\n")) (ELit (LString "  --except FILE  with --check, spans that are no names: a line for each, with\n")) (ELit (LString "                 the module, a tab and the span\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
+(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--check")))) (ELit (LString "check the names in the prose of each page"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--except")))) (ELit (LString "FILE"))) (ELit (LString "with --check, spans that are no names")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
 (DData Public "DocKind" () ((variant "KPlain" (ConPos)) (variant "KTypeDecl" (ConPos)) (variant "KImplOn" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "KSection" (ConPos))) ())
 (DTypeAlias false "CommentRow" () (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int")))
@@ -2801,6 +2821,8 @@ loadFailureText filename roots =
 (DFunDef false "isTypeDecl" (PWild) (EVar "False"))
 (DTypeSig false "implHomes" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String"))))
 (DFunDef false "implHomes" ((PVar "mds")) (ELetGroup ((lgb "homesOf" (clause ((PCon "ModuleDoc" PWild (PVar "moduleName") PWild (PVar "entries") PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line"))) (ETuple (ETuple (EVar "name") (EVar "line")) (EVar "moduleName")))) (EApp (EApp (EVar "filter") (EVar "isImpl")) (EVar "entries")))))) (EApp (EVar "M.fromList") (EApp (EApp (EVar "flatMap") (EVar "homesOf")) (EVar "mds")))))
+(DTypeSig true "implPageNames" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implPageNames" ((PCon "ModuleDoc" PWild PWild PWild (PVar "entries") PWild)) (ELetGroup ((lgb "pageName" (clause ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KImplOn" (PCon "Some" (PVar "head"))) PWild)) (EApp (EVar "Some") (EApp (EVar "toLowerAscii") (EVar "head")))) (clause (PWild) (EVar "None")))) (EApp (EApp (EVar "filterMap") (EVar "pageName")) (EVar "entries"))))
 (DTypeSig false "typesLine" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "typesLine" ((PVar "typeAt") (PVar "name") (PVar "sig")) (EBlock (DoLet false true (PVar "linked") (ELam ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))))) (EApp (EVar "typeAt") (EVar "n"))))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EVar "linked")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "name")))) (EApp (EVar "typeNames") (EVar "sig")))) (arm (PList) () (ELit (LString ""))) (arm (PVar "links") () (EBinOp "++" (EBinOp "++" (ELit (LString "\nTypes: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "links")))) (ELit (LString "\n"))))))))
 (DTypeSig false "typeNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3034,7 +3056,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
@@ -3042,9 +3064,9 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false "findMatch") (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
-(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "  medaka doc --check [--except FILE] <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (every name with its\n")) (ELit (LString "kind, signature, documentation and page) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "Check mode (--check) writes nothing. It reads the page of each module of\n")) (ELit (LString "the standard library given and reports, with exit 1, every name its prose\n")) (ELit (LString "has in backticks that the page does not show: neither a name of the page\n")) (ELit (LString "or the prelude, nor one written with its module's path, as in `list.sort`.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR      output directory; enables library mode\n")) (ELit (LString "  --check        check the names in the prose of each page\n")) (ELit (LString "  --except FILE  with --check, spans that are no names: a line for each, with\n")) (ELit (LString "                 the module, a tab and the span\n")))))
 (DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
+(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--check")))) (ELit (LString "check the names in the prose of each page"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--except")))) (ELit (LString "FILE"))) (ELit (LString "with --check, spans that are no names")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
 (DData Public "DocKind" () ((variant "KPlain" (ConPos)) (variant "KTypeDecl" (ConPos)) (variant "KImplOn" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "KSection" (ConPos))) ())
 (DTypeAlias false "CommentRow" () (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int")))
@@ -3393,6 +3415,8 @@ loadFailureText filename roots =
 (DFunDef false "isTypeDecl" (PWild) (EVar "False"))
 (DTypeSig false "implHomes" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "String"))))
 (DFunDef false "implHomes" ((PVar "mds")) (ELetGroup ((lgb "homesOf" (clause ((PCon "ModuleDoc" PWild (PVar "moduleName") PWild (PVar "entries") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild (PVar "line"))) (ETuple (ETuple (EVar "name") (EVar "line")) (EVar "moduleName")))) (EApp (EApp (EMethodRef "filter") (EVar "isImpl")) (EVar "entries")))))) (EApp (EVar "M.fromList") (EApp (EApp (EDictApp "flatMap") (EVar "homesOf")) (EVar "mds")))))
+(DTypeSig true "implPageNames" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implPageNames" ((PCon "ModuleDoc" PWild PWild PWild (PVar "entries") PWild)) (ELetGroup ((lgb "pageName" (clause ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KImplOn" (PCon "Some" (PVar "head"))) PWild)) (EApp (EVar "Some") (EApp (EVar "toLowerAscii") (EVar "head")))) (clause (PWild) (EVar "None")))) (EApp (EApp (EMethodRef "filterMap") (EVar "pageName")) (EVar "entries"))))
 (DTypeSig false "typesLine" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "typesLine" ((PVar "typeAt") (PVar "name") (PVar "sig")) (EBlock (DoLet false true (PVar "linked") (ELam ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))))) (EApp (EVar "typeAt") (EVar "n"))))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "linked")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "name")))) (EApp (EVar "typeNames") (EVar "sig")))) (arm (PList) () (ELit (LString ""))) (arm (PVar "links") () (EBinOp "++" (EBinOp "++" (ELit (LString "\nTypes: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "links")))) (ELit (LString "\n"))))))))
 (DTypeSig false "typeNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
