@@ -7,12 +7,13 @@ import types.tc_diag_text.{
   derivableIface, discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
   instanceQualifiersDifferMsg, kindName, locGoalKey, locKey, missingFieldMsg,
   containerArgHint, noImplFoundMsg, optionOfOtherHint, ordinalWord,
-  overAppliedMsg, shapeMismatchHint, prependDiagOpt, quotedNames,
+  overAppliedMsg, shapeMismatchHint, prependFinding, quotedNames,
   renderCallArgs, renderKindArrow, starSpelling, unboundVarMsg,
   undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, variantUpdateBaseHelp,
   wideAnnotateHelp, writtenDiag
 }
 import types.tc_decl_envs.{Kind(..)}
+import types.tc_impl_match.{CohFinding(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{
@@ -226,10 +227,11 @@ test "locKey spells a located site and is empty without one" = expectAll [
   expectNotEqual (locKey siteA) (locKey siteB),
 ]
 
-test "prependDiagOpt adds a written diagnostic only when there is a message" =
-  let none = prependDiagOpt TTypeMismatch 1 None None []
-  let some =
-    prependDiagOpt TTypeMismatch 1 (Some "h") (Some "q$m$d$1$lb is bad") []
+test "prependFinding adds a written diagnostic only when there is a message" =
+  let found =
+    CohFinding { cfModule = "m", cfMessage = "q$m$d$1$lb is bad", cfAt = None }
+  let none = prependFinding TTypeMismatch 1 None None []
+  let some = prependFinding TTypeMismatch 1 (Some "h") (Some found) []
   expectAll [
     expectEqual [] (map tcMsg none),
     expectEqual ["q is bad"] (map tcMsg some),

@@ -25,31 +25,35 @@ import support.path.{dirOf}
 
 -- [rcPackages] and [rcLed] are the places still to read: the directories of
 -- packages, and the directories links lead into, whose packages are still to be
--- found.
+-- found.  A directory whose real path [rcSkipped] accepts is not entered.
 data Reach = Reach {
   rcVisited : HashMap String Unit,
   rcLines : Ref (List String),
   rcLeft : Ref Int,
   rcPackages : Ref (List String),
   rcLed : Ref (List String),
+  rcSkipped : String -> Bool,
 }
 
 {- | A line for each directory, source and manifest that the loads of the packages
    at [given] can read, and whether all of them were read: fewer than [limit]
-   entries were met.  [held] says of a source's real path that its text is
+   entries were met.  A directory whose real path [skipped] accepts is not read, and
+   has one line that says it is there.  [held] says of a source's real path that its text is
    digested by the caller, so its line has no digest. -}
 export
 reachLines : Int ->
+  (String -> Bool) ->
   (String -> <IO> Bool) ->
   List String ->
   <IO> (List String, Bool)
-reachLines limit held given =
+reachLines limit skipped held given =
   let reach = Reach {
     rcVisited = hmNew (),
     rcLines = Ref [],
     rcLeft = Ref limit,
     rcPackages = Ref (map realOf given),
     rcLed = Ref [],
+    rcSkipped = skipped,
   }
   drain held reach
   (reverse !reach.rcLines, !reach.rcLeft > 0)
@@ -144,7 +148,9 @@ entry held reach dir name =
       Ok _ =>
         let real = realOf full
         say reach "d \{full} \{real}"
-        if real /= full then
+        if reach.rcSkipped real then
+          ()
+        else if real /= full then
           ledLater reach real
         else if manifestThere full then
           say reach "m \{manifestIn full} \{digestAt (manifestIn full)}"

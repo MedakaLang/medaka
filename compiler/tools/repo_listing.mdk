@@ -18,6 +18,7 @@ import list.{partition}
 import string.{
   any as anyChar, contains, split, splitOnce, stripPrefix, stripSuffix, trim
 }
+import support.path.{dirOf}
 import support.util.{gitAsksOnly}
 
 -- A repository with the paths it holds under the directory asked about.  [rpPaths] are
@@ -183,6 +184,34 @@ ignoredManifests listing = map (flatMap identity) (traverse ignoredIn listing.ls
           "ls-files", "--others", "--ignored", "--exclude-standard",
           "--directory", "-z", "--", "medaka.toml", "*/medaka.toml"
         ])
+
+{- | The directories under [dir] that git ignores whole and that hold nothing a load
+   reads: no source, no manifest, and no repository of its own, whose files git does
+   not list.  None where git cannot say. -}
+export
+ignoredWithoutSources : String -> <IO> List String
+ignoredWithoutSources dir =
+  let ignored more =
+    gitNames
+      dir
+      (["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]
+        ++ more)
+  match (ignored ["--directory"], ignored [])
+    (Ok whole, Ok files) =>
+      let held = H.new ()
+      let isRead path =
+        any (end => isSome (stripSuffix end path)) [".mdk", "medaka.toml", "/"]
+      each (path => holdAbove held (dirOf path)) (filter isRead files)
+      let isQuiet path = path /= "." && isNone (H.get path held)
+      map (namedFrom dir) (filter isQuiet (filterMap (stripSuffix "/") whole))
+    _ => []
+
+-- Marks the directory [dir] in [held], and those above it.
+holdAbove : H.HashMap String Unit -> String -> Unit
+holdAbove held dir =
+  if dir /= "." && dir /= "" && isNone (H.get dir held) then
+    H.insertInPlace dir () held
+    holdAbove held (dirOf dir)
 
 -- ── what differs ────────────────────────────────────────────────────────────
 

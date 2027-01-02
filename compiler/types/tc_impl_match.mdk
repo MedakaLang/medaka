@@ -70,13 +70,16 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 -- The scan keeps one of each, so that a soft pair found first does not hide a hard one,
 -- and stops when it has both (`cohScanDone`).
 --
--- Each payload is the message and the span to blame: the later-declared impl of the pair,
--- which the message names first.  The two cross-module pushes drop the span (see
--- `globalCoherenceConflict`) — a span is only useful to a consumer that files the
--- diagnostic against the span's OWN file, which today only the single-file
--- `checkCoherence` path does.
-public export data CohScan =
-  CohScan (Option (String, Option Loc)) (Option (String, Option Loc))
+public export data CohScan = CohScan (Option CohFinding) (Option CohFinding)
+
+-- What the scan says of a pair, and where: the later-declared impl of the two, which
+-- the message names first.  [cfAt] is a place in the file of the module [cfModule], so
+-- a report files the message under that module.
+public export data CohFinding = CohFinding {
+  cfModule : String,
+  cfMessage : String,
+  cfAt : Option Loc,
+}
 
 -- Which sweep is running, threaded as a value instead of inferred from
 -- the module ids, which say nothing about it (`cohSoftInScope`).

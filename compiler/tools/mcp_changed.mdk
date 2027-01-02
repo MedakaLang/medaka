@@ -2151,6 +2151,18 @@ projectReport toolchain within reading extent toldElsewhere typedApart part =
     (e, 0) => counted e "error"
     (0, w) => "no errors, \{counted w "warning"}"
     (e, w) => "\{counted e "error"}, \{counted w "warning"}"
+  let isFaulted =
+    any
+      (f =>
+        let (Diag _ code _ _ _ _ _) = f.fdDiag
+        diagIdText code == "R-PACKAGE-MANIFEST")
+      check.skFindings
+  let hasMain path = option False declaresMain (sourceText snap path)
+  let unjudged = match check.skProfile
+    Some name if not isFaulted && not (any hasMain check.skEntries) => [
+      "The profile \{name} judges what a `main` performs, and no program that was checked declares one, so it judged nothing here. `medaka check <file>` refuses a file without a `main` under a profile.",
+    ]
+    _ => []
   let missed = hmNew ()
   each (p => hmSet p () missed) check.skUnchecked
   let reached = count (p => isNone (hmGet p missed)) check.skDependents
@@ -2258,9 +2270,14 @@ projectReport toolchain within reading extent toldElsewhere typedApart part =
         check.skAsModules
       ++ listedUpTo
         most
-        "The types of these files were not checked, because a name in them or in a file they import does not resolve"
+        "The types of these files were not checked, because \{if isFaulted then "the medaka.toml they are read under is refused" else "a name in them or in a file they import does not resolve"}"
         untyped
+      ++ unjudged
       ++ listedUpTo most "Tests that reach these files" tests
+      ++ listedUpTo
+        most
+        "These directories were not read, because git ignores them and lists no source in them"
+        (coverageOf snap).cvSkipped
       ++ stale
   ProjectReport {
     prRoot = snapshotRoot snap,

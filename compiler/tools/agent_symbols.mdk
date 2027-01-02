@@ -59,6 +59,7 @@ import tools.packed_index.{
   PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
   looseUsesOf, packFile, usesOf
 }
+import tools.repo_listing.{ignoredWithoutSources}
 import tools.refindex_data.{
   DeclForm(..), Declared(..), ImplSite(..), LooseUse(..), RefIndex(..)
 }
@@ -335,6 +336,8 @@ public export data Coverage = Coverage {
   cvOthers : List String,
   cvDependents : List String,
   cvWhole : Bool,
+  -- the directories left out because git ignores them and no source is in them
+  cvSkipped : List String,
 }
 
 export
@@ -344,6 +347,7 @@ coverageOf snap = Coverage {
   cvOthers = snap.snOthers,
   cvDependents = snap.snDependents,
   cvWhole = snap.snWhole,
+  cvSkipped = snap.snFiles.flSkipped,
 }
 
 public export data Site = Site String Loc
@@ -470,7 +474,7 @@ snapshotFrom : StoreFor ->
   String ->
   <IO> Snapshot
 snapshotFrom storeFor buffers session stdlibDir root =
-  let files = gatherFiles buffers stdlibDir root
+  let files = gatherWhole buffers stdlibDir root
   let id = digestOf root files
   -- [id] says nothing of the files a walk cut short did not read, and a check may
   -- have read one of them, so what was found then can be out of date.
@@ -497,7 +501,8 @@ snapshotFrom storeFor buffers session stdlibDir root =
 export
 isCurrent : String -> Snapshot -> <IO> Bool
 isCurrent stdlibDir snap =
-  digestOf snap.snRoot (gatherFiles [] stdlibDir snap.snRoot) == snap.snId
+  let files = gatherFiles snap.snFiles.flSkipped [] stdlibDir snap.snRoot
+  digestOf snap.snRoot files == snap.snId
 
 -- The snapshot of the same files with other texts for some, by path.  No session holds
 -- it, and nothing is written.
@@ -544,12 +549,33 @@ data Files = Files {
   flManifests : List (String, String),
   flWhole : Bool,
   flDeps : List (String, String),
+  flSkipped : List String,
 }
 
--- The files of the project at [root] and of what it reads.  [buffers] are texts that
--- stand for those of the files at their real paths.
-gatherFiles : List (String, String) -> String -> String -> <IO> Files
-gatherFiles buffers stdlibDir root =
+-- `gatherFiles` of every directory, and, when a walk stopped at its limit, again
+-- without those git ignores that hold no source.  git is asked only then, so a
+-- project within the limit does not wait for it.
+gatherWhole : List (String, String) -> String -> String -> <IO> Files
+gatherWhole buffers stdlibDir root =
+  let files = gatherFiles [] buffers stdlibDir root
+  if files.flWhole then
+    files
+  else match flatMap ignoredWithoutSources (root :: map snd files.flDeps)
+    [] => files
+    skipped => gatherFiles skipped buffers stdlibDir root
+
+-- The files of the project at [root] and of what it reads, but for the directories
+-- [skipped].  [buffers] are texts that stand for those of the files at their real
+-- paths.
+gatherFiles : List String ->
+  List (String, String) ->
+  String ->
+  String ->
+  <IO> Files
+gatherFiles skipped buffers stdlibDir root =
+  let leftOut = hmNew ()
+  each (dir => hmSet (canonicalOrSelf dir) () leftOut) skipped
+  let isSkipped real = isSome (hmGet real leftOut)
   let texts = hmNew ()
   each ((real, text) => hmSet real text texts) buffers
   let own = Package { pkRoot = root, pkDeps = readDeps root }
@@ -574,16 +600,24 @@ gatherFiles buffers stdlibDir root =
         others := dir :: !others
         True
       else
-        canonicalOrSelf dir == libraryReal
+        let real = canonicalOrSelf dir
+        real == libraryReal || isSkipped real
   let onDisk = filesOf texts seen second whole isOther False own
   let read =
     flatMap
-      (filesOf texts seen second whole (_ => False) True)
+      (filesOf
+        texts
+        seen
+        second
+        whole
+        (dir => not (isEmpty skipped) && isSkipped (canonicalOrSelf dir))
+        True)
       (deps ++ [library])
   -- A row's text is in the digest by its row, which a buffer can stand for.
   let (reach, reachedAll) =
     reachLines
       walkLimit
+      isSkipped
       (real => isSome (hmGet real seen))
       (root :: map (p => p.pkRoot) deps ++ [stdlibDir])
   let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
@@ -604,6 +638,7 @@ gatherFiles buffers stdlibDir root =
         (root :: map (p => p.pkRoot) deps ++ nested),
     flWhole = !whole && reachedAll,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
+    flSkipped = skipped,
   }
 
 -- The projects [dirs] and those below them, each once: a link can lead to one that is
