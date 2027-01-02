@@ -5351,3 +5351,73 @@ test "`check --types` prints a text read under a label as a signature may write 
     ),
     ("text", typed (signed "String @\"a/*\"")),
   ]
+
+test "several elements under one label of a row are written one each, with the reader's own" = expectEach
+  [
+    advice
+      """
+      save : Unit -> <FileWrite ("a" | "b")> Unit
+      save _ = ()
+
+      main = save ()
+      """
+      "1:26: unexpected `(`; write one element each: `<FileWrite \"a\", FileWrite \"b\">`"
+      []
+      """
+      save : Unit -> <FileWrite "a", FileWrite "b"> Unit
+      save _ = ()
+
+      main = save ()
+      """,
+    advice
+      """
+      load : (p : String) -> <Stdout, FileRead ("cfg/*" | p)> Unit
+      load _ = ()
+
+      main = load "a"
+      """
+      "1:41: unexpected `(`; write one element each: `<FileRead \"cfg/*\", FileRead p>`"
+      []
+      """
+      load : (p : String) -> <Stdout, FileRead "cfg/*", FileRead p> Unit
+      load _ = ()
+
+      main = load "a"
+      """,
+    advice
+      """
+      start : Unit -> <Exec {"git", "ls"}> Unit
+      start _ = ()
+
+      main = start ()
+      """
+      "1:17: invalid effect parameter on <Exec>: label `Exec` takes a prefix pattern, not a set"
+      ["write one element each: `<Exec \"git\", Exec \"ls\">`"]
+      """
+      start : Unit -> <Exec "git", Exec "ls"> Unit
+      start _ = ()
+
+      main = start ()
+      """,
+    advice
+      """
+      data Db (p : Authority Exec) = Db
+
+      open : Unit -> Db {"git", "ls"}
+      open _ = Db
+
+      main = match open ()
+        Db => ()
+      """
+      "3:18: invalid effect parameter on <Exec>: label `Exec` takes a prefix pattern, not a set"
+      ["write one element each: `(\"git\" | \"ls\")`"]
+      """
+      data Db (p : Authority Exec) = Db
+
+      open : Unit -> Db ("git" | "ls")
+      open _ = Db
+
+      main = match open ()
+        Db => ()
+      """,
+  ]
