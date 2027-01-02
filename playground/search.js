@@ -18,6 +18,16 @@ export function countText(query, total) {
   return total > SHOWN ? `${count} The first ${SHOWN} are listed.` : count;
 }
 
+// The status message, as text and links: the count, then any near words, each a
+// link to its own search.
+export function statusParts(query, total, suggestions) {
+  const count = countText(query, total);
+  if (query === '' || suggestions.length === 0) return [count];
+  const links = suggestions.flatMap((word, i) => [i === 0 ? '' : i === suggestions.length - 1 ? ' or ' : ', ',
+    { text: word, href: `/search?q=${encodeURIComponent(word)}` }]);
+  return [`${count} Did you mean `, ...links.filter((part) => part !== ''), '?'];
+}
+
 // What an entry is called, and where it is: a library name with its module, as a
 // program writes it, and a section with its page.
 export function describe(entry) {
@@ -70,9 +80,15 @@ function start(doc) {
     doc.title = pageTitle(query);
     if (failed) return;
     if (index === null) { if (query) count.textContent = 'Loading the search index.'; return; }
-    const { total, results } = rank(index, query, SHOWN);
+    const { total, results, suggestions } = rank(index, query, SHOWN);
     list.replaceChildren(...results.map((entry) => resultItem(doc, entry)));
-    count.textContent = countText(query, total);
+    count.replaceChildren(...statusParts(query, total, suggestions).map((part) => {
+      if (typeof part === 'string') return part;
+      const link = doc.createElement('a');
+      link.textContent = part.text;
+      link.href = part.href;
+      return link;
+    }));
     help.hidden = total > 0;
   };
   const search = () => {

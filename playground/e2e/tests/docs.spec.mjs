@@ -19,8 +19,8 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-prac
 const QUICK = process.argv[3] === 'quick';
 const THEMES = QUICK ? ['light'] : ['light', 'dark'];
 const SIZES = QUICK ? [[1300, 850], [320, 256]] : [[1300, 850], [800, 900], [390, 844], [320, 256]];
-const PAGES = QUICK ? ['/guide/', '/guide/01-quick-start', '/stdlib/list', '/advanced/effects-7-reference', '/reference/', '/404.html', '/search?q=map'] : ['/guide/', '/guide/01-quick-start', '/stdlib/', '/stdlib/list', '/advanced/effects-7-reference', '/reference/',
-  '/reference/syntax', '/reference/errors', '/reference/lint-rules', '/blog/', '/404.html', '/search', '/search?q=map', '/search?q=uuid'];
+const PAGES = QUICK ? ['/guide/', '/guide/01-quick-start', '/stdlib/list', '/advanced/effects-7-reference', '/reference/', '/404.html', '/search?q=map', '/search?q=splt'] : ['/guide/', '/guide/01-quick-start', '/stdlib/', '/stdlib/list', '/advanced/effects-7-reference', '/reference/',
+  '/reference/syntax', '/reference/errors', '/reference/lint-rules', '/blog/', '/404.html', '/search', '/search?q=map', '/search?q=uuid', '/search?q=splt'];
 // Pages another change adds; each is checked from the day it is there.
 const MAY_BE_ABSENT = new Set(['/reference/errors', '/reference/lint-rules']);
 
@@ -142,6 +142,13 @@ async function search() {
   await page.goto(`${BASE}/search?q=${encodeURIComponent('=>')}`);
   await searched(page, '“=>”');
   check('search: a symbol finds its page', await firstResult(page) === '/reference/syntax#lambdas');
+  await page.goto(`${BASE}/search?q=splt`);
+  await searched(page, 'Did you mean');
+  await page.focus('#search-count a');
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/search?q=split');
+  await searched(page, 'for “split”');
+  check('search: a near word in the status message is a link to its search', (await firstResult(page)).endsWith('#split'), await firstResult(page));
   await page.goto(`${BASE}/search`);
   check('search: with no query it points to the lists', await page.locator('#search-help a').count() === 3 && await page.textContent('#search-count') === '');
   await context.close();
