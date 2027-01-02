@@ -250,6 +250,10 @@ label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
 for a literal `*`. A value can still hold one, since a file name can: the element
 derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
 accepted back as a policy, so a policy may name it, with the same exact meaning. A
+name that ends in `*` is the exception. No element spells it alone, so the element
+derived from `readFile "d/a*"` is the pattern, and a manifest, a policy and a built
+binary's profile all read it as one: every name in `d/` that begins with `a`. That
+is wider than what the call reads, and never narrower. A
 `Set` member is a name, where `*` is an ordinary character.
 
 **A file path is confined by the place it names, at the call.** The order above
@@ -354,7 +358,9 @@ directory the walk holds, with no link followed. One that acts on an entry
 makes its call on that name in that directory. One that asks what a file is,
 or sets its mode or its time, takes the file at that name with no link
 followed and acts on what it took. A name that changes after the check does
-not move the call. §7 ("Check, then use") says where this stops.
+not move the call. Each read and write of an open stream judges the stream's
+name again. The file is open, so a name that leads to no file ends no stream,
+and one whose way leads out of an authority does, even when it comes back in. §7 ("Check, then use") says where this stops.
 
 **The canonical form** is what an element is taken as, what a program started
 under `Exec` is judged by (below), and what judges a path whose text lies under
@@ -661,7 +667,11 @@ within what its manifest named when the program started. An implementation may
 enter a bound with forms it took for an earlier bound of the same elements when
 the program has performed no host operation since. An element that has no
 canonical form when it is taken admits nothing, but for a read at the place a
-link with no target pointed at (above). Entering a bound that is
+link with no target pointed at (above). An element entered inside another bound
+of its kind is judged by that bound first, by its text and by walking, as a
+call's path is. One the enclosing bound refuses, because a link on its way leads
+out of it, has no canonical form here, even when the way comes back in: where
+it leads rests on what stands outside. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
 follow:

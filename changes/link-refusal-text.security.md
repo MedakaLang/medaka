@@ -12,6 +12,9 @@ permission and lies outside the one the program has now.
 When both a function and its callers refuse a path, the error can now list the
 caller's permission where it listed the function's.
 
-One case is left: a link whose target leaves a permitted directory and comes
+The same holds of a link whose target leaves a permitted directory and comes
 back into it, such as `../out/d/../../in`. A permission spelled through such a
-link, or a file opened through it, can still show whether `out/d` exists.
+link, or an open file whose name goes through one, is refused whether or not
+`out/d` exists. If your program keeps a file open and its name has come to lead
+through such a link, or through a link with an absolute target, reading it under
+a `"dir/*"` permission now fails as `readFile` of that name does.

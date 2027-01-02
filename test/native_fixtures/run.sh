@@ -398,7 +398,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved link_above pattern_repointed slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link '
+CONFINE_WASM=' tail_grant_shapes tail_grant_methods tail_grant_own tail_grant_count spellings dangling_reads dangling_moved link_above link_returns pattern_repointed slash_entry system_answers late_answers proc_calls long_place own_directory method_returns_function method_body_once open_main async_main async_forced composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join joined_recursion exists_panic dependency_method/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link stem_place lossy_link lossy_entry unsearched '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -419,6 +419,8 @@ wasm_build() {
 # text print, the tree evaluator and the wasm host.
 # With `panic`, the run must exit nonzero with stderr naming the refusal of
 # cfg/../secret.txt.
+# `confine_as`, when set, is the command each engine is run by.
+confine_as=''
 confine_case() {
   tree="${TMPDIR:-/tmp}/medaka_confine_$$"
   bin="${TMPDIR:-/tmp}/medaka_confine_$$_$(printf '%s' "$1" | tr / _)"
@@ -441,13 +443,13 @@ confine_case() {
     want="$3"
     case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
     if [ "$engine" = run ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as "$M" run "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = interp ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$CONFINE/$1.mdk" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as "$M" run --engine=eval "$CONFINE/$1.mdk" 2>"$tree.err")"
     elif [ "$engine" = wasm ]; then
-      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- node "$ROOT/test/wasm/run.js" "$bin.wasm" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && perl -e 'alarm 60; exec @ARGV or die qq(exec: $!)' -- $confine_as node "$ROOT/test/wasm/run.js" "$bin.wasm" 2>"$tree.err")"
     else
-      out="$(cd "$tree/$2" && "$bin" 2>"$tree.err")"
+      out="$(cd "$tree/$2" && $confine_as "$bin" 2>"$tree.err")"
     fi
     status=$?
     err="$(cat "$tree.err")"
@@ -1221,6 +1223,44 @@ confine_case link_above_stream . "Err ls/in/l/f $outside [\"ls/in/*\"]
 Err ls/in/l/f $outside [\"ls/in/*\"]
 Err ls/in/l/f $outside [\"ls/in/*\"]
 Err ls/in/l/f $outside" interp
+# A link that leaves the bound around it and comes back says nothing of the
+# directory it goes through: not by an element entered while the link is so, and
+# not by a stream whose name goes through it.
+confine_case link_returns . "planted: Ok
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/f\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/*\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l/f*\"]
+Err ENOTCAPABLE: lr/in/l/f $outside [\"lr/in/l\", \"lr/in/l/f\"]
+Ok
+the same whatever stands there: True
+a link that stays inside: [\"Ok\", \"Ok\", \"Ok\", \"Ok\", \"Ok\"]
+spelled through the bound's own link: [\"Ok\", \"Ok\", \"Ok\", \"Ok\"]" interp
+stream_out='"Err lt/in/l/f is outside the granted authority [\"lt/in/*\"]"'
+stream_out="[$stream_out, $stream_out]"
+confine_case link_returns_stream . "$stream_out
+$stream_out
+$stream_out
+the file renamed: [\"Ok\", \"Ok\"]
+another way inside: [\"Ok\", \"Ok\"]" interp
+# A directory that may not be looked at is the system's EACCES on every engine.
+# File modes do not hold root, which gives up the two capabilities that say so;
+# where it cannot, the case is NOT RUN.
+if [ "$(id -u)" = 0 ]; then
+  confine_as='setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_override,-dac_read_search'
+fi
+if $confine_as true 2>/dev/null; then
+  confine_case unsearched . 'planted: ["Ok", "Ok", "Ok", "Ok", "Ok", "Ok", "Ok"]
+["Ok", "Ok", "EISDIR"]
+["Ok", "EACCES", "EACCES", "EACCES"]
+["Ok", "Ok", "ENOTCAPABLE", "ENOTCAPABLE", "ENOTCAPABLE"]
+Ok
+Ok
+a pattern: ["EACCES", "EACCES"]
+Ok' interp
+else
+  echo "NOT RUN confine_unsearched: root cannot give up its hold over file modes here"
+fi
+confine_as=''
 # A pattern whose directory was removed answers "no file" only while its
 # written text still names that directory: a link pointed at another directory
 # since, or a directory moved to where the link was, is refused.
@@ -1371,6 +1411,12 @@ False"
 # target as text, so it refuses one that holds U+FFFD.
 lossy_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $outside [\"in/*\"]"
 lossy_eval_case lossy_link lossy "through the link: Err ENOTCAPABLE: in/t/../a.txt $inexact [\"in/*\"] cannot admit it"
+# A path that holds U+FFFD names that entry alone, which is not there until it
+# is made.
+lossy_case lossy_entry . 'listed: ["ENOENT", "ENOENT", "Ok"]
+named: ENOENT
+written: ["ENOENT", "Ok", "Ok"]
+and there: ["Ok", "Ok", "Ok"], Ok' interp
 # A place can lie deeper than the longest path the system reads.  The runtime
 # holds directories, so it judges such a place as any other: the file is read
 # and each link out refused.  An engine that knows a place by its text cannot

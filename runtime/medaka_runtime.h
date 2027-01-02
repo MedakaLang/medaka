@@ -238,7 +238,8 @@ enum mdk_bound_kind {
    `stem`.  An element, or a pattern's directory, that led to nothing through a
    link with no target has `pointed`, the canonical form of the place the path
    pointed at, which a read is judged by and which admits no write.
-   Any of the texts is absent when it could not be read. */
+   Any of the texts is absent when it could not be read, and when a bound
+   around this one refuses the way to it (mdk_fixed_leave). */
 struct mdk_fixed_element {
   int kind;
   const char *followed, *named;

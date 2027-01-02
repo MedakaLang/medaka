@@ -41,9 +41,10 @@ public export data Held =
 -- `Outside` is a refusal by the path's text or by what lies in the element, and
 -- `Strayed` one by where the element's own links led when it was fixed or lead
 -- now.  `Unresolved` is a path with no text, which
--- names no place.  `Inexact` is a place, or a link's
--- target, whose text holds U+FFFD, which is how the host answers a name that
--- is not UTF-8, so two such names can read the same.
+-- names no place.  `Inexact` is a canonical form, or a link's target, whose
+-- text holds U+FFFD, which is how the host answers a name that is not UTF-8, so
+-- two such names can read the same.  A path's own text is exact: a U+FFFD in it
+-- is that character in the name.
 public export data Said =
   | At String
   | Outside
@@ -170,6 +171,12 @@ textSpecial t =
 inexact : String -> Bool
 inexact text = isSome (stringIndexOf "\u{FFFD}" text)
 
+-- Whether the canonical form [canon] of an element written [written] may be
+-- the form of another name.  One that is the element's own text is exact: the
+-- walk to it finds no link, so the names on it are the ones written.
+readInexact : Option String -> String -> Bool
+readInexact written canon = inexact canon && written /= Some canon
+
 -- [el] as an authority holds it.  [canon] gives a path's canonical form,
 -- taken as an entry's when asked so; [cwd] is the working directory.
 export
@@ -221,6 +228,8 @@ pointedFrom canon None path = do
   at <- linkEnd path
   canon False at
 
+-- The text of a path made absolute over the working directory.
+export
 writtenText : Option String -> String -> Option String
 writtenText cwd text =
   if startsWith "/" text then
@@ -442,18 +451,18 @@ exactPlace (HeldExact written followed named pointed) text call =
   if not (byEntry || followed == Some text) then
     Outside
   else match if entry && byEntry then named else followed
-    Some canon => exactCanon canon text entry
+    Some canon => exactCanon written canon text entry
     None => match pointed
       None => Strayed
-      Some canon if not call.writes => exactCanon canon text entry
+      Some canon if not call.writes => exactCanon written canon text entry
       Some canon => if namesNow text canon entry then Dangling else Strayed
 exactPlace _ _ _ = Outside
 
-exactCanon : String -> String -> Bool -> <FileRead | e> Said
-exactCanon canon text entry =
+exactCanon : Option String -> String -> String -> Bool -> <FileRead | e> Said
+exactCanon written canon text entry =
   if textSpecial canon then
     if namesSpecial text canon entry then Canonical else Strayed
-  else if inexact canon then
+  else if readInexact written canon then
     Inexact
   else match namedPlace canon
     At place => exactAt place text entry
@@ -518,14 +527,6 @@ absentIn dir name = match kindOf (appendComponent dir name)
   Directory => False
   Other => False
 
--- The place an element, or a pattern's directory, that led to nothing through
--- a link pointed at when it was fixed.
-export
-pointedOf : Held -> Option String
-pointedOf (HeldExact _ _ _ pointed) = pointed
-pointedOf (HeldPattern _ _ _ pointed) = pointed
-pointedOf HeldAll = None
-
 -- Whether [text] names the entry [place] is: the same last name, in a
 -- directory that leads to the one that holds the place.
 sameEntry : String -> String -> <FileRead | e> Bool
@@ -551,7 +552,10 @@ exactAt place text entry =
         Dangling
       else
         Strayed
-    Unknown e => failed e
+    -- The name cannot be looked at, in a directory that may not be searched:
+    -- the host's reason, by the rule of a place that cannot be walked to.
+    Unknown e =>
+      if byOwnText || namesNow text place False then failed e else Strayed
     _ => if byOwnText || leadsTo text place then At place else Strayed
 
 -- Whether a path's text, read as the checker reads it, climbs above its
@@ -569,13 +573,14 @@ climbs floor names = go 0 names
 -- `mdk_pattern_place_from`: [root] is the pattern's directory in the text,
 -- as it is written or as the file system read it, and [dir] the latter, or for
 -- a read the place the directory pointed at when a link led it to nothing.
-patternPlaceFrom : String ->
+patternPlaceFrom : Option String ->
+  String ->
   Option String ->
   String ->
   String ->
   Call ->
   <FileRead | e> Said
-patternPlaceFrom root place stem text call = match textBeneath text root
+patternPlaceFrom written root place stem text call = match textBeneath text root
   None => Outside
   Some rest =>
     let names = pathComponents rest
@@ -584,18 +589,19 @@ patternPlaceFrom root place stem text call = match textBeneath text root
       Outside
     else match place
       None => Strayed
-      Some dir => patternIn root dir stem names call
+      Some dir => patternIn written root dir stem names call
 
-patternIn : String ->
+patternIn : Option String ->
+  String ->
   String ->
   String ->
   List String ->
   Call ->
   <FileRead | e> Said
-patternIn root dir stem names call =
+patternIn written root dir stem names call =
   if textSpecial dir then
     if namesSpecial root dir False then Canonical else Strayed
-  else if inexact dir then
+  else if readInexact written dir then
     Inexact
   else if isEmptyL names && call.onEntry then
     ownEntry root dir True
@@ -696,11 +702,11 @@ elementSaid (HeldExact written followed named pointed) text call =
 elementSaid (HeldPattern written dir stem pointed) text call =
   let place = if call.writes || isSome dir then dir else pointed
   let byWritten = match written
-    Some root => patternPlaceFrom root place stem text call
+    Some root => patternPlaceFrom written root place stem text call
     None => Outside
   let byDir = match dir
     Some root if refusing byWritten && written /= dir =>
-      patternPlaceFrom root dir stem text call
+      patternPlaceFrom written root dir stem text call
     _ => Outside
   match byDir
     Outside => byWritten
@@ -713,14 +719,16 @@ refusing _ = False
 
 -- `mdk_said_take` over an authority's elements: a place before a failure of
 -- the host, that before a place that cannot be told or a link with no
--- target, that before `Strayed`, and that before `Outside`.
-authoritySaid : List Held -> String -> Call -> <FileRead | e> Said
-authoritySaid elements text call = go Outside elements
+-- target, that before `Strayed`, and that before `Outside`.  With [vague],
+-- [text] is over a working directory whose own text is inexact, and no place
+-- can be told.
+authoritySaid : Bool -> List Held -> String -> Call -> <FileRead | e> Said
+authoritySaid vague elements text call = go Outside elements
   where
     go best [] = best
     go best (element :: rest) = match elementPlace element text call
-      At place =>
-        if inexact place then go (better best Inexact) rest else At place
+      At _ if vague => go (better best Inexact) rest
+      At place => At place
       Canonical => Canonical
       said => go (better best said) rest
 
@@ -735,6 +743,77 @@ better best _ = best
 isAll : Held -> Bool
 isAll HeldAll = True
 isAll _ = False
+
+-- `mdk_walk_stopped`: whether a walk that failed with the host's [token]
+-- stopped at a name the host stops at too, so that the path, resolved by the
+-- host, goes no further than the walk did.
+export
+walkStopped : String -> Bool
+walkStopped token = elem token ["ENOENT", "ENOTDIR", "ELOOP", "EACCES"]
+
+-- `mdk_bounds_refuse`: whether one of [bounds] refuses the path [text], or
+-- cannot tell.
+boundsRefuse : List (List Held) -> String -> Call -> <FileRead | e> Bool
+boundsRefuse bounds text call = go bounds
+  where
+    go [] = False
+    go (elements :: rest) =
+      let refuses =
+        if anyList isAll elements then
+          False
+        else match authoritySaid False elements text call
+          Outside => True
+          Strayed => True
+          Inexact => True
+          Failed token _ => not (walkStopped token)
+          _ => False
+      refuses || go rest
+
+-- `mdk_fixed_leave`: an element of a bound entered inside [bounds], without
+-- the forms read on a way they refuse.
+export
+heldWithin : Bool -> List (List Held) -> Held -> <FileRead | e> Held
+heldWithin _ [] element = element
+heldWithin _ _ HeldAll = HeldAll
+heldWithin write bounds (HeldPattern written dir stem pointed) =
+  let call = Call { onEntry = stem /= "", writes = write }
+  -- A stem is judged as a name it begins: `.` and `..` are none.
+  let name = if stem == "." || stem == ".." then "x" else ""
+  let under root =
+    if stem == "" then root else appendComponent root (stem ++ name)
+  if leaves bounds written dir (map under written) call then
+    HeldPattern written None stem None
+  else
+    HeldPattern written dir stem pointed
+heldWithin write bounds (HeldExact written followed named pointed) =
+  let call = Call { onEntry = False, writes = write }
+  let gone = leaves bounds written followed written call
+  -- The element taken as an entry has a way of its own, its last name not
+  -- followed.
+  let entryGone =
+    if named == followed then
+      gone
+    else
+      leaves bounds written named written { call | onEntry = True }
+  HeldExact
+    written
+    (if gone then None else followed)
+    (if entryGone then None else named)
+    (if gone then None else pointed)
+
+-- Whether the way from an element written [written] to its form [form] is one
+-- that [bounds] refuse, judged on [text].  An element that is its own canonical
+-- form has no link on its way, and is not walked.
+leaves : List (List Held) ->
+  Option String ->
+  Option String ->
+  Option String ->
+  Call ->
+  <FileRead | e> Bool
+leaves bounds written form text call = match (written, text)
+  (Some own, _) if form == written || textSpecial own => False
+  (_, Some path) => boundsRefuse bounds path call
+  _ => True
 
 -- An exact element that is the path's own text checks nothing: the path is
 -- what it names, whatever that leads to.
@@ -779,6 +858,7 @@ askAll : Option String ->
   <FileRead | e> Judged
 askAll cwd path text leaf write authorities = go unasked authorities
   where
+    vague = not (startsWith "/" path) && any inexact cwd
     call = Call { onEntry = leaf == AsEntry, writes = write }
     go so [] = match (so.strayed, so.fault, so.held)
       (Some (elements, said), _, _) => Refused elements said
@@ -790,7 +870,7 @@ askAll cwd path text leaf write authorities = go unasked authorities
       if anyList isAll fixed
         || own && anyList (ownText cwd path text) elements then
         go so rest
-      else match authoritySaid fixed text call
+      else match authoritySaid vague fixed text call
         Canonical => go { so | canonical = True } rest
         Failed token said => go (faulted token said so) rest
         At place => match so.held
