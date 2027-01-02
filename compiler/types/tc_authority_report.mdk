@@ -27,10 +27,10 @@ import types.effect_authority.{
   authOrder, authvarDomain, authvarId, authvarIsPattern, authvarBound,
   renderQualifierWith, authvarName, authVars
 }
-import types.effect_rows.{effLabelName}
+import types.effect_rows.{EffLabel(..), effLabelName}
 import types.repr.{noTypeNames, ppAuthority}
 import frontend.ast.{
-  EffAtomTy(..), authTermNames, EffParamTy(..), Loc(..), Ty(..)
+  EffAtomTy(..), authTermNames, writtenTerms, EffParamTy(..), Loc(..), Ty(..)
 }
 import map.{Map}
 import support.util.{
@@ -335,7 +335,8 @@ signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
 
 writtenIndexSlots : List Kind -> List Ty -> List Unit
 writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
-  if listLen (authTermNames ps) < listLen ps then
+  let terms = writtenTerms ps
+  if listLen (authTermNames terms) < listLen terms then
     () :: writtenIndexSlots ks as2
   else
     writtenIndexSlots ks as2
@@ -351,7 +352,9 @@ namedArgDomains (TyConstrained _ t) = namedArgDomains t
 namedArgDomains _ = []
 
 -- What [readSlots] reads off the argument list of every registered head, given its
--- declared kinds, and of every abstract head [scope] gives kinds to.
+-- declared kinds, and of every abstract head [scope] gives kinds to.  The argument of an
+-- alias's `Authority` parameter fills that parameter's slot, wherever the expansion
+-- put it.
 export
 authSlotNamesIn : ModuleCtx ->
   List (String, List Kind) ->
@@ -387,15 +390,34 @@ authSlotNamesIn mctx scope readSlots (TyFun a b) =
     ++ authSlotNamesIn mctx scope readSlots b
 authSlotNamesIn mctx scope readSlots (TyTuple ts) =
   flatMap (authSlotNamesIn mctx scope readSlots) ts
-authSlotNamesIn mctx scope readSlots (TyEffect _ _ t) =
-  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyEffect atoms _ t) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+    ++ authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyConstrained _ t) =
   authSlotNamesIn mctx scope readSlots t
 authSlotNamesIn mctx scope readSlots (TyNamed _ t _) =
   authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn mctx scope readSlots (TyQual t _ _) =
-  authSlotNamesIn mctx scope readSlots t
-authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+authSlotNamesIn mctx scope readSlots (TyQual t terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+    ++ authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyRow atoms _ _) =
+  flatMap (atom => argumentSlotsIn mctx scope readSlots atom.eatParam) atoms
+authSlotNamesIn mctx scope readSlots (TyAuth terms _) =
+  flatMap (argumentSlotsIn mctx scope readSlots) terms
+authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _) = []
+
+-- What [readSlots] reads off the slot of each alias argument in a term.
+argumentSlotsIn : ModuleCtx ->
+  List (String, List Kind) ->
+  (List Kind -> List Ty -> List a) ->
+  EffParamTy ->
+  List a
+argumentSlotsIn mctx scope readSlots (EPArg l o pat arg) =
+  readSlots [KAuth (EffLabel l o) pat] [arg]
+    ++ authSlotNamesIn mctx scope readSlots arg
+argumentSlotsIn mctx scope readSlots (EPProduct axes) =
+  flatMap (snd >> argumentSlotsIn mctx scope readSlots) axes
+argumentSlotsIn _ _ _ (EPTop | EPLit _ | EPName _ | EPSet _ | EPIn _ _ _) = []
 
 -- What [readAtom] reads off every effect atom a written type holds.
 export

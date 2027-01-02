@@ -143,6 +143,7 @@ import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.diag_codes.{DiagCode(..)}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
+  EffParamTy(..),
   implIfaceLoc,
   ImplSource(..),
   Constraint(..),
@@ -539,7 +540,7 @@ checkHeadIndexSlots mctx o n args =
     Some kinds =>
       fold
         (_ ka => match ka
-          (KAuth _ _, TyAuth ps loc) =>
+          (KAuth _ _, TyAuth ps loc) if not (standsForName ps) =>
             pushTypeErrorOncePerSite
               mctx
               TAuthorityKind
@@ -549,6 +550,13 @@ checkHeadIndexSlots mctx o n args =
         ()
         (zip kinds args)
     _ => ()
+
+-- Whether an index is a name given an alias's parameter, which the head writes as it
+-- would in the slot itself.
+standsForName : List EffParamTy -> Bool
+standsForName [EPArg _ _ _ (TyVar _)] = True
+standsForName [EPArg _ _ _ (TyAuth ps _)] = standsForName ps
+standsForName _ = False
 
 -- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
 -- reads through a qualifier, and the instance holds at the unqualified type,

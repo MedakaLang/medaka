@@ -1,5 +1,5 @@
 -- Written effect parameters decoded against declared domains, without inference state.
-import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..), writtenTerms}
 import types.effect_domain.{
   Param(..), canonParam, orderKey, subTopOf, productPrimaryLift, productOver
 }
@@ -53,10 +53,11 @@ writtenParam top _ = top
 -- An axis as the schema check reads it: a named argument stands for any
 -- value of its axis, and its binder is checked where it is bound.
 checkedAxis : List (String, Param) -> (String, EffParamTy) -> (String, Param)
-checkedAxis schema (name, EPName _) = match lookupAssoc name schema
-  Some top => (name, subTopOf top)
-  None => (name, PUnit)
-checkedAxis _ a = writtenAxis a
+checkedAxis schema (name, term) =
+  if standsForAuthority term then
+    (name, option PUnit subTopOf (lookupAssoc name schema))
+  else
+    writtenAxis (name, term)
 
 export
 writtenAxis : (String, EffParamTy) -> (String, Param)
@@ -165,6 +166,9 @@ effectParamProblems : EffLabel -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]
 effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
+-- An alias's argument is an element of its parameter's domain, and is judged there
+-- (`authArgOf`).
+effectParamProblems _ _ (EPArg _ _ _ _) = []
 effectParamProblems l (PPrefix None) (EPLit pat) =
   prefixLiteralProblems (effLabelName l) pat
 effectParamProblems l (PPath None) (EPLit pat) =
@@ -310,6 +314,7 @@ export
 namesNoArgument : EffParamTy -> Bool
 namesNoArgument (EPName _) = False
 namesNoArgument (EPProduct axes) = not (axisNamesArgument axes)
+namesNoArgument (p@(EPArg _ _ _ _)) = allList namesNoArgument (writtenTerms [p])
 namesNoArgument (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = True
 
 export
@@ -370,12 +375,15 @@ isEPProduct : EffParamTy -> Bool
 isEPProduct (EPProduct _) = True
 isEPProduct _ = False
 
+-- Whether a term stands for an authority bound elsewhere, a name or an alias's
+-- argument, and is no element written in place.
 export
-isEPName : EffParamTy -> Bool
-isEPName (EPName _) = True
-isEPName _ = False
+standsForAuthority : EffParamTy -> Bool
+standsForAuthority (EPName _ | EPArg _ _ _ _) = True
+standsForAuthority (EPTop | EPLit _ | EPSet _ | EPProduct _ | EPIn _ _ _) =
+  False
 
 -- A written product one of whose axes names an argument.
 export
 axisNamesArgument : List (String, EffParamTy) -> Bool
-axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
+axisNamesArgument axes = anyList (a => standsForAuthority (snd a)) axes

@@ -1333,6 +1333,7 @@ writesEffects mctx ty = match expandAliasHeadTy mctx ty
 
 -- the declared concrete effect set of a signature: labels on the first `<…>`
 -- reached walking down the return side of a `bodySpine`
+export
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffects gctx (TyFun _ ret) = declaredEffects gctx ret
 declaredEffects gctx (TyEffect effs _ _) = atomsOfWritten gctx effs
@@ -1344,6 +1345,7 @@ declaredEffects _gctx _ = []
 -- one (`<e>`, `<Stdout | e>`, `<Stdout | e | e2>`).  Arms mirror
 -- `declaredEffects` exactly, stopping at the same node, so the two always
 -- describe ONE row.
+export
 declaredEffectTail : Ty -> List String
 declaredEffectTail (TyFun _ ret) = declaredEffectTail ret
 declaredEffectTail (TyEffect _ tail _) = tail
@@ -1378,6 +1380,7 @@ declaredArgEffNames _mctx _ = []
 -- and the pre-existing escape rejection stands unchanged.
 -- A JOIN is open when SOME member is free of the argument side: that member
 -- alone already admits whatever the body performs.
+export
 declaredEffectsOpen : ModuleCtx -> Ty -> Bool
 declaredEffectsOpen mctx ty =
   let argNames = declaredArgEffNames mctx ty

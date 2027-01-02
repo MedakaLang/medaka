@@ -1,0 +1,66 @@
+-- Each argument a function's type may give an alias's `Authority` parameter, in
+-- an interface method's type and an impl's head: a pattern parameter's, a name,
+-- `*`, a parameter that names an argument of the right-hand side, and an alias
+-- inside an alias.
+type Reads (p : Authority FileRead) = String @p
+type Under (p : Authority FileRead*) a = <FileRead p> a
+type Arrow (p : Authority FileRead*) = Int -> <FileRead p> String
+type Later (p : Authority FileRead) = (n : Int) -> String @p
+type Loader (d : Authority FileRead) = (d : String) -> <FileRead d> String
+type Both (p : Authority FileRead*) = Under p (Reads p)
+type Held (p : Authority FileRead*) = Box p
+
+data Box (q : Authority FileRead) = Box (String @q)
+
+interface Conf a where
+  whole : a -> Unit -> Reads *
+  same : a -> (d : String @FileRead) -> Reads d
+  load : a -> Unit -> Under "cfg/*" String
+  held : a -> Unit -> Held "cfg/*"
+  arrow : a -> Arrow "cfg/*"
+  later : a -> (d : String @FileRead) -> Later d
+  loader : a -> Loader "cfg/*"
+  both : a -> Unit -> Both "cfg/*"
+  nothing : a -> Unit -> Under q Int
+
+interface Size a where
+  size : a -> Int
+
+impl Size (Held q) where
+  size _ = 7
+
+data C = C
+
+rd : (x : String) -> <FileRead x> String
+rd x = match readFile x
+  Ok s => s
+  Err _ => "no \{x}\n"
+
+impl Conf C where
+  whole _ _ = "etc/whole"
+  same _ d = d
+  load _ _ = rd "cfg/load"
+  held _ _ = Box "cfg/held"
+  arrow _ _ = rd "cfg/arrow"
+  later _ d _ = d
+  loader _ d = rd d
+  both _ _ =
+    let _ = rd "cfg/both"
+    "cfg/both"
+  nothing _ _ = 1
+
+within : C -> <FileRead "cfg/*"> String
+within c =
+  let (Box h) = held c ()
+  load c ()
+    ++ rd h
+    ++ arrow c 1
+    ++ rd (same c "cfg/same")
+    ++ rd (later c "cfg/later" 1)
+    ++ loader c "cfg/loader"
+    ++ rd (both c ())
+
+main : <FileRead "cfg/*", Stdout> Unit
+main =
+  putStr (within C)
+  println (size (held C ()) + nothing C ())

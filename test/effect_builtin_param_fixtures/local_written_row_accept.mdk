@@ -1,0 +1,57 @@
+-- What a local function's written type admits: its own argument, a path built from it,
+-- the row variable of the declaration around it, and a bound asked at each use.
+import fs.{listDir}
+
+data Held (p : Authority FileRead) = Held (String @p)
+
+only : String @FileRead "cfg/*" -> Int
+only _ = 1
+
+own : String -> <FileRead> Int
+own o =
+  let g : (r : String) -> <FileRead r> Int =
+    r => length (resultOr [] (listDir r))
+  g "cfg/none" + g o
+
+under : Unit -> <FileRead "cfg/*"> Int
+under _ =
+  let g : (r : String @FileRead*) -> <FileRead r> Int =
+    r => length (resultOr [] (listDir (r ++ "/a")))
+  g "cfg/*"
+
+index : (o : String) -> <FileRead o> Int
+index o =
+  let g : Held p -> <FileRead p> Int =
+    (Held s) => length (resultOr [] (listDir s))
+  g (Held o)
+
+row : (Unit -> <e> Int) -> <Stdout | e> Int
+row f =
+  let g : (Unit -> <r> Int) -> <Stdout | r> Int =
+    k =>
+      println "k"
+      k ()
+  let h : Unit -> <e> Int = _ => f ()
+  g f + h ()
+
+free : Unit -> <Stdout> Int
+free _ =
+  let g : Unit -> <r> Int =
+    _ =>
+      println "free"
+      1
+  g ()
+
+bounded : Unit -> Int
+bounded _ =
+  let g : (r : String @FileRead) -> Int = r => only r
+  g "cfg/a"
+
+main =
+  println
+    (own "cfg/other"
+      + under ()
+      + index "cfg/none"
+      + row (_ => 1)
+      + free ()
+      + bounded ())

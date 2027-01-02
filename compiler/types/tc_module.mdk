@@ -174,10 +174,11 @@ import types.tc_held.{LiveMembers(..)}
 import types.tc_match_checks.{checkDeferredMatches}
 import types.tc_slot_tables.{qualPrepend, QualTable, funSlotTableWithout}
 import types.tc_decls.{
-  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
-  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
-  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
-  rejectCyclicAliases, numLitRowIn, sigToScheme
+  checkAliasOccurrences, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
+  declEnvSeedDataUniverse, ifaceMethodSchemeRows, methodContexts,
+  importerDefiners, isAliasDecl, withDeclaredKinds, loadDataUniverse,
+  registerAllData, registerAllDataScoped, rejectCyclicAliases, numLitRowIn,
+  sigToScheme
 }
 import types.tc_bindings.{
   EnvBinding(..), LocalBinder(..), ModuleBindings(..), ModuleSeed(..),
@@ -1015,6 +1016,8 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   rejectCyclicAliases mctx prog
   enterPass "checkExternAliases"
   checkExternAliases mctx prog
+  enterPass "checkAliasOccurrences"
+  checkAliasOccurrences mctx
   -- `prog`'s externs' heads and labels already carry what the module's scope
   -- answers (the graph stamp); nothing here stamps them again.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern

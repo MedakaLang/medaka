@@ -305,6 +305,7 @@ graphctx_container_allowed=$(cat <<'ALLOWLIST_EOF'
 crossRun -- the `CrossRun` sub-record: the cross-module accumulators, fresh at every mint (`freshCrossRun`), pinned field by field by cross_allowed above
 graphRun -- the `GraphRun` sub-record: the graph lineage and solver channels, started at every mint by `graphLineageRun` from the interners' lineage; keyed by nothing
 trace -- the drive's `Option TraceSink`, the `diTrace` of its inputs, set at every mint by `mintGraphCtx`; `None` on every production drive, a test's sink otherwise; keyed by nothing
+graphAliasOccurrences -- the applied aliases of impl heads, `requires` and method types, the `diAliasOccurrences` of its inputs, set at every mint by `mintGraphCtx` and read where a module's aliases are judged; a plain map, not a `Ref`; keyed by module id
 graphRejected -- the ids of the modules resolve rejected (and of those importing one), the `diRejected` of its inputs, set at every mint by `mintGraphCtx` and read where a method nothing binds is answered; a plain list, not a `Ref`; keyed by nothing
 ALLOWLIST_EOF
 )

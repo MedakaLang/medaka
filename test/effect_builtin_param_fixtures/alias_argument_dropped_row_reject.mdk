@@ -1,0 +1,40 @@
+-- What is wrong with an argument of an alias is refused where an impl's head, a
+-- `requires`, a context and a method's type write the alias, as it is where a
+-- function's type does, whether or not the alias keeps the argument.
+type Id a = a
+type Drop a = Int
+type Second a b = b
+type None (p : Authority FileRead) = Int
+
+interface Sz a where
+  sz : a -> Int
+
+interface Mk a where
+  drops : a -> Drop (<Net "x"> Int)
+  keeps : a -> Id (<Net "x"> Int)
+  needs : Sz (Drop (<Net "x"> Int)) => a -> Int
+  wrong : a -> None "cfg/**bad"
+
+impl Sz (Drop (<Net "x"> Int)) where
+  sz _ = 1
+
+impl Sz (Second (<Stdout> Int) String) where
+  sz _ = 1
+
+impl Sz (List (Drop (<Stdout> Int))) where
+  sz _ = 1
+
+impl Sz (Option a) requires Sz (Drop (<Net "x"> a)) where
+  sz _ = 1
+
+annotated : Int -> Int
+annotated n = n : Sz (Drop (<Net "x"> Int)) => Int
+
+inFunction : Unit -> Drop (<Net "x"> Int)
+inFunction _ = 1
+
+-- A row an alias keeps at the top of a head is reported as the head's own.
+impl Sz (Id (<Stdout> Bool)) where
+  sz _ = 1
+
+main = println 1
