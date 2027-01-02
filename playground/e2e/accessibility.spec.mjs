@@ -149,11 +149,29 @@ async function problems(page) {
   check('the region is polite', await page.getAttribute('#announcer', 'role') === 'status');
   const item = await page.textContent('#problems li');
   check('the list has the message and the help', item.includes(EDIT_ERROR) && item.includes('help: '), item);
+  const about = page.locator('#problems li a').first();
+  const href = await about.getAttribute('href');
+  const name = await about.textContent();
+  check('the problem links to its code in the error reference',
+    /^\/reference\/errors#[a-z]-[a-z0-9-]+$/.test(href) && name.toLowerCase() === 'about ' + href.split('#')[1], `${name} ${href}`);
+  check('the link is beside the button, not in it', await page.$('#problems button a') === null);
+  if (process.env.E2E_EXPECT_GUIDE) {
+    const found = await page.evaluate(async (h) => {
+      const [path, id] = h.split('#');
+      return (await (await fetch(path)).text()).includes(`id="${id}"`);
+    }, href);
+    check('and the reference page has that anchor', found, href);
+  }
   const selectedLine = () => page.evaluate(() => {
     const { doc, selection } = window.__mdkView.state;
     return doc.lineAt(selection.main.from).number;
   });
   await page.keyboard.press('F8');
+  // Counted from 0, as `medaka check` counts columns.
+  const column = await page.evaluate(() => {
+    const { doc, selection } = window.__mdkView.state;
+    return selection.main.from - doc.lineAt(selection.main.from).from;
+  });
   check('F8 goes to the problem', await selectedLine() === EDIT_LINE, String(await selectedLine()));
   check('F8 says the help too', await announced(page, 'help: ', 5000), await page.textContent('#announcer'));
   const tip = await page.waitForSelector('.cm-tooltip .cm-diagnostic', { timeout: 5000 })
@@ -164,9 +182,21 @@ async function problems(page) {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   check('the next stop after the editor is the problem', (await focused(page)) === 'BUTTON', await focused(page));
+  await page.keyboard.press('Tab');
+  check('and then its link', (await focused(page)) === 'code-link', await focused(page));
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   check('pressing it goes to the problem, in the editor',
     await selectedLine() === EDIT_LINE && await page.evaluate(() => !!document.activeElement.closest('#editor')));
+  await page.keyboard.press('Control+Enter');
+  await page.waitForSelector('#console a', { timeout: 60000 });
+  const printed = await page.evaluate(() => {
+    const a = document.querySelector('#console a');
+    return { line: a.parentElement.textContent, label: a.getAttribute('aria-label'), text: a.textContent, href: a.getAttribute('href') };
+  });
+  check('a Run prints the column the CLI prints, from 0, and links the code',
+    new RegExp(`^\\[error\\] ${EDIT_LINE}:${column}  .*\\[${printed.text}\\]$`).test(printed.line)
+      && printed.label === 'About ' + printed.text && printed.href === href, JSON.stringify(printed));
   await setSource(page, TEXT_EXAMPLES.effects);
   check('fixing it is announced', await announced(page, 'no problems'), await page.textContent('#announcer'));
 }
@@ -191,8 +221,9 @@ async function examples(page) {
   page.once('dialog', (d) => { asked = d.message(); d.dismiss(); });
   await page.selectOption('#example-select', 'shapes');
   check('the page asks first', asked.includes('shapes'), asked);
-  check('refusing keeps the program and the picker',
-    await source(page) === mine && await page.inputValue('#example-select') === 'effects');
+  const picked = () => page.$eval('#example-select', (el) => el.selectedOptions[0].textContent);
+  check('refusing keeps the program, which the picker names as the visitor\'s',
+    await source(page) === mine && await picked() === 'your program', await picked());
   page.once('dialog', (d) => d.accept());
   await page.selectOption('#example-select', 'shapes');
   check('agreeing loads the example', await source(page) === TEXT_EXAMPLES.shapes);
@@ -200,6 +231,101 @@ async function examples(page) {
   page.once('dialog', (d) => { again = true; d.dismiss(); });
   await page.selectOption('#example-select', 'hello');
   check('an unedited example is replaced without a question', !again && await source(page) === TEXT_EXAMPLES.hello);
+}
+
+// The visitor's program stays with the tab, and a link still shows what it names.
+async function keptProgram(browser) {
+  console.log('Test: an edited program is still there after leaving the page');
+  const page = await (await browser.newContext()).newPage();
+  const ready = () => page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  const go = async (url) => { await page.goto(url, { waitUntil: 'domcontentloaded' }); await ready(); };
+  // From another document: a change of hash alone would not load the page again.
+  const follow = async (url) => { await page.goto('about:blank'); await go(url); };
+  const leaveAndReturn = async () => {
+    await page.goto(new URL('favicon.svg', BASE_URL).href);
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    await ready();
+  };
+  const picked = () => page.$eval('#example-select', (el) => el.selectedOptions[0].textContent);
+  const mine = TEXT_EXAMPLES.hello + '-- mine\n';
+
+  await go(BASE_URL);
+  await setSource(page, mine);
+  await leaveAndReturn();
+  check('it is there after Back', await source(page) === mine, await source(page));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await ready();
+  check('after a reload', await source(page) === mine);
+  await follow(BASE_URL);
+  check('and after a link to the playground', await source(page) === mine && await picked() === 'your program', await picked());
+  await page.click('#run-btn');
+  await page.waitForFunction(() => document.getElementById('status').textContent === 'finished', null, { timeout: 60000 });
+
+  // A browser may keep the page itself for Back. The test server's no-store headers
+  // rule that out here, so the event such a page gets is sent by hand.
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await setSource(page, TEXT_EXAMPLES.hello);
+  await page.click('#run-btn');
+  check('a page kept for Back still runs', await page.waitForFunction(
+    () => document.getElementById('console').textContent.includes('hello from Medaka!'), null, { timeout: 60000 },
+  ).then(() => true, () => false), await page.textContent('#status'));
+  await setSource(page, mine);
+
+  await follow(BASE_URL + '#example=shapes');
+  check('an #example= link wins over it', await source(page) === TEXT_EXAMPLES.shapes);
+  const shared = 'main = println "shared"\n';
+  const link = BASE_URL + '#code=' + Buffer.from(shared).toString('base64url');
+  await follow(link);
+  check('a #code= link wins over it', await source(page) === shared && await picked() === 'shared program', await picked());
+  await setSource(page, mine);
+  await leaveAndReturn();
+  check('an edit of a shared program comes back after Back', await source(page) === mine, await source(page));
+  await follow(link);
+  check('and following the link again shows what it names', await source(page) === shared);
+
+  // The example the program was made from is the one the picker no longer shows.
+  await follow(BASE_URL);
+  await setSource(page, TEXT_EXAMPLES.effects + '-- changed\n');
+  page.once('dialog', (d) => d.accept());
+  await page.selectOption('#example-select', 'effects');
+  check('choosing the example again gets the original back',
+    await source(page) === TEXT_EXAMPLES.effects && await picked() === 'effects', await picked());
+  await follow(BASE_URL);
+  check('and the change is forgotten', await source(page) === TEXT_EXAMPLES.effects);
+  await page.context().close();
+
+  const refused = await (await browser.newContext()).newPage();
+  const errors = [];
+  refused.on('pageerror', (e) => errors.push(e.message));
+  await refused.addInitScript(() => Object.defineProperty(window, 'sessionStorage', { get() { throw new Error('refused'); } }));
+  await refused.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await refused.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  await setSource(refused, mine);
+  check('with storage refused the page still works', await source(refused) === mine && errors.length === 0, errors.join(' | '));
+  await refused.context().close();
+}
+
+async function sharedLink(browser) {
+  console.log('Test: a shared link on a phone');
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 667 }, reducedMotion: 'reduce' })).newPage();
+  await page.goto(BASE_URL + '#code=' + Buffer.from(TEXT_EXAMPLES.shapes).toString('base64url'), { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.cm-editor .cm-content', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const seen = await page.evaluate(() => {
+    const top = (q) => Math.round(document.querySelector(q).getBoundingClientRect().top);
+    const lines = [...document.querySelectorAll('.cm-line')].filter((l) => {
+      const r = l.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight;
+    }).length;
+    const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    return { toolbar: top('.b-toolbar'), end, lines, focus: document.activeElement.tagName };
+  });
+  // A short page ends before the toolbar reaches the very top.
+  check('the page scrolls to the toolbar and the code is in view',
+    seen.toolbar >= 0 && (seen.toolbar <= 12 || seen.end) && seen.toolbar < 100 && seen.lines >= 5, JSON.stringify(seen));
+  check('the focus has not moved', seen.focus === 'BODY', seen.focus);
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/a11y_shared_phone.png` });
+  await page.context().close();
 }
 
 // The colours are arithmetic on theme.css, which guide_render_test.mjs checks. This
@@ -372,6 +498,8 @@ try {
   await problems(page);
   await types(page);
   await examples(page);
+  await keptProgram(browser);
+  await sharedLink(browser);
   await themes(browser);
   await smallWindow(browser);
   await noWasmGC(browser);
