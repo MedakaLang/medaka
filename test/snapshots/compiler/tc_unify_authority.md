@@ -1,5 +1,5 @@
 # META
-source_lines=406
+source_lines=407
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify_authority: unification over authorities and the indices of a type: equating two,
@@ -16,6 +16,7 @@ import types.tc_authority_report.{
 }
 import types.tc_types.{ModuleCtx}
 import types.tc_diag.{pushTypeError}
+import types.tc_goals.{ObligationSite(..)}
 import types.tc_recording.{obligationSiteHere}
 import types.tc_whole_labels.{keepWholeLabelCandidate}
 import types.tc_mono.{newEffvarId, substAuth}
@@ -413,6 +414,7 @@ widenOpenedFor mctx level q =
 (DUse false (UseGroup ("types" "tc_authority_report") ((mem "indexOrders" false) (mem "reportAuthorityFailure" false) (mem "reportIndexFailure" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "ObligationSite" true))))
 (DUse false (UseGroup ("types" "tc_recording") ((mem "obligationSiteHere" false))))
 (DUse false (UseGroup ("types" "tc_whole_labels") ((mem "keepWholeLabelCandidate" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "newEffvarId" false) (mem "substAuth" false))))
@@ -485,6 +487,7 @@ widenOpenedFor mctx level q =
 (DUse false (UseGroup ("types" "tc_authority_report") ((mem "indexOrders" false) (mem "reportAuthorityFailure" false) (mem "reportIndexFailure" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "ObligationSite" true))))
 (DUse false (UseGroup ("types" "tc_recording") ((mem "obligationSiteHere" false))))
 (DUse false (UseGroup ("types" "tc_whole_labels") ((mem "keepWholeLabelCandidate" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "newEffvarId" false) (mem "substAuth" false))))

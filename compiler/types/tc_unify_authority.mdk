@@ -12,6 +12,7 @@ import types.tc_authority_report.{
 }
 import types.tc_types.{ModuleCtx}
 import types.tc_diag.{pushTypeError}
+import types.tc_goals.{ObligationSite(..)}
 import types.tc_recording.{obligationSiteHere}
 import types.tc_whole_labels.{keepWholeLabelCandidate}
 import types.tc_mono.{newEffvarId, substAuth}
