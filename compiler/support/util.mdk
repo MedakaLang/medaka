@@ -8,7 +8,7 @@
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{last, reverse, sortBy, zip}
+import list.{last, reverse, sortBy, take, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -350,13 +350,18 @@ minI : Int -> Int -> Int
 minI a b = if a <= b then a else b
 
 -- The help of a field that the record [owner] lacks: the nearest of its [fields] when
--- there is one, and else all of them.
+-- there is one, and else the first `listedFields` of them.
 export
 fieldsHelp : String -> Option String -> List String -> String
 fieldsHelp _ (Some sug) _ = "did you mean `\{sug}`?"
 fieldsHelp owner None [field] = "`\{owner}` has one field, `\{field}`"
 fieldsHelp owner None fields =
-  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") fields)}"
+  let more = listLen fields - listedFields
+  let rest = if more > 0 then ", and \{intToString more} more" else ""
+  "`\{owner}` has the fields \{joinWith ", " (map (f => "`\{f}`") (take listedFields fields))}\{rest}"
+
+listedFields : Int
+listedFields = 16
 
 -- The slips between two spellings of a name, or `None` past [limit]: a letter put in,
 -- left out or replaced, or two neighbours in the other order.

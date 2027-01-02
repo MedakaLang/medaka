@@ -4,6 +4,7 @@
 import driver.cli_diagnostics.{dieMsg}
 import tools.run_args.{runFlagGiven}
 import driver.install_root.{installedRoot}
+import driver.interface_files.{otherCompilerReported}
 import support.util.{envOr}
 import support.path.{dirOf, joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
@@ -102,6 +103,7 @@ checkSourceStaleness (StaleSources compilerDir) argv =
     registerEarlyNotice argv msg
   else
     ePutStrLn msg
+    otherCompilerReported := True
 checkSourceStaleness _ _ = ()
 
 -- Is this argv one whose aborted run writes its envelope to stderr: `medaka run

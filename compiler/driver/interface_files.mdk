@@ -188,7 +188,7 @@ verdictOfFile file absent keyOf read inputs
 -- compiler identity missing on either side is never fresh.
 freshKey : InterfaceKey -> PreludeInputs -> KeyGate
 freshKey expected inputs key
-  | inputs.pnCompiler == "" || key.ikCompiler == "" = Some "compiler"
+  | inputs.pnCompiler == "" || key.ikCompiler == "" = Some otherCompiler
   | otherwise = keysMatch key expected
 
 -- How `<stdlibDir>/core.mdki` stands against [inputs].
@@ -353,7 +353,8 @@ preludeDeclsVerdict inputs = match !preludeDeclsRef
 -- How a verb reports one of the prelude files' stale lines: under MEDAKA_STRICT
 -- a stop through [stop]; staged through [staging] when the verb's machine channel
 -- is stderr (`run --json`, docs/ops/CLI-CONFORMANCE.md section 4); else one line
--- of prose on stderr.
+-- of prose on stderr.  Files that another compiler wrote are all stale for that one
+-- reason, so the first line of prose about it is the only one.
 export
 reportStaleLine : (String -> <IO> Unit) ->
   Option (String -> Unit) ->
@@ -366,7 +367,21 @@ reportStaleLine stop staging (Some msg) =
     stop msg
   else match staging
     Some stage => stage msg
-    None => ePutStrLn msg
+    None if not (S.contains "(\{otherCompiler})" msg) => ePutStrLn msg
+    None =>
+      if not !otherCompilerReported then ePutStrLn msg
+      otherCompilerReported := True
+
+-- The component of a file's key that names the compiler that wrote it.
+otherCompiler : String
+otherCompiler = "compiler"
+
+-- Whether a line of prose has said that the files beside the stdlib and this binary
+-- are of different compilers.  The warning of a binary older than its sources says it
+-- too: a build writes both.
+export
+otherCompilerReported : Ref Bool
+otherCompilerReported = Ref False
 
 -- How many stale lines this process has reported. A run that reported one read
 -- a file its binary did not write, so it neither takes nor keeps a cached
@@ -717,6 +732,9 @@ savedSyntax partOf notice root compiler path src = do
       text)
       Ok (_, decls) => Some (part, decls)
       Err (StaleKey "sources") => None
+      Err (StaleKey component) if component == otherCompiler =>
+        notice "stdlib/*.mdkd stale (\{component}): parsing sources"
+        None
       Err fault =>
         notice
           "stdlib/\{S.replaceFirst "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"

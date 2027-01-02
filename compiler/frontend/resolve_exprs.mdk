@@ -616,8 +616,9 @@ recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
 assignedField : FieldAssign -> String
 assignedField (FieldAssign fname _) = fname
 
--- record update `{ e | f = v, … }`: the receiver's type isn't pinned, so only
--- flag a field unknown to *every* record (no FieldNotInRecord here)
+-- record update `{ e | f = v, … }`: which record it is of is the type of `e`, so a
+-- field that record lacks is the typechecker's to refuse, as it is for a read `e.f`.
+-- Only a field hidden by an abstract export is refused here.
 checkRecordUpdate : Option Loc ->
   Env ->
   Scope ->
@@ -629,17 +630,13 @@ checkRecordUpdate cur env scope e0 fs =
 
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 recUpdateField cur env scope (FieldAssign fname v) =
-  checkExpr cur env scope v ++ fieldKnownErr cur env fname
+  checkExpr cur env scope v ++ withheldFieldErr cur env fname
 
-fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
+withheldFieldErr : Option Loc -> Env -> String -> List ResError
+withheldFieldErr cur env fname = match ownersOf fname env.fieldOwnersIdx
   [] => match withheldFieldOf env fname
     Some (t, m) => [AbstractFieldUse fname t m cur]
-    None =>
-      let known = sort (HM.keys env.fieldOwnersIdx)
-      let help =
-        map (sug => "did you mean `\{sug}`?") (nearestAmong known fname)
-      [UnknownField fname help cur]
+    None => []
   _ => []
 
 -- The type and the module of a field [n] that a module the file imports

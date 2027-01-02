@@ -22,9 +22,7 @@ import types.tc_term_env.{
   seedAlphaLets
 }
 import types.tc_solve.{determineKeeping, isLocalAbsName}
-import types.tc_diag_text.{
-  bindOutsideDoMsg, lambdaWhereValueMsg, unknownFieldMsg
-}
+import types.tc_diag_text.{bindOutsideDoMsg, lambdaWhereValueMsg}
 import types.tc_infer_names.{
   inferGrantedAt, recordOccurrenceFileBound, inferVar, inferRef
 }
@@ -42,9 +40,10 @@ import types.tc_infer_records.{
   assignedFieldNames, checkMissingFields, checkRepeatedFields,
   fieldAssignNamePair, fieldReadWaits, fieldSelectionWellTyped, firstFieldName,
   inferFieldOfRecord, instantiateRecordPacking, instantiateRecordUpdate,
-  recordFieldMap, recordFieldNames, receiverDeclaresField,
-  recordUpdateWellTyped, resolveFieldRecord, stampedRecordHead,
-  substRecordField, unknownRecordFresh, valueReadWaits, variantUpdateBase
+  pushUnknownFieldAssigned, recordFieldMap, recordFieldNames,
+  receiverDeclaresField, recordUpdateWellTyped, resolveFieldRecord,
+  stampedRecordHead, substRecordField, unknownRecordFresh, valueReadWaits,
+  variantUpdateBase
 }
 import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..)}
 import types.tc_discard.{checkStmtNotDiscarded}
@@ -432,7 +431,7 @@ flowFieldAssign : TcEnv ->
 flowFieldAssign env rname ri subst fn val known =
   match omLookup fn (recordFieldMap ri)
     None =>
-      pushTypeError env.teDyn.dcModule TUnknownField (unknownFieldMsg fn rname)
+      pushUnknownFieldAssigned env.teDyn.dcModule fn rname (recordFieldNames ri)
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
