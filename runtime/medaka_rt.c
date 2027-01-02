@@ -3650,13 +3650,19 @@ long long mdk_float_to_significant(long long digits, double d) {
  * the runtime makes on stdout is between mdk_stdout_enter and
  * mdk_stdout_leave, and SIGTERM and SIGINT are acted on only outside them
  * (mdk_signal_end, with the signals below).  A fault is acted on at once: one
- * inside such a call is the stack's end, met on the way into a function, where
- * the record is as the function found it.
+ * inside such a call is the stack's end, met on the way into a function.  glibc
+ * changes its record once write(2) has answered, so what the record holds then
+ * has not been written.  macOS empties its record before it calls write(2), so
+ * a fault on the way there finds nothing and that text is lost, never doubled.
  *
- * Foreign C code that prints is not between the two calls.  A signal that
- * lands inside its printf can find the record half changed.
+ * Foreign C code that prints is not between the two calls, and a signal inside
+ * its printf would find the record half changed.  So SIGTERM and SIGINT keep the
+ * system's own effect, and nothing is written, in every program not known to be
+ * without foreign code (mdk_signal_end_install).
  * ------------------------------------------------------------------------- */
 static volatile int mdk_stdout_busy = 0;
+/* An ending has taken the unwritten output to write it: nobody else may. */
+static volatile int mdk_stdout_taken = 0;
 /* The signal that is ending the process, once the thread that writes standard
    output has taken it up; 0 before. */
 static atomic_int mdk_stdout_ending = 0;
@@ -3695,8 +3701,7 @@ static int mdk_stdout_raw(const char *bytes, long long len, int wait) {
   return 1;
 }
 
-/* What libc's stdout buffer holds that has not been written.  Another libc
-   than these two keeps its record to itself, and there nothing is written. */
+/* What libc's stdout buffer holds that has not been written. */
 static int mdk_stdout_raw_pending(int wait) {
 #if defined(__GLIBC__)
   const char *from = stdout->_IO_write_base, *to = stdout->_IO_write_ptr;
@@ -3704,6 +3709,8 @@ static int mdk_stdout_raw_pending(int wait) {
   const char *from = (const char *)stdout->_bf._base, *to = (const char *)stdout->_p;
   if (!(stdout->_flags & __SWR)) to = from;
 #else
+  /* Another libc, as musl, keeps its record to itself: on a stop or a fault
+     what its buffer holds is not written and is lost. */
   const char *from = NULL, *to = NULL;
 #endif
   return !from || to <= from || mdk_stdout_raw(from, to - from, wait);
@@ -3928,8 +3935,13 @@ static void mdk_flush_run_stdout_on_abort(void) { mdk_stdout_raw_run(0); }
 
 /* All that the program has printed and the process has not written, for an
    ending that libc has no part in.  What libc holds is the older: eval.mdk
-   empties its own list whenever it hands text to libc.  Async-signal-safe. */
+   empties its own list whenever it hands text to libc.  It is written once: a
+   signal can arrive in the report of a fault, and a fault in a signal's end.
+   Async-signal-safe. */
 static void mdk_stdout_raw_all(int wait) {
+  if (mdk_stdout_taken) return;
+  mdk_stdout_taken = 1;
+  atomic_signal_fence(memory_order_seq_cst);
   if (mdk_stdout_raw_pending(wait)) mdk_stdout_raw_run(wait);
 }
 
@@ -12709,6 +12721,7 @@ static void mdk_run_end_at_exit(void) {
  * process, after a total row counted from [since], or none when that is negative. */
 void medakaRunStarts(const char *lines, double since) {
   static int registered;
+  mdk_signal_end_interpreted();
   if (!registered) registered = !atexit(mdk_run_end_at_exit);
   free(mdk_run_end_lines);
   mdk_run_end_lines = strdup(lines);
@@ -13144,7 +13157,8 @@ long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
  * The default effect of a SIGINT or SIGTERM here is that the process writes
  * what it has printed and then dies of the signal (mdk_signal_end, below), so
  * those two have this handler from the program's first step on, asked for or
- * not.  A process the runtime forks without an exec has the system's own default.
+ * not.  A program with foreign code, and a process the runtime forks without an
+ * exec, have the system's own default.
  *
  * Only a signal with its default effect is taken. One that is ignored stays
  * ignored, so `nohup` works, and is never reported. One that has another
@@ -13227,7 +13241,7 @@ static long long mdk_signal_now_ms(void) {
   return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 1;
 }
 
-static void mdk_signal_note(int sig);
+static void mdk_signal_note(int sig, siginfo_t *info, void *back);
 static void mdk_signal_set_default(int sig) {
   struct sigaction dfl;
   memset(&dfl, 0, sizeof dfl);
@@ -13245,21 +13259,22 @@ static void mdk_signal_set_default(int sig) {
  *
  * On that thread the handler has interrupted either the program, and then
  * libc's record of the unwritten output can be read and is written here, or
- * one of the runtime's libc calls on stdout.  Then the handler returns, and
- * mdk_stdout_leave ends the process once the call is done.
+ * one of the runtime's libc calls on stdout, or the report of a fault.  Then the
+ * handler returns, and mdk_stdout_leave ends the process once the call is done,
+ * or the fault's report does.
  *
- * Both can wait on a full pipe for as long as its reader likes, so an alarm
+ * Each can wait on a full pipe for as long as its reader likes, so an alarm
  * goes off a second after the signal and the process dies of the signal
  * there, whatever it is doing: every byte has been given to write(2) once, in
  * order, so a write cut off leaves the start of the output.
  *
- * SIGALRM is taken only now, when nothing of the program is to run again.
- * Where the program was started with SIGALRM blocked no alarm could end a
- * wait, so nothing is waited for: a call in progress is cut off at once. */
+ * SIGALRM is taken only now, when nothing of the program is to run again.  A
+ * program can be started with it blocked, so the handler unblocks it, for
+ * itself and for the code it returns to. */
 enum { MDK_SIGNAL_END_SECONDS = 1 };
 static _Atomic(pthread_t) mdk_stdout_thread;
 static volatile pid_t mdk_signal_end_process;
-static volatile int mdk_signal_end_set, mdk_signal_end_unalarmed;
+static volatile int mdk_signal_end_set;
 /* The first such signal to arrive, or 0. */
 static atomic_int mdk_signal_end_asked;
 
@@ -13280,7 +13295,7 @@ static void mdk_signal_end_late(int alarm) {
 }
 
 static void mdk_stdout_end_now(void) {
-  mdk_stdout_raw_all(!mdk_signal_end_unalarmed);
+  mdk_stdout_raw_all(1);
   mdk_signal_die(atomic_load(&mdk_stdout_ending));
 }
 
@@ -13289,24 +13304,30 @@ static void mdk_signal_end_here(int in_handler) {
   int none = 0;
   if (!atomic_compare_exchange_strong(&mdk_stdout_ending, &none, atomic_load(&mdk_signal_end_asked)))
     return;
-  if (in_handler && mdk_stdout_busy) {
-    if (mdk_signal_end_unalarmed) mdk_signal_die(atomic_load(&mdk_stdout_ending));
-    return;
-  }
+  if (in_handler && (mdk_stdout_busy || mdk_stdout_taken)) return;
   mdk_stdout_end_now();
 }
 
-static void mdk_signal_end(int sig) {
+/* `back` is the context the handler returns to. */
+static void mdk_signal_end(int sig, ucontext_t *back) {
   int none = 0;
+  sigset_t alarm;
   if (atomic_compare_exchange_strong(&mdk_signal_end_asked, &none, sig)) {
     struct sigaction late;
     struct itimerval once = {{0, 0}, {MDK_SIGNAL_END_SECONDS, 0}};
     memset(&late, 0, sizeof late);
-    late.sa_handler = mdk_signal_end_late;
     sigemptyset(&late.sa_mask);
+    /* An alarm that waits since before the signal is dropped. */
+    late.sa_handler = SIG_IGN;
+    sigaction(SIGALRM, &late, NULL);
+    late.sa_handler = mdk_signal_end_late;
     sigaction(SIGALRM, &late, NULL);
     setitimer(ITIMER_REAL, &once, NULL);
   }
+  sigemptyset(&alarm);
+  sigaddset(&alarm, SIGALRM);
+  sigdelset(&back->uc_sigmask, SIGALRM);
+  pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
   pthread_t writer = atomic_load(&mdk_stdout_thread);
   if (pthread_equal(pthread_self(), writer)) mdk_signal_end_here(1);
   else pthread_kill(writer, sig);
@@ -13315,11 +13336,21 @@ static void mdk_signal_end(int sig) {
 static int mdk_signal_present(int sig);
 static void mdk_signal_take(int set);
 
-/* Called by the program's thread before its first step. */
+/* Whether no foreign code can be running when a signal arrives.  The runtime
+ * does not see a call into foreign code, so the answer is the whole program's:
+ * the profile of a built binary has a line for it.  A binary with no profile
+ * (`--no-confine`) tells nothing.  An interpreter runs none, and says so itself
+ * (mdk_signal_end_interpreted). */
+static int mdk_signal_end_known(void) {
+  const char *profile = &mdk_program_profile[0];
+  return profile && &mdk_program_confine_hook && mdk_program_confine_hook
+         && !mdk_profile_has(profile, 'F');
+}
+
+/* Called by the program's thread before its first step, and by an interpreter
+ * before the first step of each program it runs. */
 static void mdk_signal_end_install(void) {
-  sigset_t blocked;
-  mdk_signal_end_unalarmed =
-      pthread_sigmask(SIG_BLOCK, NULL, &blocked) != 0 || sigismember(&blocked, SIGALRM);
+  if (mdk_signal_end_process == getpid()) return;
   atomic_store(&mdk_stdout_thread, pthread_self());
   mdk_signal_end_process = getpid();
   int set = 0;
@@ -13330,6 +13361,8 @@ static void mdk_signal_end_install(void) {
   mdk_signal_take(set);
 }
 
+void mdk_signal_end_interpreted(void) { mdk_signal_end_install(); }
+
 /* The program's thread has printed its last and hands the output to `next`.
  * A signal passed to it since and not yet delivered would be lost with it. */
 static void mdk_signal_end_hand_over(pthread_t next) {
@@ -13339,19 +13372,20 @@ static void mdk_signal_end_hand_over(pthread_t next) {
 
 /* In a handler the signal is blocked, so it ends the process on return. The
    default effect of SIGWINCH is none. */
-static void mdk_signal_default_effect(int sig) {
+static void mdk_signal_default_effect(int sig, ucontext_t *back) {
   if (sig == SIGWINCH) return;
   for (int i = 0; i < MDK_SIGNALS; i++)
     if (mdk_signal_numbers[i] == sig && (mdk_signal_end_set >> i & 1)
         && getpid() == mdk_signal_end_process) {
-      mdk_signal_end(sig);
+      mdk_signal_end(sig, back);
       return;
     }
   mdk_signal_set_default(sig);
   raise(sig);
 }
 
-static void mdk_signal_note(int sig) {
+static void mdk_signal_note(int sig, siginfo_t *info, void *back) {
+  (void)info;
   int saved = errno, bit = 0, seen = 0, insisted = 0;
   long long now = mdk_signal_now_ms();
   for (int i = 0; i < MDK_SIGNALS; i++)
@@ -13380,7 +13414,7 @@ static void mdk_signal_note(int sig) {
     if (atomic_compare_exchange_strong(&mdk_signal_channel_first, &first, now << 8 | sig) ||
         now - (first >> 8) < mdk_signal_grace_ms) seen = 1;
   }
-  if (!seen) mdk_signal_default_effect(sig);
+  if (!seen) mdk_signal_default_effect(sig, back);
   errno = saved;
 }
 
@@ -13389,18 +13423,17 @@ static void mdk_signal_note(int sig) {
 static int mdk_signal_present(int sig) {
   struct sigaction now;
   if (sigaction(sig, NULL, &now)) return 3;
-  if (now.sa_flags & SA_SIGINFO) return 3;
+  if (now.sa_flags & SA_SIGINFO) return now.sa_sigaction == mdk_signal_note ? 1 : 3;
   if (now.sa_handler == SIG_DFL) return 0;
-  if (now.sa_handler == mdk_signal_note) return 1;
   return now.sa_handler == SIG_IGN ? 2 : 3;
 }
 static void mdk_signal_take(int set) {
   struct sigaction ours;
   memset(&ours, 0, sizeof ours);
-  ours.sa_handler = mdk_signal_note;
+  ours.sa_sigaction = mdk_signal_note;
   sigemptyset(&ours.sa_mask);
   /* The runtime's own reads and writes do not expect to be cut short. */
-  ours.sa_flags = SA_RESTART;
+  ours.sa_flags = SA_RESTART | SA_SIGINFO;
   for (int i = 0; i < MDK_SIGNALS; i++)
     if ((set >> i & 1) && mdk_signal_present(mdk_signal_numbers[i]) == 0)
       sigaction(mdk_signal_numbers[i], &ours, NULL);
@@ -15544,7 +15577,7 @@ static void *mdk_main_thread(void *p) {
   struct mdk_main_args *a = (struct mdk_main_args *)p;
   mdk_record_stack_bounds();
   mdk_install_fault_handler();
-  mdk_signal_end_install();
+  if (mdk_signal_end_known()) mdk_signal_end_install();
   a->ret = mdk_program_main(a->argc, a->argv);
   mdk_signal_end_hand_over(a->maker);
   return NULL;

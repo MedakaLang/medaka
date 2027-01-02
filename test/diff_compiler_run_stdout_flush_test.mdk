@@ -496,7 +496,8 @@ main = match args ()
 """
 
 -- A program in a pipe's background has SIGINT ignored by `sh`, so that signal
--- comes from `timeout`, which answers 124 for a child that it stopped.
+-- comes from `timeout`, which answers 124 for a child that it stopped.  Where a
+-- busy machine had not got to the program's prints by then, it is given longer.
 stoppedScript : String
 stoppedScript =
   """
@@ -505,7 +506,12 @@ stopped() {
   "$@" > "$seen" & pid=$!
   until [ -e "$seen.ready" ]; do sleep 0.05; done
   kill -TERM $pid; wait $pid 2>/dev/null; echo "TERM $?"; cat "$seen"; echo
-  timeout -s INT 4 "$@" > "$seen"; echo "INT $?"; cat "$seen"; echo
+  for after in 4 40; do
+    rm -f "$seen.ready"
+    timeout -s INT $after "$@" > "$seen"; code=$?
+    [ -e "$seen.ready" ] && break
+  done
+  echo "INT $code"; cat "$seen"; echo
 }
 seen=$4
 stopped "$3" "$seen.ready" built 2>/dev/null
@@ -526,6 +532,80 @@ go n kept =
 main = go 0 [1..=300]
 """
 
+-- Prints more than a pipe holds and then computes, the last of it unwritten.
+fullSource : String
+fullSource =
+  """
+import string.{repeat}
+
+spin : Int -> Int
+spin n = if n < 0 then n else spin (n + 1 - 1)
+
+main =
+  putStr (repeat 8192 "abcdefg\\n")
+  flushStdout ()
+  println "the rest"
+  println (intToString (spin 1))
+"""
+
+-- A process can be started with SIGALRM blocked, and then the second it is
+-- given for a pipe that nobody reads must end all the same.  `$3` is stopped
+-- while it computes with text left to write, and `timeout` would kill it after
+-- three seconds, and answer 137.
+fullScript : String
+fullScript =
+  """
+blocking=
+if env --block-signal=ALRM true 2>/dev/null; then blocking='env --block-signal=ALRM'; fi
+{ timeout -k 3 -s TERM 1 $blocking "$3"; echo "computing $?" >&2; } | sleep 6
+"""
+
+-- Fills a pipe to its last byte with text of which half is unwritten when the
+-- stack ends, so the report of the fault waits for a reader.
+faultSource : String
+faultSource =
+  """
+import string.{repeat}
+
+deep : Int -> Int
+deep n = 1 + deep (n + 1)
+
+main =
+  putStr (repeat 7680 "abcdefg\\n")
+  flushStdout ()
+  putStr (repeat 512 "ABCDEFG\\n")
+  println (intToString (deep 0))
+"""
+
+-- The signal comes while the fault's report waits; then the pipe is read.
+faultScript : String
+faultScript =
+  """
+mkfifo "$4.pipe"; exec 9<>"$4.pipe"
+"$3" > "$4.pipe" 2>&1 9>&- & pid=$!
+sleep 3; kill -TERM $pid; sleep 0.3
+timeout 2 cat <&9 > "$4" & reader=$!
+wait $pid 2>/dev/null; echo "ended $?"
+wait $reader; grep -c ABCDEFG "$4"; grep -c 'stack overflow' "$4"
+exec 9>&-; rm -f "$4.pipe"
+"""
+
+-- Foreign code prints by libc's own calls, and the program does between them.
+foreignSource : String
+foreignSource =
+  """
+extern puts : String -> <FFI "c"> Int
+
+go : Int -> <FFI "c", Stdout> Unit
+go n =
+  let _ = puts "foreign line \\{n}"
+  let _ = puts "foreign line \\{n} again"
+  println "line \\{n}"
+  go (n + 1)
+
+main = go 0
+"""
+
 -- What a program stopped after some milliseconds wrote is the start of what it
 -- writes when it is left alone.  One that nobody reads ends within the second
 -- it is given: `timeout` would kill it after three, and answer 137.
@@ -540,7 +620,10 @@ for i in $(seq 11 70); do
 done
 [ -s "$4" ] && echo "60 stops"
 rm -f "$4.whole"
+blocking=
+if env --block-signal=ALRM true 2>/dev/null; then blocking='env --block-signal=ALRM'; fi
 { timeout -k 3 -s TERM 1 "$3"; echo "unread $?" >&2; } | sleep 6
+{ timeout -k 3 -s TERM 1 $blocking "$3"; echo "unread, the alarm blocked $?" >&2; } | sleep 6
 """
 
 test "a program stopped by SIGTERM or SIGINT writes what it printed and dies of the signal" =
@@ -566,8 +649,26 @@ test "a program stopped by SIGTERM or SIGINT writes what it printed and dies of 
         (
           "stops at any moment",
           expectEqual
-            (Ok ("60 stops\n", "unread 124\n"))
+            (Ok ("60 stops\n", "unread 124\nunread, the alarm blocked 124\n"))
             (streamRun dir "endless" endlessSource endlessScript),
+        ),
+        (
+          "stops of a program whose foreign code prints",
+          expectEqual
+            (Ok ("60 stops\n", "unread 124\nunread, the alarm blocked 124\n"))
+            (streamRun dir "foreign" foreignSource endlessScript),
+        ),
+        (
+          "a stop while the program computes and its pipe is full",
+          expectEqual
+            (Ok ("", "computing 124\n"))
+            (streamRun dir "full" fullSource fullScript),
+        ),
+        (
+          "a stop while a fault is reported",
+          expectEqual
+            (Ok ("ended 134\n512\n1\n", ""))
+            (streamRun dir "fault" faultSource faultScript),
         ),
       ]
       bestEffort "a scratch directory left behind" (runVerb "rm" ["-rf", dir])

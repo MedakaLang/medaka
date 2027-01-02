@@ -182,6 +182,10 @@ void mdk_signal_channel_open(void);
 void mdk_signal_channel_close(void);
 int mdk_signal_channel_asked(void);
 void mdk_signal_end_as(int sig);
+
+/* Called before a program an interpreter of this process runs: from then on
+   SIGINT and SIGTERM write out standard output before the process dies. */
+void mdk_signal_end_interpreted(void);
 #ifdef MDK_PROCESS_TESTING
 /* How long an ending signal waits before the next has its default effect. */
 void mdk_signal_test_grace(long long ms);
