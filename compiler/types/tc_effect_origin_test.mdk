@@ -261,6 +261,7 @@ test "a value out of its bound beside a local function that is not at the place 
     ])
   [(4, 21, Some "\{extendNote}; or widen the declared row to the label bare")]
 
+-- The use in `top` reaches what the function does, so it is not told of again.
 test "a local function that calls itself under its root is told its calls share one root" = helps
   (childrenOf
     ++ [
@@ -271,8 +272,8 @@ test "a local function that calls itself under its root is told its calls share 
     ])
   [
     (
-      4,
-      11,
+      6,
+      82,
       Some
         "`names` is a local function that calls itself with another `r`, and the calls a local function makes to itself share one; write `names` as a top-level function with the same signature; or widen the declared row to the label bare",
     ),

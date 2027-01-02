@@ -178,7 +178,7 @@ jobs:
       # workflow. Unlike the four above it is also scoped on `merge_group`: the
       # script reads nothing else, so a queue entry that touches none of these
       # cannot change its result. `true` wherever the diff was not read. Consumed
-      # ONLY by `formal`.
+      # by `formal`, and by `formal-agreement` beside `compiler_touched`.
       formal_touched: ${{ steps.classify.outputs.formal_touched }}
       narrow: ${{ steps.gateset.outputs.narrow }}
       gates: ${{ steps.gateset.outputs.gates }}
@@ -337,7 +337,7 @@ jobs:
             formal_touched=false
             while IFS= read -r f; do
               case "$f" in
-                formal/*|test/formal_effect_core.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
+                formal/*|test/formal_effect_core.sh|test/formal_agreement.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
                 .github/workflows/*|.github/actions/*) formal_touched=true ;;
               esac
             done < "$RUNNER_TEMP/formal-changed.txt"
@@ -2083,7 +2083,7 @@ jobs:
   # fails when one rests on an axiom outside Lean's standard three (an unfinished
   # proof is one), and fails when the model's checker accepts a historical hole
   # or refuses its control. `test/formal_effect_core.sh` is the whole check; this
-  # job only gives it the toolchain, which no other job has.
+  # job only gives it the toolchain.
   #
   # A required context (ruleset 18885875), and written as a required job must
   # be: no job-level `if:` that can skip it, every step
@@ -2118,6 +2118,54 @@ jobs:
       - name: Effect Core builds (theorems, their axioms, the hole corpus)
         if: needs.detect.result != 'success' || needs.detect.outputs.formal_touched == 'true'
         run: sh test/formal_effect_core.sh
+
+  # ── The compiler against that model, on generated programs ──────────────────
+  # `test/formal_agreement.sh` on 2,000 programs from fixed seeds, so the same
+  # tree gives the same answer. nightly.yml runs it on 20,000 from new seeds.
+  #
+  # ⚠️ NOT a required context: it tells the author of a pull request that the
+  # compiler and the model answer differently before the night does, and which of
+  # the two is wrong is a question for a reader. It runs on `pull_request` alone.
+  # Elsewhere the job passes without work, and not as skipped, because
+  # `verified-tree` records a tree only when every job succeeded.
+  formal-agreement:
+    needs: [detect, build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Whether this change reaches the compiler or the model
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BUILD: ${{ needs.build.result }}
+          DOCS_ONLY: ${{ needs.detect.outputs.docs_only }}
+          COMPILER: ${{ needs.detect.outputs.compiler_touched }}
+          FORMAL: ${{ needs.detect.outputs.formal_touched }}
+        run: |
+          run=false
+          if [ "$EVENT" = pull_request ] && [ "$BUILD" = success ] && [ "$DOCS_ONLY" = false ]; then
+            case "$COMPILER $FORMAL" in *true*) run=true ;; esac
+          fi
+          echo "event: $EVENT; build: $BUILD; docs_only: $DOCS_ONLY; compiler_touched: $COMPILER; formal_touched: $FORMAL; run: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.run == 'true'
+
+      - name: Setup medaka (toolchain + downloaded binary)
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: artifact
+
+      - name: Install elan and the pinned Lean toolchain
+        if: steps.plan.outputs.run == 'true'
+        uses: ./.github/actions/setup-lean
+
+      - name: The compiler against the model on 2,000 generated programs
+        if: steps.plan.outputs.run == 'true'
+        run: sh test/formal_agreement.sh
 
   seed-health:
     needs: [detect, build]
@@ -2555,7 +2603,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, verified-tree]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, formal-agreement, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2602,7 +2650,7 @@ jobs:
   # of what a record vouches for.
   verified-tree:
     name: record a fully verified tree
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, formal-agreement]
     if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
