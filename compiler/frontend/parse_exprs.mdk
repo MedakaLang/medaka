@@ -27,7 +27,7 @@ import frontend.ast.{
 import frontend.lexer.{Token(..), isThenTok}
 import frontend.lex_token.{
   isBracketCloseTok, isBracketOpenTok, isCloseDelim, isDeferTok, isEqualTok,
-  isLineEndTok
+  isLayoutTok, isLineEndTok, isTUpperTok
 }
 import support.util.{reverseL, joinWith}
 import list.{last}
@@ -1636,23 +1636,41 @@ armsAfterFirst matchPos = defer
 
 parseArm : Int -> Parser Arm
 parseArm matchPos = ParserE (ctx pos => match runPWith ctx parseArmPat pos
-  POk pat q => runPWith ctx (parseArmRest pos pat) q
+  POk pat q => match runPWith ctx (parseArmRest pos pat) q
+    PFatal (FailProblem ExpectedMatchArrow) at =>
+      let hint =
+        if isAppliedCtorAt (contextTokens ctx) pos then
+          None
+        else
+          scrutineeHint ctx matchPos pos
+      match hint
+        Some kind => PFatal (FailProblem kind) pos
+        None => PFatal (FailProblem ExpectedMatchArrow) at
+    r => r
   PFatal f q => PFatal f q
   PErr _ _ =>
-    let hint =
-      if contextHasTab ctx then
-        None
-      else
-        matchContinuationHint
-          (contextTokens ctx)
-          (contextOffsets ctx)
-          (contextLineStarts ctx)
-          matchPos
-          pos
     let kind = match peekTok (contextTokens ctx) pos
       TLBrace => GenericParse recordNeedsCtorMsg
-      _ => optionOr ExpectedMatchArm hint
+      _ => optionOr ExpectedMatchArm (scrutineeHint ctx matchPos pos)
     PFatal (FailProblem kind) pos)
+
+scrutineeHint : ParseContext -> Int -> Int -> Option ParseDiagnosticKind
+scrutineeHint ctx matchPos pos =
+  if contextHasTab ctx then
+    None
+  else
+    matchContinuationHint
+      (contextTokens ctx)
+      (contextOffsets ctx)
+      (contextLineStarts ctx)
+      matchPos
+      pos
+
+-- `Some n` with no arrow after it is an arm that lacks one.  As an argument of the
+-- scrutinee it would be in parentheses.
+isAppliedCtorAt : Array Token -> Int -> Bool
+isAppliedCtorAt toks pos =
+  isTUpperTok (peekTok toks pos) && not (isLayoutTok (peekTok toks (pos + 1)))
 
 parseArmRest : Int -> Pat -> Parser Arm
 parseArmRest p pat = defer

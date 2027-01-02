@@ -93,6 +93,13 @@ main =
   println r"C:\docs"
 ```
 
+The code also covers `\"` where a string is to begin. A string inside `\{…}` has
+plain quotes:
+
+```medaka
+main = println "sizes: \{debug ["S", "M"]}"
+```
+
 ### `L-BAD-UNICODE-ESCAPE`
 
 The digits inside `\u{...}` do not name a character. They must be one or more
