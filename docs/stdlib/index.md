@@ -2106,6 +2106,8 @@ Operations on text: splitting, joining, searching, replacing and trimming.
 - [`replaceFirst`](string.md#replacefirst): `String -> String -> String -> String`
 - [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
 - [`replaceExactly`](string.md#replaceexactly): `Int -> String -> String -> String -> Result String String`
+- [`replaceWordExactly`](string.md#replacewordexactly): `Int -> String -> String -> String -> Result String String`
+- [`replaceLines`](string.md#replacelines): `Int -> Int -> String -> String -> String -> Result String String`
 - [`replaceEach`](string.md#replaceeach): `List (String, String) -> String -> Result String String`
 - [`insertAfter`](string.md#insertafter): `String -> String -> String -> Result String String`
 - [`insertBefore`](string.md#insertbefore): `String -> String -> String -> Result String String`

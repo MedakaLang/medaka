@@ -3,10 +3,11 @@
 -- (`tools.fmt.formatRewritten`).  A new codemod is a constructor function and an
 -- entry in `allCodemods`.
 --
--- `codemodSource` prints the rewritten declarations over the positions the source
--- was parsed with.  So a codemod may only change types in place; one that adds,
--- removes or reorders a declaration, a variant or an operand of a chain must not
--- use it.
+-- A codemod is one of two kinds.  `codemodSource` prints the rewritten declarations of a
+-- `PerDecl` one over the positions the source was parsed with, so such a codemod may only
+-- change types in place; one that adds, removes or reorders a declaration, a variant or
+-- an operand of a chain is a `WholeText` one, which answers the file's new text itself
+-- (`tools/codemod_decl.mdk`).
 --
 -- A declaration with a comment the printer cannot place is kept as its source
 -- text, which would drop the rewrite.  `codemodSource` answers `KeptAsWritten`
@@ -25,6 +26,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parse_result.{parsedDecls}
+import tools.codemod_decl.{DeclFault(..), deleteDecls, replaceDecl}
 import tools.fmt.{formatRewritten}
 import support.util.{
   escStr,
@@ -46,9 +48,15 @@ import support.util.{
 -- are parsed by the verb in `compiler/tools/codemod_verb.mdk`.
 public export data CodeMode = CmDry | CmWrite | CmStdout
 
+-- What a codemod does to a file: a transform of each declaration, whose Bool says
+-- whether it changed, or one of the text, whose first error is the file's.
+-- lint-disable-next-line rule-clone-type
+public export data Rewrite =
+  | PerDecl (Decl -> (Decl, Bool))
+  | WholeText (String -> Result DeclFault String)
+
 -- A registered codemod.  `mk` parses the codemod-specific CLI arguments and
--- returns EITHER an error message OR the per-decl transform `Decl -> (Decl,
--- Bool)` (the Bool = "this decl changed").  `warn`, given the same args plus a
+-- returns EITHER an error message OR the rewrite.  `warn`, given the same args plus a
 -- file's decls, returns advisory stderr lines the transform can't express (the
 -- pure transform can't do IO) — e.g. "you asked to strip a label a `DEffect`
 -- here declares".  Most codemods leave `warn` returning `[]`.
@@ -56,19 +64,67 @@ public export data Codemod = Codemod {
   name : String,
   descr : String,
   argHelp : String,
-  mk : List String -> Result String (Decl -> (Decl, Bool)),
+  mk : List String -> Result String Rewrite,
   warn : List String -> List Decl -> List String,
 }
 
--- Why a file could not be rewritten: it does not parse, or the declaration at a line
--- has a comment that its rewritten text cannot keep in place.  Both cases are failures.
--- lint-disable-next-line rule-clone-type
-public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
+-- Why a file could not be rewritten: it does not parse, the declaration at a line has a
+-- comment that its rewritten text cannot keep in place, or a declaration named is not one
+-- to take out.  Each is a failure, and leaves the file as it is.
+public export data CodemodFault =
+  | Unparsed ParseError
+  | KeptAsWritten Int
+  | Undeclared DeclFault
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
 allCodemods : List Codemod
-allCodemods = [effectLabelsCodemod]
+allCodemods = [effectLabelsCodemod, deleteDeclCodemod, replaceDeclCodemod]
+
+deleteDeclCodemod : Codemod
+deleteDeclCodemod = Codemod {
+  name = "delete-decl",
+  descr =
+    "delete a top-level declaration: its signature, clauses, attributes and the comment above it",
+  argHelp = "--name f,g   (each file named must declare every one)",
+  mk = mkDeleteDecl,
+  warn = _ _ => [],
+}
+
+replaceDeclCodemod : Codemod
+replaceDeclCodemod = Codemod {
+  name = "replace-decl",
+  descr =
+    "put a text in the place of a top-level declaration, its comment and signature included",
+  argHelp = "--name f   --text <source>   (the file must declare it)",
+  mk = mkReplaceDecl,
+  warn = _ _ => [],
+}
+
+mkDeleteDecl : List String -> Result String Rewrite
+mkDeleteDecl ["--name", names] = match filter (/= "") (splitOnChar ',' names)
+  [] => Err "--name needs the name of a declaration"
+  wanted => Ok (WholeText (deleteDecls wanted))
+mkDeleteDecl args = Err (declArgsFault "--name f,g" ["--name"] args)
+
+mkReplaceDecl : List String -> Result String Rewrite
+mkReplaceDecl ["--name", name, "--text", text] = replacing name text
+mkReplaceDecl ["--text", text, "--name", name] = replacing name text
+mkReplaceDecl args =
+  Err (declArgsFault "--name f --text <source>" ["--name", "--text"] args)
+
+replacing : String -> String -> Result String Rewrite
+replacing _ "" =
+  Err "--text is empty; `medaka codemod delete-decl` deletes a declaration"
+replacing name text = Ok (WholeText (replaceDecl name text))
+
+-- [args] are a flag and its value by turns.
+declArgsFault : String -> List String -> List String -> String
+declArgsFault wanted known args = go args
+  where
+    go (flag :: _ :: rest) =
+      if elem flag known then go rest else "unknown argument '\{flag}'"
+    go _ = "needs \{wanted}, each once"
 
 effectLabelsCodemod : Codemod
 effectLabelsCodemod = Codemod {
@@ -90,7 +146,7 @@ codemodArgHelp : Codemod -> String
 codemodArgHelp (Codemod { argHelp, ... }) = argHelp
 
 export
-codemodMk : Codemod -> List String -> Result String (Decl -> (Decl, Bool))
+codemodMk : Codemod -> List String -> Result String Rewrite
 codemodMk (Codemod { mk, ... }) args = mk args
 
 export
@@ -111,6 +167,15 @@ codemodListingLine c =
   "  \{codemodName c} — \{codemodDescr c}\n    \{codemodArgHelp c}"
 
 -- ── pure core ────────────────────────────────────────────────────────────────
+-- The new text of a file, or `None` when the codemod leaves it as it is.
+export
+rewriteText : Rewrite -> String -> Result CodemodFault (Option String)
+rewriteText (PerDecl xf) src = codemodSource xf src
+rewriteText (WholeText edit) src = match edit src
+  Err (SourceUnparsed e) => Err (Unparsed e)
+  Err why => Err (Undeclared why)
+  Ok out => Ok (if out == src then None else Some out)
+
 -- Parse `src`, run the transform over every decl (OR-folding the change flags),
 -- and — ONLY when something changed — re-render through the comment-preserving
 -- formatter.  `None` = nothing changed (the caller MUST NOT write: this keeps a
@@ -139,11 +204,11 @@ codemodSource xf src = do
 -- lint-disable-next-line rule-clone-type
 data EffAction = ADrop | ARename String
 
-mkEffectLabels : List String -> Result String (Decl -> (Decl, Bool))
+mkEffectLabels : List String -> Result String Rewrite
 mkEffectLabels args = match parseEffectArgs args []
   Err msg => Err msg
   Ok [] => Err "need at least one --strip <labels> or --rename Old=New"
-  Ok acts => Ok (mapTyInDecl (effTyNode acts))
+  Ok acts => Ok (PerDecl (mapTyInDecl (effTyNode acts)))
 
 -- Parse the codemod-specific args into a (label -> action) table.  `--strip`
 -- and `--rename` each consume a following value (the CLI's generic flag/value
@@ -278,10 +343,8 @@ codemodHelpText = stringConcat [
   "Any other --flag consumes the next token as its value, passed to the\n",
   "named codemod. Run `medaka codemod` with no arguments to list the\n",
   "available codemods.\n", "\n",
-  "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n",
-  "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n",
-  "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n",
-  "help does not exist yet.\n"
+  "`medaka codemod <name> --help` prints this text and the codemods with\n",
+  "their flags.\n"
 ]
 
 -- The arguments after the codemod's name, as (mode, codemod flags, paths).

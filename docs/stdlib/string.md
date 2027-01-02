@@ -776,6 +776,63 @@ Ok "hello"
 
 [Source of `replaceExactly`](../../stdlib/string.mdk#L670)
 
+### `replaceWordExactly`
+
+```
+replaceWordExactly : Int -> String -> String -> String -> Result String String
+replaceWordExactly count old new s
+```
+
+Types: [`Result`](core.md#result)
+
+The string with every occurrence of the word `old` replaced by `new`,
+provided there are exactly `count`.
+
+An occurrence counts when no ASCII letter, digit or `_` runs on from it: a
+longer word that holds `old` is not counted and stays. An end of `old` that
+is none of these itself needs nothing beside it. `Err` when the count is
+another, which also says how many occurrences are inside longer words.
+
+```medaka
+> replaceWordExactly 2 "n" "m" "n + n in"
+Ok "m + m in"
+> replaceWordExactly 1 "cat" "dog" "concat cats"
+Err "expected 1 occurrence of the word `cat`, found 0, and 2 inside longer words"
+> replaceWordExactly 1 "--old" "--new" "a --old b"
+Ok "a --new b"
+```
+
+[Source of `replaceWordExactly`](../../stdlib/string.mdk#L693)
+
+### `replaceLines`
+
+```
+replaceLines : Int -> Int -> String -> String -> String -> Result String String
+replaceLines first last expected new s
+```
+
+Types: [`Result`](core.md#result)
+
+The string with its lines `first` to `last` replaced by `new`, provided
+line `first` is `expected`. Lines count from 1.
+
+`new` is whole lines, each with its line break, and `""` deletes the
+lines. `Err` when line `first` is another text, which says what it is and
+which line is `expected` when one is, or when the string has no such lines.
+
+```medaka
+> replaceLines 2 3 "b" "x\n" "a\nb\nc\nd\n"
+Ok "a\nx\nd\n"
+> replaceLines 2 2 "b" "" "a\nb\nc\n"
+Ok "a\nc\n"
+> replaceLines 1 2 "b" "" "a\nb\nc\n"
+Err "expected line 1 to be \"b\", found \"a\"; line 2 is"
+> replaceLines 2 9 "b" "" "a\nb\nc\n"
+Err "no lines 2 to 9 in a text of 3 lines"
+```
+
+[Source of `replaceLines`](../../stdlib/string.mdk#L749)
+
 ### `replaceEach`
 
 ```
@@ -804,7 +861,7 @@ Err "replacement 2: expected 1 occurrence of `z`, found 0"
 Ok "a c"
 ```
 
-[Source of `replaceEach`](../../stdlib/string.mdk#L695)
+[Source of `replaceEach`](../../stdlib/string.mdk#L797)
 
 ### `insertAfter`
 
@@ -827,7 +884,7 @@ Ok "a\nb\nc\n"
 Err "expected 1 occurrence of `z`, found 0"
 ```
 
-[Source of `insertAfter`](../../stdlib/string.mdk#L713)
+[Source of `insertAfter`](../../stdlib/string.mdk#L815)
 
 ### `insertBefore`
 
@@ -850,7 +907,7 @@ Ok "a\nb\nc\n"
 Err "expected 1 occurrence of `a`, found 2"
 ```
 
-[Source of `insertBefore`](../../stdlib/string.mdk#L726)
+[Source of `insertBefore`](../../stdlib/string.mdk#L828)
 
 ### `cutBetween`
 
@@ -879,7 +936,7 @@ Err "start anchor `[` not found"
 Err "end anchor `]` not found after start"
 ```
 
-[Source of `cutBetween`](../../stdlib/string.mdk#L956)
+[Source of `cutBetween`](../../stdlib/string.mdk#L1058)
 
 ### `splitOnce`
 
@@ -901,7 +958,7 @@ Some ("key", "a=b")
 None
 ```
 
-[Source of `splitOnce`](../../stdlib/string.mdk#L981)
+[Source of `splitOnce`](../../stdlib/string.mdk#L1083)
 
 ### `replaceAll`
 
@@ -920,7 +977,7 @@ Unchanged when `old` is empty.
 "heLLo"
 ```
 
-[Source of `replaceAll`](../../stdlib/string.mdk#L993)
+[Source of `replaceAll`](../../stdlib/string.mdk#L1095)
 
 ## Slicing and splitting
 
@@ -941,7 +998,7 @@ rather than a panic. `s.[lo..hi]` is the panicking form.
 "ell"
 ```
 
-[Source of `sliceClamped`](../../stdlib/string.mdk#L1048)
+[Source of `sliceClamped`](../../stdlib/string.mdk#L1150)
 
 ### `take`
 
@@ -957,7 +1014,7 @@ The first `n` characters, or the whole string when it is shorter.
 "hel"
 ```
 
-[Source of `take`](../../stdlib/string.mdk#L1062)
+[Source of `take`](../../stdlib/string.mdk#L1164)
 
 ### `drop`
 
@@ -973,7 +1030,7 @@ Everything after the first `n` characters.
 "lo"
 ```
 
-[Source of `drop`](../../stdlib/string.mdk#L1070)
+[Source of `drop`](../../stdlib/string.mdk#L1172)
 
 ### `splitAt`
 
@@ -989,7 +1046,7 @@ The first `n` characters, and the rest.
 ("he", "llo")
 ```
 
-[Source of `splitAt`](../../stdlib/string.mdk#L1078)
+[Source of `splitAt`](../../stdlib/string.mdk#L1180)
 
 ### `split`
 
@@ -1010,7 +1067,7 @@ An empty separator yields the whole string as the only piece.
 ["abc"]
 ```
 
-[Source of `split`](../../stdlib/string.mdk#L1091)
+[Source of `split`](../../stdlib/string.mdk#L1193)
 
 ### `lines`
 
@@ -1035,7 +1092,7 @@ a newline, so it counts one line too many for the text of a file;
 [""]
 ```
 
-[Source of `lines`](../../stdlib/string.mdk#L1135)
+[Source of `lines`](../../stdlib/string.mdk#L1237)
 
 ### `splitLines`
 
@@ -1059,7 +1116,7 @@ string has no lines. `lines` keeps that final empty line.
 []
 ```
 
-[Source of `splitLines`](../../stdlib/string.mdk#L1153)
+[Source of `splitLines`](../../stdlib/string.mdk#L1255)
 
 ### `stripCR`
 
@@ -1079,7 +1136,7 @@ Unchanged when there is none.
 "ab"
 ```
 
-[Source of `stripCR`](../../stdlib/string.mdk#L1192)
+[Source of `stripCR`](../../stdlib/string.mdk#L1294)
 
 ### `words`
 
@@ -1102,7 +1159,7 @@ Leading, trailing, and repeated whitespace produce no empty words.
 ["a", "b", "c"]
 ```
 
-[Source of `words`](../../stdlib/string.mdk#L1209)
+[Source of `words`](../../stdlib/string.mdk#L1311)
 
 ### `unlines`
 
@@ -1118,7 +1175,7 @@ The lines joined with `\n`, with a newline after each one.
 "a\nb\n"
 ```
 
-[Source of `unlines`](../../stdlib/string.mdk#L1228)
+[Source of `unlines`](../../stdlib/string.mdk#L1330)
 
 ### `unwords`
 
@@ -1134,7 +1191,7 @@ The words joined with single spaces.
 "a b c"
 ```
 
-[Source of `unwords`](../../stdlib/string.mdk#L1245)
+[Source of `unwords`](../../stdlib/string.mdk#L1347)
 
 ### `dedent`
 
@@ -1170,7 +1227,7 @@ settings =
 "foo = 1\nbar = 2\n"
 ```
 
-[Source of `dedent`](../../stdlib/string.mdk#L1273)
+[Source of `dedent`](../../stdlib/string.mdk#L1375)
 
 ### `indent`
 
@@ -1198,7 +1255,7 @@ a last line without one stays without one.
 "> a\r> b"
 ```
 
-[Source of `indent`](../../stdlib/string.mdk#L1296)
+[Source of `indent`](../../stdlib/string.mdk#L1398)
 
 ## Padding
 
@@ -1219,7 +1276,7 @@ codepoints; `grapheme.padLeft` pads to terminal columns instead.
 "...ab"
 ```
 
-[Source of `padLeft`](../../stdlib/string.mdk#L1413)
+[Source of `padLeft`](../../stdlib/string.mdk#L1515)
 
 ### `padRight`
 
@@ -1238,7 +1295,7 @@ codepoints; `grapheme.padRight` pads to terminal columns instead.
 "ab..."
 ```
 
-[Source of `padRight`](../../stdlib/string.mdk#L1428)
+[Source of `padRight`](../../stdlib/string.mdk#L1530)
 
 ### `center`
 
@@ -1257,7 +1314,7 @@ Unchanged when the string is already at least `n` long.
 ".ab.."
 ```
 
-[Source of `center`](../../stdlib/string.mdk#L1443)
+[Source of `center`](../../stdlib/string.mdk#L1545)
 
 ## Characters by predicate
 
@@ -1277,7 +1334,7 @@ The longest prefix of `s` whose characters all satisfy `p`.
 ""
 ```
 
-[Source of `takeWhile`](../../stdlib/string.mdk#L1464)
+[Source of `takeWhile`](../../stdlib/string.mdk#L1566)
 
 ### `dropWhile`
 
@@ -1295,7 +1352,7 @@ What is left of `s` after `takeWhile p s`.
 ""
 ```
 
-[Source of `dropWhile`](../../stdlib/string.mdk#L1474)
+[Source of `dropWhile`](../../stdlib/string.mdk#L1576)
 
 ### `span`
 
@@ -1311,7 +1368,7 @@ span p s
 ("123", "abc")
 ```
 
-[Source of `span`](../../stdlib/string.mdk#L1482)
+[Source of `span`](../../stdlib/string.mdk#L1584)
 
 ### `takeWhileEnd`
 
@@ -1329,7 +1386,7 @@ The longest suffix of `s` whose characters all satisfy `p`.
 ""
 ```
 
-[Source of `takeWhileEnd`](../../stdlib/string.mdk#L1494)
+[Source of `takeWhileEnd`](../../stdlib/string.mdk#L1596)
 
 ### `dropWhileEnd`
 
@@ -1345,7 +1402,7 @@ What is left of `s` after `takeWhileEnd p s`.
 "hi"
 ```
 
-[Source of `dropWhileEnd`](../../stdlib/string.mdk#L1502)
+[Source of `dropWhileEnd`](../../stdlib/string.mdk#L1604)
 
 ### `all`
 
@@ -1365,7 +1422,7 @@ True
 False
 ```
 
-[Source of `all`](../../stdlib/string.mdk#L1514)
+[Source of `all`](../../stdlib/string.mdk#L1616)
 
 ### `any`
 
@@ -1385,7 +1442,7 @@ True
 False
 ```
 
-[Source of `any`](../../stdlib/string.mdk#L1526)
+[Source of `any`](../../stdlib/string.mdk#L1628)
 
 ### `find`
 
@@ -1405,7 +1462,7 @@ Some 'C'
 None
 ```
 
-[Source of `find`](../../stdlib/string.mdk#L1536)
+[Source of `find`](../../stdlib/string.mdk#L1638)
 
 ### `findIndex`
 
@@ -1428,7 +1485,7 @@ Some 2
 None
 ```
 
-[Source of `findIndex`](../../stdlib/string.mdk#L1557)
+[Source of `findIndex`](../../stdlib/string.mdk#L1659)
 
 ### `countWhere`
 
@@ -1444,7 +1501,7 @@ The number of characters of `s` that satisfy `p`.
 3
 ```
 
-[Source of `countWhere`](../../stdlib/string.mdk#L1575)
+[Source of `countWhere`](../../stdlib/string.mdk#L1677)
 
 ### `chars`
 
@@ -1462,7 +1519,7 @@ The characters of `s` in order.
 []
 ```
 
-[Source of `chars`](../../stdlib/string.mdk#L1592)
+[Source of `chars`](../../stdlib/string.mdk#L1694)
 
 ## Cursors
 
@@ -1479,7 +1536,7 @@ The position is a UTF-8 byte offset, so a step costs the width of one
 character however long the string is. A cursor can only come from
 `startCursor` and `nextChar`, never from a number.
 
-[Source of `StrCursor`](../../stdlib/string.mdk#L1648)
+[Source of `StrCursor`](../../stdlib/string.mdk#L1750)
 
 ### `startCursor`
 
@@ -1492,7 +1549,7 @@ Types: [`StrCursor`](#strcursor)
 
 A cursor at the start of the string.
 
-[Source of `startCursor`](../../stdlib/string.mdk#L1651)
+[Source of `startCursor`](../../stdlib/string.mdk#L1753)
 
 ### `nextChar`
 
@@ -1510,7 +1567,7 @@ end of the string.
 True
 ```
 
-[Source of `nextChar`](../../stdlib/string.mdk#L1660)
+[Source of `nextChar`](../../stdlib/string.mdk#L1762)
 
 ### `toSeq`
 
@@ -1528,7 +1585,7 @@ The code points of a string in order, produced on demand.
 ['h', 'é', 'l', 'l', 'o']
 ```
 
-[Source of `toSeq`](../../stdlib/string.mdk#L1673)
+[Source of `toSeq`](../../stdlib/string.mdk#L1775)
 
 ### `sliceBetween`
 
@@ -1549,7 +1606,7 @@ otherwise this panics, and the result is never an invalid string.
 ""
 ```
 
-[Source of `sliceBetween`](../../stdlib/string.mdk#L1695)
+[Source of `sliceBetween`](../../stdlib/string.mdk#L1797)
 
 ## Instances
 

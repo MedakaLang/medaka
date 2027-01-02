@@ -60,6 +60,7 @@ set of entries (#4141).
 | `lint_settings.mdk` | `medaka-lint.toml`: which settings file holds a linted file, and what it says | `settingsOf` |
 | `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
+| `codemod_decl.mdk` | A file's text without a declaration, or with another text in its place | `deleteDecls`, `replaceDecl` |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
 | `docs_cmd.mdk` | `medaka docs`: what a topic selects in the installed documentation, and how it is printed | `docsHelpText`, `runDocsCmd` |
 | `docs_catalog.mdk` | The documentation read from a directory as entries: library names, guide and syntax sections, diagnostic codes, idioms. `medaka docs` and `agent-service/` both read it here | `Catalog`, `DocEntry`, `loadInstalled` |
