@@ -72,7 +72,7 @@ obligations — `[W-PROJECT-BY-MANIFEST]` in `AGENTS.md`, not this skill.
    the extraction is already scheduled as a named issue). An unexplained
    append to a top-of-table file is a `style-review` finding.
 5. **Before writing a helper, look for it.** `stdlib/`'s generated reference
-   `docs/stdlib/index.md` answers "does the stdlib have X" name-by-name;
+   `docs/stdlib/all-names.md` answers "does the stdlib have X" name-by-name;
    `compiler/support/` answers it for compiler-private helpers. The lint rule
    `rule-stdlib-reimpl` (`compiler/tools/lint.mdk`) catches part of this
    mechanically — it is a floor, not the check. Naming what you looked for is

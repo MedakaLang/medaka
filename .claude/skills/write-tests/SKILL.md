@@ -63,7 +63,7 @@ carrying the rendered operands — so a failure shows the values, never just a
 verdict. Never declare a per-file outcome type of your own, and never
 hand-roll a verb this table already names: the hand-rolled form is what keeps
 losing the operand, the label or the reason. Signatures are in
-`docs/stdlib/index.md`, name by name, generated from the source.
+`docs/stdlib/all-names.md`, name by name, generated from the source.
 
 Three of the rows below are also enforced, syntactically, by
 `compiler/tools/lint.mdk` (#3235): `rule-test-bool-literal-equal`

@@ -51,8 +51,8 @@ explaining a rule here, it has been forked. Cite the source.
 ### 1. Duplication — did this diff rewrite something that exists?
 
 Source: the rubric's `dup.existing`; the generated stdlib reference
-**`docs/stdlib/index.md`** (until #4269 lands it omits interface methods such
-as `orElse` and `traverse`: check the module page, e.g. `docs/stdlib/core.md`);
+**`docs/stdlib/all-names.md`**, interface methods such as `orElse` and `traverse`
+included;
 `compiler/support/`; and the lint rule **`rule-stdlib-reimpl`**. The rule
 matches names exactly, so it is a floor, not the check: a helper renamed away
 from its stdlib twin is what it cannot see and you can.

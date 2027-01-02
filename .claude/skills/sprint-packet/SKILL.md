@@ -214,7 +214,7 @@ that pass would otherwise raise a day later.
    writing any new helper? Name them, and the file you edit and its siblings
    (grep it for the verb you are about to define)** — or say "no new helper
    written". (The
-   reference is `docs/stdlib/index.md`, name-by-name; `rule-stdlib-reimpl` in
+   reference is `docs/stdlib/all-names.md`, name-by-name; `rule-stdlib-reimpl` in
    `compiler/tools/lint.mdk` is a floor, not the check — it cannot see a
    renamed reimplementation.)
    A helper copied because "the import direction forbids reuse", or because
