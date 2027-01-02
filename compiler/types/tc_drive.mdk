@@ -9,7 +9,9 @@ import types.tc_mark_sets.{
   MarkSets(..)
 }
 import types.tc_types.{TraceSink(..), ModuleCtx(..), GraphCtx(..)}
-import types.tc_decl_envs.{AliasDecl(..), InvocationView(..), DeclEnvAcc(..)}
+import types.tc_decl_envs.{
+  AliasOccurrence, AliasDecl(..), InvocationView(..), DeclEnvAcc(..)
+}
 import types.tc_bindings.{ExportBinding(..), ModuleBindings(..), ModuleSeed(..)}
 import frontend.ast.{
   SiblingPair(..), Route(..), EvVal(..), EvTable, Decl(..), TabKey(..),
@@ -43,6 +45,8 @@ import types.route_key.{EvIndex}
 -- program fills it, every other record leaves it empty.  [diScopeAnswers] is what
 -- each module's resolve scope answers (`frontend.resolve.resolvedScopes`), filled
 -- with [diRejected]; a drive's mark sets refuse a record without it.
+-- [diAliasOccurrences] is, per module, the alias occurrences that the drive's own
+-- expansion of its heads, contexts and method types replaced (`stampGraphDecls`).
 public export data DriveInputs = DriveInputs {
   diExecutedMainDriver : Option EntryKey,
   diManifestRequests : List ManifestSelector,
@@ -57,6 +61,7 @@ public export data DriveInputs = DriveInputs {
   diPreludeKey : Option (Int, Int),
   diSibling : List SiblingPair,
   diRejected : List String,
+  diAliasOccurrences : OrdMap (List AliasOccurrence),
   diScopeAnswers : Option ScopeAnswers,
 }
 

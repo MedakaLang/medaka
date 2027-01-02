@@ -464,6 +464,12 @@ wEffParam w (EPIn label origin s) =
   wStr w label
   wOrigin w origin
   wStr w s
+wEffParam w (EPArg label origin isPattern arg) =
+  wInt w 6
+  wStr w label
+  wOrigin w origin
+  wBool w isPattern
+  wTy w arg
 
 wEffField : Writer -> (String, EffParamTy) -> Unit
 wEffField w (name, param) =
@@ -1141,6 +1147,11 @@ rEffParam r = match rInt r
     let label = rStr r
     let origin = rOrigin r
     EPIn label origin (rStr r)
+  6 =>
+    let label = rStr r
+    let origin = rOrigin r
+    let isPattern = rBool r
+    EPArg label origin isPattern (rTy r)
   _ => refuse r "bad EffParamTy tag" EPTop
 
 rEffField : Reader -> (String, EffParamTy)

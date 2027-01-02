@@ -18,9 +18,9 @@ import types.tc_trace.{
   NumericPredicateTraceEntry(..)
 }
 import types.tc_decl_envs.{
-  DeclEnvs(..), ImplRow(..), BuiltinClasses(..), RecordInfo(..), AliasTable(..),
-  ImplEnv(..), ImplUniverse(..), InvocationBasis(..), Kind(..), MethodEntry(..),
-  MethodScope(..), Polarity(..)
+  AliasOccurrence, DeclEnvs(..), ImplRow(..), BuiltinClasses(..),
+  RecordInfo(..), AliasTable(..), ImplEnv(..), ImplUniverse(..),
+  InvocationBasis(..), Kind(..), MethodEntry(..), MethodScope(..), Polarity(..)
 }
 import types.tc_boundary_goals.{
   LiveGoal(..), AnnotatedGoal(..), GoalBoundary(..), HeldWrittenGoal(..),
@@ -84,6 +84,9 @@ public export data GraphCtx = GraphCtx {
   -- The ids of the modules resolve rejected (`DriveInputs.diRejected`), fixed at the
   -- mint: a method nothing binds in one is a diagnostic, in any other a panic.
   graphRejected : List String,
+  -- The alias occurrences with arguments in each module's heads, contexts and method
+  -- types (`DriveInputs.diAliasOccurrences`), fixed at the mint.
+  graphAliasOccurrences : OrdMap (List AliasOccurrence),
   declEnvsRef : Ref DeclEnvs,
   abstractRecordTypesRef : Ref (OrdMap Unit),
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),

@@ -1453,15 +1453,12 @@ in its parameter's place, wherever a type is written, an interface method's
 type and an impl's head included. The argument of an `Authority L` parameter
 is read in `L` wherever the right-hand side names the parameter, in a row, an
 index or a qualifier: over `type Reads (p : Authority FileRead) = String @p`,
-`Reads "cfg/*"` is `String @FileRead "cfg/*"`. An interface method's type, an
-impl's head and a `requires` are read with the alias already expanded, and
-there three uses that a function's signature admits are refused: a qualifier
-alias given anything but literals (a named argument, `*`, a set or axes), a
-join of names as an argument, and any argument of a pattern parameter
-(`Authority L*`). None is accepted with another meaning, in an impl's head, a
-`requires` and a method's own context as in its type: a parameter the
-expansion cannot place is refused, and is never read as an argument the
-signature names or as an authority its caller chooses.
+`Reads "cfg/*"` is `String @FileRead "cfg/*"`. The argument is judged once, as
+the parameter's own slot, `Authority L` or `Authority L*`, judges it, and the
+same in an interface method's type, an impl's head, a `requires` and a context
+as in a function's signature. So is the argument of a parameter that the
+right-hand side never names. A parameter is never read as an argument that the
+signature names, whatever the two are called.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,

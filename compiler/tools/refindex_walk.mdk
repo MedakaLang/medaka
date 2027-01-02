@@ -5,7 +5,7 @@ import frontend.ast.{
   patAnnotTys, Loc(..), Ty(..), Pat(..), RecPatField(..), Guard(..), Arm(..),
   DoStmt(..), GuardArm(..), FunClause(..), LetBind(..), Expr(..),
   FieldAssign(..), EffAtomTy(..), EffParamTy(..), KindAnn(..), OpPlace(..),
-  Section(..)
+  Section(..), effParamNames
 }
 import frontend.ast_walk.{childExprs}
 import tools.refindex_context.{takesFields}
@@ -446,6 +446,7 @@ walkTerm : Walk -> EffParamTy -> Unit
 walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
 walkTerm w (EPIn l _ _) = recordLoose w (resolveIn w nsEffect l) l
 walkTerm w (EPName n) = recordInert w n
+walkTerm w (p@(EPArg _ _ _ _)) = each (recordInert w) (effParamNames p)
 walkTerm w (EPProduct axes) =
   each
     ((axis, value) =>

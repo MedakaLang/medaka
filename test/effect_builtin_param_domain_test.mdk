@@ -1903,14 +1903,58 @@ test "the bound an alias gives a method is held" = expectCheckReject
     "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
     "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
     "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
-    "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:35:15: the alias `Under` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
-    "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
-    "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:34:20: authority `e` is used at a label that compares paths and at one that compares program names",
+    "alias_authority_method_reject.mdk:35:21: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_authority_method_reject.mdk:48:20: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+    "alias_authority_method_reject.mdk:64:8: impl head writes `String @*`, but an instance",
+    "alias_authority_method_reject.mdk:69:23: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
+  ]
+
+test "a method takes each argument a function takes for an alias's authority parameter" = expectAll
+  [
+    expectCheckAccept (fixture "alias_authority_argument_accept.mdk"),
+    expectVerbExitStartsWith
+      "run"
+      [fixture "alias_authority_argument_accept.mdk"]
+      0
+      "no cfg/load\nno cfg/held\nno cfg/arrow\nno cfg/same\nno cfg/later\nno cfg/loader\nno cfg/both\n8\n",
+    expectVerbExitStartsWith
+      "manifest"
+      [fixture "alias_authority_argument_accept.mdk"]
+      0
+      "[package.capabilities]\nFileRead = \"cfg/*\"\nStdout = true\n",
+  ]
+
+test "each bound an alias's argument gives a method is held, in the body and at the call" = expectCheckReject
+  (fixture "alias_authority_argument_reject.mdk")
+  [
+    "alias_authority_argument_reject.mdk:32:21: `show2` reaches q where its declared bound admits only \"cfg/*\"",
+    "alias_authority_argument_reject.mdk:38:13: `same` reaches \"etc/same\" where only d is admitted",
+    "alias_authority_argument_reject.mdk:39:16: performs <FileRead \"etc/load\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:40:17: `held` reaches \"etc/held\" where the value's type has the index \"cfg/*\"",
+    "alias_authority_argument_reject.mdk:41:16: `later` reaches \"etc/later\" where only d is admitted",
+    "alias_authority_argument_reject.mdk:42:18: performs <FileRead \"etc/loader\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:44:15: performs <FileRead \"etc/both\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:46:19: `nothing` reaches \"etc/nothing\" where only q is admitted",
+    "alias_authority_argument_reject.mdk:47:21: `other` reaches d where only e is admitted",
+    "alias_authority_argument_reject.mdk:50:16: performs <FileRead> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_argument_reject.mdk:53:23: `viaLoader` reaches \"etc/given\" where its declared bound admits only \"cfg/*\"",
+  ]
+
+test "what is wrong with an alias's argument is refused wherever the alias is written, kept or dropped" = expectCheckReject
+  (fixture "alias_argument_dropped_row_reject.mdk")
+  [
+    "alias_argument_dropped_row_reject.mdk:13:22: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:14:20: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:15:21: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:16:20: invalid effect parameter on <FileRead>: element \"cfg/**bad\"",
+    "alias_argument_dropped_row_reject.mdk:18:16: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:21:18: the row <Stdout> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:24:22: the row <Stdout> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:27:39: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:31:29: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:33:28: the row <Net \"x\"> is on no arrow here",
+    "alias_argument_dropped_row_reject.mdk:37:22: the row <Stdout> leads an impl's head",
   ]
 
 test "an alias parameter at labels of two orders is reported once, at the row" = expectCheckRejectLine
@@ -1930,7 +1974,7 @@ test "an order mismatch of one name at two labels makes up no second name" = exp
 test "a wrong argument of an imported alias is placed at the use, and the alias's own mistake in its file" = expectCheckReject
   (fixture "alias_imported_reject.mdk")
   [
-    "alias_imported_reject.mdk:6:15: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_imported_reject.mdk:6:21: `\"cfg/a\"` is an exact element of `FileRead`, but it fills an `Authority FileRead*` slot",
     "alias_imported_reject.mdk:10:30: performs <FileRead \"etc/passwd\"> where only <FileRead \"cfg/*\"> is allowed",
     "alias_imported_lib.mdk:36:21: invalid effect parameter on <Net>: element \"/etc/*/x\"",
     "alias_imported_lib.mdk:38:29: invalid effect parameter on <Net>: element \"/etc/*/y\"",

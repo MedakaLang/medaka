@@ -366,6 +366,7 @@ initialGraphCtx ctors run = GraphCtx {
   config = Ref emptyTcConfig,
   trace = None,
   graphRejected = [],
+  graphAliasOccurrences = omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
   argDispatchIdxByIdRef = Ref [],
@@ -1179,6 +1180,7 @@ mintGraphCtx inputs =
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
     graphRejected = inputs.diRejected,
+    graphAliasOccurrences = inputs.diAliasOccurrences,
     builtinExternNamesRef = carried.externCatalog,
   }
   noteInterners gctx
