@@ -10,6 +10,7 @@ boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String ->
 boundedBinderIn : ModuleCtx -> Authority -> Option (String, String)
 indexFixedUpper : ModuleCtx -> Option Authority -> Bool
 indexOrders : Authority -> Authority -> Option (String, String)
+isTextReadAsPath : Authority -> Authority -> Bool
 labelHere : ModuleCtx -> Param -> Option String
 mentionsOpened : ModuleCtx -> Authority -> Bool
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
@@ -17,9 +18,12 @@ ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> S
 pastPatternBinder : ModuleCtx -> Authority -> Bool
 pastRoots : Authority -> Authority -> Behind
 patternExtendAdvice : Authority -> String
+refusalClause : Authority -> Authority -> Option Authority -> String
+refusalReason : Authority -> Authority -> Option Authority -> Option String
 reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -> Authority -> Unit
 reportAuthorityPast : ModuleCtx -> Option Loc -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> Unit
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
+reportPlainPart : ModuleCtx -> Option Loc -> String -> Authority -> Unit
 signatureWritesIndex : ModuleCtx -> String -> Bool
 slotLabelsNaming : String -> List Kind -> List Ty -> List String
 solvedUpper : ModuleCtx -> Option Authority -> Bool

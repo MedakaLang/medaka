@@ -1,5 +1,5 @@
 # META
-source_lines=389
+source_lines=405
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
@@ -210,6 +210,22 @@ effectParamProblems l _ (EPProduct _) =
 -- (`unlabelledTerm`), so none reaches an atom.
 effectParamProblems l _ (EPIn other _ _) =
   ["label `\{effLabelName l}` takes no literal under another label, `\{other}`"]
+
+-- The help for a set written where a label's elements are patterns: the elements
+-- themselves, each as [spelled] writes it, together as [joined] writes them.  A set is
+-- how a policy file and a Set label write several.
+export
+setOfPatternsHelp : Param ->
+  EffParamTy ->
+  (String -> String) ->
+  (List String -> String) ->
+  String
+setOfPatternsHelp (PPrefix None | PPath None | PProgram None) (EPSet (elements@(_ :: _))) spelled joined =
+  let lead = match elements
+    [_] => "write the element alone"
+    _ => "write one element each"
+  "\{lead}: `\{joined (map (escStr >> spelled) elements)}`"
+setOfPatternsHelp _ _ _ _ = ""
 
 -- A written parameter as an element of [label]'s declared domain, or the
 -- first problem that keeps it from being one (`effectParamMsg`'s wording).
@@ -476,6 +492,9 @@ axisNamesArgument axes = anyList (a => standsForAuthority (snd a)) axes
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPProduct" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` is not a product domain and takes no axes")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
+(DTypeSig true "setOfPatternsHelp" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "setOfPatternsHelp" ((POr (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None"))) (PCon "EPSet" (PAs "elements" (PCons PWild PWild))) (PVar "spelled") (PVar "joined")) (EBlock (DoLet false false (PVar "lead") (EMatch (EVar "elements") (arm (PList PWild) () (ELit (LString "write the element alone"))) (arm PWild () (ELit (LString "write one element each"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "joined") (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "escStr") (EVar "spelled"))) (EVar "elements"))))) (ELit (LString "`"))))))
+(DFunDef false "setOfPatternsHelp" (PWild PWild PWild PWild) (ELit (LString "")))
 (DTypeSig true "decodeWrittenParam" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyFun (TyCon "EffParamTy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Param"))))))
 (DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EVar "label")) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "effectParamMsg") (ELit (LString ""))) (EVar "label")) (EVar "m"))))))))
 (DTypeSig false "prefixLiteralProblems" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -614,6 +633,9 @@ axisNamesArgument axes = anyList (a => standsForAuthority (snd a)) axes
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPProduct" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` is not a product domain and takes no axes")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
+(DTypeSig true "setOfPatternsHelp" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "setOfPatternsHelp" ((POr (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None"))) (PCon "EPSet" (PAs "elements" (PCons PWild PWild))) (PVar "spelled") (PVar "joined")) (EBlock (DoLet false false (PVar "lead") (EMatch (EVar "elements") (arm (PList PWild) () (ELit (LString "write the element alone"))) (arm PWild () (ELit (LString "write one element each"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "joined") (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "escStr") (EVar "spelled"))) (EVar "elements"))))) (ELit (LString "`"))))))
+(DFunDef false "setOfPatternsHelp" (PWild PWild PWild PWild) (ELit (LString "")))
 (DTypeSig true "decodeWrittenParam" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyFun (TyCon "EffParamTy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Param"))))))
 (DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EVar "label")) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "effectParamMsg") (ELit (LString ""))) (EVar "label")) (EVar "m"))))))))
 (DTypeSig false "prefixLiteralProblems" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

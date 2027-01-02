@@ -123,6 +123,7 @@ fieldPositionDiffersMsg : String -> String -> (String, Int) -> (String, Int) -> 
 fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> String
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
+foundIn : String -> Option CohFinding -> Option CohFinding
 functionValueHint : Mono -> Mono -> Option String
 groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
@@ -154,6 +155,7 @@ instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
 intFloatHint : Mono -> Mono -> Option String
 interpolateHelp : String
+isIncomparable : TcDiag -> Bool
 isNumber : Mono -> Bool
 isOptionOf : Mono -> Mono -> Bool
 isPreludeOrUnstamped : TyConOrigin -> Bool
@@ -230,11 +232,12 @@ performingLocalHelp : String -> String
 phantomExportMsg : String -> String -> String -> Bool -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
 plainDoHelp : String
+plainPartMsg : String -> String -> String
 ppHeadArg : Ty -> String
 preludeHeadIs : String -> Mono -> Bool
-prependConflict : Option String -> List TcDiag -> List TcDiag
-prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
-prependIncomparable : Option String -> List TcDiag -> List TcDiag
+prependConflict : Option CohFinding -> List TcDiag -> List TcDiag
+prependFinding : DiagCode -> Int -> Option String -> Option CohFinding -> List TcDiag -> List TcDiag
+prependIncomparable : Option CohFinding -> List TcDiag -> List TcDiag
 qualifierBinderTypeMsg : String -> String -> String
 qualifierLabelOrderMsg : String -> Param -> Param -> String
 qualifierShapeMsg : String -> String -> String
@@ -252,7 +255,7 @@ renderedSides : TypeScope -> Mono -> Mono -> (String, String)
 repeatedFieldMsg : String -> String -> String
 repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
-residualFailureMsg : String -> String -> String -> String
+residualFailureMsg : String -> String -> String -> String -> String
 residualOrderMsg : String -> String -> Option String -> Param -> Param -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowLeakMsg : RowLeak -> String
@@ -275,6 +278,7 @@ sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> String -> Bool -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
 signatureRowHelp : String -> String -> List Atom -> List Atom -> Option String -> Option (String, String) -> String
+starBoundMsg : String -> String -> Bool -> String
 starSpelling : String -> Option String -> String
 startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
@@ -287,6 +291,8 @@ superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> Stri
 swappedArgumentsHelp : Option String -> Bool -> String
 takesRow : List Kind -> Bool
 tcDiagGoalKey : (String, TcDiag) -> String
+textBoundRefusalText : PathRefusal -> String
+textRefusalText : PathRefusal -> String
 thenableArgHint : String -> String
 thenableArgMsg : Option String -> String -> String
 topLevelEffectMsg : String -> String -> String

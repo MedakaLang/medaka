@@ -1,5 +1,5 @@
 # META
-source_lines=359
+source_lines=361
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: unification of two types: the one recursion over types, variables and pending
@@ -35,7 +35,9 @@ import types.tc_mono.{
   locSpanKey, hasHeadTycon, litLocList, monoUnboundIds, rootIdOf,
   spineHeadsClash, tconBuiltin, tyvarId
 }
-import types.tc_unify_authority.{unifyIndex, unifyQualifiers, wantAuthority}
+import types.tc_unify_authority.{
+  unifyIndex, unifyQualifiers, wantAuthority, wantPlainWithin
+}
 import types.tc_held.{
   JoinContext(..), LitLocs(..), WholeLabelRead(..), AbsorptionEvent(..),
   HeldFieldRead(..), Windowed(..)
@@ -44,7 +46,7 @@ import types.tc_vars.{
   occursAdjust, reportClosedVariable, tyvarLevel, isPoisoned, poisonVars,
   freshVar, openRow
 }
-import types.effect_authority.{authDomainTop, isClosedLevel, authTop}
+import types.effect_authority.{isClosedLevel}
 import types.effect_rows.{EffRow(..)}
 import types.repr.{Mono(..), Tyvar(..), normalize}
 import frontend.ast.{Loc(..), sameTyConHead}
@@ -121,10 +123,10 @@ unifyN dyn (TQual a qa) (TQual b qb) =
   unifyQualifiers dyn.dcModule qa qb
   unifyIn dyn a b
 unifyN dyn (TQual a qa) b =
-  wantAuthority dyn.dcModule (authTop (authDomainTop qa)) qa
+  wantPlainWithin dyn.dcModule dyn.dcNonCovariant qa
   unifyIn dyn a b
 unifyN dyn a (TQual b qb) =
-  wantAuthority dyn.dcModule (authTop (authDomainTop qb)) qb
+  wantPlainWithin dyn.dcModule dyn.dcNonCovariant qb
   unifyIn dyn a b
 unifyN dyn a b = typeMismatch dyn a b
 
@@ -371,10 +373,10 @@ joinDyn outer context loc left right =
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "openSlotPolarities" false) (mem "SlotVariance" true) (mem "nextSlot" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "hasHeadTycon" false) (mem "litLocList" false) (mem "monoUnboundIds" false) (mem "rootIdOf" false) (mem "spineHeadsClash" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "unifyIndex" false) (mem "unifyQualifiers" false) (mem "wantAuthority" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "unifyIndex" false) (mem "unifyQualifiers" false) (mem "wantAuthority" false) (mem "wantPlainWithin" false))))
 (DUse false (UseGroup ("types" "tc_held") ((mem "JoinContext" true) (mem "LitLocs" true) (mem "WholeLabelRead" true) (mem "AbsorptionEvent" true) (mem "HeldFieldRead" true) (mem "Windowed" true))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "occursAdjust" false) (mem "reportClosedVariable" false) (mem "tyvarLevel" false) (mem "isPoisoned" false) (mem "poisonVars" false) (mem "freshVar" false) (mem "openRow" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false) (mem "isClosedLevel" false) (mem "authTop" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "isClosedLevel" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "sameTyConHead" false))))
@@ -399,8 +401,8 @@ joinDyn outer context loc left right =
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyQualifiers") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
-(DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantPlainWithin") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcNonCovariant")) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantPlainWithin") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcNonCovariant")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))
 (DTypeSig false "unifyHeads" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "unifyHeads" ((PVar "dyn") (PVar "a1") (PVar "a2")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a1")) (EApp (EVar "normalize") (EVar "a2"))) (arm (PTuple (PCon "TApp" (PVar "c1") (PVar "d1")) (PCon "TApp" (PVar "c2") (PVar "d2"))) () (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "c1")) (EVar "c2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "d1")) (EVar "d2"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "drop") (ELit (LInt 1)))) (EVar "slots"))))) (arm (PTuple (PVar "h1") (PVar "h2")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyN") (EVar "dyn")) (EVar "h1")) (EVar "h2"))) (DoExpr (EApp (EApp (EVar "openSlotPolarities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "h1")))))))
@@ -451,10 +453,10 @@ joinDyn outer context loc left right =
 (DUse false (UseGroup ("types" "tc_slot_variance") ((mem "openSlotPolarities" false) (mem "SlotVariance" true) (mem "nextSlot" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "hasHeadTycon" false) (mem "litLocList" false) (mem "monoUnboundIds" false) (mem "rootIdOf" false) (mem "spineHeadsClash" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "unifyIndex" false) (mem "unifyQualifiers" false) (mem "wantAuthority" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "unifyIndex" false) (mem "unifyQualifiers" false) (mem "wantAuthority" false) (mem "wantPlainWithin" false))))
 (DUse false (UseGroup ("types" "tc_held") ((mem "JoinContext" true) (mem "LitLocs" true) (mem "WholeLabelRead" true) (mem "AbsorptionEvent" true) (mem "HeldFieldRead" true) (mem "Windowed" true))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "occursAdjust" false) (mem "reportClosedVariable" false) (mem "tyvarLevel" false) (mem "isPoisoned" false) (mem "poisonVars" false) (mem "freshVar" false) (mem "openRow" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false) (mem "isClosedLevel" false) (mem "authTop" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "isClosedLevel" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "sameTyConHead" false))))
@@ -479,8 +481,8 @@ joinDyn outer context loc left right =
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyQualifiers") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
-(DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantPlainWithin") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcNonCovariant")) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantPlainWithin") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "dyn") "dcNonCovariant")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))
 (DTypeSig false "unifyHeads" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))))
 (DFunDef false "unifyHeads" ((PVar "dyn") (PVar "a1") (PVar "a2")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a1")) (EApp (EVar "normalize") (EVar "a2"))) (arm (PTuple (PCon "TApp" (PVar "c1") (PVar "d1")) (PCon "TApp" (PVar "c2") (PVar "d2"))) () (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EApp (EVar "unifyHeads") (EVar "dyn")) (EVar "c1")) (EVar "c2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "paramVarianceGuard") (EVar "dyn")) (EVar "slots")) (EVar "d1")) (EVar "d2"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "drop") (ELit (LInt 1)))) (EVar "slots"))))) (arm (PTuple (PVar "h1") (PVar "h2")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyN") (EVar "dyn")) (EVar "h1")) (EVar "h2"))) (DoExpr (EApp (EApp (EVar "openSlotPolarities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "h1")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=152
+source_lines=153
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_recording: what inference records for a later judgment: the effects a body performs with
@@ -78,6 +78,7 @@ obligationSiteHere mctx covering = ObligationSite {
   osBody = mctx.mcJudged,
   osFn = mctx.mcCells.currentFn.value,
   osCovering = covering,
+  osPlainPart = False,
 }
 
 export
@@ -179,7 +180,7 @@ recordFileValueFlow mctx loc upper lower =
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig true "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
-(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
+(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")) (fa "osPlainPart" (EVar "False")))))
 (DTypeSig true "deferEffectRelation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "deferEffectRelation" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordRelation") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "exact")) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EVar "False"))) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordObl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Predicate") (TyFun (TyCon "Int") (TyFun (TyCon "Provenance") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))
@@ -221,7 +222,7 @@ recordFileValueFlow mctx loc upper lower =
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig true "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
-(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
+(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")) (fa "osPlainPart" (EVar "False")))))
 (DTypeSig true "deferEffectRelation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "deferEffectRelation" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordRelation") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "exact")) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EVar "False"))) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordObl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Predicate") (TyFun (TyCon "Int") (TyFun (TyCon "Provenance") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))

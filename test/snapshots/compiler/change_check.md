@@ -1,5 +1,5 @@
 # META
-source_lines=1121
+source_lines=1130
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/change_check.mdk — what a change of some files does to the diagnostics
@@ -577,11 +577,12 @@ jointKey : Joint -> String
 jointKey joint = "joint\t\{joinWith "\n" (map (e => e.enPath) joint.jnMembers)}"
 
 -- What a load of [joint] finds in the files it reads, when it reads every member with
--- all it imports.  A verdict on a whole graph may hold in the load of one member, of
+-- all it imports.  An error about a whole graph may hold in the load of one member, of
 -- several or of none, so a load with one stands for no member's.  Two impls that
--- overlap are such a verdict, filed under the file a load starts at, which here is
--- the joint file; so is one C symbol bound at two signatures, filed under the module
--- that binds it second (`graphVerdicts`).
+-- conflict are such an error, and so is one C symbol bound at two signatures; each is
+-- filed under the module whose impl or binding is the second (`graphVerdicts`).  A
+-- warning about two impls is of modules one of which imports the other, so it holds in
+-- every load that reads its file.
 checkJoint : PreludeInputs ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
@@ -602,9 +603,7 @@ checkJoint toolchain snap parses textAt joint =
   let ofGraph =
     any
       ((path, ds) =>
-        any
-          (d => diagIsError d && (path == joint.jnPath || isGraphVerdict d))
-          ds)
+        any (d => path == joint.jnPath && diagIsError d || isGraphVerdict d) ds)
       checked.ckFound
   { checked |
     ckLoaded =
@@ -614,17 +613,20 @@ checkJoint toolchain snap parses textAt joint =
     ckFound = own,
   }
 
--- The codes of the verdicts on a whole graph that are filed under a module of it.
+-- The codes of the errors about a whole graph that are filed under a module of it.
 graphVerdicts : List String
-graphVerdicts = ["T-FFI-SYMBOL-SIGNATURE"]
+graphVerdicts = ["T-CONFLICTING-IMPL", "T-FFI-SYMBOL-SIGNATURE"]
 
 isGraphVerdict : Diag -> Bool
-isGraphVerdict (Diag _ code _ _ _ _ _) = any (== diagIdText code) graphVerdicts
+isGraphVerdict (d@(Diag _ code _ _ _ _ _)) =
+  diagIsError d && any (== diagIdText code) graphVerdicts
 
 -- A joint load of those of [entries] that [check] can load together, with what it
 -- finds.  No load stands for a check of each entry under a target profile.  A file that
 -- cannot be read at all stops every load that reads it, so the entries that read it
--- are left to checks of their own.
+-- are left to checks of their own.  An error about the whole joint graph is in one of
+-- the two files it is about, so the entries that read that file and those that do not
+-- may each load together: the more numerous are tried again.
 jointChecked : Snapshot ->
   Graph ->
   Int ->
@@ -643,16 +645,23 @@ jointChecked snap graph limit profile check entries = match profile
         if found.ckLoaded then
           Some (joint, found)
         else
+          let withAny isBad =
+            map fst (filter ((_, ds) => any isBad ds) found.ckFound)
+          let ofGraph = withAny isGraphVerdict
           let broken =
-            setOf
-              (map fst (filter ((_, ds) => any diagIsError ds) found.ckFound))
+            setOf (if isEmpty ofGraph then withAny diagIsError else ofGraph)
           let reads e =
             any (p => isSome (hmGet p broken)) (loadedBy graph e.enPath)
-          let spared = filter (not << reads) joint.jnMembers
-          if left == 0 || length spared == length joint.jnMembers then
+          let (readers, spared) = partition reads joint.jnMembers
+          let next =
+            if not (isEmpty ofGraph) && length readers > length spared then
+              readers
+            else
+              spared
+          if left == 0 || length next == length joint.jnMembers then
             None
           else
-            go (left - 1) spared
+            go (left - 1) next
 
 -- How many files a joint load of [members] reads.
 loadedTogether : Graph -> List Entry -> Int
@@ -1216,13 +1225,13 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DTypeSig false "jointKey" (TyFun (TyCon "Joint") (TyCon "String")))
 (DFunDef false "jointKey" ((PVar "joint")) (EBinOp "++" (EBinOp "++" (ELit (LString "joint\t")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "enPath"))) (EFieldAccess (EVar "joint") "jnMembers"))))) (ELit (LString ""))))
 (DTypeSig false "checkJoint" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Joint") (TyEffect ("IO") None (TyCon "Checked"))))))))
-(DFunDef false "checkJoint" ((PVar "toolchain") (PVar "snap") (PVar "parses") (PVar "textAt") (PVar "joint")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "toolchain")) (EVar "snap")) (EVar "parses")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "joint") "jnPath") (EFieldAccess (EVar "joint") "jnText")))) (EVar "textAt")) (EFieldAccess (EVar "joint") "jnPath"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoLet false false (PVar "read") (EApp (EVar "setOf") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own")))) (DoLet false false (PVar "ofGraph") (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EBinOp "&&" (EApp (EVar "diagIsError") (EVar "d")) (EBinOp "||" (EBinOp "==" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")) (EApp (EVar "isGraphVerdict") (EVar "d")))))) (EVar "ds")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "ckLoaded" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "checked") "ckLoaded") (EApp (EVar "not") (EVar "ofGraph"))) (EApp (EApp (EVar "all") (ELam ((PVar "e")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "e") "enPath")) (EVar "read"))))) (EFieldAccess (EVar "joint") "jnMembers")))) (fa "ckFound" (EVar "own")))))))
+(DFunDef false "checkJoint" ((PVar "toolchain") (PVar "snap") (PVar "parses") (PVar "textAt") (PVar "joint")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "toolchain")) (EVar "snap")) (EVar "parses")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "joint") "jnPath") (EFieldAccess (EVar "joint") "jnText")))) (EVar "textAt")) (EFieldAccess (EVar "joint") "jnPath"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoLet false false (PVar "read") (EApp (EVar "setOf") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own")))) (DoLet false false (PVar "ofGraph") (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")) (EApp (EVar "diagIsError") (EVar "d"))) (EApp (EVar "isGraphVerdict") (EVar "d"))))) (EVar "ds")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "ckLoaded" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "checked") "ckLoaded") (EApp (EVar "not") (EVar "ofGraph"))) (EApp (EApp (EVar "all") (ELam ((PVar "e")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "e") "enPath")) (EVar "read"))))) (EFieldAccess (EVar "joint") "jnMembers")))) (fa "ckFound" (EVar "own")))))))
 (DTypeSig false "graphVerdicts" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "graphVerdicts" () (EListLit (ELit (LString "T-FFI-SYMBOL-SIGNATURE"))))
+(DFunDef false "graphVerdicts" () (EListLit (ELit (LString "T-CONFLICTING-IMPL")) (ELit (LString "T-FFI-SYMBOL-SIGNATURE"))))
 (DTypeSig false "isGraphVerdict" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isGraphVerdict" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "diagIdText") (EVar "code"))))) (EVar "graphVerdicts")))
+(DFunDef false "isGraphVerdict" ((PAs "d" (PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild))) (EBinOp "&&" (EApp (EVar "diagIsError") (EVar "d")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "diagIdText") (EVar "code"))))) (EVar "graphVerdicts"))))
 (DTypeSig false "jointChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Graph") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "Joint") (TyEffect ("IO") None (TyCon "Checked"))) (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "Joint") (TyCon "Checked")))))))))))
-(DFunDef false "jointChecked" ((PVar "snap") (PVar "graph") (PVar "limit") (PVar "profile") (PVar "check") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "among")) (EMatch (EApp (EApp (EApp (EApp (EVar "jointOf") (EVar "snap")) (EVar "graph")) (EVar "limit")) (EVar "among")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "joint")) () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (EVar "joint"))) (DoExpr (EIf (EFieldAccess (EVar "found") "ckLoaded") (EApp (EVar "Some") (ETuple (EVar "joint") (EVar "found"))) (EBlock (DoLet false false (PVar "broken") (EApp (EVar "setOf") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EApp (EVar "any") (EVar "diagIsError")) (EVar "ds")))) (EFieldAccess (EVar "found") "ckFound"))))) (DoLet false true (PVar "reads") (ELam ((PVar "e")) (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "p")) (EVar "broken"))))) (EApp (EApp (EVar "loadedBy") (EVar "graph")) (EFieldAccess (EVar "e") "enPath"))))) (DoLet false false (PVar "spared") (EApp (EApp (EVar "filter") (EBinOp "<<" (EVar "not") (EVar "reads"))) (EFieldAccess (EVar "joint") "jnMembers"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "left") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "length") (EVar "spared")) (EApp (EVar "length") (EFieldAccess (EVar "joint") "jnMembers")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "spared"))))))))))))) (EMatch (EVar "profile") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "jointRetries")) (EVar "entries"))))))
+(DFunDef false "jointChecked" ((PVar "snap") (PVar "graph") (PVar "limit") (PVar "profile") (PVar "check") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "among")) (EMatch (EApp (EApp (EApp (EApp (EVar "jointOf") (EVar "snap")) (EVar "graph")) (EVar "limit")) (EVar "among")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "joint")) () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (EVar "joint"))) (DoExpr (EIf (EFieldAccess (EVar "found") "ckLoaded") (EApp (EVar "Some") (ETuple (EVar "joint") (EVar "found"))) (EBlock (DoLet false true (PVar "withAny") (ELam ((PVar "isBad")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EApp (EVar "any") (EVar "isBad")) (EVar "ds")))) (EFieldAccess (EVar "found") "ckFound"))))) (DoLet false false (PVar "ofGraph") (EApp (EVar "withAny") (EVar "isGraphVerdict"))) (DoLet false false (PVar "broken") (EApp (EVar "setOf") (EIf (EApp (EVar "isEmpty") (EVar "ofGraph")) (EApp (EVar "withAny") (EVar "diagIsError")) (EVar "ofGraph")))) (DoLet false true (PVar "reads") (ELam ((PVar "e")) (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "p")) (EVar "broken"))))) (EApp (EApp (EVar "loadedBy") (EVar "graph")) (EFieldAccess (EVar "e") "enPath"))))) (DoLet false false (PTuple (PVar "readers") (PVar "spared")) (EApp (EApp (EVar "partition") (EVar "reads")) (EFieldAccess (EVar "joint") "jnMembers"))) (DoLet false false (PVar "next") (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "ofGraph"))) (EBinOp ">" (EApp (EVar "length") (EVar "readers")) (EApp (EVar "length") (EVar "spared")))) (EVar "readers") (EVar "spared"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "left") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "length") (EVar "next")) (EApp (EVar "length") (EFieldAccess (EVar "joint") "jnMembers")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "next"))))))))))))) (EMatch (EVar "profile") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "jointRetries")) (EVar "entries"))))))
 (DTypeSig false "loadedTogether" (TyFun (TyCon "Graph") (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyCon "Int"))))
 (DFunDef false "loadedTogether" (PWild (PList)) (ELit (LInt 0)))
 (DFunDef false "loadedTogether" ((PVar "graph") (PVar "members")) (EApp (EFieldAccess (EVar "graph") "grWeight") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "enPath"))) (EVar "members"))))
@@ -1351,13 +1360,13 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DTypeSig false "jointKey" (TyFun (TyCon "Joint") (TyCon "String")))
 (DFunDef false "jointKey" ((PVar "joint")) (EBinOp "++" (EBinOp "++" (ELit (LString "joint\t")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "enPath"))) (EFieldAccess (EVar "joint") "jnMembers"))))) (ELit (LString ""))))
 (DTypeSig false "checkJoint" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "Joint") (TyEffect ("IO") None (TyCon "Checked"))))))))
-(DFunDef false "checkJoint" ((PVar "toolchain") (PVar "snap") (PVar "parses") (PVar "textAt") (PVar "joint")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "toolchain")) (EVar "snap")) (EVar "parses")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "joint") "jnPath") (EFieldAccess (EVar "joint") "jnText")))) (EVar "textAt")) (EFieldAccess (EVar "joint") "jnPath"))) (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoLet false false (PVar "read") (EApp (EVar "setOf") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own")))) (DoLet false false (PVar "ofGraph") (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EBinOp "&&" (EApp (EVar "diagIsError") (EVar "d")) (EBinOp "||" (EBinOp "==" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")) (EApp (EVar "isGraphVerdict") (EVar "d")))))) (EVar "ds")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "ckLoaded" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "checked") "ckLoaded") (EApp (EVar "not") (EVar "ofGraph"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "e")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "e") "enPath")) (EVar "read"))))) (EFieldAccess (EVar "joint") "jnMembers")))) (fa "ckFound" (EVar "own")))))))
+(DFunDef false "checkJoint" ((PVar "toolchain") (PVar "snap") (PVar "parses") (PVar "textAt") (PVar "joint")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "toolchain")) (EVar "snap")) (EVar "parses")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "joint") "jnPath") (EFieldAccess (EVar "joint") "jnText")))) (EVar "textAt")) (EFieldAccess (EVar "joint") "jnPath"))) (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoLet false false (PVar "read") (EApp (EVar "setOf") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own")))) (DoLet false false (PVar "ofGraph") (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "path") (EFieldAccess (EVar "joint") "jnPath")) (EApp (EVar "diagIsError") (EVar "d"))) (EApp (EVar "isGraphVerdict") (EVar "d"))))) (EVar "ds")))) (EFieldAccess (EVar "checked") "ckFound"))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "ckLoaded" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "checked") "ckLoaded") (EApp (EVar "not") (EVar "ofGraph"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "e")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "e") "enPath")) (EVar "read"))))) (EFieldAccess (EVar "joint") "jnMembers")))) (fa "ckFound" (EVar "own")))))))
 (DTypeSig false "graphVerdicts" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "graphVerdicts" () (EListLit (ELit (LString "T-FFI-SYMBOL-SIGNATURE"))))
+(DFunDef false "graphVerdicts" () (EListLit (ELit (LString "T-CONFLICTING-IMPL")) (ELit (LString "T-FFI-SYMBOL-SIGNATURE"))))
 (DTypeSig false "isGraphVerdict" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isGraphVerdict" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "diagIdText") (EVar "code"))))) (EVar "graphVerdicts")))
+(DFunDef false "isGraphVerdict" ((PAs "d" (PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild))) (EBinOp "&&" (EApp (EVar "diagIsError") (EVar "d")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "diagIdText") (EVar "code"))))) (EVar "graphVerdicts"))))
 (DTypeSig false "jointChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Graph") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "Joint") (TyEffect ("IO") None (TyCon "Checked"))) (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "Joint") (TyCon "Checked")))))))))))
-(DFunDef false "jointChecked" ((PVar "snap") (PVar "graph") (PVar "limit") (PVar "profile") (PVar "check") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "among")) (EMatch (EApp (EApp (EApp (EApp (EVar "jointOf") (EVar "snap")) (EVar "graph")) (EVar "limit")) (EVar "among")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "joint")) () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (EVar "joint"))) (DoExpr (EIf (EFieldAccess (EVar "found") "ckLoaded") (EApp (EVar "Some") (ETuple (EVar "joint") (EVar "found"))) (EBlock (DoLet false false (PVar "broken") (EApp (EVar "setOf") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EApp (EDictApp "any") (EVar "diagIsError")) (EVar "ds")))) (EFieldAccess (EVar "found") "ckFound"))))) (DoLet false true (PVar "reads") (ELam ((PVar "e")) (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "p")) (EVar "broken"))))) (EApp (EApp (EVar "loadedBy") (EVar "graph")) (EFieldAccess (EVar "e") "enPath"))))) (DoLet false false (PVar "spared") (EApp (EApp (EMethodRef "filter") (EBinOp "<<" (EVar "not") (EVar "reads"))) (EFieldAccess (EVar "joint") "jnMembers"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "left") (ELit (LInt 0))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "spared")) (EApp (EMethodRef "length") (EFieldAccess (EVar "joint") "jnMembers")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "spared"))))))))))))) (EMatch (EVar "profile") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "jointRetries")) (EVar "entries"))))))
+(DFunDef false "jointChecked" ((PVar "snap") (PVar "graph") (PVar "limit") (PVar "profile") (PVar "check") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "among")) (EMatch (EApp (EApp (EApp (EApp (EVar "jointOf") (EVar "snap")) (EVar "graph")) (EVar "limit")) (EVar "among")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "joint")) () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (EVar "joint"))) (DoExpr (EIf (EFieldAccess (EVar "found") "ckLoaded") (EApp (EVar "Some") (ETuple (EVar "joint") (EVar "found"))) (EBlock (DoLet false true (PVar "withAny") (ELam ((PVar "isBad")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EApp (EDictApp "any") (EVar "isBad")) (EVar "ds")))) (EFieldAccess (EVar "found") "ckFound"))))) (DoLet false false (PVar "ofGraph") (EApp (EVar "withAny") (EVar "isGraphVerdict"))) (DoLet false false (PVar "broken") (EApp (EVar "setOf") (EIf (EApp (EMethodRef "isEmpty") (EVar "ofGraph")) (EApp (EVar "withAny") (EVar "diagIsError")) (EVar "ofGraph")))) (DoLet false true (PVar "reads") (ELam ((PVar "e")) (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "p")) (EVar "broken"))))) (EApp (EApp (EVar "loadedBy") (EVar "graph")) (EFieldAccess (EVar "e") "enPath"))))) (DoLet false false (PTuple (PVar "readers") (PVar "spared")) (EApp (EApp (EVar "partition") (EVar "reads")) (EFieldAccess (EVar "joint") "jnMembers"))) (DoLet false false (PVar "next") (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "ofGraph"))) (EBinOp ">" (EApp (EMethodRef "length") (EVar "readers")) (EApp (EMethodRef "length") (EVar "spared")))) (EVar "readers") (EVar "spared"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "left") (ELit (LInt 0))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "next")) (EApp (EMethodRef "length") (EFieldAccess (EVar "joint") "jnMembers")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EVar "next"))))))))))))) (EMatch (EVar "profile") (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "jointRetries")) (EVar "entries"))))))
 (DTypeSig false "loadedTogether" (TyFun (TyCon "Graph") (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyCon "Int"))))
 (DFunDef false "loadedTogether" (PWild (PList)) (ELit (LInt 0)))
 (DFunDef false "loadedTogether" ((PVar "graph") (PVar "members")) (EApp (EFieldAccess (EVar "graph") "grWeight") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "enPath"))) (EVar "members"))))

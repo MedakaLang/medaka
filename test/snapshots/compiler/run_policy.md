@@ -1,5 +1,5 @@
 # META
-source_lines=950
+source_lines=1001
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -56,6 +56,7 @@ import types.target_profile.{hostLabels}
 import support.display_text.{displayText}
 import support.char.{isHexDigit}
 import support.manifest.{tomlQuoted}
+import support.path.{canonicalOrSelf}
 import support.util.{typoWithin, lookupAssoc, endsWith, contains}
 import map as M
 
@@ -663,6 +664,56 @@ startedDirRemarks policy =
     ]
     _ => []
 
+{- | `startedDirRemarks` for an exact `FileRead` element that is a link, or has one
+   on its way: the kernel's rule is that of the place it leads to, so that place is
+   compared with the write elements.  [absolute] is as for `policyRemarks`. -}
+export
+ledReadRemarks : (String -> String) -> RunPolicy -> <FileRead> List String
+ledReadRemarks absolute policy =
+  let elements label = optionOr [] (grantedPaths label policy)
+  let writes = elements "FileWrite"
+  let isPlain read =
+    not (endsWith "*" read) && not (any (pathWithin read) writes)
+  let replaced read =
+    let place = ledTo linksFollowed (absolute read)
+    map
+      (write => (read, place, write))
+      (find (write => pathWithin place (placed (absolute write))) writes)
+  let found =
+    if isSome (lookupAssoc "Exec" policy.grants) then
+      filterMap replaced (filter isPlain (elements "FileRead"))
+    else
+      []
+  match found
+    [] => []
+    (read, place, write) :: _ => [
+      "`FileRead` \{tomlQuoted read} leads to \{tomlQuoted place}, and `FileWrite` \{tomlQuoted write} lets the run put another file there: the kernel holds a started program to the directory of that file, so it can read every file there; read what the run rewrites from a directory of its own",
+    ]
+
+-- Where the absolute path [path] leads: the file it is, or, when it is a link to
+-- nothing, the place the link points at, through [left] links at most.
+ledTo : Int -> String -> <FileRead> String
+ledTo left path = match canonicalizePath path
+  Ok real => real
+  Err _ =>
+    let here = placed path
+    match readLink here
+      Ok target if left > 0 =>
+        ledTo (left - 1) (absoluteIn (parentDir here) target)
+      _ => here
+
+linksFollowed : Int
+linksFollowed = 40
+
+-- [path] with its directory as the system resolves it, and its last part, a name or
+-- a pattern, as it is.
+placed : String -> <FileRead> String
+placed path =
+  let dir = parentDir path
+  let real = if dir == "" then "" else canonicalOrSelf dir
+  let base = afterPrefix (stringLength dir + 1) path
+  if real == "/" then "/\{base}" else "\{real}/\{base}"
+
 -- An exact `FileWrite` element beside any `Exec` grant: the element bounds what
 -- the program writes, and the kernel holds a program it starts to the
 -- directory, since it has no rule for one name that may not be there yet.
@@ -969,6 +1020,7 @@ hostRemark pattern =
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "typoWithin" false) (mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1086,6 +1138,14 @@ hostRemark pattern =
 (DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy"))) (arm (PTuple (PCon "None") (PCon "Some" (PCons PWild PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
 (DTypeSig false "startedDirRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "startedDirRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EApp (EVar "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element")))))) (DoLet false false (PVar "reads") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EVar "exact") (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "writes") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EVar "elements")) (arm (PCon "None") () (EListLit)))) (DoLet false true (PVar "replaced") (ELam ((PVar "read")) (EApp (EApp (EVar "map") (ELam ((PVar "write")) (ETuple (EVar "read") (EVar "write")))) (EApp (EApp (EVar "find") (EApp (EVar "pathWithin") (EVar "read"))) (EVar "writes"))))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EApp (EApp (EVar "filterMap") (EVar "replaced")) (EVar "reads"))) (arm (PTuple (PCon "Some" PWild) (PCons (PTuple (PVar "read") (PVar "write")) PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileRead` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "read")))) (ELit (LString " names one file, and `FileWrite` "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "write")))) (ELit (LString " lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own"))))) (arm PWild () (EListLit))))))
+(DTypeSig true "ledReadRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ledReadRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false true (PVar "elements") (ELam ((PVar "label")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "grantedPaths") (EVar "label")) (EVar "policy"))))) (DoLet false false (PVar "writes") (EApp (EVar "elements") (ELit (LString "FileWrite")))) (DoLet false true (PVar "isPlain") (ELam ((PVar "read")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "read"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EVar "pathWithin") (EVar "read"))) (EVar "writes")))))) (DoLet false true (PVar "replaced") (ELam ((PVar "read")) (EBlock (DoLet false false (PVar "place") (EApp (EApp (EVar "ledTo") (EVar "linksFollowed")) (EApp (EVar "absolute") (EVar "read")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "write")) (ETuple (EVar "read") (EVar "place") (EVar "write")))) (EApp (EApp (EVar "find") (ELam ((PVar "write")) (EApp (EApp (EVar "pathWithin") (EVar "place")) (EApp (EVar "placed") (EApp (EVar "absolute") (EVar "write")))))) (EVar "writes"))))))) (DoLet false false (PVar "found") (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants"))) (EApp (EApp (EVar "filterMap") (EVar "replaced")) (EApp (EApp (EVar "filter") (EVar "isPlain")) (EApp (EVar "elements") (ELit (LString "FileRead"))))) (EListLit))) (DoExpr (EMatch (EVar "found") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "read") (PVar "place") (PVar "write")) PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileRead` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "read")))) (ELit (LString " leads to "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "place")))) (ELit (LString ", and `FileWrite` "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "write")))) (ELit (LString " lets the run put another file there: the kernel holds a started program to the directory of that file, so it can read every file there; read what the run rewrites from a directory of its own")))))))))
+(DTypeSig false "ledTo" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String")))))
+(DFunDef false "ledTo" ((PVar "left") (PVar "path")) (EMatch (EApp (EVar "canonicalizePath") (EVar "path")) (arm (PCon "Ok" (PVar "real")) () (EVar "real")) (arm (PCon "Err" PWild) () (EBlock (DoLet false false (PVar "here") (EApp (EVar "placed") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "here")) (arm (PCon "Ok" (PVar "target")) ((GBool (EBinOp ">" (EVar "left") (ELit (LInt 0))))) (EApp (EApp (EVar "ledTo") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "here"))) (EVar "target")))) (arm PWild () (EVar "here"))))))))
+(DTypeSig false "linksFollowed" (TyCon "Int"))
+(DFunDef false "linksFollowed" () (ELit (LInt 40)))
+(DTypeSig false "placed" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "placed" ((PVar "path")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "path"))) (DoLet false false (PVar "real") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (DoLet false false (PVar "base") (EApp (EApp (EVar "afterPrefix") (EBinOp "+" (EApp (EVar "stringLength") (EVar "dir")) (ELit (LInt 1)))) (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "real") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "")))))))
 (DTypeSig false "startedWriteRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "startedWriteRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EVar "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element"))))) (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EVar "exact")) (arm (PTuple (PCon "Some" PWild) (PCons (PVar "element") PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "element")))) (ELit (LString " names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own"))))) (arm PWild () (EListLit))))))
 (DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -1165,6 +1225,7 @@ hostRemark pattern =
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "typoWithin" false) (mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1282,6 +1343,14 @@ hostRemark pattern =
 (DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy"))) (arm (PTuple (PCon "None") (PCon "Some" (PCons PWild PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
 (DTypeSig false "startedDirRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "startedDirRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EApp (EMethodRef "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element")))))) (DoLet false false (PVar "reads") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EVar "exact") (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "writes") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EVar "elements")) (arm (PCon "None") () (EListLit)))) (DoLet false true (PVar "replaced") (ELam ((PVar "read")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "write")) (ETuple (EVar "read") (EVar "write")))) (EApp (EApp (EDictApp "find") (EApp (EVar "pathWithin") (EVar "read"))) (EVar "writes"))))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EApp (EApp (EMethodRef "filterMap") (EVar "replaced")) (EVar "reads"))) (arm (PTuple (PCon "Some" PWild) (PCons (PTuple (PVar "read") (PVar "write")) PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileRead` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "read")))) (ELit (LString " names one file, and `FileWrite` "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "write")))) (ELit (LString " lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own"))))) (arm PWild () (EListLit))))))
+(DTypeSig true "ledReadRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ledReadRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false true (PVar "elements") (ELam ((PVar "label")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "grantedPaths") (EVar "label")) (EVar "policy"))))) (DoLet false false (PVar "writes") (EApp (EVar "elements") (ELit (LString "FileWrite")))) (DoLet false true (PVar "isPlain") (ELam ((PVar "read")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "read"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EVar "pathWithin") (EVar "read"))) (EVar "writes")))))) (DoLet false true (PVar "replaced") (ELam ((PVar "read")) (EBlock (DoLet false false (PVar "place") (EApp (EApp (EVar "ledTo") (EVar "linksFollowed")) (EApp (EVar "absolute") (EVar "read")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "write")) (ETuple (EVar "read") (EVar "place") (EVar "write")))) (EApp (EApp (EDictApp "find") (ELam ((PVar "write")) (EApp (EApp (EVar "pathWithin") (EVar "place")) (EApp (EVar "placed") (EApp (EVar "absolute") (EVar "write")))))) (EVar "writes"))))))) (DoLet false false (PVar "found") (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants"))) (EApp (EApp (EMethodRef "filterMap") (EVar "replaced")) (EApp (EApp (EMethodRef "filter") (EVar "isPlain")) (EApp (EVar "elements") (ELit (LString "FileRead"))))) (EListLit))) (DoExpr (EMatch (EVar "found") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "read") (PVar "place") (PVar "write")) PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileRead` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "read")))) (ELit (LString " leads to "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "place")))) (ELit (LString ", and `FileWrite` "))) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "write")))) (ELit (LString " lets the run put another file there: the kernel holds a started program to the directory of that file, so it can read every file there; read what the run rewrites from a directory of its own")))))))))
+(DTypeSig false "ledTo" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String")))))
+(DFunDef false "ledTo" ((PVar "left") (PVar "path")) (EMatch (EApp (EVar "canonicalizePath") (EVar "path")) (arm (PCon "Ok" (PVar "real")) () (EVar "real")) (arm (PCon "Err" PWild) () (EBlock (DoLet false false (PVar "here") (EApp (EVar "placed") (EVar "path"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "here")) (arm (PCon "Ok" (PVar "target")) ((GBool (EBinOp ">" (EVar "left") (ELit (LInt 0))))) (EApp (EApp (EVar "ledTo") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "here"))) (EVar "target")))) (arm PWild () (EVar "here"))))))))
+(DTypeSig false "linksFollowed" (TyCon "Int"))
+(DFunDef false "linksFollowed" () (ELit (LInt 40)))
+(DTypeSig false "placed" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "placed" ((PVar "path")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "path"))) (DoLet false false (PVar "real") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (DoLet false false (PVar "base") (EApp (EApp (EVar "afterPrefix") (EBinOp "+" (EApp (EVar "stringLength") (EVar "dir")) (ELit (LInt 1)))) (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "real") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "")))))))
 (DTypeSig false "startedWriteRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "startedWriteRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EMethodRef "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element"))))) (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EVar "exact")) (arm (PTuple (PCon "Some" PWild) (PCons (PVar "element") PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` ")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "element")))) (ELit (LString " names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own"))))) (arm PWild () (EListLit))))))
 (DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

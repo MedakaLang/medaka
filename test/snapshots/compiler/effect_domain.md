@@ -1,5 +1,5 @@
 # META
-source_lines=1326
+source_lines=1334
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -736,6 +736,14 @@ isSubTop (PSet None) = True
 isSubTop (PProduct ax) = allList (a => isSubTop (snd a)) ax
 isSubTop PUnit = True
 isSubTop _ = False
+
+-- Whether [p] is the pattern `*`.  It holds every text but the empty one, which is the
+-- domain's top (`canonParam`), so it lies below the top in every order.
+export
+isStarPattern : Param -> Bool
+isStarPattern (PPrefix (Some "*") | PPath (Some "*") | PProgram (Some "*")) =
+  True
+isStarPattern _ = False
 
 export
 setCardCap : Int
@@ -1543,6 +1551,9 @@ retagParam _ p = p
 (DFunDef false "isSubTop" ((PCon "PProduct" (PVar "ax"))) (EApp (EApp (EVar "allList") (ELam ((PVar "a")) (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "a"))))) (EVar "ax")))
 (DFunDef false "isSubTop" ((PCon "PUnit")) (EVar "True"))
 (DFunDef false "isSubTop" (PWild) (EVar "False"))
+(DTypeSig true "isStarPattern" (TyFun (TyCon "Param") (TyCon "Bool")))
+(DFunDef false "isStarPattern" ((POr (PCon "PPrefix" (PCon "Some" (PLit (LString "*")))) (PCon "PPath" (PCon "Some" (PLit (LString "*")))) (PCon "PProgram" (PCon "Some" (PLit (LString "*")))))) (EVar "True"))
+(DFunDef false "isStarPattern" (PWild) (EVar "False"))
 (DTypeSig true "setCardCap" (TyCon "Int"))
 (DFunDef false "setCardCap" () (ELit (LInt 16)))
 (DTypeSig false "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1958,6 +1969,9 @@ retagParam _ p = p
 (DFunDef false "isSubTop" ((PCon "PProduct" (PVar "ax"))) (EApp (EApp (EVar "allList") (ELam ((PVar "a")) (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "a"))))) (EVar "ax")))
 (DFunDef false "isSubTop" ((PCon "PUnit")) (EVar "True"))
 (DFunDef false "isSubTop" (PWild) (EVar "False"))
+(DTypeSig true "isStarPattern" (TyFun (TyCon "Param") (TyCon "Bool")))
+(DFunDef false "isStarPattern" ((POr (PCon "PPrefix" (PCon "Some" (PLit (LString "*")))) (PCon "PPath" (PCon "Some" (PLit (LString "*")))) (PCon "PProgram" (PCon "Some" (PLit (LString "*")))))) (EVar "True"))
+(DFunDef false "isStarPattern" (PWild) (EVar "False"))
 (DTypeSig true "setCardCap" (TyCon "Int"))
 (DFunDef false "setCardCap" () (ELit (LInt 16)))
 (DTypeSig false "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))

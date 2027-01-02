@@ -28,13 +28,13 @@ cohCandidates : CohEntry -> Map String CohFile -> List CohEntry
 cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohEntryOf : (Int, CohImpl) -> CohEntry
 cohFileFor : String -> Map String CohFile -> CohFile
+cohFound : CohImpl -> String -> CohFinding
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
 cohHardInScope : CohSweep -> String -> String -> Bool
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
 cohHeadOf : List Mono -> Option String
 cohImplIface : CohImpl -> IfaceRef
 cohImplIfaceName : CohImpl -> String
-cohImplLoc : CohImpl -> Option Loc
 cohImplOfRow : ModuleCtx -> ImplRow -> CohImpl
 cohIncomparableMsg : String -> List Mono -> List Mono -> String -> String -> String
 cohIndexDrop : CohEntry -> Map String CohFile -> Map String CohFile
@@ -48,8 +48,8 @@ cohMutuallySubsumes : List Mono -> List Mono -> Bool
 cohPairsPrelude : String -> String -> Bool
 cohPreludeOrd : Int
 cohPreludeRows : ImplEnv -> List ImplRow
-cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
-cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohPushHard : ModuleCtx -> Option CohFinding -> Unit
+cohPushSoft : ModuleCtx -> Option CohFinding -> Unit
 cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
 cohRefile : (List CohEntry -> List CohEntry) -> CohEntry -> Map String CohFile -> Map String CohFile
 cohRowsOf : ImplEnv -> List ImplRow
@@ -70,8 +70,8 @@ defaultSurvivorMap : List (String, Mono) -> List (Int, Mono) -> List (String, Mo
 derivedImplDeclLoc : Map String Loc -> List Ty -> Option Loc
 derivingTypeLoc : Decl -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
-globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
-graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option CohFinding, Option CohFinding)
+graphCoherenceConflict : ModuleCtx -> (Option CohFinding, Option CohFinding)
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : Map String Unit -> Map String HeadVarRoot -> (String, HeadVarRoot) -> Bool
 headVarRootKey : HeadVarRoot -> String

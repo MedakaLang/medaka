@@ -1,5 +1,5 @@
 # META
-source_lines=241
+source_lines=262
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka test`: its flags read into `TestOptions`, and the forms of its target: one
@@ -25,14 +25,17 @@ import driver.front_gate.{entryParseErrorText}
 import driver.run_envelope.{pendingEnvelopeExtras}
 import json.{Json(..), render}
 import eval.abort.{runJsonMode}
-import tools.test_cmd.{runTestGradedReport, runTestOne}
+import tools.test_cmd.{runTestGradedReport, runTestOne, unheldNote}
+import driver.profile_select.{carryManifestProfile}
+import types.target_profile.{profileName, selectedProfile}
+import list.{unique}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
 }
 import tools.test_options.{
   testArgSpec, parseTestEngines, parseTestCasesFlag, parseTestIntFlag,
   parseTestQuiet, parseTestTimeoutFlag, adoptTestPolicy, enginesRootFault,
-  PhaseScope(..), TestOptions(..), TestRequest(..)
+  PhaseScope(..), Report(..), TestOptions(..), TestRequest(..)
 }
 import tools.test_gate.{TestReportError(..)}
 import tools.test_report.{GradedReport}
@@ -228,10 +231,28 @@ runTestManyTargets request targets =
       let stdlibDir = root ++ "/stdlib"
       let rosterOk = checkTestMdkRoster targets unentered files
       reportSupervisedTrees stdlibDir rtPath corePath
+      if request.rqReport == EveryRow then
+        each (ePutStrLn << unheldNote) (profilesOf stdlibDir targets)
       let walk = testFilesGo request stdlibDir files
       if walk.walkFailed || not rosterOk then
         if walk.walkSeed then printTestSeedLine ()
         stageExit 1
+
+-- The target profiles of the projects [targets] are in, each once.  None is left
+-- selected: each child selects its own file's.
+profilesOf : String -> List String -> <IO> List String
+profilesOf stdlibDir targets =
+  let profileAt target =
+    bestEffort
+      "the child that tests a file reports its manifest"
+      (carryManifestProfile stdlibDir (if isOk (listDir target) then
+        "\{target}/main.mdk"
+      else
+        target))
+    let found = map profileName !selectedProfile
+    selectedProfile := None
+    found
+  unique (filterMap profileAt targets)
 
 -- The trees' verdict for a `test` run that hands every file to a child process:
 -- the children hold the trees and a passing child's stderr is not shown, so this
@@ -261,9 +282,12 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false) (mem "unheldNote" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
+(DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
-(DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "parseTestTimeoutFlag" false) (mem "adoptTestPolicy" false) (mem "enginesRootFault" false) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "TestRequest" true))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "parseTestTimeoutFlag" false) (mem "adoptTestPolicy" false) (mem "enginesRootFault" false) (mem "PhaseScope" true) (mem "Report" true) (mem "TestOptions" true) (mem "TestRequest" true))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
@@ -294,7 +318,9 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DTypeSig false "testSourceOrRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "String"))))))
 (DFunDef false "testSourceOrRefusal" ((PVar "stdlibDir") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "TestSetupError")) (EApp (EApp (EVar "readKeptTarget") (ELit (LString "test"))) (EVar "path")))) (ELam ((PVar "source")) (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EApp (EApp (EApp (EVar "entryParseErrorText") (EVar "stdlibDir")) (EVar "source")) (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "source")))))))
 (DTypeSig false "runTestManyTargets" (TyFun (TyCon "TestRequest") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runTestManyTargets" ((PVar "request") (PVar "targets")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "target")) (EApp (EApp (EVar "expandTestTarget") (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "target")))) (EVar "target")))) (EVar "targets"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (EVar "fst")) (EVar "expanded"))) (DoLet false false (PVar "unentered") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "expanded"))) (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EApp (EVar "toList") (EApp (EApp (EVar "unenteredNote") (EVar "files")) (EVar "unentered"))))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "targets")) (EVar "unentered")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "testFilesGo") (EVar "request")) (EVar "stdlibDir")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DFunDef false "runTestManyTargets" ((PVar "request") (PVar "targets")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "target")) (EApp (EApp (EVar "expandTestTarget") (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "target")))) (EVar "target")))) (EVar "targets"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (EVar "fst")) (EVar "expanded"))) (DoLet false false (PVar "unentered") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "expanded"))) (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EApp (EVar "toList") (EApp (EApp (EVar "unenteredNote") (EVar "files")) (EVar "unentered"))))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "targets")) (EVar "unentered")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "request") "rqReport") (EVar "EveryRow")) (EApp (EApp (EVar "each") (EBinOp "<<" (EVar "ePutStrLn") (EVar "unheldNote"))) (EApp (EApp (EVar "profilesOf") (EVar "stdlibDir")) (EVar "targets"))) (ELit LUnit))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "testFilesGo") (EVar "request")) (EVar "stdlibDir")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DTypeSig false "profilesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "profilesOf" ((PVar "stdlibDir") (PVar "targets")) (EBlock (DoLet false true (PVar "profileAt") (ELam ((PVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child that tests a file reports its manifest"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EIf (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "target"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "/main.mdk"))) (EVar "target"))))) (DoLet false false (PVar "found") (EApp (EApp (EVar "map") (EVar "profileName")) (EUnOp "!" (EVar "selectedProfile")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EVar "found"))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "filterMap") (EVar "profileAt")) (EVar "targets"))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))
 # MARK
@@ -315,9 +341,12 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false) (mem "unheldNote" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
+(DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
-(DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "parseTestTimeoutFlag" false) (mem "adoptTestPolicy" false) (mem "enginesRootFault" false) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "TestRequest" true))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "parseTestTimeoutFlag" false) (mem "adoptTestPolicy" false) (mem "enginesRootFault" false) (mem "PhaseScope" true) (mem "Report" true) (mem "TestOptions" true) (mem "TestRequest" true))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
@@ -348,6 +377,8 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DTypeSig false "testSourceOrRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "String"))))))
 (DFunDef false "testSourceOrRefusal" ((PVar "stdlibDir") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "TestSetupError")) (EApp (EApp (EVar "readKeptTarget") (ELit (LString "test"))) (EVar "path")))) (ELam ((PVar "source")) (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EApp (EApp (EApp (EVar "entryParseErrorText") (EVar "stdlibDir")) (EVar "source")) (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (EVar "e"))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "source")))))))
 (DTypeSig false "runTestManyTargets" (TyFun (TyCon "TestRequest") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "runTestManyTargets" ((PVar "request") (PVar "targets")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "target")) (EApp (EApp (EVar "expandTestTarget") (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "target")))) (EVar "target")))) (EVar "targets"))) (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (EVar "fst")) (EVar "expanded"))) (DoLet false false (PVar "unentered") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "expanded"))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "ePutStrLn")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "unenteredNote") (EVar "files")) (EVar "unentered"))))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "targets")) (EVar "unentered")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "testFilesGo") (EVar "request")) (EVar "stdlibDir")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DFunDef false "runTestManyTargets" ((PVar "request") (PVar "targets")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "target")) (EApp (EApp (EVar "expandTestTarget") (EApp (EVar "isSome") (EApp (EVar "findProjectRoot") (EVar "target")))) (EVar "target")))) (EVar "targets"))) (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (EVar "fst")) (EVar "expanded"))) (DoLet false false (PVar "unentered") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "expanded"))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "ePutStrLn")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "unenteredNote") (EVar "files")) (EVar "unentered"))))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "targets")) (EVar "unentered")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "request") "rqReport") (EVar "EveryRow")) (EApp (EApp (EDictApp "each") (EBinOp "<<" (EVar "ePutStrLn") (EVar "unheldNote"))) (EApp (EApp (EVar "profilesOf") (EVar "stdlibDir")) (EVar "targets"))) (ELit LUnit))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "testFilesGo") (EVar "request")) (EVar "stdlibDir")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DTypeSig false "profilesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "profilesOf" ((PVar "stdlibDir") (PVar "targets")) (EBlock (DoLet false true (PVar "profileAt") (ELam ((PVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child that tests a file reports its manifest"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EIf (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "target"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "/main.mdk"))) (EVar "target"))))) (DoLet false false (PVar "found") (EApp (EApp (EMethodRef "map") (EVar "profileName")) (EUnOp "!" (EVar "selectedProfile")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EVar "found"))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EMethodRef "filterMap") (EVar "profileAt")) (EVar "targets"))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))

@@ -1,5 +1,5 @@
 # META
-source_lines=538
+source_lines=626
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effect_origin: what an effect report says of where its label comes from.
@@ -29,8 +29,8 @@ import frontend.ast.{
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import frontend.desugar.{exprSpanLoc}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
-import support.util.{contains, isNonEmptyL, joinWith}
-import list.{findMap, get, head, partition, unique}
+import support.util.{contains, isNonEmptyL, joinWith, setRefName}
+import list.{drop, findMap, get, head, partition, tail, unique}
 import string.{startsWith}
 import string as S
 
@@ -42,13 +42,13 @@ effectOriginHelps : (String -> Option Scheme) ->
   List TcDiag ->
   List TcDiag
 effectOriginHelps typeOf decls diags =
-  if any (d => isNonEmptyL (labelsReported d)) diags then
+  if any (d => isNonEmptyL (labelsReported d) || losesBound d) diags then
     let scope = Scope {
       scBodies = flatMap declBodies decls,
       scSigned = omFromNames (flatMap signedNames decls) omEmpty,
       scTypeOf = typeOf,
     }
-    map (originHelp scope) diags
+    map (originHelp scope >> literalHelp scope) diags
   else
     diags
 
@@ -104,16 +104,62 @@ originHelp scope (d@(TcDiag code sev (Some loc) msg help fix behind)) =
   match filterMap (sourceOf scope loc alone) labels
     [] => d
     found =>
-      let note = joinWith "; " (map (sentence (length labels)) (bySource found))
+      let sources = map (sentence (length labels)) (bySource found)
+      let stored = option [] (n => [n]) (cellNote scope loc labels)
+      let note = joinWith "; " (sources ++ stored)
       let both = option note (h => "\{h}; \{note}") help
-      TcDiag code sev (Some loc) msg (Some both) fix behind
+      let parts = map (s => s.soPart) found
+      let place = match parts
+        (Some part) :: rest if all (== Some part) rest => part
+        _ => loc
+      TcDiag code sev (Some place) msg (Some both) fix behind
 originHelp _ d = d
 
--- Where the labels [soLabels] come from, as it is printed, and what refuses them there,
--- where the report's own text does not say.
+-- Whether the error [d] says the whole of a label is performed where the place allows some
+-- of it.
+losesBound : TcDiag -> Bool
+losesBound (TcDiag _ _ _ _ _ _ (TcRowLeak leak)) =
+  let allowed = map (e => e.reLabel) leak.rlAllowed
+  any (e => contains e.reLabel allowed) leak.rlPerformed
+losesBound _ = False
+
+-- The refusal of a bound lost at a text written in the call of a local name: a function
+-- type inside another type, or an alias of one, does not keep which argument its row names
+-- (EFFECTS-SEMANTICS §4.1), so the text being written there does not help.
+literalHelp : Scope -> TcDiag -> TcDiag
+literalHelp scope (d@(TcDiag code sev (Some loc) msg (Some help) fix behind))
+  | losesBound d =
+    let called =
+      findMap
+        ((DeclBody _ body) => match pathTo loc body
+          at :: call :: _ if isText (stripLocE at) => localName call
+          _ => None)
+        scope.scBodies
+    match called
+      Some f =>
+        let note =
+          "the text is written in this call, but the type `\{f}` has here does not keep which argument its row names: call a function by the name its signature is written for"
+        TcDiag code sev (Some loc) msg (Some "\{help}; \{note}") fix behind
+      None => d
+literalHelp _ d = d
+
+isText : Expr -> Bool
+isText (ELit (LString _)) = True
+isText _ = False
+
+-- The name a call's function has, where a local binder gives it.
+localName : Expr -> Option String
+localName call =
+  let hd = stripLocE (fst (spine call []))
+  if isNone (globalName hd) then occurrenceName hd else None
+
+-- Where the labels [soLabels] come from, as it is printed, the part of the reported
+-- expression that is, where it is one (`partNaming`), and what refuses them there, where
+-- the report's own text does not say.
 data Source = Source {
   soLabels : List String,
   soFrom : String,
+  soPart : Option Loc,
   soRefusedBy : Option String,
 }
 
@@ -132,9 +178,51 @@ sourceOf scope loc alone label =
           Some Source {
             soLabels = [label],
             soFrom = originName scope label origin,
+            soPart = partNaming origin at,
             soRefusedBy = refusedBy scope alone owner body at calls origin,
           })
     scope.scBodies
+
+-- What to write where the function stored in a cell performs [labels] and the type of the
+-- cell's functions does not have them.
+cellNote : Scope -> Loc -> List String -> Option String
+cellNote scope loc labels = findMap ((DeclBody _ body) => findMap storedIn (drop 1 (pathTo loc body))) scope.scBodies
+  where
+    storedIn call = match spine call []
+      (hd, [cell, value]) if occurrenceName (stripLocE hd) == Some setRefName
+        && isLambda (stripLocE value) =>
+        map
+          (c =>
+            "`\{c}` holds functions whose type does not allow \{if length labels == 1 then "it" else "them"}: write `<\{joinWith ", " labels}>` in that type where `\{c}` is given it")
+          (occurrenceName (stripLocE cell))
+      _ => None
+    isLambda (ELam _ _) = True
+    isLambda _ = False
+
+-- The place of [origin] in [at], where it is an argument of that call or a part of that
+-- literal.  A report of a call read result first, or of a literal's parts once they are
+-- joined, stands at the whole, and the part that brought the label is where to look.
+partNaming : Origin -> Expr -> Option Loc
+partNaming origin at = do
+  place <- origin.orAt
+  parts <- tail (valueParts at)
+  found <- find (sameSpan place) parts
+  Some found
+  where
+    sameSpan (Loc _ l c _ _) (Loc _ l2 c2 _ _) = l == l2 && c == c2
+
+-- The places of the functions, arguments and members [e] is put together from, in source
+-- order.  What a lambda, a block or a branch holds is no part of it.
+valueParts : Expr -> List Loc
+valueParts e = match members (stripLocE e)
+  [] => option [] (at => [at]) (exprSpanLoc e)
+  parts => flatMap valueParts parts
+
+members : Expr -> List Expr
+members (EApp f x) = [f, x]
+members (EListLit es | EArrayLit es | ETuple es) = es
+members (EAnnot e _ | EHeadAnnot e _) = [e]
+members _ = []
 
 -- One source for the labels of [found] that come from one place and are refused by one.
 bySource : List Source -> List Source
@@ -552,12 +640,12 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "head" false) (mem "partition" false) (mem "unique" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "setRefName" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "head" false) (mem "partition" false) (mem "tail" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DUse false (UseAlias ("string") "S"))
 (DTypeSig true "effectOriginHelps" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "effectOriginHelps" ((PVar "typeOf") (PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "labelsReported") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "scope") (ERecordCreate "Scope" ((fa "scBodies" (EApp (EApp (EVar "flatMap") (EVar "declBodies")) (EVar "decls"))) (fa "scSigned" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "signedNames")) (EVar "decls"))) (EVar "omEmpty"))) (fa "scTypeOf" (EVar "typeOf"))))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "originHelp") (EVar "scope"))) (EVar "diags")))) (EVar "diags")))
+(DFunDef false "effectOriginHelps" ((PVar "typeOf") (PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "labelsReported") (EVar "d"))) (EApp (EVar "losesBound") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "scope") (ERecordCreate "Scope" ((fa "scBodies" (EApp (EApp (EVar "flatMap") (EVar "declBodies")) (EVar "decls"))) (fa "scSigned" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "signedNames")) (EVar "decls"))) (EVar "omEmpty"))) (fa "scTypeOf" (EVar "typeOf"))))) (DoExpr (EApp (EApp (EVar "map") (EBinOp ">>" (EApp (EVar "originHelp") (EVar "scope")) (EApp (EVar "literalHelp") (EVar "scope")))) (EVar "diags")))) (EVar "diags")))
 (DData Private "Scope" () ((variant "Scope" (ConNamed (field "scBodies" (TyApp (TyCon "List") (TyCon "DeclBody"))) (field "scSigned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "scTypeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))) ())
 (DTypeSig false "signedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "signedNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "signedNames") (EVar "d")))
@@ -572,11 +660,33 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DFunDef false "namesNoCause" ((POr (PCon "TcAlone") (PCon "TcClash" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild) (PCon "TcAlsoAt" PWild PWild))) (EVar "False"))
 (DData Private "Origin" () ((variant "Origin" (ConNamed (field "orName" (TyCon "String")) (field "orAt" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "orCall" (TyApp (TyCon "Option") (TyCon "Expr")))))) ())
 (DTypeSig false "originHelp" (TyFun (TyCon "Scope") (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
-(DFunDef false "originHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "labelsReported") (EVar "d"))) (DoLet false false (PVar "alone") (EBinOp "&&" (EApp (EVar "isNone") (EVar "help")) (EApp (EVar "namesNoCause") (EVar "behind")))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "sourceOf") (EVar "scope")) (EVar "loc")) (EVar "alone"))) (EVar "labels")) (arm (PList) () (EVar "d")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "joinWith") (ELit (LString "; "))) (EApp (EApp (EVar "map") (EApp (EVar "sentence") (EApp (EVar "length") (EVar "labels")))) (EApp (EVar "bySource") (EVar "found"))))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EVar "note")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "help"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
+(DFunDef false "originHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "labelsReported") (EVar "d"))) (DoLet false false (PVar "alone") (EBinOp "&&" (EApp (EVar "isNone") (EVar "help")) (EApp (EVar "namesNoCause") (EVar "behind")))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "sourceOf") (EVar "scope")) (EVar "loc")) (EVar "alone"))) (EVar "labels")) (arm (PList) () (EVar "d")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "map") (EApp (EVar "sentence") (EApp (EVar "length") (EVar "labels")))) (EApp (EVar "bySource") (EVar "found")))) (DoLet false false (PVar "stored") (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (EVar "n")))) (EApp (EApp (EApp (EVar "cellNote") (EVar "scope")) (EVar "loc")) (EVar "labels")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "joinWith") (ELit (LString "; "))) (EBinOp "++" (EVar "sources") (EVar "stored")))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EVar "note")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "help"))) (DoLet false false (PVar "parts") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "soPart"))) (EVar "found"))) (DoLet false false (PVar "place") (EMatch (EVar "parts") (arm (PCons (PCon "Some" (PVar "part")) (PVar "rest")) ((GBool (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "part"))))) (EVar "rest")))) (EVar "part")) (arm PWild () (EVar "loc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "place"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
 (DFunDef false "originHelp" (PWild (PVar "d")) (EVar "d"))
-(DData Private "Source" () ((variant "Source" (ConNamed (field "soLabels" (TyApp (TyCon "List") (TyCon "String"))) (field "soFrom" (TyCon "String")) (field "soRefusedBy" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig false "losesBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))
+(DFunDef false "losesBound" ((PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcRowLeak" (PVar "leak")))) (EBlock (DoLet false false (PVar "allowed") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "reLabel"))) (EFieldAccess (EVar "leak") "rlAllowed"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "e") "reLabel")) (EVar "allowed")))) (EFieldAccess (EVar "leak") "rlPerformed")))))
+(DFunDef false "losesBound" (PWild) (EVar "False"))
+(DTypeSig false "literalHelp" (TyFun (TyCon "Scope") (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
+(DFunDef false "literalHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PCon "Some" (PVar "help")) (PVar "fix") (PVar "behind")))) (EIf (EApp (EVar "losesBound") (EVar "d")) (EBlock (DoLet false false (PVar "called") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PCons (PVar "at") (PCons (PVar "call") PWild)) ((GBool (EApp (EVar "isText") (EApp (EVar "stripLocE") (EVar "at"))))) (EApp (EVar "localName") (EVar "call"))) (arm PWild () (EVar "None"))))) (EFieldAccess (EVar "scope") "scBodies"))) (DoExpr (EMatch (EVar "called") (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PVar "note") (EBinOp "++" (EBinOp "++" (ELit (LString "the text is written in this call, but the type `")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` has here does not keep which argument its row names: call a function by the name its signature is written for")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "fix")) (EVar "behind"))))) (arm (PCon "None") () (EVar "d"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "literalHelp" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig false "isText" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isText" ((PCon "ELit" (PCon "LString" PWild))) (EVar "True"))
+(DFunDef false "isText" (PWild) (EVar "False"))
+(DTypeSig false "localName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "localName" ((PVar "call")) (EBlock (DoLet false false (PVar "hd") (EApp (EVar "stripLocE") (EApp (EVar "fst") (EApp (EApp (EVar "spine") (EVar "call")) (EListLit))))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EVar "globalName") (EVar "hd"))) (EApp (EVar "occurrenceName") (EVar "hd")) (EVar "None")))))
+(DData Private "Source" () ((variant "Source" (ConNamed (field "soLabels" (TyApp (TyCon "List") (TyCon "String"))) (field "soFrom" (TyCon "String")) (field "soPart" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "soRefusedBy" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "sourceOf" (TyFun (TyCon "Scope") (TyFun (TyCon "Loc") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Source")))))))
-(DFunDef false "sourceOf" ((PVar "scope") (PVar "loc") (PVar "alone") (PVar "label")) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" (PVar "owner") (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") (PVar "calls")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "originOn") (EVar "scope")) (EVar "label")) (EVar "at")) (EVar "calls"))) (ELam ((PVar "origin")) (EIf (EApp (EApp (EApp (EVar "namesItself") (EVar "scope")) (EVar "loc")) (EVar "origin")) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Source" ((fa "soLabels" (EListLit (EVar "label"))) (fa "soFrom" (EApp (EApp (EApp (EVar "originName") (EVar "scope")) (EVar "label")) (EVar "origin"))) (fa "soRefusedBy" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refusedBy") (EVar "scope")) (EVar "alone")) (EVar "owner")) (EVar "body")) (EVar "at")) (EVar "calls")) (EVar "origin"))))))))))))) (EFieldAccess (EVar "scope") "scBodies")))
+(DFunDef false "sourceOf" ((PVar "scope") (PVar "loc") (PVar "alone") (PVar "label")) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" (PVar "owner") (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") (PVar "calls")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "originOn") (EVar "scope")) (EVar "label")) (EVar "at")) (EVar "calls"))) (ELam ((PVar "origin")) (EIf (EApp (EApp (EApp (EVar "namesItself") (EVar "scope")) (EVar "loc")) (EVar "origin")) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Source" ((fa "soLabels" (EListLit (EVar "label"))) (fa "soFrom" (EApp (EApp (EApp (EVar "originName") (EVar "scope")) (EVar "label")) (EVar "origin"))) (fa "soPart" (EApp (EApp (EVar "partNaming") (EVar "origin")) (EVar "at"))) (fa "soRefusedBy" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refusedBy") (EVar "scope")) (EVar "alone")) (EVar "owner")) (EVar "body")) (EVar "at")) (EVar "calls")) (EVar "origin"))))))))))))) (EFieldAccess (EVar "scope") "scBodies")))
+(DTypeSig false "cellNote" (TyFun (TyCon "Scope") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "cellNote" ((PVar "scope") (PVar "loc") (PVar "labels")) (ELetGroup ((lgb "storedIn" (clause ((PVar "call")) (EMatch (EApp (EApp (EVar "spine") (EVar "call")) (EListLit)) (arm (PTuple (PVar "hd") (PList (PVar "cell") (PVar "value"))) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "occurrenceName") (EApp (EVar "stripLocE") (EVar "hd"))) (EApp (EVar "Some") (EVar "setRefName"))) (EApp (EVar "isLambda") (EApp (EVar "stripLocE") (EVar "value")))))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "` holds functions whose type does not allow "))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EApp (EVar "length") (EVar "labels")) (ELit (LInt 1))) (ELit (LString "it")) (ELit (LString "them"))))) (ELit (LString ": write `<"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "labels")))) (ELit (LString ">` in that type where `"))) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "` is given it"))))) (EApp (EVar "occurrenceName") (EApp (EVar "stripLocE") (EVar "cell"))))) (arm PWild () (EVar "None"))))) (lgb "isLambda" (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause (PWild) (EVar "False")))) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EApp (EVar "findMap") (EVar "storedIn")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")))))) (EFieldAccess (EVar "scope") "scBodies"))))
+(DTypeSig false "partNaming" (TyFun (TyCon "Origin") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "partNaming" ((PVar "origin") (PVar "at")) (ELetGroup ((lgb "sameSpan" (clause ((PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) (PCon "Loc" PWild (PVar "l2") (PVar "c2") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "l2")) (EBinOp "==" (EVar "c") (EVar "c2")))))) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "origin") "orAt")) (ELam ((PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tail") (EApp (EVar "valueParts") (EVar "at")))) (ELam ((PVar "parts")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (EApp (EVar "sameSpan") (EVar "place"))) (EVar "parts"))) (ELam ((PVar "found")) (EApp (EVar "Some") (EVar "found"))))))))))
+(DTypeSig false "valueParts" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "valueParts" ((PVar "e")) (EMatch (EApp (EVar "members") (EApp (EVar "stripLocE") (EVar "e"))) (arm (PList) () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "at")) (EListLit (EVar "at")))) (EApp (EVar "exprSpanLoc") (EVar "e")))) (arm (PVar "parts") () (EApp (EApp (EVar "flatMap") (EVar "valueParts")) (EVar "parts")))))
+(DTypeSig false "members" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
+(DFunDef false "members" ((PCon "EApp" (PVar "f") (PVar "x"))) (EListLit (EVar "f") (EVar "x")))
+(DFunDef false "members" ((POr (PCon "EListLit" (PVar "es")) (PCon "EArrayLit" (PVar "es")) (PCon "ETuple" (PVar "es")))) (EVar "es"))
+(DFunDef false "members" ((POr (PCon "EAnnot" (PVar "e") PWild) (PCon "EHeadAnnot" (PVar "e") PWild))) (EListLit (EVar "e")))
+(DFunDef false "members" (PWild) (EListLit))
 (DTypeSig false "bySource" (TyFun (TyApp (TyCon "List") (TyCon "Source")) (TyApp (TyCon "List") (TyCon "Source"))))
 (DFunDef false "bySource" ((PList)) (EListLit))
 (DFunDef false "bySource" ((PCons (PVar "s") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "same") (PVar "others")) (EApp (EApp (EVar "partition") (ELam ((PVar "o")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "o") "soFrom") (EFieldAccess (EVar "s") "soFrom")) (EBinOp "==" (EFieldAccess (EVar "o") "soRefusedBy") (EFieldAccess (EVar "s") "soRefusedBy"))))) (EVar "rest"))) (DoExpr (EBinOp "::" (ERecordUpdate (EVar "s") ((fa "soLabels" (EBinOp "++" (EFieldAccess (EVar "s") "soLabels") (EApp (EApp (EVar "flatMap") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "soLabels"))) (EVar "same")))))) (EApp (EVar "bySource") (EVar "others"))))))
@@ -684,12 +794,12 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "head" false) (mem "partition" false) (mem "unique" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "setRefName" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "head" false) (mem "partition" false) (mem "tail" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DUse false (UseAlias ("string") "S"))
 (DTypeSig true "effectOriginHelps" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "effectOriginHelps" ((PVar "typeOf") (PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EApp (EVar "isNonEmptyL") (EApp (EVar "labelsReported") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "scope") (ERecordCreate "Scope" ((fa "scBodies" (EApp (EApp (EDictApp "flatMap") (EVar "declBodies")) (EVar "decls"))) (fa "scSigned" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "signedNames")) (EVar "decls"))) (EVar "omEmpty"))) (fa "scTypeOf" (EVar "typeOf"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "originHelp") (EVar "scope"))) (EVar "diags")))) (EVar "diags")))
+(DFunDef false "effectOriginHelps" ((PVar "typeOf") (PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "labelsReported") (EVar "d"))) (EApp (EVar "losesBound") (EVar "d"))))) (EVar "diags")) (EBlock (DoLet false false (PVar "scope") (ERecordCreate "Scope" ((fa "scBodies" (EApp (EApp (EDictApp "flatMap") (EVar "declBodies")) (EVar "decls"))) (fa "scSigned" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "signedNames")) (EVar "decls"))) (EVar "omEmpty"))) (fa "scTypeOf" (EVar "typeOf"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EApp (EVar "originHelp") (EVar "scope")) (EApp (EVar "literalHelp") (EVar "scope")))) (EVar "diags")))) (EVar "diags")))
 (DData Private "Scope" () ((variant "Scope" (ConNamed (field "scBodies" (TyApp (TyCon "List") (TyCon "DeclBody"))) (field "scSigned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "scTypeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))) ())
 (DTypeSig false "signedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "signedNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "signedNames") (EVar "d")))
@@ -704,11 +814,33 @@ headLoc call = exprSpanLoc (fst (spine call []))
 (DFunDef false "namesNoCause" ((POr (PCon "TcAlone") (PCon "TcClash" PWild) (PCon "TcRowsDiffer" PWild PWild) (PCon "TcPastRoots" PWild) (PCon "TcAlsoAt" PWild PWild))) (EVar "False"))
 (DData Private "Origin" () ((variant "Origin" (ConNamed (field "orName" (TyCon "String")) (field "orAt" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "orCall" (TyApp (TyCon "Option") (TyCon "Expr")))))) ())
 (DTypeSig false "originHelp" (TyFun (TyCon "Scope") (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
-(DFunDef false "originHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "labelsReported") (EVar "d"))) (DoLet false false (PVar "alone") (EBinOp "&&" (EApp (EVar "isNone") (EVar "help")) (EApp (EVar "namesNoCause") (EVar "behind")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "sourceOf") (EVar "scope")) (EVar "loc")) (EVar "alone"))) (EVar "labels")) (arm (PList) () (EVar "d")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "joinWith") (ELit (LString "; "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "sentence") (EApp (EMethodRef "length") (EVar "labels")))) (EApp (EVar "bySource") (EVar "found"))))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EVar "note")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "help"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
+(DFunDef false "originHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind")))) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "labelsReported") (EVar "d"))) (DoLet false false (PVar "alone") (EBinOp "&&" (EApp (EVar "isNone") (EVar "help")) (EApp (EVar "namesNoCause") (EVar "behind")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "sourceOf") (EVar "scope")) (EVar "loc")) (EVar "alone"))) (EVar "labels")) (arm (PList) () (EVar "d")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EMethodRef "map") (EApp (EVar "sentence") (EApp (EMethodRef "length") (EVar "labels")))) (EApp (EVar "bySource") (EVar "found")))) (DoLet false false (PVar "stored") (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (EVar "n")))) (EApp (EApp (EApp (EVar "cellNote") (EVar "scope")) (EVar "loc")) (EVar "labels")))) (DoLet false false (PVar "note") (EApp (EApp (EVar "joinWith") (ELit (LString "; "))) (EBinOp "++" (EVar "sources") (EVar "stored")))) (DoLet false false (PVar "both") (EApp (EApp (EApp (EVar "option") (EVar "note")) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "help"))) (DoLet false false (PVar "parts") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "soPart"))) (EVar "found"))) (DoLet false false (PVar "place") (EMatch (EVar "parts") (arm (PCons (PCon "Some" (PVar "part")) (PVar "rest")) ((GBool (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "part"))))) (EVar "rest")))) (EVar "part")) (arm PWild () (EVar "loc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "place"))) (EVar "msg")) (EApp (EVar "Some") (EVar "both"))) (EVar "fix")) (EVar "behind")))))))))
 (DFunDef false "originHelp" (PWild (PVar "d")) (EVar "d"))
-(DData Private "Source" () ((variant "Source" (ConNamed (field "soLabels" (TyApp (TyCon "List") (TyCon "String"))) (field "soFrom" (TyCon "String")) (field "soRefusedBy" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig false "losesBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))
+(DFunDef false "losesBound" ((PCon "TcDiag" PWild PWild PWild PWild PWild PWild (PCon "TcRowLeak" (PVar "leak")))) (EBlock (DoLet false false (PVar "allowed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "reLabel"))) (EFieldAccess (EVar "leak") "rlAllowed"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "e") "reLabel")) (EVar "allowed")))) (EFieldAccess (EVar "leak") "rlPerformed")))))
+(DFunDef false "losesBound" (PWild) (EVar "False"))
+(DTypeSig false "literalHelp" (TyFun (TyCon "Scope") (TyFun (TyCon "TcDiag") (TyCon "TcDiag"))))
+(DFunDef false "literalHelp" ((PVar "scope") (PAs "d" (PCon "TcDiag" (PVar "code") (PVar "sev") (PCon "Some" (PVar "loc")) (PVar "msg") (PCon "Some" (PVar "help")) (PVar "fix") (PVar "behind")))) (EIf (EApp (EVar "losesBound") (EVar "d")) (EBlock (DoLet false false (PVar "called") (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PCons (PVar "at") (PCons (PVar "call") PWild)) ((GBool (EApp (EVar "isText") (EApp (EVar "stripLocE") (EVar "at"))))) (EApp (EVar "localName") (EVar "call"))) (arm PWild () (EVar "None"))))) (EFieldAccess (EVar "scope") "scBodies"))) (DoExpr (EMatch (EVar "called") (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PVar "note") (EBinOp "++" (EBinOp "++" (ELit (LString "the text is written in this call, but the type `")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` has here does not keep which argument its row names: call a function by the name its signature is written for")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EApp (EVar "Some") (EVar "loc"))) (EVar "msg")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString ""))))) (EVar "fix")) (EVar "behind"))))) (arm (PCon "None") () (EVar "d"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "literalHelp" (PWild (PVar "d")) (EVar "d"))
+(DTypeSig false "isText" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isText" ((PCon "ELit" (PCon "LString" PWild))) (EVar "True"))
+(DFunDef false "isText" (PWild) (EVar "False"))
+(DTypeSig false "localName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "localName" ((PVar "call")) (EBlock (DoLet false false (PVar "hd") (EApp (EVar "stripLocE") (EApp (EVar "fst") (EApp (EApp (EVar "spine") (EVar "call")) (EListLit))))) (DoExpr (EIf (EApp (EVar "isNone") (EApp (EVar "globalName") (EVar "hd"))) (EApp (EVar "occurrenceName") (EVar "hd")) (EVar "None")))))
+(DData Private "Source" () ((variant "Source" (ConNamed (field "soLabels" (TyApp (TyCon "List") (TyCon "String"))) (field "soFrom" (TyCon "String")) (field "soPart" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "soRefusedBy" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "sourceOf" (TyFun (TyCon "Scope") (TyFun (TyCon "Loc") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Source")))))))
-(DFunDef false "sourceOf" ((PVar "scope") (PVar "loc") (PVar "alone") (PVar "label")) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" (PVar "owner") (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") (PVar "calls")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "originOn") (EVar "scope")) (EVar "label")) (EVar "at")) (EVar "calls"))) (ELam ((PVar "origin")) (EIf (EApp (EApp (EApp (EVar "namesItself") (EVar "scope")) (EVar "loc")) (EVar "origin")) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Source" ((fa "soLabels" (EListLit (EVar "label"))) (fa "soFrom" (EApp (EApp (EApp (EVar "originName") (EVar "scope")) (EVar "label")) (EVar "origin"))) (fa "soRefusedBy" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refusedBy") (EVar "scope")) (EVar "alone")) (EVar "owner")) (EVar "body")) (EVar "at")) (EVar "calls")) (EVar "origin"))))))))))))) (EFieldAccess (EVar "scope") "scBodies")))
+(DFunDef false "sourceOf" ((PVar "scope") (PVar "loc") (PVar "alone") (PVar "label")) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" (PVar "owner") (PVar "body"))) (EMatch (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "at") (PVar "calls")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "originOn") (EVar "scope")) (EVar "label")) (EVar "at")) (EVar "calls"))) (ELam ((PVar "origin")) (EIf (EApp (EApp (EApp (EVar "namesItself") (EVar "scope")) (EVar "loc")) (EVar "origin")) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Source" ((fa "soLabels" (EListLit (EVar "label"))) (fa "soFrom" (EApp (EApp (EApp (EVar "originName") (EVar "scope")) (EVar "label")) (EVar "origin"))) (fa "soPart" (EApp (EApp (EVar "partNaming") (EVar "origin")) (EVar "at"))) (fa "soRefusedBy" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "refusedBy") (EVar "scope")) (EVar "alone")) (EVar "owner")) (EVar "body")) (EVar "at")) (EVar "calls")) (EVar "origin"))))))))))))) (EFieldAccess (EVar "scope") "scBodies")))
+(DTypeSig false "cellNote" (TyFun (TyCon "Scope") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "cellNote" ((PVar "scope") (PVar "loc") (PVar "labels")) (ELetGroup ((lgb "storedIn" (clause ((PVar "call")) (EMatch (EApp (EApp (EVar "spine") (EVar "call")) (EListLit)) (arm (PTuple (PVar "hd") (PList (PVar "cell") (PVar "value"))) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "occurrenceName") (EApp (EVar "stripLocE") (EVar "hd"))) (EApp (EVar "Some") (EVar "setRefName"))) (EApp (EVar "isLambda") (EApp (EVar "stripLocE") (EVar "value")))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "` holds functions whose type does not allow "))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "labels")) (ELit (LInt 1))) (ELit (LString "it")) (ELit (LString "them"))))) (ELit (LString ": write `<"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "labels")))) (ELit (LString ">` in that type where `"))) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "` is given it"))))) (EApp (EVar "occurrenceName") (EApp (EVar "stripLocE") (EVar "cell"))))) (arm PWild () (EVar "None"))))) (lgb "isLambda" (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause (PWild) (EVar "False")))) (EApp (EApp (EVar "findMap") (ELam ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EApp (EVar "findMap") (EVar "storedIn")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EApp (EVar "pathTo") (EVar "loc")) (EVar "body")))))) (EFieldAccess (EVar "scope") "scBodies"))))
+(DTypeSig false "partNaming" (TyFun (TyCon "Origin") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "partNaming" ((PVar "origin") (PVar "at")) (ELetGroup ((lgb "sameSpan" (clause ((PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) (PCon "Loc" PWild (PVar "l2") (PVar "c2") PWild PWild)) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "l2")) (EBinOp "==" (EVar "c") (EVar "c2")))))) (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "origin") "orAt")) (ELam ((PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tail") (EApp (EVar "valueParts") (EVar "at")))) (ELam ((PVar "parts")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (EApp (EVar "sameSpan") (EVar "place"))) (EVar "parts"))) (ELam ((PVar "found")) (EApp (EVar "Some") (EVar "found"))))))))))
+(DTypeSig false "valueParts" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "valueParts" ((PVar "e")) (EMatch (EApp (EVar "members") (EApp (EVar "stripLocE") (EVar "e"))) (arm (PList) () (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "at")) (EListLit (EVar "at")))) (EApp (EVar "exprSpanLoc") (EVar "e")))) (arm (PVar "parts") () (EApp (EApp (EDictApp "flatMap") (EVar "valueParts")) (EVar "parts")))))
+(DTypeSig false "members" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
+(DFunDef false "members" ((PCon "EApp" (PVar "f") (PVar "x"))) (EListLit (EVar "f") (EVar "x")))
+(DFunDef false "members" ((POr (PCon "EListLit" (PVar "es")) (PCon "EArrayLit" (PVar "es")) (PCon "ETuple" (PVar "es")))) (EVar "es"))
+(DFunDef false "members" ((POr (PCon "EAnnot" (PVar "e") PWild) (PCon "EHeadAnnot" (PVar "e") PWild))) (EListLit (EVar "e")))
+(DFunDef false "members" (PWild) (EListLit))
 (DTypeSig false "bySource" (TyFun (TyApp (TyCon "List") (TyCon "Source")) (TyApp (TyCon "List") (TyCon "Source"))))
 (DFunDef false "bySource" ((PList)) (EListLit))
 (DFunDef false "bySource" ((PCons (PVar "s") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "same") (PVar "others")) (EApp (EApp (EVar "partition") (ELam ((PVar "o")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "o") "soFrom") (EFieldAccess (EVar "s") "soFrom")) (EBinOp "==" (EFieldAccess (EVar "o") "soRefusedBy") (EFieldAccess (EVar "s") "soRefusedBy"))))) (EVar "rest"))) (DoExpr (EBinOp "::" (ERecordUpdate (EVar "s") ((fa "soLabels" (EBinOp "++" (EFieldAccess (EVar "s") "soLabels") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "soLabels"))) (EVar "same")))))) (EApp (EVar "bySource") (EVar "others"))))))

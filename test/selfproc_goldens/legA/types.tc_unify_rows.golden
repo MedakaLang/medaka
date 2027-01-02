@@ -11,6 +11,7 @@ equateIndices : DynCtx -> Mono -> Mono -> Unit
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
 fixesHeadRow : DynCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
 fixesRowOf : DynCtx -> PinWatch -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
+hasOpenAuthority : ModuleCtx -> Atom -> Bool
 headRowName : PinWatch -> Ref Effvar -> Option String
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
 indexOpenClosed : ModuleCtx -> List Atom -> Ref Effvar -> List Atom -> Unit

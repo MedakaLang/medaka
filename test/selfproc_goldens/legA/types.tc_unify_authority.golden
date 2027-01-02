@@ -6,11 +6,12 @@ flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
 isCovering : AuthorityDemand -> Bool
 isIndexHalf : AuthorityDemand -> Bool
+isPlainPart : AuthorityDemand -> Bool
 keptBeside : ModuleCtx -> Ref Authvar -> Authority -> Bool
 pathReading : (Authority, Authority) -> List (Authority, Authority)
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
-substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
+substituteIndexLinked : ModuleCtx -> (Ref Authvar -> Authority -> Unit) -> Ref Authvar -> Authority -> Unit
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
 unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
@@ -20,5 +21,6 @@ wantAuthorityFrom : ModuleCtx -> Option String -> Option Authority -> Bool -> Au
 wantAuthorityOne : ModuleCtx -> Option String -> Option String -> Option Authority -> AuthorityDemand -> Authority -> Authority -> Unit
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
+wantPlainWithin : ModuleCtx -> Bool -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withoutVar : Ref Authvar -> Authority -> List Authority

@@ -4,12 +4,13 @@ blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit
 builtArgument : TcEnv -> Option Mono -> Mono -> List Expr -> Expr -> Mono -> Expr -> Mono
-builtArguments : TcEnv -> Option Mono -> Mono -> Expr -> Mono -> List Expr -> Mono
+builtArguments : TcEnv -> (Int, Int) -> Option Mono -> Mono -> Expr -> Mono -> List Expr -> Mono
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
 clauseResult : Int -> (Option Loc, Mono) -> (Option Loc, Mono)
 curriedParams : TcEnv -> Option Mono -> List Pat -> List Pat
 flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Option Mono -> Unit
 flowTypedAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> (FieldAssign, Mono) -> Unit
+goalsPosed : TcEnv -> (Int, Int)
 heldGroup : TcEnv -> List (LetBind, (String, BindingSummary)) -> Map Int (List AuthResidual) -> Map Int (List AuthResidual)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
@@ -17,7 +18,7 @@ inDoChain : TcEnv -> Loc -> Expr -> TcEnv
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
-inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
+inferAppArgsAgainst : TcEnv -> (Int, Int) -> Expr -> Mono -> List Expr -> Mono
 inferAppExpr : TcEnv -> List Expr -> Expr -> Expr -> Mono
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferArgument : TcEnv -> Expr -> Expr -> Mono -> Mono
@@ -81,6 +82,8 @@ inferTupleAt : TcEnv -> List Expr -> List Mono -> Mono
 inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferValueField : TcEnv -> Expr -> EvId -> Mono
 inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
+inferWrittenHead : TcEnv -> List Expr -> Expr -> Mono
+isElementWrite : Expr -> Bool
 peelOntoParams : TcEnv -> Option Mono -> List Mono -> List Pat -> List Mono
 pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
 prependRows : List EffRow -> List EffRow -> List EffRow
@@ -90,6 +93,7 @@ readCopiedField : TcEnv -> CopiedBase -> Mono -> String -> EvId -> Mono
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 reportedRead : ModuleCtx -> Mono
+settleElementSlot : TcEnv -> (Int, Int) -> Expr -> Mono -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 settledInBinding : ModuleCtx -> (Unit -> Unit) -> Unit -> Unit
 unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List FieldAssign -> Unit

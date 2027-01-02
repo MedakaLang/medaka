@@ -1,5 +1,5 @@
 # META
-source_lines=177
+source_lines=178
 stages=DESUGAR,MARK
 # SOURCE
 -- A statement whose value is dropped: what is refused, and what the report says to write.
@@ -102,6 +102,7 @@ inPlaceIndexMutTypes = [
 -- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
 -- desugars to, or the method by its bare name.  A function of the program's own
 -- that is named `setIndex` is neither.
+export
 isSetIndexMethod : Expr -> Bool
 isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
 isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e
@@ -206,7 +207,7 @@ pushDiscardedValueDesc mctx desc e =
 (DFunDef false "isInPlaceIndexAssign" ((PVar "t") (PVar "e")) (EBinOp "&&" (EApp (EVar "isSetIndexMethod") (EVar "e")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "headTyconMono") (EVar "t"))))) (EVar "inPlaceIndexMutTypes"))))
 (DTypeSig false "inPlaceIndexMutTypes" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
 (DFunDef false "inPlaceIndexMutTypes" () (EListLit (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Array")))) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EApp (EVar "OriginModule") (ELit (LString "vector")))) (ELit (LString "Vector"))))))
-(DTypeSig false "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig true "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isSetIndexMethod" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
 (DFunDef false "isSetIndexMethod" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
 (DFunDef false "isSetIndexMethod" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "e")))
@@ -252,7 +253,7 @@ pushDiscardedValueDesc mctx desc e =
 (DFunDef false "isInPlaceIndexAssign" ((PVar "t") (PVar "e")) (EBinOp "&&" (EApp (EVar "isSetIndexMethod") (EVar "e")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "headTyconMono") (EVar "t"))))) (EVar "inPlaceIndexMutTypes"))))
 (DTypeSig false "inPlaceIndexMutTypes" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
 (DFunDef false "inPlaceIndexMutTypes" () (EListLit (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Array")))) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EApp (EVar "OriginModule") (ELit (LString "vector")))) (ELit (LString "Vector"))))))
-(DTypeSig false "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig true "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isSetIndexMethod" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
 (DFunDef false "isSetIndexMethod" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
 (DFunDef false "isSetIndexMethod" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "e")))

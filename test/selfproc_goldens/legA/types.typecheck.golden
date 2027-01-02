@@ -8,7 +8,6 @@ asyncDriverFindings : ModuleCtx -> Option String -> String -> List Decl -> Schem
 asyncDriverUse : ModuleCtx -> PubScheme -> Mono -> Unit
 attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
 attachDrainFindings : List DrainFinding -> List ModDiags -> List ModDiags
-attachEntryPayload : (ModDiags -> ModDiags) -> List ModDiags -> List ModDiags
 autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintWanted : ModuleCtx -> Bool -> Option String -> List DrainFinding -> List ModDiags -> List Decl -> List (String, List Decl) -> (List DrainFinding, Option EvId)
 bindingGrantArity : DriveOutputs -> String -> Scheme -> Int
@@ -47,7 +46,6 @@ checkedFfiExternTypeNamesModule : DriveOutputs -> (String, List Decl) -> List (S
 checkedFfiExternTypeNamesModules : DriveOutputs -> List (String, List Decl) -> List (String, (List (String, String), (List String, String)))
 cmCheckWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> CheckedModule (List (String, PubScheme))
 cmFold : GraphPreamble -> List (String, List Decl) -> (List (String, List (String, PubScheme)), ModuleCtx)
-cohOntoFull : Option String -> Option String -> ModDiags -> ModDiags
 collectModules : (ModulePlace -> String -> a -> b -> b) -> b -> List (String, a) -> b
 containsPair : (String, String) -> List (String, String) -> Bool
 continueFromInterface : GraphCtx -> GraphRun -> PreludeInterface -> CheckedModule (List (String, PubScheme))

@@ -1,5 +1,5 @@
 # META
-source_lines=730
+source_lines=746
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify_rows: unification over effect rows: the shared atoms, the tails and the join members
@@ -34,7 +34,7 @@ import types.tc_vars.{
 import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), isClosedLevel, authJoinAll, authNorm, authSub,
-  authvarId, authVars, linkAuthvar, authElements
+  authvarId, authvarLevel, authVars, linkAuthvar, authElements
 }
 import types.effect_rows.{
   atomsAsWritten, Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomAuth,
@@ -646,12 +646,20 @@ reportRowLeak mctx bound escaping help =
 -- spellings, are equal, while `<IO>` and `<Stderr>` are not.  Inside a
 -- non-covariant type argument the mismatch takes
 -- the variance wording, which names that slot and its eta-expansion recovery.
+-- Rows of the same labels that name an authority inference may still solve are equal
+-- where it is the other row's: in `mk : (p : String) -> Ref (Unit -> <FileRead p> a)`
+-- used at `Ref (Unit -> <FileRead "cfg/a"> a)`, `p` is `"cfg/a"`, and the argument is
+-- held to it.
 closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
 closedRowEqCheck dyn l1 l2 = match (
   atomsEscape dyn.dcModule.mcGraph l1 l2,
   atomsEscape dyn.dcModule.mcGraph l2 l1,
 )
   ([], []) => ()
+  _ if isEmptyL (labelsMissing l1 l2)
+    && isEmptyL (labelsMissing l2 l1)
+    && anyList (hasOpenAuthority dyn.dcModule) (l1 ++ l2) =>
+    unifyIndexAtomAuthorities dyn.dcModule l1 l2
   _ =>
     let here = dyn.dcModule.mcCells.currentModuleRef.value
     if dyn.dcNonCovariant then
@@ -661,6 +669,14 @@ closedRowEqCheck dyn l1 l2 = match (
         (paramVarianceMismatchMsg here l1 l2)
     else
       pushTypeError dyn.dcModule TEffectLeak (closedRowMismatchMsg here l1 l2)
+
+-- Whether the authority of [atom] holds a variable that inference may still solve.
+hasOpenAuthority : ModuleCtx -> Atom -> Bool
+hasOpenAuthority mctx atom =
+  anyList
+    (cell =>
+      flexibleAuthvar mctx cell && not (isClosedLevel (authvarLevel cell)))
+    (authVars (atomAuth atom))
 
 rowLeak : ModuleCtx -> List Atom -> List Atom -> RowLeak
 rowLeak mctx bound extras =
@@ -744,7 +760,7 @@ contraRowCheck mctx extras le la =
 (DUse false (UseGroup ("types" "tc_unify_authority") ((mem "equateAuthorities" false) (mem "unifyIndexAt" false) (mem "flexibleIndex" false) (mem "substituteIndex" false) (mem "flexibleAuthvar" false) (mem "wantIndexHalf" false))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "isRigidCell" false) (mem "freshEffvarAt" false) (mem "lowerRowLevels" false) (mem "reportClosedVariable" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "isClosedLevel" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "authElements" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "isClosedLevel" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "authElements" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "renderAtoms" false) (mem "rowEntries" false) (mem "rowEntriesListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "eachIndexPair" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -846,7 +862,9 @@ contraRowCheck mctx extras le la =
 (DTypeSig true "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "bound") (PVar "escaping") (PVar "help")) (EBlock (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "rowLeak") (EVar "mctx")) (EVar "bound")) (EVar "escaping"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorBehind") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "None")) (EApp (EVar "rowLeakMsg") (EVar "leak"))) (EVar "help")) (EApp (EVar "TcRowLeak") (EVar "leak"))))))
 (DTypeSig false "closedRowEqCheck" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
-(DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (DoExpr (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2")))))))))
+(DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "labelsMissing") (EVar "l1")) (EVar "l2"))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "labelsMissing") (EVar "l2")) (EVar "l1")))) (EApp (EApp (EVar "anyList") (EApp (EVar "hasOpenAuthority") (EFieldAccess (EVar "dyn") "dcModule"))) (EBinOp "++" (EVar "l1") (EVar "l2")))))) (EApp (EApp (EApp (EVar "unifyIndexAtomAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "l1")) (EVar "l2"))) (arm PWild () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (DoExpr (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2")))))))))
+(DTypeSig false "hasOpenAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Atom") (TyCon "Bool"))))
+(DFunDef false "hasOpenAuthority" ((PVar "mctx") (PVar "atom")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell"))))))) (EApp (EVar "authVars") (EApp (EVar "atomAuth") (EVar "atom")))))
 (DTypeSig false "rowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "RowLeak")))))
 (DFunDef false "rowLeak" ((PVar "mctx") (PVar "bound") (PVar "extras")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "mctx") "mcGraph")) (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "entries") (EIf (EApp (EVar "ioJoinIsNarrowed") (EVar "gctx")) (EVar "rowEntriesListed") (EVar "rowEntries"))) (DoExpr (ERecordCreate "RowLeak" ((fa "rlPerformed" (EApp (EVar "entries") (EApp (EVar "atomsAsWritten") (EVar "extras")))) (fa "rlAllowed" (EApp (EVar "entries") (EVar "bound"))) (fa "rlWhy" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ioJoinClause") (EVar "gctx")) (EVar "bound")) (EVar "extras")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "bound")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "pathRefusalClause") (EVar "extras")) (EVar "bound")))) (ELit (LString "")))))))))
 (DTypeSig false "ioJoinClause" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
@@ -875,7 +893,7 @@ contraRowCheck mctx extras le la =
 (DUse false (UseGroup ("types" "tc_unify_authority") ((mem "equateAuthorities" false) (mem "unifyIndexAt" false) (mem "flexibleIndex" false) (mem "substituteIndex" false) (mem "flexibleAuthvar" false) (mem "wantIndexHalf" false))))
 (DUse false (UseGroup ("types" "tc_vars") ((mem "isRigidCell" false) (mem "freshEffvarAt" false) (mem "lowerRowLevels" false) (mem "reportClosedVariable" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "isClosedLevel" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "authElements" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "isClosedLevel" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "authElements" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "renderAtoms" false) (mem "rowEntries" false) (mem "rowEntriesListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "eachIndexPair" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -977,7 +995,9 @@ contraRowCheck mctx extras le la =
 (DTypeSig true "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "bound") (PVar "escaping") (PVar "help")) (EBlock (DoLet false false (PVar "leak") (EApp (EApp (EApp (EVar "rowLeak") (EVar "mctx")) (EVar "bound")) (EVar "escaping"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorBehind") (EVar "mctx")) (EVar "TEffectLeak")) (EVar "None")) (EApp (EVar "rowLeakMsg") (EVar "leak"))) (EVar "help")) (EApp (EVar "TcRowLeak") (EVar "leak"))))))
 (DTypeSig false "closedRowEqCheck" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
-(DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (DoExpr (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2")))))))))
+(DFunDef false "closedRowEqCheck" ((PVar "dyn") (PVar "l1") (PVar "l2")) (EMatch (ETuple (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l1")) (EVar "l2")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "l2")) (EVar "l1"))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm PWild ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EVar "labelsMissing") (EVar "l1")) (EVar "l2"))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "labelsMissing") (EVar "l2")) (EVar "l1")))) (EApp (EApp (EVar "anyList") (EApp (EVar "hasOpenAuthority") (EFieldAccess (EVar "dyn") "dcModule"))) (EBinOp "++" (EVar "l1") (EVar "l2")))))) (EApp (EApp (EApp (EVar "unifyIndexAtomAuthorities") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "l1")) (EVar "l2"))) (arm PWild () (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentModuleRef") "value")) (DoExpr (EIf (EFieldAccess (EVar "dyn") "dcNonCovariant") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectParamVariance")) (EApp (EApp (EApp (EVar "paramVarianceMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2"))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "closedRowMismatchMsg") (EVar "here")) (EVar "l1")) (EVar "l2")))))))))
+(DTypeSig false "hasOpenAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Atom") (TyCon "Bool"))))
+(DFunDef false "hasOpenAuthority" ((PVar "mctx") (PVar "atom")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EApp (EVar "isClosedLevel") (EApp (EVar "authvarLevel") (EVar "cell"))))))) (EApp (EVar "authVars") (EApp (EVar "atomAuth") (EVar "atom")))))
 (DTypeSig false "rowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "RowLeak")))))
 (DFunDef false "rowLeak" ((PVar "mctx") (PVar "bound") (PVar "extras")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "mctx") "mcGraph")) (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "entries") (EIf (EApp (EVar "ioJoinIsNarrowed") (EVar "gctx")) (EVar "rowEntriesListed") (EVar "rowEntries"))) (DoExpr (ERecordCreate "RowLeak" ((fa "rlPerformed" (EApp (EVar "entries") (EApp (EVar "atomsAsWritten") (EVar "extras")))) (fa "rlAllowed" (EApp (EVar "entries") (EVar "bound"))) (fa "rlWhy" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ioJoinClause") (EVar "gctx")) (EVar "bound")) (EVar "extras")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (EVar "here")) (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "bound")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "pathRefusalClause") (EVar "extras")) (EVar "bound")))) (ELit (LString "")))))))))
 (DTypeSig false "ioJoinClause" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))

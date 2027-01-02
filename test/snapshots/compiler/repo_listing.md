@@ -1,5 +1,5 @@
 # META
-source_lines=484
+source_lines=513
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/repo_listing.mdk — what git holds under a directory and what of it
@@ -22,6 +22,7 @@ import list.{partition}
 import string.{
   any as anyChar, contains, split, splitOnce, stripPrefix, stripSuffix, trim
 }
+import support.path.{dirOf}
 import support.util.{gitAsksOnly}
 
 -- A repository with the paths it holds under the directory asked about.  [rpPaths] are
@@ -187,6 +188,34 @@ ignoredManifests listing = map (flatMap identity) (traverse ignoredIn listing.ls
           "ls-files", "--others", "--ignored", "--exclude-standard",
           "--directory", "-z", "--", "medaka.toml", "*/medaka.toml"
         ])
+
+{- | The directories under [dir] that git ignores whole and that hold nothing a load
+   reads: no source, no manifest, and no repository of its own, whose files git does
+   not list.  None where git cannot say. -}
+export
+ignoredWithoutSources : String -> <IO> List String
+ignoredWithoutSources dir =
+  let ignored more =
+    gitNames
+      dir
+      (["ls-files", "--others", "--ignored", "--exclude-standard", "-z"]
+        ++ more)
+  match (ignored ["--directory"], ignored [])
+    (Ok whole, Ok files) =>
+      let held = H.new ()
+      let isRead path =
+        any (end => isSome (stripSuffix end path)) [".mdk", "medaka.toml", "/"]
+      each (path => holdAbove held (dirOf path)) (filter isRead files)
+      let isQuiet path = path /= "." && isNone (H.get path held)
+      map (namedFrom dir) (filter isQuiet (filterMap (stripSuffix "/") whole))
+    _ => []
+
+-- Marks the directory [dir] in [held], and those above it.
+holdAbove : H.HashMap String Unit -> String -> Unit
+holdAbove held dir =
+  if dir /= "." && dir /= "" && isNone (H.get dir held) then
+    H.insertInPlace dir () held
+    holdAbove held (dirOf dir)
 
 -- ── what differs ────────────────────────────────────────────────────────────
 
@@ -491,6 +520,7 @@ firstLine text = match split "\n" (trim text)
 (DUse false (UseAlias ("hash_map") "H"))
 (DUse false (UseGroup ("list") ((mem "partition" false))))
 (DUse false (UseGroup ("string") ((mem "any" false "anyChar") (mem "contains" false) (mem "split" false) (mem "splitOnce" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "gitAsksOnly" false))))
 (DData Public "Repo" () ((variant "Repo" (ConNamed (field "rpAt" (TyCon "String")) (field "rpPaths" (TyApp (TyCon "List") (TyCon "String"))) (field "rpOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "rpSubmodules" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "Listing" () ((variant "Listing" (ConNamed (field "lsRepos" (TyApp (TyCon "List") (TyCon "Repo"))) (field "lsLinks" (TyApp (TyCon "List") (TyCon "String"))) (field "lsAbsent" (TyApp (TyCon "List") (TyCon "String"))) (field "lsUncompared" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -513,6 +543,10 @@ firstLine text = match split "\n" (trim text)
 (DFunDef false "listedPaths" ((PVar "listing")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "repo")) (EFieldAccess (EVar "repo") "rpPaths"))) (EFieldAccess (EVar "listing") "lsRepos")))
 (DTypeSig true "ignoredManifests" (TyFun (TyCon "Listing") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ignoredManifests" ((PVar "listing")) (ELetGroup ((lgb "ignoredIn" (clause ((PVar "repo")) (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "namedFrom") (EFieldAccess (EVar "repo") "rpAt")))) (EApp (EApp (EVar "gitNames") (EFieldAccess (EVar "repo") "rpAt")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--ignored")) (ELit (LString "--exclude-standard")) (ELit (LString "--directory")) (ELit (LString "-z")) (ELit (LString "--")) (ELit (LString "medaka.toml")) (ELit (LString "*/medaka.toml")))))))) (EApp (EApp (EVar "map") (EApp (EVar "flatMap") (EVar "identity"))) (EApp (EApp (EVar "traverse") (EVar "ignoredIn")) (EFieldAccess (EVar "listing") "lsRepos")))))
+(DTypeSig true "ignoredWithoutSources" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "ignoredWithoutSources" ((PVar "dir")) (EBlock (DoLet false true (PVar "ignored") (ELam ((PVar "more")) (EApp (EApp (EVar "gitNames") (EVar "dir")) (EBinOp "++" (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--ignored")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))) (EVar "more"))))) (DoExpr (EMatch (ETuple (EApp (EVar "ignored") (EListLit (ELit (LString "--directory")))) (EApp (EVar "ignored") (EListLit))) (arm (PTuple (PCon "Ok" (PVar "whole")) (PCon "Ok" (PVar "files"))) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "H.new") (ELit LUnit))) (DoLet false true (PVar "isRead") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (ELam ((PVar "end")) (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (EVar "end")) (EVar "path"))))) (EListLit (ELit (LString ".mdk")) (ELit (LString "medaka.toml")) (ELit (LString "/")))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "path")) (EApp (EApp (EVar "holdAbove") (EVar "held")) (EApp (EVar "dirOf") (EVar "path"))))) (EApp (EApp (EVar "filter") (EVar "isRead")) (EVar "files")))) (DoLet false true (PVar "isQuiet") (ELam ((PVar "path")) (EBinOp "&&" (EBinOp "/=" (EVar "path") (ELit (LString "."))) (EApp (EVar "isNone") (EApp (EApp (EVar "H.get") (EVar "path")) (EVar "held")))))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "namedFrom") (EVar "dir"))) (EApp (EApp (EVar "filter") (EVar "isQuiet")) (EApp (EApp (EVar "filterMap") (EApp (EVar "stripSuffix") (ELit (LString "/")))) (EVar "whole"))))))) (arm PWild () (EListLit))))))
+(DTypeSig false "holdAbove" (TyFun (TyApp (TyApp (TyCon "H.HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "holdAbove" ((PVar "held") (PVar "dir")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "."))) (EBinOp "/=" (EVar "dir") (ELit (LString "")))) (EApp (EVar "isNone") (EApp (EApp (EVar "H.get") (EVar "dir")) (EVar "held")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "H.insertInPlace") (EVar "dir")) (ELit LUnit)) (EVar "held"))) (DoExpr (EApp (EApp (EVar "holdAbove") (EVar "held")) (EApp (EVar "dirOf") (EVar "dir"))))) (ELit LUnit)))
 (DData Public "Difference" () ((variant "Difference" (ConNamed (field "diPath" (TyCon "String")) (field "diWas" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "differencesIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Difference")))))))
 (DFunDef false "differencesIn" ((PVar "repo") (PVar "commit")) (ELetGroup ((lgb "pairs" (clause ((PCons (PVar "about") (PCons (PVar "path") (PVar "rest")))) (EBinOp "::" (ERecordCreate "Difference" ((fa "diPath" (EApp (EApp (EVar "namedFrom") (EVar "repo")) (EVar "path"))) (fa "diWas" (EApp (EVar "modeBefore") (EVar "about"))))) (EApp (EVar "pairs") (EVar "rest")))) (clause (PWild) (EListLit)))) (EApp (EApp (EVar "map") (EVar "pairs")) (EApp (EApp (EVar "gitNames") (EVar "repo")) (EListLit (ELit (LString "diff")) (ELit (LString "--raw")) (ELit (LString "--no-abbrev")) (ELit (LString "-z")) (ELit (LString "--no-renames")) (ELit (LString "--no-ext-diff")) (ELit (LString "--no-color")) (ELit (LString "--ignore-submodules=dirty")) (EVar "commit") (ELit (LString "--")))))))
@@ -580,6 +614,7 @@ firstLine text = match split "\n" (trim text)
 (DUse false (UseAlias ("hash_map") "H"))
 (DUse false (UseGroup ("list") ((mem "partition" false))))
 (DUse false (UseGroup ("string") ((mem "any" false "anyChar") (mem "contains" false) (mem "split" false) (mem "splitOnce" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "gitAsksOnly" false))))
 (DData Public "Repo" () ((variant "Repo" (ConNamed (field "rpAt" (TyCon "String")) (field "rpPaths" (TyApp (TyCon "List") (TyCon "String"))) (field "rpOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "rpSubmodules" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "Listing" () ((variant "Listing" (ConNamed (field "lsRepos" (TyApp (TyCon "List") (TyCon "Repo"))) (field "lsLinks" (TyApp (TyCon "List") (TyCon "String"))) (field "lsAbsent" (TyApp (TyCon "List") (TyCon "String"))) (field "lsUncompared" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -602,6 +637,10 @@ firstLine text = match split "\n" (trim text)
 (DFunDef false "listedPaths" ((PVar "listing")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "repo")) (EFieldAccess (EVar "repo") "rpPaths"))) (EFieldAccess (EVar "listing") "lsRepos")))
 (DTypeSig true "ignoredManifests" (TyFun (TyCon "Listing") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ignoredManifests" ((PVar "listing")) (ELetGroup ((lgb "ignoredIn" (clause ((PVar "repo")) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "namedFrom") (EFieldAccess (EVar "repo") "rpAt")))) (EApp (EApp (EVar "gitNames") (EFieldAccess (EVar "repo") "rpAt")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--ignored")) (ELit (LString "--exclude-standard")) (ELit (LString "--directory")) (ELit (LString "-z")) (ELit (LString "--")) (ELit (LString "medaka.toml")) (ELit (LString "*/medaka.toml")))))))) (EApp (EApp (EMethodRef "map") (EApp (EDictApp "flatMap") (EVar "identity"))) (EApp (EApp (EMethodRef "traverse") (EVar "ignoredIn")) (EFieldAccess (EVar "listing") "lsRepos")))))
+(DTypeSig true "ignoredWithoutSources" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "ignoredWithoutSources" ((PVar "dir")) (EBlock (DoLet false true (PVar "ignored") (ELam ((PVar "more")) (EApp (EApp (EVar "gitNames") (EVar "dir")) (EBinOp "++" (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--ignored")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))) (EVar "more"))))) (DoExpr (EMatch (ETuple (EApp (EVar "ignored") (EListLit (ELit (LString "--directory")))) (EApp (EVar "ignored") (EListLit))) (arm (PTuple (PCon "Ok" (PVar "whole")) (PCon "Ok" (PVar "files"))) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "H.new") (ELit LUnit))) (DoLet false true (PVar "isRead") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (ELam ((PVar "end")) (EApp (EVar "isSome") (EApp (EApp (EVar "stripSuffix") (EVar "end")) (EVar "path"))))) (EListLit (ELit (LString ".mdk")) (ELit (LString "medaka.toml")) (ELit (LString "/")))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "path")) (EApp (EApp (EVar "holdAbove") (EVar "held")) (EApp (EVar "dirOf") (EVar "path"))))) (EApp (EApp (EMethodRef "filter") (EVar "isRead")) (EVar "files")))) (DoLet false true (PVar "isQuiet") (ELam ((PVar "path")) (EBinOp "&&" (EBinOp "/=" (EVar "path") (ELit (LString "."))) (EApp (EVar "isNone") (EApp (EApp (EVar "H.get") (EVar "path")) (EVar "held")))))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "namedFrom") (EVar "dir"))) (EApp (EApp (EMethodRef "filter") (EVar "isQuiet")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "stripSuffix") (ELit (LString "/")))) (EVar "whole"))))))) (arm PWild () (EListLit))))))
+(DTypeSig false "holdAbove" (TyFun (TyApp (TyApp (TyCon "H.HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "holdAbove" ((PVar "held") (PVar "dir")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "."))) (EBinOp "/=" (EVar "dir") (ELit (LString "")))) (EApp (EVar "isNone") (EApp (EApp (EVar "H.get") (EVar "dir")) (EVar "held")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "H.insertInPlace") (EVar "dir")) (ELit LUnit)) (EVar "held"))) (DoExpr (EApp (EApp (EVar "holdAbove") (EVar "held")) (EApp (EVar "dirOf") (EVar "dir"))))) (ELit LUnit)))
 (DData Public "Difference" () ((variant "Difference" (ConNamed (field "diPath" (TyCon "String")) (field "diWas" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig false "differencesIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Difference")))))))
 (DFunDef false "differencesIn" ((PVar "repo") (PVar "commit")) (ELetGroup ((lgb "pairs" (clause ((PCons (PVar "about") (PCons (PVar "path") (PVar "rest")))) (EBinOp "::" (ERecordCreate "Difference" ((fa "diPath" (EApp (EApp (EVar "namedFrom") (EVar "repo")) (EVar "path"))) (fa "diWas" (EApp (EVar "modeBefore") (EVar "about"))))) (EApp (EVar "pairs") (EVar "rest")))) (clause (PWild) (EListLit)))) (EApp (EApp (EMethodRef "map") (EVar "pairs")) (EApp (EApp (EVar "gitNames") (EVar "repo")) (EListLit (ELit (LString "diff")) (ELit (LString "--raw")) (ELit (LString "--no-abbrev")) (ELit (LString "-z")) (ELit (LString "--no-renames")) (ELit (LString "--no-ext-diff")) (ELit (LString "--no-color")) (ELit (LString "--ignore-submodules=dirty")) (EVar "commit") (ELit (LString "--")))))))

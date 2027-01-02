@@ -106,6 +106,7 @@ rowSiteRoutes : SiteCtx -> String -> ScopeId -> List Mono -> ImplRow -> (Route, 
 rowTakesGoal : List Mono -> ImplRow -> Bool
 rowTypesMatch : List Mono -> ImplRow -> Bool
 rowsAgree : GraphCtx -> List Int -> Mono -> Mono -> Bool
+rowsCouldAgree : ModuleCtx -> List Mono -> ImplRow -> Bool
 sameWalkGoal : IfaceRef -> List Mono -> Int -> (IfaceRef, List Mono, Int) -> Bool
 selectReturnRow : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
