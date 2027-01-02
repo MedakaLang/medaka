@@ -871,7 +871,18 @@ through `/proc` or a descriptor's name keeps the canonical path. The element
 and the walk are read one after the other, and so are the name of an open
 stream and its canonical form: a second process that keeps turning the link
 between a target inside and one that leaves and comes back can still tell what
-the canonical path tells, from a few dozen calls. A program alone cannot.
+the canonical path tells, from a few dozen calls. A program alone cannot, for an
+element is fixed with the links its spelling passes as well: the place of each
+and its text (`mdk_way_links`). A program that may write a directory the
+spelling passes could point such a link out of the bound and back, and learn
+from the answer whether the place outside is there. So a path that matches by
+the element's spelling is first walked link by link, and at the first link that
+is none of those the element no longer answers for it (`mdk_way_kept`); what the
+new text leads to is not looked at. One kind of new text is followed: one that
+names no directory but those on the way to the element's own place, as `./kept`
+where the link said `kept`. An element with no link on its way has none of
+this to do, and a link *under* a pattern's directory is the walk's affair, so a
+`current -> releases/7` beneath `"app/*"` can be pointed at another release.
 
 **An element of `Exec` is judged by another rule.** The walk above refuses a
 link with an absolute target and a link that leaves the bound at all. Programs
@@ -890,7 +901,13 @@ has this shape.
 
 An element written through such a link of its own, in the row of `main` or a
 policy, names it: the names that spelling passes are the element's to pass, for
-as long as the link leads where it led when the bound was entered.
+as long as every link on it is one the element was fixed through, by the check
+above.
+
+A refusal adds that a link leaves the authority and comes back where the text of
+a link says so by itself: one in a directory the authority knows, reached
+through no link outside it (`mdk_target_leaves`). Where only the walk shows it, the
+message is the plain one, since the walk has read what stands outside.
 
 Two things still tell. A link of the bound that leads to a *link* outside which
 leads back in is followed, since that is the alternatives' shape, so a program

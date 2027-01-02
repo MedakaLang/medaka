@@ -245,13 +245,16 @@ enum mdk_bound_kind {
    Any of the texts is absent when it could not be read, and when a bound
    around this one refuses the way to it (mdk_fixed_leave; mdk_program_judged
    for `Exec`).  `returns` is set on an `Exec` path element whose own links
-   went back by a `..` when it was fixed (mdk_program_way). */
+   went back by a `..` when it was fixed (mdk_program_way).  `links` is the
+   links the element was fixed through, or absent when its own text has none
+   (mdk_way_kept). */
 struct mdk_fixed_element {
   int kind;
   const char *followed, *named;
   const char *written, *dir, *stem;
   const char *pointed;
   int returns;
+  const char *links;
 };
 
 struct mdk_file_bound {

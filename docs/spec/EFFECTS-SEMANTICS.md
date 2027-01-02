@@ -539,7 +539,11 @@ bounds in force, as it holds a file operation, by the real file that would run:
   to. An element of a declared bound entered while other `Exec` bounds are in
   force is judged by each of them in the same way, and one that strays admits
   nothing. An element whose own text strays admits the paths that pass it by
-  that text, while its links lead where they did when the bound was entered.
+  that text, while each link on the way has the text it had when the bound was
+  entered, or one that names no directory but those on the way to the element's
+  own file. A path that matches a file element by the element's spelling is held
+  to the same. A refusal says that a link leaves and comes back where a link's text
+  alone shows it.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again. With a
   bound or with none, a name is looked up once, by the runtime: the first

@@ -147,6 +147,12 @@ policy exec = unlines [
   if exec == "true" then "Exec = true" else "Exec = [\{exec}]",
 ]
 
+-- What follows a refusal where a link's own text leaves the authority and
+-- comes back.
+leavesAndReturns : String
+leavesAndReturns =
+  ": a link on its way enters a directory that authority does not name and leaves it by `..`"
+
 refused : String -> String -> String
 refused program elements =
   "Err ENOTCAPABLE: \{program} is outside the granted authority [\{elements}]"
@@ -258,13 +264,14 @@ returnsTree dir = do
 returned : String
 returned =
   let main = "\"basealt\", \"./bin/*\", \"./usrbin/*\""
+  let left = program => refused program main ++ leavesAndReturns
   unlines [
-    "out and back, present: \{refused "./bin/back" main}",
-    "out and back, absent: \{refused "./bin/backabsent" main}",
-    "an element through it, present: \{refused "./bin/back" main}",
-    "an element through it, absent: \{refused "./bin/backabsent" main}",
-    "a link the program makes, present: \{refused "./bin/askother" main}",
-    "a link the program makes, absent: \{refused "./bin/asknowhere" main}",
+    "out and back, present: \{left "./bin/back"}",
+    "out and back, absent: \{left "./bin/backabsent"}",
+    "an element through it, present: \{left "./bin/back"}",
+    "an element through it, absent: \{left "./bin/backabsent"}",
+    "a link the program makes, present: \{left "./bin/askother"}",
+    "a link the program makes, absent: \{left "./bin/asknowhere"}",
     "inside, past a directory of bin: bin/tool",
     "a link outside that leads back: bin/tool",
     "the same by name: bin/tool",
@@ -290,6 +297,68 @@ test "a program link that leaves its bound by its own text and comes back is ref
         ])
         []
         returned,
+    ),
+  ]
+
+-- The tree of `repointed.mdk`: two releases with a link to the first, and two
+-- directories each holding a link to a directory beside it.  The one in `own`
+-- leaves `own` and comes back from the start.
+repointedTree : String -> <FileWrite, FileLink> Result String Unit
+repointedTree dir = do
+  let holders = ["app/releases/7", "app/releases/8", "own/kept", "pat/kept"]
+  each
+    (d => makeDir "\{dir}/\{d}")
+    ([
+        "app", "app/releases", "own", "pat", "other", "other/first",
+        "other/there"
+      ]
+      ++ holders)
+  each (d => script dir "\{d}/tool") holders
+  each (d => writeFile "\{dir}/\{d}/conf" "conf of \{d}\n") holders
+  makeSymlink "releases/7" "\{dir}/app/current"
+  makeSymlink "../other/first/../../own/kept" "\{dir}/own/l"
+  makeSymlink "kept" "\{dir}/pat/l"
+
+repointed : String
+repointed =
+  let seen = d => "\{d}/tool; conf of \{d}"
+  let refusals =
+    at =>
+      let start =
+        refused "./\{at}/l/tool" "\"./app/*\", \"./own/l/tool\", \"./pat/l/*\""
+      "\{dropErr start}\{leavesAndReturns}; ENOTCAPABLE: \{at}/l/conf is outside the granted authority [\"app/*\", \"own/l/conf\", \"pat/l/*\"]"
+  unlines [
+    "release 7: \{seen "app/releases/7"}",
+    "release 7, by its own element: \{seen "app/releases/7"}",
+    "an exact element: \{seen "own/kept"}",
+    "a pattern: \{seen "pat/kept"}",
+    "release 8: \{seen "app/releases/8"}",
+    "release 8, by its own element: \{seen "app/releases/8"}",
+    "an exact element, by a place that is there: \{refusals "own"}",
+    "a pattern, by a place that is there: \{refusals "pat"}",
+    "an exact element, by an absent place: \{refusals "own"}",
+    "a pattern, by an absent place: \{refusals "pat"}",
+  ]
+
+dropErr : String -> String
+dropErr text = optionOr text (stripPrefix "Err " text)
+
+test "a link pointed elsewhere is followed inside a bound, and an element written through it tells nothing of its new target" = expectEach
+  [
+    ("built", expectBuilt repointedTree "repointed" [] [] repointed),
+    (
+      "under a policy",
+      expectHeld
+        repointedTree
+        "repointed"
+        (policyOf [
+          "Exec = [\"./app/*\", \"./own/l/tool\", \"./pat/l/*\"]",
+          "FileRead = [\"app/*\", \"own/l/conf\", \"pat/l/*\"]",
+          "FileWrite = [\"app/*\", \"own/*\", \"pat/*\"]",
+          "FileLink = true",
+        ])
+        []
+        repointed,
     ),
   ]
 

@@ -6264,6 +6264,7 @@ static char *mdk_form_text(int present, const char *text) {
 }
 
 static void mdk_fixed_leave(struct mdk_fixed_element *fixed, int kind);
+static const char *mdk_way_links(const char *text);
 static struct mdk_fixed_element *mdk_fix_elements(int kind, long long grant) {
   long long count = 0, i = 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
@@ -6290,6 +6291,11 @@ static struct mdk_fixed_element *mdk_fix_elements(int kind, long long grant) {
     fixed[i].stem = stem;
     fixed[i].pointed = pointed;
     fixed[i].returns = 0;
+    const char *led = form.kind == 2 ? followed : dir;
+    /* Under `/proc` and a descriptor's name a link's text is the system's. */
+    int linked = written && !(led && strcmp(led, text) == 0)
+                 && !mdk_text_special(led ? led : pointed ? pointed : text);
+    fixed[i].links = linked ? mdk_way_links(text) : 0;
     mdk_gc_wb_private(fixed);
   }
   fixed[count].kind = -1;
@@ -6371,7 +6377,7 @@ struct mdk_program_forms { size_t count, room; struct mdk_fixed_element *at; };
 /* `written` and `dir` are strings of the collector's, or NULL. */
 static void mdk_program_path(struct mdk_program_forms *forms, int kind, const char *followed,
                              const char *named, const char *written, const char *dir,
-                             int returns) {
+                             int returns, const char *links) {
   if (forms->count == forms->room) {
     size_t room = forms->room ? 2 * forms->room : 4;
     struct mdk_fixed_element *wider = mdk_alloc_private((long long)(room * sizeof *wider));
@@ -6382,13 +6388,13 @@ static void mdk_program_path(struct mdk_program_forms *forms, int kind, const ch
   char *named_text = named ? mdk_form_text(1, named) : 0;
   forms->at[forms->count++] = (struct mdk_fixed_element){
       .kind = kind, .followed = followed_text, .named = named_text,
-      .written = written, .dir = dir, .returns = returns};
+      .written = written, .dir = dir, .returns = returns, .links = links};
   mdk_gc_wb_private(forms->at);
 }
 
 static void mdk_program_form(struct mdk_program_forms *forms, int kind,
                              const char *followed, const char *named) {
-  mdk_program_path(forms, kind, followed, named, 0, 0, 0);
+  mdk_program_path(forms, kind, followed, named, 0, 0, 0, 0);
 }
 
 /* ── The way to a program ─────────────────────────────────────────────────────
@@ -6408,7 +6414,11 @@ static void mdk_program_form(struct mdk_program_forms *forms, int kind,
 struct mdk_way {
   int returns;        /* a `..` left a name that the same text had entered */
   int strays;         /* ... and that name was outside the authority asked about */
+  int leaves;         /* the text of a link the authority knows of says as much by itself */
+  int changed;        /* a link is none of those the way was to pass */
   char at[PATH_MAX];  /* where the way leads, the absent names on it kept */
+  char *links;        /* the links passed: of each its place and its text, a NUL after both */
+  size_t links_size;
 };
 
 /* Whether the authority tells already that the directory `dir` is there, or
@@ -6425,16 +6435,93 @@ static int mdk_program_dir_known(const struct mdk_fixed_element *forms, const ch
   return 0;
 }
 
+/* Whether the text `target` of a link in the directory `holder` enters a name
+ * outside the authority and leaves it by a `..`.  Nothing is read, so the
+ * answer tells nothing but what the link says. */
+static int mdk_target_leaves(const struct mdk_fixed_element *forms, const char *holder,
+                             const char *target) {
+  char at[PATH_MAX], name[NAME_MAX + 1];
+  int entered = 0;
+  strcpy(at, target[0] == '/' || !*holder ? "/" : holder);
+  for (const char *t = target; *t;) {
+    size_t n = strcspn(t, "/");
+    int up = n == 2 && t[0] == '.' && t[1] == '.';
+    if (n > NAME_MAX) return 0;
+    if (up) {
+      if (entered > 0 && entered-- && !mdk_program_dir_known(forms, at)) return 1;
+      char *slash = strrchr(at, '/');
+      slash[slash == at] = '\0';
+    } else if (n > 0 && !(n == 1 && t[0] == '.')) {
+      memcpy(name, t, n);
+      name[n] = '\0';
+      if (!mdk_path_append(at, name)) return 0;
+      entered++;
+    }
+    t += n;
+    if (*t) t++;
+  }
+  return 0;
+}
+
+/* Whether `links` (mdk_way) has the link at `at` with the text `target`. */
+static int mdk_links_have(const char *links, const char *at, const char *target) {
+  while (*links) {
+    const char *said = links + strlen(links) + 1;
+    if (strcmp(links, at) == 0 && strcmp(said, target) == 0) return 1;
+    links = said + strlen(said) + 1;
+  }
+  return 0;
+}
+
+static void mdk_links_note(struct mdk_way *way, const char *target) {
+  size_t held = way->links ? way->links_size : 0;
+  size_t place = strlen(way->at) + 1, said = strlen(target) + 1;
+  char *wider = GC_malloc_atomic(held + place + said + 1);
+  if (held) memcpy(wider, way->links, held);
+  memcpy(wider + held, way->at, place);
+  memcpy(wider + held + place, target, said);
+  way->links = wider;
+  way->links_size = held + place + said;
+  wider[way->links_size] = '\0';
+}
+
+/* Whether the text `target` of a link in the directory `holder` enters no name
+ * but those on the way to `led`, a path with no link on it. */
+static int mdk_target_toward(const char *led, const char *holder, const char *target) {
+  char at[PATH_MAX], name[NAME_MAX + 1];
+  strcpy(at, target[0] == '/' || !*holder ? "/" : holder);
+  for (const char *t = target; *t;) {
+    size_t n = strcspn(t, "/");
+    if (n > NAME_MAX) return 0;
+    if (n == 2 && t[0] == '.' && t[1] == '.') {
+      char *slash = strrchr(at, '/');
+      slash[slash == at] = '\0';
+    } else if (n > 0 && !(n == 1 && t[0] == '.')) {
+      memcpy(name, t, n);
+      name[n] = '\0';
+      if (!mdk_path_append(at, name) || !mdk_text_beneath(led, at)) return 0;
+    }
+    t += n;
+    if (*t) t++;
+  }
+  return 1;
+}
+
 /* Walks the absolute path `text`, its links read one at a time as the system
  * reads them.  From a name that cannot be read on, the rest is taken by its
  * text, so an absent directory and a present one give one answer.  A way the
- * buffers do not hold strays. */
+ * buffers do not hold strays.
+ *
+ * With `kept`, links as `links` holds them, and the place `led` they led to, the
+ * walk ends at the first link that is none of those and names anything but the
+ * way to `led`, before its target is looked at. */
 static void mdk_program_way(const char *text, const struct mdk_fixed_element *forms,
-                            struct mdk_way *way) {
+                            const char *kept, const char *led, struct mdk_way *way) {
   char pending[2 * PATH_MAX + 2], target[PATH_MAX];
   size_t len = 0;
-  int leading = 0, links = 0, blind = 0;
-  way->returns = way->strays = 0;
+  int leading = 0, links = 0, blind = 0, known = forms != 0;
+  way->returns = way->strays = way->leaves = way->changed = 0;
+  way->links = 0;
   strcpy(way->at, "/");
   snprintf(pending, sizeof pending, "%s", text);
   for (char *at = pending; *at;) {
@@ -6463,6 +6550,8 @@ static void mdk_program_way(const char *text, const struct mdk_fixed_element *fo
     ssize_t got = ++links > MDK_WAY_LINKS ? -1 : readlink(way->at, target, sizeof target - 1);
     if (got <= 0) { blind = 1; continue; }
     target[got] = '\0';
+    if (!kept && !forms) mdk_links_note(way, target);
+    int ours = !kept || mdk_links_have(kept, way->at, target);
     len = strlen(at);
     if ((size_t)got + 1 + len >= sizeof pending) goto lost;
     /* The target takes the link's place, before what is left of the path. */
@@ -6470,7 +6559,13 @@ static void mdk_program_way(const char *text, const struct mdk_fixed_element *fo
     memcpy(pending, target, (size_t)got);
     pending[got] = '/';
     at = pending;
-    way->at[target[0] == '/' ? 1 : held] = '\0';
+    /* `held` is the length of the directory the link is in.  A link the
+     * authority does not know of ends what may be told. */
+    way->at[held] = '\0';
+    if (!ours && !mdk_target_toward(led, way->at, target)) { way->changed = 1; return; }
+    known = known && mdk_program_dir_known(forms, way->at);
+    if (known && mdk_target_leaves(forms, way->at, target)) way->leaves = 1;
+    if (target[0] == '/') way->at[1] = '\0';
     for (const char *t = target; *t;) {
       size_t step = strcspn(t, "/");
       if (step == 2 && t[0] == '.' && t[1] == '.') leading++;
@@ -6481,20 +6576,52 @@ static void mdk_program_way(const char *text, const struct mdk_fixed_element *fo
   }
   return;
 lost:
-  way->returns = way->strays = 1;
+  way->returns = way->strays = way->changed = 1;
+}
+
+/* The links on the way `text`, for an element to be fixed through them. */
+static const char *mdk_way_links(const char *text) {
+  struct mdk_way way;
+  mdk_program_way(text, 0, 0, 0, &way);
+  return way.links && !way.changed ? way.links : "";
+}
+
+/* Whether the way `text`, the element's spelling or the directory that holds
+ * it, passes no link but those the element was fixed through, and links whose
+ * text names nothing but the way to `led`, the element's own place.  Where a
+ * link has any other text now the element no longer answers for the path, and
+ * what the new text leads to is not looked at: that place can be outside every
+ * bound, and whether the path still leads where it led would tell what is
+ * there. */
+static int mdk_way_kept(const struct mdk_fixed_element *e, const char *led, const char *text,
+                        int holder) {
+  if (!e->links) return 1;
+  struct mdk_way way;
+  char above[PATH_MAX];
+  strcpy(above, text);
+  if (holder) {
+    char *slash = strrchr(above, '/');
+    slash[slash == above] = '\0';
+  }
+  mdk_program_way(above, 0, e->links, led ? led : "/", &way);
+  return !way.changed;
 }
 
 /* Whether the way to the program path `text` strays from the authority.  An
  * element spelled through such a link of its own is the authority's to name,
  * so the names its spelling passes are not asked about while the path passes
- * them as the element does. */
-static int mdk_program_strays(const struct mdk_fixed_element *forms, const char *text) {
+ * them as the element does, by the links it was fixed through.  `leaves` is set
+ * when a link's text alone says so (mdk_target_leaves). */
+static int mdk_program_strays(const struct mdk_fixed_element *forms, const char *text,
+                              int *leaves) {
   struct mdk_way way;
+  *leaves = 0;
   char from[PATH_MAX];
   for (const struct mdk_fixed_element *f = forms; f->kind >= 0; f++) {
     if (f->kind == 0) return 0;
     const char *rest = f->returns && f->written ? mdk_text_beneath(text, f->written) : 0;
-    if (!rest) continue;
+    const char *led = f->kind == 2 ? f->followed : f->dir;
+    if (!rest || !mdk_way_kept(f, led, f->written, 0)) continue;
     if (f->kind == 2) {
       if (!*rest) return 0;
       continue;
@@ -6502,10 +6629,11 @@ static int mdk_program_strays(const struct mdk_fixed_element *forms, const char 
     if (!f->dir) continue;
     strcpy(from, f->dir);
     if (*rest && !mdk_path_append(from, rest)) continue;
-    mdk_program_way(from, forms, &way);
+    mdk_program_way(from, forms, 0, 0, &way);
     if (!way.strays) return 0;
   }
-  mdk_program_way(text, forms, &way);
+  mdk_program_way(text, forms, 0, 0, &way);
+  *leaves = way.leaves;
   return way.strays;
 }
 
@@ -6513,8 +6641,9 @@ static int mdk_program_strays(const struct mdk_fixed_element *forms, const char 
  * One whose way strays from a bound around it names no program: what it led to
  * would tell what stands outside that bound. */
 static int mdk_program_judged(const char *text) {
+  int leaves;
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->kind == MDK_BOUND_EXEC && mdk_program_strays(b->fixed, text)) return 0;
+    if (b->kind == MDK_BOUND_EXEC && mdk_program_strays(b->fixed, text, &leaves)) return 0;
   return 1;
 }
 
@@ -6528,13 +6657,15 @@ static void mdk_program_path_form(struct mdk_program_forms *forms, const char *e
   const char *led = form.kind == 2 ? (form.has_followed ? form.followed : 0)
                                    : (form.has_dir ? form.dir : 0);
   int returns = 0;
+  const char *links = 0;
   int placed = form.kind != 0 && form.text[0] != '\0'
                && (form.text[0] == '/' || getcwd(cwd, sizeof cwd))
                && mdk_path_text(form.text[0] == '/' ? "" : cwd, form.text, text);
   if (placed && !(led && strcmp(text, led) == 0)) {
     struct mdk_way way;
-    mdk_program_way(text, 0, &way);
+    mdk_program_way(text, 0, 0, 0, &way);
     returns = way.returns;
+    if (returns) links = way.links && !way.changed ? way.links : "";
     if (returns && bound && !mdk_program_judged(text)) {
       mdk_program_form(forms, form.kind, 0, 0);
       return;
@@ -6543,7 +6674,7 @@ static void mdk_program_path_form(struct mdk_program_forms *forms, const char *e
   char *written = mdk_form_text(placed, text);
   char *dir = mdk_form_text(form.has_dir, form.dir);
   mdk_program_path(forms, form.kind, form.has_followed ? form.followed : 0,
-                   form.has_named ? form.named : 0, written, dir, returns);
+                   form.has_named ? form.named : 0, written, dir, returns, links);
 }
 
 /* `found`, which a directory of PATH gives, with that directory in its
@@ -6567,7 +6698,7 @@ static void mdk_program_files_form(struct mdk_program_forms *forms, const char *
   mdk_element_resolve(pattern, (long long)strlen(pattern), 0, &form);
   if (form.kind != 1 || !form.has_followed) return;
   char *dir = mdk_form_text(form.has_dir, form.dir);
-  mdk_program_path(forms, MDK_NAME_FILES, form.followed, 0, 0, dir, 0);
+  mdk_program_path(forms, MDK_NAME_FILES, form.followed, 0, 0, dir, 0, 0);
 }
 
 static struct mdk_fixed_element *mdk_fix_programs(long long grant, int bound) {
@@ -8372,6 +8503,7 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
   int by_followed = e->followed && strcmp(text, e->followed) == 0;
   if (!by_written && !by_named && !by_followed) return MDK_WALK_OUTSIDE;
   const char *canon = entry && (by_written || by_named) ? e->named : e->followed;
+  if (!mdk_way_kept(e, canon ? canon : e->pointed, text, entry)) return MDK_WALK_STRAYED;
   if (!canon) {
     canon = e->pointed;
     if (!canon) return MDK_WALK_STRAYED;
@@ -8472,6 +8604,8 @@ static enum mdk_walk mdk_pattern_place_from(const struct mdk_fixed_element *e, c
   if (mdk_text_special(dir))
     return mdk_names_now(root, dir, 0) ? MDK_WALK_CANONICAL : MDK_WALK_STRAYED;
   int by_other_text = strcmp(root, dir) != 0;
+  if (by_other_text && !mdk_way_kept(e, dir, root, rest[0] == '\0' && entry))
+    return MDK_WALK_STRAYED;
   int held = rest[0] == '\0' && entry ? -1 : mdk_open_plain_dir(dir);
   if (rest[0] == '\0' && (entry || (held < 0 && (errno == ENOENT || errno == ENOTDIR)))) {
     /* The pattern's own directory as an entry, or where no directory is, is
@@ -8954,7 +9088,9 @@ static int mdk_program_text_own(long long grant, const char *cwd, const char *na
  * Any other refusal names the outermost authority that refuses, and says the
  * path cannot be resolved only where that authority admits the place the path
  * stops at, or is fixed to that very path: an inner authority's answer, or a
- * second wording, would tell whether a place outside it is there. */
+ * second wording, would tell whether a place outside it is there.  For the
+ * same reason a link that leaves the authority and comes back is spoken of only
+ * where its text alone says that it does. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
   if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
@@ -8990,9 +9126,10 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
   if (unnamed) resolved = 0;
   const char *canon = missing ? 0 : file;
   struct mdk_way way = {0};
-  if (!missing && text[0] && !(resolved && strcmp(text, file) == 0)) mdk_program_way(text, 0, &way);
+  if (!missing && text[0] && !(resolved && strcmp(text, file) == 0))
+    mdk_program_way(text, 0, 0, 0, &way);
   long long refused = 0;
-  int unresolved = 0;
+  int unresolved = 0, left = 0;
   struct mdk_file_bound *b = mdk_file_bounds;
   for (int asked_grant = 0;; asked_grant = 1) {
     const struct mdk_fixed_element *forms;
@@ -9007,10 +9144,11 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
       authority = b->grant;
       b = b->parent;
     }
-    int strays = way.returns && mdk_program_strays(forms, text);
+    int leaves = 0, strays = way.returns && mdk_program_strays(forms, text, &leaves);
     if (resolved && !strays && mdk_program_admits(forms, canon, name)) continue;
     refused = authority;
-    unresolved = !resolved && !strays;
+    left = leaves;
+    unresolved = !resolved && !strays && !leaves;
     if (unresolved && !unnamed && way.at[0] && !mdk_program_admits(forms, way.at, name)) {
       const struct mdk_fixed_element *own = forms;
       while (own->kind >= 0 && !(own->kind == 2 && !own->followed && own->written
@@ -9021,6 +9159,9 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
   if (refused) {
     mdk_performed_line("refused\n", 8);
     *refusal = mdk_refusal(program, refused, !unresolved);
+    if (left)
+      *refusal = mdk_string_append(*refusal, mdk_str_cstr(
+          ": a link on its way enters a directory that authority does not name and leaves it by `..`"));
     return MDK_PROGRAM_REFUSED;
   }
   if (!missing && mdk_spelled_as_directory(name)) {
