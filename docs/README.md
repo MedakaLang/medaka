@@ -198,6 +198,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`FP-STDLIB-DESIGN.md`](stdlib/FP-STDLIB-DESIGN.md) | FP Standard Library — Typeclasses, Combinators & Error Handling | IMPLEMENTED |
 | [`P1-STDLIB-DESIGN.md`](stdlib/P1-STDLIB-DESIGN.md) | P1 Standard Library — Design & Prioritization | PARTIAL |
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
+| [`all-names.md`](stdlib/all-names.md) | Names by Module | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |
 | [`async.cancel_token.md`](stdlib/async.cancel_token.md) | async.cancel_token | — |

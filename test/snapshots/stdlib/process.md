@@ -1,5 +1,5 @@
 # META
-source_lines=1594
+source_lines=1597
 stages=DESUGAR,MARK
 # SOURCE
 {- | Running other programs, to their end or alongside this one.
@@ -53,7 +53,10 @@ stages=DESUGAR,MARK
    The child inherits nothing it is not given. Its environment is exactly the
    `environment` list, and each of its standard streams is a pipe to this
    program, the null device, or with `Inherit` this program's own stream,
-   which is what `spawnOptions` starts from. No other open file reaches it. -}
+   which is what `spawnOptions` starts from. No other open file reaches it.
+
+   [Child processes](../advanced/concurrency-3-processes.md) explains how to
+   talk to a running program and how to stop it. -}
 
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 import bytes as B

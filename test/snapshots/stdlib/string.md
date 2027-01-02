@@ -1,5 +1,5 @@
 # META
-source_lines=1993
+source_lines=1996
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on text: splitting, joining, searching, replacing and trimming.
@@ -15,7 +15,10 @@ stages=DESUGAR,MARK
 
    The tests on one character, such as `char.isDigit`, are in `char`. A
    number is read from text and written as text by its own module:
-   `int.parse`, `int.toString`, `float.parse`, `float.toFixed`. -}
+   `int.parse`, `int.toString`, `float.parse`, `float.toFixed`.
+
+   The guide's [section on strings](../guide/06-working-with-data.md#strings)
+   covers splitting, joining, trimming and interpolation. -}
 
 -- Performance posture: under the hood this module favors what the machine
 -- likes, a contiguous `Array Char` with O(1) indexing and the direct string

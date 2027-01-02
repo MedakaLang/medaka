@@ -51,6 +51,10 @@ filesystem. `medaka test --engines eval` and `medaka repl --engine eval` have
 no file access and reject a program that needs it; [ENGINES](ENGINES.md) has
 the details for every engine.
 
+For the `<FileRead path>` in these signatures, see
+[which files](../guide/07-effects-and-io.md#which-files) and
+[parameters and authority](../advanced/effects-4-authority.md).
+
 ## Files and directories
 
 ### `readFile`
@@ -73,7 +77,7 @@ Ok True
 Err NotFound
 ```
 
-[Source of `readFile`](../../stdlib/fs.mdk#L69)
+[Source of `readFile`](../../stdlib/fs.mdk#L73)
 
 ### `readFileBytes`
 
@@ -91,7 +95,7 @@ The contents of a file as bytes, or `Err` when it cannot be read.
 Err NotFound
 ```
 
-[Source of `readFileBytes`](../../stdlib/fs.mdk#L80)
+[Source of `readFileBytes`](../../stdlib/fs.mdk#L84)
 
 ### `readLines`
 
@@ -113,7 +117,7 @@ text already in hand, such as `readAll ()`, the same way.
 Err NotFound
 ```
 
-[Source of `readLines`](../../stdlib/fs.mdk#L95)
+[Source of `readLines`](../../stdlib/fs.mdk#L99)
 
 ### `writeFilePrivate`
 
@@ -125,7 +129,7 @@ Types: [`Result`](core.md#result), [`IoError`](io_error.md#ioerror)
 
 See [file modes and private writes](file_mode.md).
 
-[Source of `writeFilePrivate`](../../stdlib/fs.mdk#L100)
+[Source of `writeFilePrivate`](../../stdlib/fs.mdk#L104)
 
 ### `writeFile`
 
@@ -148,7 +152,7 @@ import fs.{writeFile}
 main = resultOrPanic "report" (writeFile "report.txt" "total 42\n")
 ```
 
-[Source of `writeFile`](../../stdlib/fs.mdk#L113)
+[Source of `writeFile`](../../stdlib/fs.mdk#L117)
 
 ### `writeFileBytes`
 
@@ -163,7 +167,7 @@ Writes bytes to a file, replacing any existing contents.
 
 The file is made when it does not exist; its directory is not.
 
-[Source of `writeFileBytes`](../../stdlib/fs.mdk#L120)
+[Source of `writeFileBytes`](../../stdlib/fs.mdk#L124)
 
 ### `appendFile`
 
@@ -186,7 +190,7 @@ record : String -> <FileWrite "history.log"> Result IoError Unit
 record line = appendFile "history.log" "\{line}\n"
 ```
 
-[Source of `appendFile`](../../stdlib/fs.mdk#L138)
+[Source of `appendFile`](../../stdlib/fs.mdk#L142)
 
 ### `listDir`
 
@@ -209,7 +213,7 @@ order.
 Err NotADirectory
 ```
 
-[Source of `listDir`](../../stdlib/fs.mdk#L152)
+[Source of `listDir`](../../stdlib/fs.mdk#L156)
 
 ### `makeDir`
 
@@ -226,7 +230,7 @@ The parent must exist, and a path that exists already is an `Err` of kind
 `io_error.AlreadyExists`. `makeDirAll` makes the parents too and accepts a
 directory that is already there.
 
-[Source of `makeDir`](../../stdlib/fs.mdk#L161)
+[Source of `makeDir`](../../stdlib/fs.mdk#L165)
 
 ### `removeFile`
 
@@ -255,7 +259,7 @@ discard path = match removeFile path
   other => other
 ```
 
-[Source of `removeFile`](../../stdlib/fs.mdk#L182)
+[Source of `removeFile`](../../stdlib/fs.mdk#L186)
 
 ### `removeDir`
 
@@ -271,7 +275,7 @@ Deletes an empty directory.
 A directory that still has entries is an `Err` of kind
 `io_error.DirectoryNotEmpty`; `removeTree` deletes one with its contents.
 
-[Source of `removeDir`](../../stdlib/fs.mdk#L190)
+[Source of `removeDir`](../../stdlib/fs.mdk#L194)
 
 ### `rename`
 
@@ -300,7 +304,7 @@ rotate : Unit ->
 rotate () = rename "run.log" "run.log.old"
 ```
 
-[Source of `rename`](../../stdlib/fs.mdk#L211)
+[Source of `rename`](../../stdlib/fs.mdk#L215)
 
 ### `renameLink`
 
@@ -335,7 +339,7 @@ activate release = do
   renameLink "current.new" "current"
 ```
 
-[Source of `renameLink`](../../stdlib/fs.mdk#L240)
+[Source of `renameLink`](../../stdlib/fs.mdk#L244)
 
 ### `canonicalizePath`
 
@@ -355,7 +359,7 @@ The path must exist: a missing one is an `Err` of kind `io_error.NotFound`.
 Err NotFound
 ```
 
-[Source of `canonicalizePath`](../../stdlib/fs.mdk#L272)
+[Source of `canonicalizePath`](../../stdlib/fs.mdk#L276)
 
 ### `readLink`
 
@@ -376,7 +380,7 @@ link is an `Err` of kind `io_error.InvalidInput`.
 Err InvalidInput
 ```
 
-[Source of `readLink`](../../stdlib/fs.mdk#L284)
+[Source of `readLink`](../../stdlib/fs.mdk#L288)
 
 ### `createSymlink`
 
@@ -393,7 +397,7 @@ The target is stored as written and need not exist. Nothing is replaced: a
 `path` that exists, of any kind, is an `Err` of kind
 `io_error.AlreadyExists`.
 
-[Source of `createSymlink`](../../stdlib/fs.mdk#L293)
+[Source of `createSymlink`](../../stdlib/fs.mdk#L297)
 
 ### `fileMode`
 
@@ -417,7 +421,7 @@ isShared : (path : String) -> <FileRead path> Result IoError Bool
 isShared path = map (mode => bitAnd mode 0o077 /= 0) (fileMode path)
 ```
 
-[Source of `fileMode`](../../stdlib/fs.mdk#L312)
+[Source of `fileMode`](../../stdlib/fs.mdk#L316)
 
 ### `setFileMode`
 
@@ -443,7 +447,7 @@ writeScript path body = do
   setFileMode path 0o755
 ```
 
-[Source of `setFileMode`](../../stdlib/fs.mdk#L330)
+[Source of `setFileMode`](../../stdlib/fs.mdk#L334)
 
 ### `setModifiedTime`
 
@@ -474,7 +478,7 @@ copyWithTime src dst = do
   setModifiedTime dst found.mtime
 ```
 
-[Source of `setModifiedTime`](../../stdlib/fs.mdk#L354)
+[Source of `setModifiedTime`](../../stdlib/fs.mdk#L358)
 
 ### `fsync`
 
@@ -489,7 +493,7 @@ Flushes a file's or a directory's contents to durable storage.
 
 A `rename` is durable once its containing directory is flushed.
 
-[Source of `fsync`](../../stdlib/fs.mdk#L364)
+[Source of `fsync`](../../stdlib/fs.mdk#L368)
 
 ## Metadata
 
@@ -507,7 +511,7 @@ two writes in the same second can tell apart.
 
 Instances: `Eq`, `Debug`
 
-[Source of `FileStat`](../../stdlib/fs.mdk#L374)
+[Source of `FileStat`](../../stdlib/fs.mdk#L378)
 
 ### `stat`
 
@@ -531,7 +535,7 @@ isStale source output = match (stat source, stat output)
   _ => True
 ```
 
-[Source of `stat`](../../stdlib/fs.mdk#L393)
+[Source of `stat`](../../stdlib/fs.mdk#L397)
 
 ### `isDir`
 
@@ -553,7 +557,7 @@ Ok True
 Err NotFound
 ```
 
-[Source of `isDir`](../../stdlib/fs.mdk#L408)
+[Source of `isDir`](../../stdlib/fs.mdk#L412)
 
 ### `isFile`
 
@@ -573,7 +577,7 @@ that.
 Ok False
 ```
 
-[Source of `isFile`](../../stdlib/fs.mdk#L418)
+[Source of `isFile`](../../stdlib/fs.mdk#L422)
 
 ### `fileSize`
 
@@ -597,7 +601,7 @@ main =
     println "\{size} bytes"
 ```
 
-[Source of `fileSize`](../../stdlib/fs.mdk#L434)
+[Source of `fileSize`](../../stdlib/fs.mdk#L438)
 
 ### `FileKind`
 
@@ -614,7 +618,7 @@ anything else (a named pipe, a socket, a device).
 
 Instances: `Eq`, `Debug`
 
-[Source of `FileKind`](../../stdlib/fs.mdk#L440)
+[Source of `FileKind`](../../stdlib/fs.mdk#L444)
 
 ### `entryKind`
 
@@ -642,7 +646,7 @@ Ok RegularFile
 Err NotFound
 ```
 
-[Source of `entryKind`](../../stdlib/fs.mdk#L461)
+[Source of `entryKind`](../../stdlib/fs.mdk#L465)
 
 ## Programs
 
@@ -687,7 +691,7 @@ main = match findProgram "git"
     exit 1
 ```
 
-[Source of `findProgram`](../../stdlib/fs.mdk#L506)
+[Source of `findProgram`](../../stdlib/fs.mdk#L510)
 
 ## Operations
 
@@ -722,7 +726,7 @@ main = match createNew "job.lock"
     exit 1
 ```
 
-[Source of `createNew`](../../stdlib/fs.mdk#L567)
+[Source of `createNew`](../../stdlib/fs.mdk#L571)
 
 ### `copyFile`
 
@@ -753,7 +757,7 @@ main =
     |> resultOrPanic "backup"
 ```
 
-[Source of `copyFile`](../../stdlib/fs.mdk#L590)
+[Source of `copyFile`](../../stdlib/fs.mdk#L594)
 
 ### `editFile`
 
@@ -786,7 +790,7 @@ main =
     |> resultOrPanic "version"
 ```
 
-[Source of `editFile`](../../stdlib/fs.mdk#L628)
+[Source of `editFile`](../../stdlib/fs.mdk#L632)
 
 ### `editFiles`
 
@@ -828,7 +832,7 @@ main =
     |> resultOrPanic "version"
 ```
 
-[Source of `editFiles`](../../stdlib/fs.mdk#L667)
+[Source of `editFiles`](../../stdlib/fs.mdk#L671)
 
 ### `copyTree`
 
@@ -864,7 +868,7 @@ the default mode, not its source's, and neither owner nor times are kept.
 Err NotFound
 ```
 
-[Source of `copyTree`](../../stdlib/fs.mdk#L745)
+[Source of `copyTree`](../../stdlib/fs.mdk#L749)
 
 ### `errCode`
 
@@ -887,7 +891,7 @@ one or more of `A-Z`, `0-9` and `_`. The functions of this module return an
 ""
 ```
 
-[Source of `errCode`](../../stdlib/fs.mdk#L836)
+[Source of `errCode`](../../stdlib/fs.mdk#L840)
 
 ### `replaceDurably`
 
@@ -925,7 +929,7 @@ file instead, pass `canonicalizePath target` as `target`.
 Err NotFound
 ```
 
-[Source of `replaceDurably`](../../stdlib/fs.mdk#L883)
+[Source of `replaceDurably`](../../stdlib/fs.mdk#L887)
 
 ### `replaceDurablyBytes`
 
@@ -947,7 +951,7 @@ that is a symbolic link is replaced, not written through.
 Err NotFound
 ```
 
-[Source of `replaceDurablyBytes`](../../stdlib/fs.mdk#L902)
+[Source of `replaceDurablyBytes`](../../stdlib/fs.mdk#L906)
 
 ### `makeDirAll`
 
@@ -977,7 +981,7 @@ savePage html = do
   writeFile "site/docs/intro/index.html" html
 ```
 
-[Source of `makeDirAll`](../../stdlib/fs.mdk#L969)
+[Source of `makeDirAll`](../../stdlib/fs.mdk#L973)
 
 ### `makeDirAllDurably`
 
@@ -1007,7 +1011,7 @@ Err AlreadyExists
 Err NotADirectory
 ```
 
-[Source of `makeDirAllDurably`](../../stdlib/fs.mdk#L1015)
+[Source of `makeDirAllDurably`](../../stdlib/fs.mdk#L1019)
 
 ### `walkDir`
 
@@ -1048,7 +1052,7 @@ import fs.{walkDir}
 main = each println (resultOrPanic "walk" (walkDir "site"))
 ```
 
-[Source of `walkDir`](../../stdlib/fs.mdk#L1071)
+[Source of `walkDir`](../../stdlib/fs.mdk#L1075)
 
 ### `walkFiles`
 
@@ -1088,7 +1092,7 @@ cannot read and does not enter a link to a directory;
 Err NotFound
 ```
 
-[Source of `walkFiles`](../../stdlib/fs.mdk#L1155)
+[Source of `walkFiles`](../../stdlib/fs.mdk#L1159)
 
 ### `walkFilesSkipping`
 
@@ -1117,7 +1121,7 @@ whole `FileRead` in the walk's row.
 Err NotFound
 ```
 
-[Source of `walkFilesSkipping`](../../stdlib/fs.mdk#L1175)
+[Source of `walkFilesSkipping`](../../stdlib/fs.mdk#L1179)
 
 ### `walkFilesLenient`
 
@@ -1152,7 +1156,7 @@ a file, and so is each other entry `walkDir` says a held walk refuses.
 [NotFound]
 ```
 
-[Source of `walkFilesLenient`](../../stdlib/fs.mdk#L1290)
+[Source of `walkFilesLenient`](../../stdlib/fs.mdk#L1294)
 
 ### `walkFilesLenientSkipping`
 
@@ -1173,7 +1177,7 @@ directory adds no files and no errors.
 [NotFound]
 ```
 
-[Source of `walkFilesLenientSkipping`](../../stdlib/fs.mdk#L1302)
+[Source of `walkFilesLenientSkipping`](../../stdlib/fs.mdk#L1306)
 
 ### `walkTree`
 
@@ -1220,7 +1224,7 @@ walk goes is one of the errors.
 [(Some "stdlib/no-such-walk-doctest-dir", NotFound)]
 ```
 
-[Source of `walkTree`](../../stdlib/fs.mdk#L1395)
+[Source of `walkTree`](../../stdlib/fs.mdk#L1399)
 
 ### `removeTree`
 
@@ -1259,7 +1263,7 @@ Err "removeTree: /tmp/../x has a . or .. component"
 Ok ()
 ```
 
-[Source of `removeTree`](../../stdlib/fs.mdk#L1466)
+[Source of `removeTree`](../../stdlib/fs.mdk#L1470)
 
 ### `withTempDir`
 
@@ -1286,7 +1290,7 @@ Ok True
 Ok True
 ```
 
-[Source of `withTempDir`](../../stdlib/fs.mdk#L1553)
+[Source of `withTempDir`](../../stdlib/fs.mdk#L1557)
 
 ### `glob`
 
@@ -1323,7 +1327,7 @@ Err NotFound
 Ok []
 ```
 
-[Source of `glob`](../../stdlib/fs.mdk#L1586)
+[Source of `glob`](../../stdlib/fs.mdk#L1590)
 
 ### `fixtureFiles`
 
@@ -1349,7 +1353,7 @@ Ok True
 Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
-[Source of `fixtureFiles`](../../stdlib/fs.mdk#L1695)
+[Source of `fixtureFiles`](../../stdlib/fs.mdk#L1699)
 
 ### `fixtureFilesIn`
 
@@ -1373,7 +1377,7 @@ joined with a file's name.
 Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 ```
 
-[Source of `fixtureFilesIn`](../../stdlib/fs.mdk#L1722)
+[Source of `fixtureFilesIn`](../../stdlib/fs.mdk#L1726)
 
 ### `fixtureDirs`
 
@@ -1398,7 +1402,7 @@ Ok True
 Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
-[Source of `fixtureDirs`](../../stdlib/fs.mdk#L1746)
+[Source of `fixtureDirs`](../../stdlib/fs.mdk#L1750)
 
 ### `expectUnitCount`
 
@@ -1424,5 +1428,5 @@ Ok ()
 Err "expected 3 units, found 2"
 ```
 
-[Source of `expectUnitCount`](../../stdlib/fs.mdk#L1767)
+[Source of `expectUnitCount`](../../stdlib/fs.mdk#L1771)
 

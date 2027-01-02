@@ -1,5 +1,5 @@
 # META
-source_lines=642
+source_lines=646
 stages=DESUGAR,MARK
 # SOURCE
 {- | Open files, read or written a piece at a time.
@@ -47,6 +47,10 @@ stages=DESUGAR,MARK
    Stream operations run in native programs, native tests and `medaka run`.
    The Wasm target does not provide stream handles, and its target check
    rejects programs that reach them.
+
+   For the `<FileRead path>` in these signatures, see
+   [which files](../guide/07-effects-and-io.md#which-files) and
+   [parameters and authority](../advanced/effects-4-authority.md).
    -}
 
 import byte_builder.{Builder, buildBytes, emitBytes, new}

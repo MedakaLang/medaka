@@ -188,8 +188,9 @@ note('the search page is a labelled form with a status message and links that ne
 const llms = llmsText(site);
 const links = [...llms.matchAll(/\]\(https:\/\/medaka-lang\.dev\/([^)]+)\)/g)].map((m) => m[1]);
 check(links.every((l) => l.endsWith('.md') && existsSync(join(site, l))) && new Set(links).size === links.length, 'llms.txt: each link is to a Markdown copy on the site, once');
-for (const must of ['reference/syntax.md', 'stdlib/index.md', 'guide/01-quick-start.md']) check(links.includes(must), `llms.txt: links to ${must}`);
-check(/^# Medaka\n\n> [^\n]+\n\n## /.test(llms) && llms.length < 3000, 'llms.txt: a title, one line, and the links');
+for (const must of ['reference/syntax.md', 'stdlib/index.md', 'stdlib/all-names.md', 'reference/errors.md',
+  'guide/01-quick-start.md', 'advanced/effects-1-rows.md', 'advanced/concurrency-1-tasks.md', 'advanced/testing.md']) check(links.includes(must), `llms.txt: links to ${must}`);
+check(/^# Medaka\n\n> [^\n]+\n\n## /.test(llms) && llms.length < 6000, 'llms.txt: a title, one line, and the links');
 note(`llms.txt has ${links.length} links, all to pages that are there`);
 
 if (failed) { console.error(`\nsearch_test: ${failed} check(s) FAILED`); process.exit(1); }

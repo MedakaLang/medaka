@@ -864,11 +864,12 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `` unbound variable `concatMap` ``, with the help
   `` did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 
-The [library index](../stdlib/index.md) lists every name of every module with its
+[Names by module](../stdlib/all-names.md) lists every name of every module with its
 type, one to a line, so a search of that one file for a name or for part of a type
 (`zip`, `-> Array Char`) says where the function lives and how it is called. Search
-it before writing a helper. Every name the prelude gives with no import is on the
-[`core` page](../stdlib/core.md), and in the index under `core`.
+it before writing a helper. The names you can use with no import are on the
+[`core`](../stdlib/core.md) and [`runtime`](../stdlib/runtime.md) pages, and in that list
+under those two names.
 
 `string.chars` gives a string's characters as a `List Char`, for a function that
 walks them with pattern matching (`string.toChars` gives an `Array Char`). A question

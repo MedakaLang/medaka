@@ -1,5 +1,5 @@
 # META
-source_lines=1906
+source_lines=1909
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -45,7 +45,10 @@ stages=DESUGAR,MARK
    modules do input and output on top of this one, and `async.deadline`,
    `async.cancel_token`, `async.channel` and `async.task` hold deadlines,
    tokens that ask a task to stop, channels between tasks, and waits for a
-   spawned task. -}
+   spawned task.
+
+   [Concurrency I: Tasks](../advanced/concurrency-1-tasks.md) teaches this
+   module with complete programs. -}
 
 -- async.mdk — Medaka's cooperative-concurrency layer: the `Async` type, its
 -- deferred instances, and the scheduler that drives them.

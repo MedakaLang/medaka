@@ -114,7 +114,8 @@ export function buildIndex(site, inventory, answerRows = ANSWERS) {
     if (!existsSync(join(site, section))) continue;
     for (const file of readdirSync(join(site, section)).filter((f) => f.endsWith('.html')).sort()) {
       const name = file.replace(/\.html$/, '');
-      if (section === 'stdlib' && (name === 'index' || moduleNames.includes(name))) continue;
+      // The names page repeats the names and modules that are entries already.
+      if (section === 'stdlib' && (name === 'index' || name === 'all-names' || moduleNames.includes(name))) continue;
       const path = `${section}/${name}`;
       const text = html(path);
       if (hiddenPage(text)) continue;
