@@ -14,8 +14,8 @@ import list.{last, lookup, sortOn}
 import driver.load_records.{idAndDecls, idAndPath, LoadedDecls(..)}
 import driver.module_mint.{canonicalPathId}
 import driver.search_roots.{
-  DerivedProject(..), deriveProject, projectRootFrom, targetSearchRoots,
-  targetSearchRootsOf
+  DerivedProject(..), deriveProject, projectRootFrom, targetEntryRoots,
+  targetSearchRoots, targetSearchRootsOf
 }
 import driver.module_trust.{
   entryTrust, entryTrustFrom, heldTrust, heldEntryTrust, projectTrust,
@@ -27,7 +27,7 @@ import driver.loader.{
   loadProgramFilesLocatedCachedSourcesJudgedE, loadProgramFilesE
 }
 import driver.load_error.{loadErrorMessage, LoadError(..)}
-import driver.entry_file.{entryFileFrom, entryFileOf, textEntry}
+import driver.entry_file.{entryFileFrom, entryFileOf, entryUnder, textEntry}
 import frontend.resolve_trust.{TrustClass(..), moduleClass}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{parseLocatedResult}
@@ -50,6 +50,31 @@ testImportSite entry =
     Err (LoadTestImport _ importer (Some (_, Loc _ line _ _ _))) =>
       Ok (importer, line)
     Err _ => Err "other error"
+
+test "a file below the library's directory has the library as its root" =
+  expectEqual ["stdlib"] (targetEntryRoots "stdlib" "stdlib/json/decoder.mdk")
+
+test "a relative root above the working directory holds what does not leave it" =
+  expectEach
+    (map
+      ((root, entry, holds) =>
+        ("\{entry} under \{root}", expectEqual holds (entryUnder root entry)))
+      [
+        (".", "x.mdk", True),
+        (".", "./a/x.mdk", True),
+        (".", "../x.mdk", False),
+        ("..", "x.mdk", True),
+        ("..", "../y.mdk", True),
+        ("..", "../../z.mdk", False),
+        ("../..", "../../z.mdk", True),
+        ("../..", "../../../z.mdk", False),
+        ("../lib", "../lib/x.mdk", True),
+        ("../lib", "../libs/x.mdk", False),
+        ("../lib", "x.mdk", False),
+        ("/p", "/p/x.mdk", True),
+        ("/p", "x.mdk", False),
+        ("..", "/p/x.mdk", False),
+      ])
 
 test "a non-test entry importing a test module is rejected at its import line" =
   expectEqual (Ok ("\{tifix}/entry.mdk", 2)) (testImportSite "entry.mdk")
@@ -77,10 +102,7 @@ keysByPath entry =
     loadErrorMessage
     (map
       (mods => sortOn fst (map (m => (m.path, m.modId)) mods))
-      (loadProgramFilesE
-        (_ => None)
-        entry
-        ["\{residual}/src", residual, "stdlib"]))
+      (loadProgramFilesE (_ => None) entry [residual, "stdlib"]))
 
 test "a file has one id as the entry of a load and as another file's import" = expectAll
   [
@@ -102,10 +124,7 @@ test "a file has one id as the entry of a load and as another file's import" = e
 test "the id of a file outside any load is the one a load gives it as the entry" =
   expectEqual
     "src.a"
-    (canonicalPathId
-      []
-      ["\{residual}/src", residual, "stdlib"]
-      "\{residual}/src/a.mdk")
+    (canonicalPathId [] [residual, "stdlib"] "\{residual}/src/a.mdk")
 
 -- ── the graph's judgement beside a load ──────────────────────────────────────
 

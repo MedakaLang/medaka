@@ -1,6 +1,7 @@
 -- What to say of an import that names no module: the module it is likely to mean,
 -- what an `import a.b` was read as, and the modules there are.
 
+import support.path.{canonicalOrSelf}
 import frontend.ast.{Decl(..), UsePath(..)}
 import frontend.visibility.{useModId}
 import frontend.resolve_suggest.{nearestAmong}
@@ -17,7 +18,7 @@ import support.util.{
   sortUniqS,
 }
 
-import driver.module_path.{joinSlash}
+import driver.module_path.{fileOfModuleId, isImportSegment, joinSlash}
 
 -- What to add to "unknown module: [mid]" when the import that named it is
 -- `import a.b` and one of [roots] holds a directory `a`: the form reads the
@@ -95,17 +96,57 @@ mdkBaseName hidden name =
   else
     None
 
--- What to say of [written], an import nothing answers, in a file of the project
--- at [projectRoot], `None` for a text of no project: the module it is likely to mean,
--- else, for a dotted name under no directory of the standard library, where that module
--- was looked for.
+-- The import that names, from the directory [root] of a package, what the import
+-- [written] would read beside the importing file in [dir], and the directory on the way
+-- whose name no import can write, if there is one.  [mid] is the module [written] reads:
+-- `a` of an `import a.b` that takes the name `b`.  `None` when [dir] is [root], or
+-- there is no such file.
+export
+spellingFromRoot : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Option (String, Option String)
+spellingFromRoot root dir mid written = do
+  below <- Str.stripPrefix "\{canonicalOrSelf root}/" (canonicalOrSelf dir)
+  let way = Str.split "/" below
+  if any (m => fileExists (fileOfModuleId dir m)) [written, mid] then
+    Some (joinDot (way ++ [written]), find (s => not (isImportSegment s)) way)
+  else
+    None
+
+-- What to say of an import `spellingFromRoot` has an answer for.
+export
+fromRootText : String -> (String, Option String) -> String
+fromRootText _ (spelled, None) =
+  "an import starts at the directory of medaka.toml, not of this file: write `import \{spelled}`"
+fromRootText written (_, Some dir) =
+  "an import starts at the directory of medaka.toml, and no import can write the directory `\{dir}` on the way to the `\{written}` beside this file: rename `\{dir}` to an identifier, or put a medaka.toml beside this file to make its directory a project of its own"
+
+-- What to say of [written], an import of the module [mid] nothing answers, in a file in
+-- the directory [here] of the project at [projectRoot], `None` for a text of no project:
+-- how the project spells the file beside it, else the module it is likely to mean, else,
+-- for a dotted name under no directory of the standard library, where that module was
+-- looked for.
 -- `None` leaves the list of the standard library's modules to say.
 export
 missingModuleHelp : Option String ->
   Option String ->
+  Option String ->
+  String ->
   String ->
   <IO> Option String
-missingModuleHelp projectRoot stdlibDir written =
+missingModuleHelp projectRoot here stdlibDir mid written =
+  let beside = do
+    root <- projectRoot
+    dir <- here
+    spellingFromRoot root dir mid written
+  match beside
+    Some found => Some (fromRootText written found)
+    None => nearModuleHelp projectRoot stdlibDir written
+
+nearModuleHelp : Option String -> Option String -> String -> <IO> Option String
+nearModuleHelp projectRoot stdlibDir written =
   let ids = option [] availableModuleIds stdlibDir
   match nearModule projectRoot ids written
     Some near => Some "did you mean `\{near}`?"

@@ -8,7 +8,9 @@ makes a directory a project.
 
 There is no `module` keyword. Every `.mdk` file is a module, named by its path
 relative to the project root: `shapes.mdk` is the module `shapes`, and
-`net/http.mdk` is `net.http`.
+`net/http.mdk` is `net.http`. That is its name in every file of the project, the
+ones in `net/` included: `net/client.mdk` also writes `import net.http`. A file with no
+`medaka.toml` above it is in no project, and its imports start at its own directory.
 
 A declaration is private to its file unless you mark it. Two keywords cross the
 boundary:

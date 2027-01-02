@@ -11,6 +11,7 @@ import support.util.{
   joinWith,
 }
 
+import driver.missing_module.{fromRootText}
 import driver.module_path.{slashToDot}
 import driver.package_fault_text.{lineRef}
 
@@ -24,7 +25,10 @@ import driver.package_fault_text.{lineRef}
 -- the name of the package the file belongs to (`None` for the stdlib), the path
 -- the importer's manifest should give it, and the step the reader takes
 -- (`OtherRemedy`); `inRename`, the step for a package whose name is no key
--- that manifest takes (`None`: it is one).
+-- that manifest takes (`None`: it is one).  `inSpelling` is the import to write
+-- instead, for a module of the importer's own package: of one named with the
+-- package's name, or of a file beside the importer in a dependency, with the
+-- directory on the way no import can write (`driver.missing_module.spellingFromRoot`).
 public export data ImportNotes = ImportNotes {
   inModules : List String,
   inDeclarer : Option String,
@@ -38,6 +42,7 @@ public export data ImportNotes = ImportNotes {
   inHasManifest : Bool,
   inRemedy : OtherRemedy,
   inRename : Option String,
+  inSpelling : Option (String, Option String),
 }
 
 -- What the reader does about a file of another package, decided where the
@@ -79,6 +84,7 @@ noImportNotes = ImportNotes {
   inHasManifest = True,
   inRemedy = NoRemedy,
   inRename = None,
+  inSpelling = None,
 }
 
 export
@@ -110,8 +116,21 @@ importErrorText written importer (OtherPackage file boundary) notes =
         let first =
           "\{at} package `\{name}` (\{boundary}), not to \{ownText notes}."
         "\{first} \{otherRemedyText name rest notes remedy}"
+importErrorText written importer (OwnName name _) notes =
+  let lead =
+    "import `\{written}`\{inImporter importer}: `\{name}` is this package's own name, and a package imports its own modules without it."
+  match notes.inSpelling
+    Some (spelled, _) => "\{lead} Write `import \{spelled}`."
+    None if written == name => "\{lead} \{modulesText notes.inModules}"
+    None =>
+      let missing = optionOr written (Str.stripPrefix "\{name}." written)
+      "\{lead} It has no module `\{missing}`. \{modulesText notes.inModules}"
 importErrorText written importer _ notes =
-  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
+  let own = noteText notes.inImporter
+  let end = match notes.inSpelling
+    Some found => "; \{fromRootText written found}."
+    None => ". \{declaresText own notes.inDeclares}"
+  "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{own}` (\{noteText notes.inRoot}) or the stdlib\{end}"
 
 -- The importer's package as a fault names it: by its name, and by its
 -- directory when it has no manifest to hold the name.

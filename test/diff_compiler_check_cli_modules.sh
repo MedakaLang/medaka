@@ -1227,11 +1227,10 @@ done
 # so it can — and it is the gate that already owns the other A-2.10 legs.
 #
 # The shape: a `medaka.toml` at the project root and the entry BELOW it, which is the
-# layout `src/main.mdk` gives you.  `entrySearchRoots` then returns [src/, projroot],
-# so `src/util.mdk` is reachable as BOTH `util` (from the entry, via src/) and
-# `src.util` (from a non-sibling module, via the project root).  The loader mints
-# one id for the file from its realpath and the load's roots (`mintImported`),
-# never from the import's spelling, so both spellings are one module and every
+# layout `src/main.mdk` gives you.  Every import of the project starts at its root
+# (`entrySearchRoots`), so `src/util.mdk` is `src.util` from the entry beside it and
+# from `lib/thing.mdk` alike.  The loader mints one id for the file from its realpath
+# and the load's root (`mintImported`), so it is one module and every
 # declaration in it carries one `OriginModule` id.  Comparisons read those ids: a
 # file with two would make the entry's `Config` and `lib/thing.mdk`'s `Config`
 # two different types, and an ordinary project would fail with
@@ -1252,16 +1251,14 @@ export impl Describe Config where
 export unwrap : Config -> Int
 unwrap (MkConfig n) = n
 EOF
-# NOT a sibling of the entry, so it must spell the import from the PROJECT root.
 cat > "$TMP/nest/lib/thing.mdk" <<'EOF'
 import src.util.{Config(..), unwrap}
 
 export bump : Config -> Config
 bump c = MkConfig (unwrap c + 1)
 EOF
-# The entry IS a sibling, so it spells the same file the other way.
 cat > "$TMP/nest/src/main.mdk" <<'EOF'
-import util.{Config(..), unwrap}
+import src.util.{Config(..), unwrap}
 import lib.thing.{bump}
 
 main = println (unwrap (bump (MkConfig 41)))
@@ -1300,7 +1297,7 @@ fi
 # pre-existing fixture could fail, which is exactly why it is pinned here.  It must
 # now be accepted for the RIGHT reason: one module, one impl.  84 = describe (42).
 cat > "$TMP/nest/src/impls.mdk" <<'EOF'
-import util.{Config(..), Describe(..), describe}
+import src.util.{Config(..), Describe(..), describe}
 import lib.thing.{bump}
 
 main = println (describe (bump (MkConfig 41)))
@@ -1327,10 +1324,9 @@ fi
 # variant (both of ITS impls reach the shared type through the SAME spelling, so they
 # conflict either way — that version was written, run, and discarded).
 #
-# What discriminates is a second impl reached through the OTHER SPELLING: `src/u.mdk`
-# declares the type and the interface but NO impl; `src/other.mdk` (a sibling of the
-# entry) writes `impl Desc Cfg` having imported it as `u`; `lib/t.mdk` (not a sibling)
-# writes a SECOND `impl Desc Cfg` having imported the same file as `src.u`.  One
+# What discriminates is a second impl in another directory: `src/u.mdk`
+# declares the type and the interface but NO impl; `src/other.mdk` (beside it) writes
+# `impl Desc Cfg`; `lib/t.mdk` writes a SECOND `impl Desc Cfg`.  One
 # modId ⇒ one `Cfg` ⇒ genuine overlap ⇒ REJECT naming both modules.
 #
 # ⚠️ ATTRIBUTION, MEASURED ON THREE BINARIES — and it is NARROWER than an earlier
@@ -1360,7 +1356,7 @@ export interface Desc a where
   desc : a -> Int
 EOF
 cat > "$TMP/nest3/src/other.mdk" <<'EOF'
-import u.{Cfg(..), Desc(..), desc}
+import src.u.{Cfg(..), Desc(..), desc}
 
 export impl Desc Cfg where
   desc (MkCfg n) = n
@@ -1378,7 +1374,7 @@ export viaProjRoot : Int
 viaProjRoot = desc (MkCfg 1)
 EOF
 cat > "$TMP/nest3/src/m.mdk" <<'EOF'
-import other.{viaSibling}
+import src.other.{viaSibling}
 import lib.t.{viaProjRoot}
 
 main = println (viaSibling + viaProjRoot)
@@ -1390,7 +1386,7 @@ case "$n3_out" in
     case "$n3_out" in *other*) n3a=yes ;; *) n3a=no ;; esac
     case "$n3_out" in *lib.t*) n3b=yes ;; *) n3b=no ;; esac
     if [ "$n3_code" -eq 1 ] && [ "$n3a" = yes ] && [ "$n3b" = yes ]; then
-      pass=$((pass+1)); printf 'ok   A-2.10/nested-project-real-conflict (two spellings are ONE module: cross-spelling overlap rejected)\n'
+      pass=$((pass+1)); printf 'ok   A-2.10/nested-project-real-conflict (one file is ONE module: an overlap across directories is rejected)\n'
     else
       fail=$((fail+1)); printf 'FAIL A-2.10/nested-project-real-conflict (exit %d other=%s lib.t=%s: [%s])\n' "$n3_code" "$n3a" "$n3b" "$n3_out"
     fi ;;
@@ -1409,20 +1405,18 @@ esac
 # FILE at exit 0 or a hard break.
 #
 # ⚠️ NOTHING ELSE IN THIS CORPUS CAN SEE THEM.  They are `nested-project-*`'s exact
-# shape — an entry below its `medaka.toml`, so `entrySearchRoots` yields two roots —
+# shape — an entry below its `medaka.toml` —
 # with ONE extra ingredient each, and the ingredient is what makes the spelling
 # resolve somewhere else.  A leg that only asserts "the good layout still works"
 # cannot fail on a loader that keys by spelling.
 #
 # The three legs keep the `canon-roundtrip` label they were first written under.
-# Each pins that the import reads the file the programmer wrote.  (a)'s manifest
-# is rejected before any import resolves (`driver/package_graph.mdk`).
+# Each pins that no import reads a file other than the one the programmer wrote.  (a)'s
+# manifest is rejected before any import resolves (`driver/package_graph.mdk`).
 
 # (a) DEP-NAME CAPTURE.  `src` is both a directory of the project root and a
-#     declared dependency name.  Before the round-trip guard, the import `util`
-#     resolved next to the entry, canonicalized to `src.util`, and re-resolution
-#     read the dependency's `other/util.mdk` in place of the sibling (42 -> 99,
-#     exit 0).  A dependency name that is also a top-level directory of its
+#     declared dependency name, so `import src.util` could mean either file.
+#     A dependency name that is also a top-level directory of its
 #     declaring package is now a manifest error (`driver/package_graph.mdk`), so
 #     the load is rejected and the message names `src`.
 mkdir -p "$TMP/rtdep/src" "$TMP/rtdep/other"
@@ -1441,7 +1435,7 @@ export answer : Int
 answer = 99
 EOF
 cat > "$TMP/rtdep/src/main.mdk" <<'EOF'
-import util.{answer}
+import src.util.{answer}
 
 main = println answer
 EOF
@@ -1454,8 +1448,9 @@ else
   fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-depname (want exit 1 naming `src`: exit %d, got [%s])\n' "$rt_a_code" "$rt_a"
 fi
 
-# (b) DOTTED DIRECTORY, SHADOWED — silent wrong file at exit 0.  The entry lives in
-#     `a.b/`, so `helper` mints `a.b.helper`, which re-reads as `a/b/helper.mdk`.
+# (b) DOTTED DIRECTORY, SHADOWED.  The entry lives in `a.b/`, and `a.b.helper` reads
+#     `a/b/helper.mdk`: no import can write the file beside the entry, so `import
+#     helper` is refused, and the message must not offer `a.b.helper`.
 mkdir -p "$TMP/rtdot/a.b" "$TMP/rtdot/a/b"
 cat > "$TMP/rtdot/medaka.toml" <<'EOF'
 name = "rtdot"
@@ -1475,20 +1470,24 @@ main = println answer
 EOF
 rt_b="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/rtdot/a.b/main.mdk" 2>&1)"
 rt_b_code=$?
-if [ "$rt_b_code" -eq 0 ] && [ "$rt_b" = "42" ]; then
+case "$rt_b" in
+  *'import a.b.helper'*) rt_b_says=no ;;
+  *'no import can write the directory `a.b`'*) rt_b_says=yes ;;
+  *) rt_b_says=no ;;
+esac
+if [ "$rt_b_code" -eq 1 ] && [ "$rt_b_says" = yes ]; then
   pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-dotted-dir (a `.` in a DIRECTORY name is not a separator)\n'
 else
-  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-dotted-dir (SILENT WRONG FILE: exit %d, got [%s], want 42)\n' "$rt_b_code" "$rt_b"
+  fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-dotted-dir (want exit 1 saying no import can write `a.b`: exit %d, got [%s])\n' "$rt_b_code" "$rt_b"
 fi
 
-# (c) DOTTED DIRECTORY, UNSHADOWED — the same mint with no file to land on, so it is
-#     a HARD BREAK (`unknown module: a.b.helper`) rather than a wrong answer.  Kept
-#     as its own leg: (b) and (c) differ only in whether a decoy exists, and a fix
-#     that merely reordered the roots would split them.
+# (c) DOTTED DIRECTORY THAT IS A PROJECT — the remedy the message of (b) offers: with a
+#     medaka.toml of its own `a.b/` is the root, and its name is in no import.
 mkdir -p "$TMP/rtdot2/a.b"
 cat > "$TMP/rtdot2/medaka.toml" <<'EOF'
 name = "rtdot2"
 EOF
+cp "$TMP/rtdot2/medaka.toml" "$TMP/rtdot2/a.b/medaka.toml"
 cat > "$TMP/rtdot2/a.b/helper.mdk" <<'EOF'
 export answer : Int
 answer = 42
@@ -1501,7 +1500,7 @@ EOF
 rt_c="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/rtdot2/a.b/main.mdk" 2>&1)"
 rt_c_code=$?
 if [ "$rt_c_code" -eq 0 ] && [ "$rt_c" = "42" ]; then
-  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-dotted-dir-nofallback (an unresolvable mint is never emitted)\n'
+  pass=$((pass+1)); printf 'ok   A-2.10/canon-roundtrip-dotted-dir-nofallback (a dotted directory with a manifest is a root)\n'
 else
   fail=$((fail+1)); printf 'FAIL A-2.10/canon-roundtrip-dotted-dir-nofallback (exit %d, got [%s], want 42)\n' "$rt_c_code" "$rt_c"
 fi

@@ -133,6 +133,8 @@ packageErrorBody _ (UnreadLine u) =
 packageErrorBody _ (ManifestUnread manifest line why) =
   keyFaultText manifest KeyFault { kfLine = line, kfReason = why }
 packageErrorBody notes (NamesNoPackage l what) = namesNoPackageText notes l what
+packageErrorBody _ (NamesItself l) =
+  "\{lineRef l}: dependency `\{l.dlName}` is the package that declares it (\{l.dlRoot}), and a package does not depend on itself: its modules import each other without the package's name, `import util` for `util.mdk` beside medaka.toml. Remove the line."
 packageErrorBody notes (KeyNotName l name) =
   let lead =
     "\{lineRef l}: dependency `\{l.dlName}` is \{packageText name} (\{l.dlRoot}), and a dependency is declared under its package's own name"

@@ -371,7 +371,9 @@ withModulesHelp stdlibDir (LoadUnknownModule mid importer site) (Diag sev (Coded
   let projectRoot = map findProjectRootOrSelf (entryDirectory importer)
   let written =
     option mid ((src, _) => importWritten mid (parseLocated src)) site
-  let help = match missingModuleHelp projectRoot (Some stdlibDir) written
+  let here = entryDirectory importer
+  let near = missingModuleHelp projectRoot here (Some stdlibDir) mid written
+  let help = match near
     Some help => Some help
     None => match availableModulesText stdlibDir
       "" => None

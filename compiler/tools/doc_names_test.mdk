@@ -1,7 +1,7 @@
 {- What `medaka doc --check` takes for a name that a page does not show, on pages
    written out as `medaka doc` renders them, and the verb over a file. -}
 
-import doc_names.{NameFault(..), faultText, namesEverywhere, pageFaults}
+import tools.doc_names.{NameFault(..), faultText, namesEverywhere, pageFaults}
 import test.{expectAll, expectEqual, expectOkThen, expectTextContainsAll}
 import test_process.{boundedVerbSeconds, medakaBin, withScratchDir}
 
