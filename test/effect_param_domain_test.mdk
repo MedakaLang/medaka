@@ -325,6 +325,14 @@ test "An instance is held to its head where its interface can give the parameter
     ),
   ]
 
+test "A field that holds nothing of its type's effect parameter says nothing of what the type performs" = expectAll
+  [
+    expectCheckAccept (fixture "phantom_slot_row_accept.mdk"),
+    expectCheckReject (fixture "phantom_slot_row_reject.mdk") [
+      "phantom_slot_row_reject.mdk:7:4: effect variable <e> in function `g` carries <Stdout> at an argument position",
+    ],
+  ]
+
 test "An instance selected for a goal with a type variable is held to its head" = expectEach
   [
     (
