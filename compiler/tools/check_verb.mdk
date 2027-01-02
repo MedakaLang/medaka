@@ -571,7 +571,13 @@ runCheckJsonCmd files perfOn perfT0 allowInternal prelude target =
   match readTargetE target
     Err e =>
       emitAbortTotal ()
-      println (cjSourceReadJson target e)
+      let why =
+        if isOk (listDir target) then
+          Some
+            "it is a directory, and `--json` takes one .mdk file; `medaka check \{target}` checks every file in it"
+        else
+          e
+      println (cjSourceReadJson target why)
       stageExit 1
     Ok tsrc =>
       let held = { files | cfRead = heldSourceOverride target tsrc }

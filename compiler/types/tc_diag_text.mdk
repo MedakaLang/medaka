@@ -1,6 +1,6 @@
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
 -- builder, diagnostic key (`locKey`, `msgAtKey`, `locGoalKey`) and rewrite of diagnostic text
--- (`writtenDiag`, `prependDiagOpt`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
+-- (`writtenDiag`, `prependFinding`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
 -- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is the data modules, `tc_mono`, `repr`, the
 -- AST and the effect leaves; no row takes a context record, an environment or a cell.
 --
@@ -24,6 +24,7 @@ import types.tc_mono.{
   isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
 import types.tc_bodies.{MethodBodyKind(..)}
+import types.tc_impl_match.{CohFinding(..)}
 import types.type_spelling.{TypeScope, labelIn, qualifyTypes}
 import frontend.ast.{
   isPreludeSpelling,
@@ -2678,27 +2679,39 @@ findTupleCand key cands =
       if ppMono (normalize res) == key then Some (help, fix) else None)
     cands
 
--- prepend an optional bare-message diagnostic (code, severity, help) to a TcDiag list.
-prependDiagOpt : DiagCode ->
+-- prepend an optional finding, as a diagnostic (code, severity, help), to a TcDiag list.
+prependFinding : DiagCode ->
   Int ->
   Option String ->
-  Option String ->
+  Option CohFinding ->
   List TcDiag ->
   List TcDiag
-prependDiagOpt _ _ _ None ds = ds
-prependDiagOpt code sev help (Some msg) ds =
-  writtenDiag (TcDiag code sev None msg help None TcAlone) :: ds
+prependFinding _ _ _ None ds = ds
+prependFinding code sev help (Some found) ds =
+  writtenDiag (TcDiag code sev found.cfAt found.cfMessage help None TcAlone)
+    :: ds
 
 -- prepend the global coherence conflict, when there is one, to a module's errors.
 export
-prependConflict : Option String -> List TcDiag -> List TcDiag
-prependConflict = prependDiagOpt TConflictingImpl 1 None
+prependConflict : Option CohFinding -> List TcDiag -> List TcDiag
+prependConflict = prependFinding TConflictingImpl 1 None
 
 -- prepend the incomparable-impls warning, when there is one, to a module's warnings.
 export
-prependIncomparable : Option String -> List TcDiag -> List TcDiag
+prependIncomparable : Option CohFinding -> List TcDiag -> List TcDiag
 prependIncomparable =
-  prependDiagOpt WIncomparableImpls 2 (Some cohIncomparableHelp)
+  prependFinding WIncomparableImpls 2 (Some cohIncomparableHelp)
+
+export
+isIncomparable : TcDiag -> Bool
+isIncomparable d = tcCode d == WIncomparableImpls
+
+-- [found] when it is in the module [mid].
+export
+foundIn : String -> Option CohFinding -> Option CohFinding
+foundIn mid (Some found)
+  | found.cfModule == mid = Some found
+foundIn _ _ = None
 
 -- the diagnostics of [ds] other than ambiguous-instance errors.
 export

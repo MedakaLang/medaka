@@ -377,3 +377,13 @@ test "a failed example names where its texts first part, by code point" = expect
       "character 3, the end expected and U+0020 actual"
       (firstDifference "\"a" "\"a  \""),
   ]
+
+test "a name error on any line of an example is that example's" =
+  let examples =
+    [Example "match 1\n  _ => nothere" (Some "1") 3, Example "2" (Some "2") 6]
+  let lineErrors = omInsert "4" "name error: unbound variable `nothere`" omEmpty
+  expectEqual
+    [Err "name error: unbound variable `nothere`", Ok ["$dt$1"]]
+    (map
+      synthVerdict
+      (withLineErrors lineErrors examples (buildSynthResults "" [] examples)))

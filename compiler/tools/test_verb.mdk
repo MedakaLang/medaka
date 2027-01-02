@@ -21,14 +21,17 @@ import driver.front_gate.{entryParseErrorText}
 import driver.run_envelope.{pendingEnvelopeExtras}
 import json.{Json(..), render}
 import eval.abort.{runJsonMode}
-import tools.test_cmd.{runTestGradedReport, runTestOne}
+import tools.test_cmd.{runTestGradedReport, runTestOne, unheldNote}
+import driver.profile_select.{carryManifestProfile}
+import types.target_profile.{profileName, selectedProfile}
+import list.{unique}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
 }
 import tools.test_options.{
   testArgSpec, parseTestEngines, parseTestCasesFlag, parseTestIntFlag,
   parseTestQuiet, parseTestTimeoutFlag, adoptTestPolicy, enginesRootFault,
-  PhaseScope(..), TestOptions(..), TestRequest(..)
+  PhaseScope(..), Report(..), TestOptions(..), TestRequest(..)
 }
 import tools.test_gate.{TestReportError(..)}
 import tools.test_report.{GradedReport}
@@ -224,10 +227,28 @@ runTestManyTargets request targets =
       let stdlibDir = root ++ "/stdlib"
       let rosterOk = checkTestMdkRoster targets unentered files
       reportSupervisedTrees stdlibDir rtPath corePath
+      if request.rqReport == EveryRow then
+        each (ePutStrLn << unheldNote) (profilesOf stdlibDir targets)
       let walk = testFilesGo request stdlibDir files
       if walk.walkFailed || not rosterOk then
         if walk.walkSeed then printTestSeedLine ()
         stageExit 1
+
+-- The target profiles of the projects [targets] are in, each once.  None is left
+-- selected: each child selects its own file's.
+profilesOf : String -> List String -> <IO> List String
+profilesOf stdlibDir targets =
+  let profileAt target =
+    bestEffort
+      "the child that tests a file reports its manifest"
+      (carryManifestProfile stdlibDir (if isOk (listDir target) then
+        "\{target}/main.mdk"
+      else
+        target))
+    let found = map profileName !selectedProfile
+    selectedProfile := None
+    found
+  unique (filterMap profileAt targets)
 
 -- The trees' verdict for a `test` run that hands every file to a child process:
 -- the children hold the trees and a passing child's stderr is not shown, so this

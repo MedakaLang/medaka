@@ -61,13 +61,15 @@ import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
+import eval.env.{externDeclNamesOfDecls}
 import eval.eval.{evalModulesRootEnvFacts}
 import eval.value.{Value(..), force}
 import eval.render.{renderValue}
 import eval.env.{lookupBinding}
 import eval.expr.{applyValue}
-import eval.externs.{testCapableExterns}
-import support.ordmap.{OrdMap, omEmpty}
+import eval.externs.{externBindings, testCapableExterns}
+import eval.marshal.{prim1}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
@@ -103,6 +105,7 @@ data Session = Session {
   seStdlibDir : String,
   seParsed : Ref (OrdMap (List Decl)),
   seRuntime : List Decl,
+  seExterns : List (String, Value <IO>),
   sePrelude : List Decl,
   seTrust : EntryTrust,
 }
@@ -112,6 +115,7 @@ sessionRef = Ref Session {
   seStdlibDir = "",
   seParsed = Ref omEmpty,
   seRuntime = [],
+  seExterns = [],
   sePrelude = [],
   seTrust = EntryTrust { etTrusted = False, etClass = TrustNoProject },
 }
@@ -127,11 +131,30 @@ initSession stdlibDir runtimeDecls preludeDecls trust =
     seStdlibDir = stdlibDir,
     seParsed = Ref omEmpty,
     seRuntime = runtimeDecls,
+    seExterns = promptExterns runtimeDecls,
     sePrelude = preludeDecls,
     seTrust = trust,
   }
   accumulatedRef := []
   userBindingsRef := []
+
+-- The externs an input may call: those `medaka test` allows, and for every other one
+-- [runtimeDecls] declares and the evaluator has no value for, a value that says so when
+-- it is called.
+promptExterns : List Decl -> List (String, Value <IO>)
+promptExterns runtimeDecls =
+  let capable = testCapableExterns ()
+  let given =
+    omFromNames (map fst capable ++ map fst (externBindings ())) omEmpty
+  let absent name = prim1 (_ =>
+    panic
+      "the prompt of `--engine eval` does not run the extern `\{name}`; `medaka repl` without the flag does")
+  capable
+    ++ map
+      (name => (name, absent name))
+      (filter
+        (name => not (omHasKey name given))
+        (externDeclNamesOfDecls runtimeDecls))
 
 -- ── Multi-line continuation heuristic ────────────────────────────────────
 endsWithKeyword : String -> String -> Bool
@@ -364,7 +387,7 @@ runSession session imported combined =
           let bindings =
             evalModulesRootEnvFacts
               (factsOfElab elab)
-              (testCapableExterns ())
+              session.seExterns
               coreM
               modulesM
           ([], allSchemes, bindings)

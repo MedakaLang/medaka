@@ -4,6 +4,7 @@
 
 import driver.check_json.{checkJsonText, ppCheckJson}
 import driver.interface_files.{PreludeInputs(..)}
+import driver.profile_select.{carryManifestProfile}
 import hash_map as H
 import json.{
   Json(..), jObject, jArray, render, parse, get, asString, asInt, asArray,
@@ -31,7 +32,7 @@ import tools.mcp_reply.{
 }
 import tools.mcp_schema.{pathsArg}
 import tools.mcp_summary.{diagnosticsSummary, intField, items}
-import types.target_profile.{selectedProfile}
+import types.target_profile.{profileName, selectedProfile}
 
 -- inputSchema: exactly one of `file` (path) or `source` (inline text).
 export
@@ -171,9 +172,22 @@ runWithin session toolchain args budget = match (
   (None, None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
+    bestEffort
+      "a check of a file reports an unreadable [target]"
+      (carryManifestProfile toolchain.pnStdlibDir "./main.mdk")
+    let leftOut = map profileName !selectedProfile
     selectedProfile := None
     let (cj, _) = checkJsonText toolchain src
-    succeeded (DiagnosticFiles (ppCheckJson cj))
+    let body = DiagnosticFiles (ppCheckJson cj)
+    match (leftOut, structuredParts body)
+      (Some name, (text, Some doc)) =>
+        succeeded
+          (Worded
+            "\{text}\nThe project's target profile \{name} was not applied: `source` is checked as text of no project."
+            (jObject
+              (option [] toList (asObject doc)
+                ++ [("profileNotApplied", JString name)])))
+      _ => succeeded body
   _ =>
     toolArgError
       "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"

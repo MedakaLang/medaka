@@ -59,7 +59,7 @@ subagent the two descriptors, 3.9 KB. Whether it brings calls is read with
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_explain` | `file`, `line?` | Every dispatch of the file, or of the line, in source order, each with the `impl` chosen and why. Of a whole file, those the library alone answers (a number literal, the `String` handed to `println`) are counted and not listed; at most 120 are listed, and the answer says to give a `line` for the rest |
 | `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `mentions?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written. Doctests that use it are edited, and so are the comments and test titles that can only be about it and write it as code |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does, held to no policy (section 3). `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
 symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
@@ -332,6 +332,11 @@ a tool error. The server continues handling subsequent requests.
   not checked as that program: the project's part of the answer names the link under
   `INCOMPLETE:`.
 
+  A project with more files and directories than one call reads is `INCOMPLETE` too. What
+  git ignores does not bring a project over that limit: a directory in which git ignores
+  everything, and that holds no `.mdk` file and no `medaka.toml`, is then left out and
+  named.
+
   A file with no manifest above it has no project to say what depends on it, so its
   readers are found by their imports: a file under the working directory with no
   manifest above it, whose import of `a.b` names the changed file from the file's own
@@ -381,7 +386,8 @@ a tool error. The server continues handling subsequent requests.
   among the `.mdk` files git lists there, in whichever repository.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
   `main` is checked on its own as `medaka check <file>` checks it, whatever else imports
-  it: what its `main` gives, and under a target profile what the profile grants it. A
+  it: what its `main` gives, and under a target profile what the profile grants it. Where no
+  program was checked, the answer says that the profile judged nothing. A
   changed program is always checked so. A dependent one that a bound leaves out is
   counted among the checks left, and is named in `asModulesOnly` when another check
   read it.
@@ -828,7 +834,9 @@ with the compilers, emitters and tests it starts
 ([Effects IX](../advanced/effects-9-kernel-backstop.md)). It may read, write and start
 any file and make a symbolic link, and it may not use the network. So a test that
 opens a socket is refused under `medaka_test` and `medaka_test_job` and passes under
-`./medaka test <file>` in a shell.
+`./medaka test <file>` in a shell. `./medaka mcp` itself has no such row: a test it
+runs may do what the user may. `medaka manifest --tests <file>` prints what a file's
+tests perform, without running them.
 
 ### Installing the agent service
 

@@ -573,11 +573,12 @@ jointKey : Joint -> String
 jointKey joint = "joint\t\{joinWith "\n" (map (e => e.enPath) joint.jnMembers)}"
 
 -- What a load of [joint] finds in the files it reads, when it reads every member with
--- all it imports.  A verdict on a whole graph may hold in the load of one member, of
+-- all it imports.  An error about a whole graph may hold in the load of one member, of
 -- several or of none, so a load with one stands for no member's.  Two impls that
--- overlap are such a verdict, filed under the file a load starts at, which here is
--- the joint file; so is one C symbol bound at two signatures, filed under the module
--- that binds it second (`graphVerdicts`).
+-- conflict are such an error, and so is one C symbol bound at two signatures; each is
+-- filed under the module whose impl or binding is the second (`graphVerdicts`).  A
+-- warning about two impls is of modules one of which imports the other, so it holds in
+-- every load that reads its file.
 checkJoint : PreludeInputs ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
@@ -598,9 +599,7 @@ checkJoint toolchain snap parses textAt joint =
   let ofGraph =
     any
       ((path, ds) =>
-        any
-          (d => diagIsError d && (path == joint.jnPath || isGraphVerdict d))
-          ds)
+        any (d => path == joint.jnPath && diagIsError d || isGraphVerdict d) ds)
       checked.ckFound
   { checked |
     ckLoaded =
@@ -610,17 +609,20 @@ checkJoint toolchain snap parses textAt joint =
     ckFound = own,
   }
 
--- The codes of the verdicts on a whole graph that are filed under a module of it.
+-- The codes of the errors about a whole graph that are filed under a module of it.
 graphVerdicts : List String
-graphVerdicts = ["T-FFI-SYMBOL-SIGNATURE"]
+graphVerdicts = ["T-CONFLICTING-IMPL", "T-FFI-SYMBOL-SIGNATURE"]
 
 isGraphVerdict : Diag -> Bool
-isGraphVerdict (Diag _ code _ _ _ _ _) = any (== diagIdText code) graphVerdicts
+isGraphVerdict (d@(Diag _ code _ _ _ _ _)) =
+  diagIsError d && any (== diagIdText code) graphVerdicts
 
 -- A joint load of those of [entries] that [check] can load together, with what it
 -- finds.  No load stands for a check of each entry under a target profile.  A file that
 -- cannot be read at all stops every load that reads it, so the entries that read it
--- are left to checks of their own.
+-- are left to checks of their own.  An error about the whole joint graph is in one of
+-- the two files it is about, so the entries that read that file and those that do not
+-- may each load together: the more numerous are tried again.
 jointChecked : Snapshot ->
   Graph ->
   Int ->
@@ -639,16 +641,23 @@ jointChecked snap graph limit profile check entries = match profile
         if found.ckLoaded then
           Some (joint, found)
         else
+          let withAny isBad =
+            map fst (filter ((_, ds) => any isBad ds) found.ckFound)
+          let ofGraph = withAny isGraphVerdict
           let broken =
-            setOf
-              (map fst (filter ((_, ds) => any diagIsError ds) found.ckFound))
+            setOf (if isEmpty ofGraph then withAny diagIsError else ofGraph)
           let reads e =
             any (p => isSome (hmGet p broken)) (loadedBy graph e.enPath)
-          let spared = filter (not << reads) joint.jnMembers
-          if left == 0 || length spared == length joint.jnMembers then
+          let (readers, spared) = partition reads joint.jnMembers
+          let next =
+            if not (isEmpty ofGraph) && length readers > length spared then
+              readers
+            else
+              spared
+          if left == 0 || length next == length joint.jnMembers then
             None
           else
-            go (left - 1) spared
+            go (left - 1) next
 
 -- How many files a joint load of [members] reads.
 loadedTogether : Graph -> List Entry -> Int

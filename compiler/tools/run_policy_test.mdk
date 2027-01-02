@@ -1,8 +1,12 @@
 import tools.run_policy.{
   labelRemarks, RunPolicy(..), Grant(..), decidingEntries, entryCount,
   readPolicy, policyEntries, policyFileBounds, policyRemarks, policyProfile,
-  absoluteIn, manifestRemarks, loadedRemarks, machineRemarks, testRemarks
+  absoluteIn, manifestRemarks, loadedRemarks, ledReadRemarks, machineRemarks,
+  testRemarks
 }
+import fs.{createSymlink, makeDirAll, writeFile}
+import io_error.{IoError}
+import test_process.{withScratchDir}
 import frontend.ast.{Decl(..), TyConOrigin(..), effParamSurface}
 import frontend.parser.{parse}
 import types.effect_domain.{Param(..)}
@@ -21,6 +25,7 @@ import test.{
   expectEqual,
   expectErrContains,
   expectSatisfies,
+  fail,
 }
 
 grantsIn : String -> Result String (List (String, Grant))
@@ -1052,3 +1057,67 @@ test "a manifest is remarked on where a grant hands authority on" = expectEach [
         "Exec = \"work/*\"\nFileWrite = \"work/*\"\nNet = \"api.example.com*\"\n"),
   ),
 ]
+
+-- A tree where `dl/latest` leads to `store/v1`, `dl/gone` to a name in `store` that
+-- no file has, and `dl/own` is a file.
+linkedTree : String -> <FileLink, FileRead, FileWrite> Result IoError Unit
+linkedTree dir = do
+  _ <- makeDirAll "\{dir}/store"
+  _ <- makeDirAll "\{dir}/dl"
+  _ <- writeFile "\{dir}/store/v1" "v1"
+  _ <- writeFile "\{dir}/dl/own" "own"
+  _ <- createSymlink "../store/v1" "\{dir}/dl/latest"
+  createSymlink "../store/v2" "\{dir}/dl/gone"
+
+test "a read element that is a link is remarked on where the run may replace what it leads to" = withScratchDir
+  (dir => match (linkedTree dir, canonicalizePath dir)
+    (Ok (), Ok real) =>
+      let remarks grants = ledReadRemarks (absoluteIn dir) RunPolicy {
+        file = "p.toml",
+        grants = grants,
+        declared = [],
+      }
+      let under read write = remarks [
+        ("Exec", Elements ["cat"]),
+        ("FileRead", Elements [read]),
+        ("FileWrite", Elements [write]),
+      ]
+      let leads read place write = [
+        "`FileRead` \"\{read}\" leads to \"\{real}/\{place}\", and `FileWrite` \"\{write}\" lets the run put another file there: the kernel holds a started program to the directory of that file, so it can read every file there; read what the run rewrites from a directory of its own",
+      ]
+      expectEach [
+        (
+          "the file it leads to",
+          expectEqual
+            (leads "dl/latest" "store/v1" "store/v1")
+            (under "dl/latest" "store/v1"),
+        ),
+        (
+          "a pattern over that file",
+          expectEqual
+            (leads "dl/latest" "store/v1" "store/*")
+            (under "dl/latest" "store/*"),
+        ),
+        (
+          "a file not there yet",
+          expectEqual
+            (leads "dl/gone" "store/v2" "store/v2")
+            (under "dl/gone" "store/v2"),
+        ),
+        ("a file elsewhere", expectEqual [] (under "dl/latest" "store/v2")),
+        ("a file that is no link", expectEqual [] (under "dl/own" "store/*")),
+        (
+          "the link's own name, which another remark is about",
+          expectEqual [] (under "dl/latest" "dl/*"),
+        ),
+        (
+          "nothing starts",
+          expectEqual
+            []
+            (remarks [
+              ("FileRead", Elements ["dl/latest"]),
+              ("FileWrite", Elements ["store/v1"]),
+            ]),
+        ),
+      ]
+    _ => fail "cannot make the tree")

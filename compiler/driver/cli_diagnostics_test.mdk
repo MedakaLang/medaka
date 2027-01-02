@@ -951,7 +951,7 @@ test "an overlap is not reported once an impl in scope ranks the two" =
     (
       "an overlap across two modules",
       headlines (twoModules "") [
-        "warning: <unknown location>: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
+        "warning: mb.mdk:6:8: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
       ],
     ),
     (
@@ -5351,3 +5351,15 @@ test "`check --types` prints a text read under a label as a signature may write 
     ),
     ("text", typed (signed "String @\"a/*\"")),
   ]
+
+test "check --json of a directory says what it takes and what checks a directory" = withScratchDir
+  (dir => match medakaSays ["check", "--json", dir]
+    Err e => fail e
+    Ok (code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        [
+          "it is a directory, and `--json` takes one .mdk file; `medaka check \{dir}` checks every file in it",
+        ]
+        out,
+    ])
