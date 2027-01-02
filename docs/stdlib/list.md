@@ -1859,7 +1859,7 @@ Panics with an index error when `i` is out of range; `list.get` is the
 `Option`-returning form. Lists are immutable, so there is no `IndexMut`
 instance.
 
-[Source of `Index (List a) Int a`](../../stdlib/core.mdk#L1658)
+[Source of `Index (List a) Int a`](../../stdlib/core.mdk#L1664)
 
 ### `Slice (List a)`
 
@@ -1879,7 +1879,7 @@ Panics with a slice error when the range runs outside the list;
 [20, 30]
 ```
 
-[Source of `Slice (List a)`](../../stdlib/core.mdk#L1732)
+[Source of `Slice (List a)`](../../stdlib/core.mdk#L1738)
 
 ### `Filterable List`
 
@@ -1896,7 +1896,7 @@ Types: [`Filterable`](#filterable)
 [3, 4]
 ```
 
-[Source of `Filterable List`](../../stdlib/core.mdk#L2033)
+[Source of `Filterable List`](../../stdlib/core.mdk#L2039)
 
 ### `Arbitrary (List a)`
 
@@ -1908,5 +1908,5 @@ Types: [`Arbitrary`](core.md#arbitrary)
 
 A random list of up to ten elements drawn from the element's instance.
 
-[Source of `Arbitrary (List a)`](../../stdlib/core.mdk#L2429)
+[Source of `Arbitrary (List a)`](../../stdlib/core.mdk#L2435)
 

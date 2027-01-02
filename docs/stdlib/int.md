@@ -291,5 +291,5 @@ Types: [`Arbitrary`](core.md#arbitrary)
 
 Draws from `-1000` to `1000`. Shrinks towards `0`.
 
-[Source of `Arbitrary Int`](../../stdlib/core.mdk#L2388)
+[Source of `Arbitrary Int`](../../stdlib/core.mdk#L2394)
 

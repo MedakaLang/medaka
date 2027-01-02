@@ -711,10 +711,13 @@ main = defer
 ```
 
 ```
-…: runtime error [E-PANIC]: async: every remaining task is waiting on a task that can never finish (deadlock)
+…: runtime error [E-PANIC]: async: deadlock: every remaining task waits and nothing is left to wake it: 1 on a flag
 ```
 
-Only waits on flags and tasks can be diagnosed this way. A task waiting on a
+The message counts the tasks by what they wait on. A task that waits for another
+task, a channel, a semaphore or a scope is counted as waiting on an event.
+
+Only these waits can be diagnosed this way. A task waiting on a
 socket that never receives anything is not known to be stuck, which is the reason
 to give network and process operations a time limit.
 
