@@ -4522,3 +4522,89 @@ test "an argument in the place of another is one mismatch, not one for each read
         """,
       ),
     ]
+
+-- ── a hint that is followed ───────────────────────────────────────────────
+
+-- The headlines and helps of `check` on [src], without the file's name.
+saysWithHelp : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+saysWithHelp src expected =
+  lines ["error: ", "  help: "] [("main.mdk", src)] expected
+
+-- [src] is a program some hint tells its reader to write.
+followed : String -> <Exec, IO, FileRead, FileWrite> Expectation
+followed src = headlines [("main.mdk", src)] []
+
+test "a `do` block of plain statements is told to be a plain block" = expectEach
+  [
+    (
+      "every statement is plain",
+      saysWithHelp """
+main = do
+  println 1
+  println 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`",
+      ],
+    ),
+    (
+      "a later statement is an `Option`",
+      saysWithHelp """
+main () = do
+  println 1
+  Some 2
+""" [
+        "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+        "  help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`",
+      ],
+    ),
+    ("followed", followed """
+main =
+  println 1
+  println 2
+"""),
+  ]
+
+test "`forEach` of a function that returns `Unit` is answered with `each`" = expectEach
+  [
+    (
+      "the prelude's",
+      saysWithHelp "main = forEach println [1, 2]\n" [
+        "error: main.mdk:1:15: type mismatch: a Unit vs Unit",
+        "  help: `forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`",
+      ],
+    ),
+    ("followed", followed "main = each println [1, 2]\n"),
+  ]
+
+test "a statement read as an argument inside brackets is told so" =
+  let statements body =
+    """
+    say : String -> Int -> <Stdout> Unit
+    say s n = println (s ++ debug n)
+
+    twice : (Int -> <Stdout> Unit) -> <Stdout> Unit
+    twice f =
+      f 1
+      f 2
+
+    main = twice (n =>\{body}
+    """
+  expectEach [
+    (
+      "on the line of the `=>`",
+      saysWithHelp (statements " say \"a\" n\n  say \"b\" n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+        "  help: `say` on line 10 is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own",
+      ],
+    ),
+    (
+      "one argument too many on a single line",
+      saysWithHelp (statements " say \"a\" n n)") [
+        "error: main.mdk:9:19: `say` takes 2 arguments but is applied to 3",
+      ],
+    ),
+    ("followed", followed (statements "\n  say \"a\" n\n  say \"b\" n)")),
+  ]

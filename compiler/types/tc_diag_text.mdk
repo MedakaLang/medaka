@@ -26,6 +26,7 @@ import types.tc_mono.{
 import types.tc_bodies.{MethodBodyKind(..)}
 import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
+  isPreludeSpelling,
   authTermsSurface,
   EffAtomTy(..),
   EffParamTy(..),
@@ -735,6 +736,17 @@ constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
   "`\{app}` is a value whose type implements \{names}, and `\{plain}` is not"
 
+-- The help where a function given to [callee] returns `Unit` and the prelude has another
+-- function for that.
+export
+unitTwinText : String -> Option String
+unitTwinText callee =
+  if isPreludeSpelling "forEach" callee then
+    Some
+      "`forEach` takes a function that returns a `Thenable`, such as an `Option` or an `Async`; for one that returns `Unit`, write `each`"
+  else
+    None
+
 -- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
 -- carries two conflicting module identities — i.e. exactly the mismatch this
@@ -834,6 +846,7 @@ arrayListHint a b
   | otherwise = None
 
 -- [t] is headed by the language's own type [name].
+export
 builtinHeadIs : String -> Mono -> Bool
 builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
 
@@ -1644,6 +1657,11 @@ overAppliedMsg : String -> Int -> Int -> String
 overAppliedMsg name takes applied =
   "`\{name}` takes \{argumentCount takes} but is applied to \{intToString applied}"
 
+export
+joinedStatementText : String -> Int -> String
+joinedStatementText name line =
+  "`\{name}` on line \{intToString line} is read as one more argument, since inside brackets a new line begins no statement; end a line with the `=>` of the lambda and indent its body below, or move the statements to a function of their own"
+
 -- A callee name as a message spells it: a generated name is rendered by its role
 -- (the write behind `:=` is `setRef`), since the generated name itself is
 -- unspellable in source and so names nothing a reader can look up.
@@ -1707,6 +1725,12 @@ doBindArgHint True "Unit" =
 doBindArgHint False "Unit" =
   "a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`"
 doBindArgHint _ argTy = "bind a plain `\{argTy}` with `let` instead of `<-`"
+
+-- The help where no statement of a `do` block is a `Thenable`.
+export
+plainDoHelp : String
+plainDoHelp =
+  "no statement of this block is a `Thenable`, and a plain block runs its statements in order: write one, without the `do`"
 
 -- The same container-vs-scalar shape, when the parameter's head variable carries
 -- a `Thenable` obligation: the callee wants a Thenable value, not a collection.
