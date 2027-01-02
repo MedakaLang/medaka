@@ -270,9 +270,6 @@ function setStatus(msg, cls) {
 }
 
 // ── Problems ─────────────────────────────────────────────────────────────────
-// Three places show the compiler's findings: the editor marks them, the list under
-// it names them with a button that goes to each, and the console prints them after
-// a Run.  The list also reaches a screen reader, through #announcer.
 // A link to the code's entry in the error reference.
 function explanationLink(url, code, text) {
   const link = document.createElement('a');
@@ -283,6 +280,9 @@ function explanationLink(url, code, text) {
   return link;
 }
 
+// Three places show the compiler's findings: the editor marks them, the list under
+// it names them with a button that goes to each, and the console prints them after
+// a Run.  The list also reaches a screen reader, through #announcer.
 function printProblems(problems) {
   for (const p of problems) {
     const place = p.line === null ? '' : ' ' + p.line + ':' + p.column;
