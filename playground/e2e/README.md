@@ -52,7 +52,10 @@ Keyboard, zoom and announcements, in system Chrome: a visible focus ring on ever
 tab stop; Escape then Tab leaves the editor, and the page says so; Ctrl+Enter
 leaves the program unchanged; a type error reaches the live region and the list of
 problems, and F8 goes to it; F2 gives the type at the cursor and Escape closes it;
-an edited program survives a change of example unless the visitor agrees; the
+an edited program survives a change of example unless the visitor agrees, and is
+still there after Back, a reload and a link to the page, while a `#code=` or
+`#example=` link shows what it names; a shared link on a phone opens at the editor;
+a problem links its code to the error reference and prints the CLI's column; the
 editor and the console stay usable at 320x256; the code stays readable under a
 selection; a browser without WasmGC gets an alert; and a Run after a failed download
 starts over.

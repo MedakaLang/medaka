@@ -3913,7 +3913,7 @@ kind = "exec"
 migration = "native-rewrite"
 run = "test/wasm/diff_playground_input.sh"
 oracles = []
-sources = ["playground", "playground/*", "playground/medaka_host.mjs", "test/async_fixtures/overlap_sleeps.mdk", "test/engine_value_pins/engine/record_field_order_unscanned_ctor.pin", "test/visitor_battery/49_async.mdk", "test/visitor_battery/64_async_defer.mdk", "test/visitor_battery/65_async_do_panic.mdk", "test/wasm/fixtures/lit_int.mdk", "test/wasm/run.js"]
+sources = ["playground", "playground/*", "playground/medaka_host.mjs", "docs/reference/errors.md", "compiler/DIAGNOSTIC-CODES-DESIGN.md", "test/async_fixtures/overlap_sleeps.mdk", "test/engine_value_pins/engine/record_field_order_unscanned_ctor.pin", "test/visitor_battery/49_async.mdk", "test/visitor_battery/64_async_defer.mdk", "test/visitor_battery/65_async_do_panic.mdk", "test/wasm/fixtures/lit_int.mdk", "test/wasm/run.js"]
 corpus = ["test/engine_fixtures"]
 toolchain = ["wasm-tools", "node>=24"]
 prepare = []
