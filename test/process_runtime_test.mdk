@@ -13,7 +13,9 @@ import test.{
   expectAll,
   expectEqual,
   expectErr,
+  expectFalse,
   expectOk,
+  expectTextContainsAll,
   fail,
   pass,
 }
@@ -462,9 +464,12 @@ test "launch cleanup errors retain the ticket for retry" = withScratchDir
       expectSpawnOkLine binary [] "adapter cleanup error failed",
     ])
 
+-- The script bounds each of its seven steps at 40 seconds and names the one it
+-- cuts, so this bound is above their sum.
 test "fairness controls reject broken scheduling, offsets and owner checks" = withScratchDir
   (dir =>
-    run
+    runWithTimeout
+      300
       "python3"
       [
         underRoot "test/process_runtime_fixtures/fairness_mutations.py",
@@ -472,6 +477,25 @@ test "fairness controls reject broken scheduling, offsets and owner checks" = wi
         dir,
       ]
       "fairness mutation controls passed")
+
+-- The caller's alarm reaches the script alone, in a step whose children would
+-- outlive it.
+test "a cut of the fairness controls names the step and leaves nothing it started" = withScratchDir
+  (dir =>
+    let script = underRoot "test/process_runtime_fixtures/fairness_mutations.py"
+    match boundedVerbSeconds 3 "python3" [script, "--never-ends", dir]
+      Err e => fail "could not run the script: \{e}"
+      Ok (code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectTextContainsAll ["step: the step that never ends"] out,
+        expectTextContainsAll ["the step that never ends: cut by SIGALRM"] err,
+        match boundedVerb "ps" ["-A", "-o", "args="]
+          Err e => fail "could not run ps: \{e}"
+          Ok (listed, processes, _) => expectAll [
+            expectEqual 0 listed,
+            expectFalse (contains "\{dir}/never-ends" processes),
+          ],
+      ])
 
 test "async submission retries owner contention and stops without a ticket" = withScratchDir
   (dir =>
