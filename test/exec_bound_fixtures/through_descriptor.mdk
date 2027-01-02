@@ -1,0 +1,29 @@
+import file.{openReader, readLine}
+
+-- Reads standard input through links the test makes: `in/si`, to
+-- `/dev/stdin`, under an element that names the link, and `in/fd`, to
+-- `/dev/fd`, under a pattern in it.  Each function is its own bound, so the
+-- element is judged as it was fixed on entry as well as at the call.  A pipe
+-- is read up by the first call, and the later ones find its end.
+said : Result String String -> String
+said (Ok text) = "Ok \{debug text}"
+said (Err e) = "Err \{e}"
+
+exact : Unit -> <FileRead "in/si"> String
+exact () = said (readFile "in/si")
+
+stream : Unit -> <FileRead "in/si"> String
+stream () = match openReader "in/si"
+  Err e => "Err \{display e}"
+  Ok reader => match readLine reader
+    Ok line => "Ok \{debug line}"
+    Err e => "Err \{display e}"
+
+beneath : String -> <FileRead "in/fd/*"> String
+beneath name = said (readFile "in/fd/\{name}")
+
+main : <FileRead, Stdout> Unit
+main =
+  println "a link: \{exact ()}"
+  println "a stream at it: \{stream ()}"
+  println "a pattern in a link: \{beneath "0"}"
