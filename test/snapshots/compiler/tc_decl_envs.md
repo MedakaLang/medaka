@@ -1,5 +1,5 @@
 # META
-source_lines=514
+source_lines=519
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decl_envs: what the declarations a module sees come to: the tables of its records and
@@ -45,15 +45,17 @@ public export data RecordInfo =
 public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 
 -- The variance of a type's parameter, inferred from how it occurs in the constructors'
--- field types, as `Kind` above is, and never written.  `PCo`: every occurrence is covariant,
--- or there is none.  `PContra`: every occurrence is contravariant.  `PInv`: both, or one
--- reached through a slot that is itself invariant.  `PPhantom` is the bottom the variance
--- fixpoint starts from (`declEnvPolarityEntriesFix`), which publishes a parameter with no
--- occurrence as `PCo`.
+-- field types, as `Kind` above is, and never written; and that of an interface's, from its
+-- methods' types and its superinterfaces'.  `PCo`: every occurrence is covariant.
+-- `PContra`: every occurrence is contravariant.  `PInv`: both, or one reached through a slot
+-- that is itself invariant.  `PPhantom`: there is none, which is also the bottom the variance
+-- fixpoint starts from (`declEnvPolarityEntriesFix`).
 --
--- This is not a subtyping relation.  Its one use is that an effect row inside an argument
--- whose slot is not `PCo` must be equal to the other side's rather than compatible with it
+-- This is not a subtyping relation.  A type's says that an effect row inside an argument
+-- whose slot is `PContra` or `PInv` must be equal to the other side's rather than compatible with it
 -- (`paramVarianceGuard`), so that no effect is dropped through a cell or a function's domain.
+-- An interface's says at which authorities an instance's dictionary may be used beside the
+-- type it was built at (`goalsAsServed`).
 public export data Polarity = PCo | PContra | PInv | PPhantom
 
 -- The declaration environments of the whole graph: one analysis of every declaration of the
@@ -352,7 +354,10 @@ public export data MethodTy = MethodTy {
 -- rows bucketed by bare type name in that order.  The index of a table that
 -- extends another shares the older table's buckets, so a chain of tables costs
 -- its new rows and not a rebuild per table.
-export type PolarityTable = (List (TabKey, List Polarity), OrdMap (List (TabKey, List Polarity)))
+export type PolarityTable = (List (TabKey, List Polarity), PolarityIndex)
+
+-- The rows of a polarity table bucketed by bare name, newest first in a bucket.
+export type PolarityIndex = OrdMap (List (TabKey, List Polarity))
 
 public export data MethodRow = MethodRow {
   mrIdent : Ident,  -- `mkIdent NsMethod ifaceOrigin mname`: the declaration itself
@@ -547,7 +552,8 @@ public export data ImplUniverse =
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow"))) (field "ceAcyclic" (TyCon "Bool"))))) ())
 (DData Public "MethodEntry" () ((variant "MethodEntry" (ConNamed (field "meIface" (TyCon "IfaceRef")) (field "meTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "meType" (TyCon "Ty")) (field "meScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
 (DData Public "MethodTy" () ((variant "MethodTy" (ConNamed (field "mtTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mtType" (TyCon "Ty")) (field "mtScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
-(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityIndex")))
+(DTypeAlias true "PolarityIndex" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DData Public "MethodRow" () ((variant "MethodRow" (ConNamed (field "mrIdent" (TyCon "Ident")) (field "mrOrd" (TyCon "Int")) (field "mrIface" (TyCon "RegKey")) (field "mrEntry" (TyCon "MethodEntry"))))) ())
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meIfaceKeys" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "meSubjectExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meSubjectIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
@@ -594,7 +600,8 @@ public export data ImplUniverse =
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow"))) (field "ceAcyclic" (TyCon "Bool"))))) ())
 (DData Public "MethodEntry" () ((variant "MethodEntry" (ConNamed (field "meIface" (TyCon "IfaceRef")) (field "meTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "meType" (TyCon "Ty")) (field "meScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
 (DData Public "MethodTy" () ((variant "MethodTy" (ConNamed (field "mtTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mtType" (TyCon "Ty")) (field "mtScope" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))))) ())
-(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))))
+(DTypeAlias true "PolarityTable" () (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityIndex")))
+(DTypeAlias true "PolarityIndex" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DData Public "MethodRow" () ((variant "MethodRow" (ConNamed (field "mrIdent" (TyCon "Ident")) (field "mrOrd" (TyCon "Int")) (field "mrIface" (TyCon "RegKey")) (field "mrEntry" (TyCon "MethodEntry"))))) ())
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meIfaceKeys" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "meSubjectExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meSubjectIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
