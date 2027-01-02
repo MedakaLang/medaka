@@ -93,6 +93,7 @@ error: indexed.mdk:13:47: performs <Stdout> where only <> is allowed [T-EFFECT-L
   |
 13 | main = println (runPure (delay (() => putStrLn "sneaky")))
   |                                                ^
+  help: `Stdout` comes from `putStrLn`
 ```
 
 Here `runPure : Job <> a -> a` runs a job with no row of its own, which is honest

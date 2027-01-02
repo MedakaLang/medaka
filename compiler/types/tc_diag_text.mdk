@@ -2261,22 +2261,35 @@ effectEscapeMsg here name declared tail extras =
 -- The `help:` line of an effect that a binding performs beyond the closed
 -- row of its own signature.  [passed] is the row variable its arguments
 -- carry, which the written row must keep open for an argument the body runs.
+-- [indexed] is the type the signature returns where that type holds a row of its own,
+-- by its head and the row: labels written there are performed by running the value
+-- returned, not by the call that makes it.
 export
 signatureRowHelp : String ->
   String ->
   List Atom ->
   List Atom ->
   Option String ->
+  Option (String, String) ->
   String
-signatureRowHelp _ name [] extras None =
+signatureRowHelp _ name [] extras None (Some (head, row)) =
+  "`\{name}`'s signature declares no effects before its result: `\{row}` is what running the `\{head}` performs, and `<\{renderAtoms (atomsAsWritten extras)}>` is performed while making it; write `<\{renderAtoms (atomsAsWritten extras)}>` before the result type, or \{insideText head}, or leave the signature off"
+signatureRowHelp _ name [] extras None None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)}>` before its result type, or leave the signature off"
-signatureRowHelp _ name [] extras (Some row) =
+signatureRowHelp _ name [] extras (Some row) _ =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
-signatureRowHelp here name declared extras _ = match sharedLabel extras declared
-  Some (_, y) =>
-    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
-  None =>
-    "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+signatureRowHelp here name declared extras _ _ =
+  match sharedLabel extras declared
+    Some (_, y) =>
+      "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase here y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
+    None =>
+      "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
+-- How to perform an effect as part of the value returned, a [head].
+insideText : String -> String
+insideText "Async" =
+  "make the call a step of the `Async`, as in `liftIO (_ => ...)`"
+insideText head = "make the call inside the `\{head}`"
 
 -- What to do when a body performs the whole of a label that [declared] bounds: the
 -- value a call was given is one whose bound its type does not carry.

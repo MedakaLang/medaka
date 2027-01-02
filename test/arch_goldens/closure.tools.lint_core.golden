@@ -186,6 +186,7 @@ types.tc_diag
 types.tc_diag_text
 types.tc_discard
 types.tc_drive
+types.tc_effect_origin
 types.tc_effects
 types.tc_elab
 types.tc_env
