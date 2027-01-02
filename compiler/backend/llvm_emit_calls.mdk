@@ -1,34 +1,26 @@
 -- Direct and indirect `call` lines, checked against the callee's registered
--- prototype and recorded for the text audit, and the bridge from the closure
--- convention to a function of another module.
+-- prototype and recorded for the text audit.
 
 import backend.emit_support.{isTailCall}
 import backend.llvm_emit_state.{TailDefine, Emit}
-import backend.llvm_emit_text.{
-  withProgramScope, freshReg, liftDefine, emit, registerL, DefineSite(..),
-  defineHeaderAs
-}
-import backend.llvm_symbol_names as LN
+import backend.llvm_emit_text.{freshReg, emit, registerL}
 import backend.llvm_symbols.{
-  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..), checkRef,
-  checkCall, CallShape(..)
+  CallConvention(..), LlvmParam, LlvmSymbol(..), Prototype(..), checkRef
 }
 import backend.llvm_text_coverage.{
   CallModifier(..), checkedCallWithConvention, checkedNativeIndirectCall
 }
+import backend.llvm_word_places.{WordPlace(..), placeWords, spills}
 import ir.core_ir.{CExpr}
 import list.{zip}
-import support.ordmap.{omInsert, omHasKey}
-import support.util.{filterList, joinWith, listLen}
 
 -- A function returning an i64 word, with no attributes.
 export
 wordProto : List LlvmParam -> Prototype
 wordProto ps = FuncProto TailCC "i64" ps ""
 
--- C calls cannot inherit tail position: AArch64 sibling-call lowering can
--- omit the incoming tailcc stack-argument cleanup. Explicit native musttail
--- transfers retain their convention and cleanup contract.
+-- C calls cannot inherit tail position: a tailcc function returns by popping an
+-- argument area, which a C function called in its place does not do.
 export
 directCallWith : Emit ->
   CallModifier ->
@@ -36,23 +28,56 @@ directCallWith : Emit ->
   String ->
   List (String, String) ->
   String
+directCallWith e _ (sym@(Foreign _)) ret ops =
+  checkedDirectCall e NoTailCall CCall sym ret ops
 directCallWith e requested sym ret ops =
-  let modifier = match sym
-    Generated _ => effectiveNativeModifier e requested
-    Foreign _ => NoTailCall
-  let convention = match sym
-    Generated _ => TailCC
-    Foreign _ => CCall
-  if convention == TailCC && bridgeRequired modifier ops then
-    registerL
-      e
-      (checkCall sym (CallShape TailCC ret (map fst ops)) !e.symOrigin)
-    let pointer = match sym
-      Generated name => "@" ++ symRef e name
-      Foreign name => "@" ++ name
-    nativeBridgeCall e pointer ret ops
-  else
-    checkedDirectCall e modifier convention sym ret ops
+  let modifier = effectiveNativeModifier e requested
+  checkedDirectCall e modifier TailCC sym ret ops
+
+-- The operands [ops] of a native call as `placeWords` places them: the lines
+-- this writes move each word that leaves its own register.
+placedOperands : Emit -> List (String, String) -> List (String, String)
+placedOperands e ops =
+  let places = placeWords (map fst ops)
+  let cell = if spills places then emitSpillCell e places ops else []
+  flatMap (placedOperand e) (zip ops places) ++ cell
+
+placedOperand : Emit -> ((String, String), WordPlace) -> List (String, String)
+placedOperand _ (op, OwnRegister) = [op]
+placedOperand _ (_, SpillCell _) = []
+placedOperand e ((ty, value), FloatRegister) =
+  let moved = freshReg e
+  emit e "  \{moved} = bitcast \{ty} \{value} to double"
+  [("double", moved)]
+
+-- The cell of the operands that no register holds, as the operand that passes it.
+-- Its header is the tag of no type.
+emitSpillCell : Emit ->
+  List WordPlace ->
+  List (String, String) ->
+  List (String, String)
+emitSpillCell e places ops =
+  let fields =
+    filterMap
+      ((op, place) => match place
+        SpillCell field => Some (field, op)
+        _ => None)
+      (zip ops places)
+  let cell = freshReg e
+  let bytes = intToString (8 * (length fields + 1))
+  emit e (rtLine e cell "ptr" "mdk_alloc_fields" [("i64", bytes)])
+  emit e "  store i64 0, ptr \{cell}"
+  each
+    ((field, (ty, value)) =>
+      let at = freshReg e
+      emit
+        e
+        "  \{at} = getelementptr i64, ptr \{cell}, i64 \{intToString field}"
+      emit e "  store \{ty} \{value}, ptr \{at}")
+    fields
+  let word = freshReg e
+  emit e "  \{word} = ptrtoint ptr \{cell} to i64"
+  [("i64", word)]
 
 export
 checkedDirectCall : Emit ->
@@ -62,7 +87,8 @@ checkedDirectCall : Emit ->
   String ->
   List (String, String) ->
   String
-checkedDirectCall e modifier convention sym ret ops =
+checkedDirectCall e modifier convention sym ret given =
+  let ops = if convention == TailCC then placedOperands e given else given
   match (checkedCallWithConvention
     !e.symbols
     modifier
@@ -125,11 +151,7 @@ export
 closureCall : Emit -> CallModifier -> String -> List String -> String
 closureCall e requested pointer words =
   let modifier = effectiveNativeModifier e requested
-  let ops = i64Ops words
-  if bridgeRequired modifier ops then
-    nativeBridgeCall e pointer "i64" ops
-  else
-    nativeIndirectCall e modifier pointer "i64" ops
+  nativeIndirectCall e modifier pointer "i64" (i64Ops words)
 
 export
 nativeIndirectCall : Emit ->
@@ -138,7 +160,8 @@ nativeIndirectCall : Emit ->
   String ->
   List (String, String) ->
   String
-nativeIndirectCall e modifier pointer ret ops =
+nativeIndirectCall e modifier pointer ret given =
+  let ops = placedOperands e given
   match (checkedNativeIndirectCall
     modifier
     pointer
@@ -152,54 +175,6 @@ nativeIndirectCall e modifier pointer ret ops =
     Err defect =>
       e.symbolDefects := defect :: !e.symbolDefects
       ""
-
--- AArch64 reloads caller spills before correcting tailcc's callee-pop stack
--- adjustment. A non-inlined C bridge has no work after that call except return.
--- Integers and doubles have eight argument registers each.
-bridgeRequired : CallModifier -> List (String, String) -> Bool
-bridgeRequired MustTailCall _ = False
-bridgeRequired _ ops =
-  let doubles = listLen (filterList (op => fst op == "double") ops)
-  doubles > 8 || listLen ops - doubles > 8
-
-nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
-nativeBridgeCall e pointer ret ops =
-  let types = map fst ops
-  let sym = LN.llvmName (LN.LNativeCallBridge (joinWith "," (ret :: types)))
-  if omHasKey sym !e.sharedCallHelpers then
-    ()
-  else
-    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
-    withProgramScope e (_ => emitNativeCallBridge e sym ret types)
-  checkedDirectCall
-    e
-    NoTailCall
-    CCall
-    (Generated sym)
-    ret
-    (("ptr", pointer) :: ops)
-
-emitNativeCallBridge : Emit -> String -> String -> List String -> Unit
-emitNativeCallBridge e sym ret types = liftDefine e (_ =>
-  let ops =
-    map
-      ((ty, i) => (ty, "%arg" ++ intToString i))
-      (zip types [0..listLen types])
-  let params = map ((ty, name) => LlvmParam ty name) ops
-  defineHeaderAs
-    e
-    "define internal"
-    LiftedDefine
-    sym
-    (FuncProto CCall ret (LlvmParam "ptr" "%callee" :: params) " noinline")
-  emit e "entry:"
-  let call = nativeIndirectCall e NoTailCall "%callee" ret ops
-  if ret == "void" then
-    emit e ("  " ++ call)
-    emit e "  ret void"
-  else
-    emit e ("  %result = " ++ call)
-    emit e "  ret \{ret} %result")
 
 -- Native word definitions share tailcc, which permits differing parameter
 -- counts at a musttail call. The registry checks the callee's full prototype.

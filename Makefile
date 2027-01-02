@@ -435,7 +435,7 @@ inlang-backend-wasm-symbols-test:
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
-	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
+	./medaka test compiler/backend/llvm_word_places_test.mdk compiler/backend/llvm_text_coverage_test.mdk compiler/backend/float_reads_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.

@@ -51,11 +51,11 @@ import backend.llvm_preamble.{
 }
 import backend.llvm_symbols.{
   SymbolDefect, SymbolRegistry, prototypeText, registeredPrototype,
-  retuneRegistry, unwrapRegistry
+  retuneRegistry
 }
 import backend.llvm_text_coverage.{
   CoveragePolicy(..), anchorCalls, fastDefines, finishCheckedText,
-  finishUncheckedText, retuneCoverage, unwrappedDefines
+  finishUncheckedText, retuneCoverage
 }
 import backend.llvm_vm_bridge.{VmBridge, planVmBridges, packageVmBridges}
 import backend.package_plan.{
@@ -131,11 +131,9 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
     [] =>
       let internal = omKeys !e.internalDefines
       let fast = fastDefines !e.symbols internal !e.coverage
-      let tuned = retuneRegistry fast !e.symbols
+      let final = retuneRegistry fast !e.symbols
       let tunedCalls = retuneCoverage (omFromNames fast omEmpty) !e.coverage
-      let unwrapped = unwrappedDefines tuned tunedCalls
-      let final = unwrapRegistry unwrapped tuned
-      let headers = retunedHeaders !e.symbols final (fast ++ unwrapped)
+      let headers = retunedHeaders !e.symbols final fast
       let lines = reverseL !e.buf ++ reverseL !e.lams
       let (coverage, anchors) =
         anchorCalls callsBack final internal lines tunedCalls
