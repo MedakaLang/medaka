@@ -400,11 +400,12 @@ def widen (a : ATm) : ATm :=
 def many : Nat := 16
 
 /-- A term with each of its patterns closed to one of a range (`Range.close`).  A
-    variable of that range stays; any other may stand for an exact text, and is the
-    whole domain. -/
+    variable of that range stays; any other may stand for an exact text, and is its
+    bound, closed. -/
 def closeIn (B : List Bound) (r : Range) (v : ATm) : ATm :=
   let (kept, open_) := v.vars.partition fun k => (ATm.var k).inRange B r
-  (ATm.lit (v.lits.map r.close ++ open_.flatMap fun _ => Auth.top)).withVars kept
+  (ATm.lit (v.lits.map r.close ++ 
+    open_.flatMap fun k => ((B[k]?.map (·.auth)).getD Auth.top).map r.close)).withVars kept
 
 /-- The unknown raised by `v`: to the join, or past it when `wide` or when the join
     has too many patterns.  One that stands for patterns is raised by `v` closed. -/

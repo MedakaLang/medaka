@@ -542,9 +542,9 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      the compiler accepts none of those and two the model refuses, each listed as a text
      not seen and read: no read asks for the text in one, and the run refuses it in the
      other. 10,172 of the
-     programs have such a binder, and in 3,879 a function uses one. One disagreement came before that run, and
-     changed the solver of the model: an ordinary binder passed to one over patterns is the
-     whole domain. The appends gain the binder's, and three shapes of the run-time
+     programs have such a binder, and in 3,879 a function uses one. Two disagreements
+     changed the solver of the model, one generated and one a reviewer wrote: an ordinary
+     binder passed to one over patterns is its bound, closed. The appends gain the binder's, and three shapes of the run-time
      comparison pass their lead through one.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
@@ -612,9 +612,9 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      The programs the compiler accepts are run on all three with the runtime's log of
      calls on (`MEDAKA_PERFORMED_LOG`, which was there already). Of
      10,000 programs (seeds 20000000 to 20009999) that is 3,907, which ask for 25,383 reads
-     and writes; the authority in force refuses 44, each a path with a `..`. The calls are the model's, program by program, but for their order, where the
-     model applies a function to its first argument before it evaluates the second. What is
-     not built: a model of the refusals in these programs, which needs interfaces and data
+     and writes; the authority in force refuses 44, each a path with a `..`.
+     The calls are the model's, in order, once the model evaluates the arguments of a call
+     before it applies its function to the first, as the engines do. What is not built: a model of the refusals in these programs, which needs interfaces and data
      types in the language with frames.
 4. **Stage 4, a decision point.** Measure re-checking on one module and bring the number.
 

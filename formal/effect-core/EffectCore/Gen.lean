@@ -1433,14 +1433,18 @@ def limit : Nat := 1000000
 def asking : Nat := 1000000
 
 /-- What `run` keeps count of: whether a text was cut, the steps taken, and the
-    characters of the requests made (one more for each request). -/
+    characters of the requests made (one more for each request).  Where `calls` is set a
+    call evaluates all its arguments before it applies its function to the first, as the
+    engines do and `eval` does not. -/
 structure Meter where
   cut : Bool := false
   steps : Nat := 0
   asked : Nat := 0
+  calls : Bool := false
 
 def Meter.long (m : Meter) : Bool := m.steps ≥ limit || m.asked ≥ asking
 
+mutual
 /-- `eval`, with every text kept to its first `cap` characters, at most `limit`
     steps and at most `asking` characters of requests.  A text can double at each
     call of a function and a call can make three more, and a few functions
@@ -1480,6 +1484,7 @@ partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM M
     | (r, t1) => pure (r, t1)
   | .lam _ b => pure (.ok (.clo env b), [])
   | .app f a => do
+    if m.calls then return ← call P n env f [a]
     match ← run P n env f with
     | (.ok vf, t1) =>
       match ← run P n env a with
@@ -1525,6 +1530,33 @@ partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM M
       pure (.ok .unit, t1 ++ [.print])
     | (.ok _, t1) => pure (.stuck, t1)
     | (r, t1) => pure (r, t1)
+
+/-- A call of `f` at all its arguments: the function, each argument, and then the
+    applications. -/
+partial def call (P : List FunDef) (n : Nat) (env : List Val) : Tm → List Tm → StateM Meter (Res × List Ev)
+  | .app f a, args => call P n env f (a :: args)
+  | f, args => do
+    let mut (r, trace) ← run P n env f
+    let mut given : List Val := []
+    for a in args do
+      if let .ok _ := r then
+        let (ra, t) ← run P n env a
+        trace := trace ++ t
+        match ra with
+        | .ok v => given := given ++ [v]
+        | _ => r := ra
+    for v in given do
+      if let .ok vf := r then
+        let (r', t) ← match vf with
+          | .clo env' b => run P n (v :: env') b
+          | .fclo g => match P[g]? with
+            | some fd => run P n [v] fd.body
+            | none => pure (.stuck, [])
+          | _ => pure (.stuck, [])
+        trace := trace ++ t
+        r := r'
+    return (r, trace)
+end
 
 /-- The functions a run of `P[i]` can reach: the ones its body names, and the ones
     they name.  A function of a case names only earlier ones. -/
@@ -1616,10 +1648,10 @@ def logged (p : Str) : String :=
   String.join (p.map fun ch => if ch == '\\' then "\\x5c" else String.singleton ch)
 
 /-- The lines the runtime's log has for a run of `drives`, by the model's runs of the
-    drivers; none where a run was cut or stopped, or the case is not elaborated. -/
+    drivers with calls run as an engine runs them; none where a run was cut or stopped, or the case is not elaborated. -/
 def logOf (c : Case) : Option String := do
   let P ← c.elab
-  let runs := (List.range P.length).drop c.n |>.map fun i => (run P 100000 [.unit] P[i]!.body).run {}
+  let runs := (List.range P.length).drop c.n |>.map fun i => (run P 100000 [.unit] P[i]!.body).run { calls := true }
   if runs.any fun r => r.2.cut || r.2.long then none else
   return String.join ((runs.flatMap (·.1.2)).map fun ev => match ev with
     | .read p => if o.paths then "call\treadFile\t=" ++ logged p ++ "\n" else ""

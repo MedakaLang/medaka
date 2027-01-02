@@ -625,18 +625,25 @@ theorem Pat.absorbs_sound {p q : Pat} (h : p.absorbs q = true) (t : Str) (hd : q
   · exact h ▸ hd
   · exact Pat.covers_sound h.1 t hd
 
-/-- What a pattern stands for where one of a range is asked: itself, or the least one of the
-    range that holds it. -/
+/-- What a pattern stands for where one of a range is asked: itself, or the pattern it
+    begins.  A text with a `..`, or that stops on a `.`, begins none but the whole domain. -/
 def Range.close : Range → Pat → Pat
   | .any, p => p
-  | .texts, .exact e | .texts, .pre e => .pre e
+  | .texts, .exact e =>
+    if Path.hasDots (Path.comps e) || (Path.split e).2 == ['.'] then .pre [] else .pre e
+  | .texts, .pre e => .pre e
   | .texts, _ => .pre []
   | .paths, p => p.close
 
 theorem Range.close_has (r : Range) (p : Pat) : r.has (r.close p) = true := by
   cases r with
   | any => rfl
-  | texts => cases p <;> rfl
+  | texts =>
+    cases p with
+    | exact e =>
+      simp only [Range.close]
+      split <;> rfl
+    | _ => rfl
   | paths =>
     cases p with
     | exact e | file e =>
@@ -653,7 +660,10 @@ theorem Range.close_sound (r : Range) {p : Pat} {t : Str} (h : p.den t) : (r.clo
     | exact e =>
       simp only [Pat.den] at h
       subst h
-      exact List.prefix_refl _
+      simp only [Range.close]
+      split
+      · exact List.nil_prefix
+      · exact List.prefix_refl _
     | pre e => exact h
     | dir _ | stem _ _ | file _ => simp [Range.close, Pat.den]
 

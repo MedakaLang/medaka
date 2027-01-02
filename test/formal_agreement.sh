@@ -324,6 +324,7 @@ echo "  compiler accepts, a run leaves the row  $holes"
 echo "  compiler accepts, model refuses         $suspects"
 echo "  compiler accepts, model refuses in unused code  $unused  (reported, not a failure: only in local functions nothing uses that name a method)"
 echo "  compiler accepts, model refuses by a text the compiler takes as unseen  $unseen  (reported, and to be read: a fault of the compiler can look the same)"
+fail=0
 if [ "$unseen" -gt 0 ]; then
   awk -F '\t' '$2 == "refuse" && $5 == "inside" && $8 == "accept" && $3 ~ /:unseen$/ { print "           " $1 " " $3 }' "$WORK/joined.tsv"
 fi
@@ -332,7 +333,6 @@ if [ $((unseen * 500)) -gt "$COUNT" ] && [ "$unseen" -gt 1 ]; then
   fail=1
 fi
 
-fail=0
 if [ "$holes" -gt 0 ]; then
   echo "formal_agreement: FAIL: the compiler accepts $holes case(s) whose run asks for something outside the declared row."
   show '$5 == "escapes" && $8 == "accept"'
@@ -438,22 +438,21 @@ requests() {
         (cd "$cwd" && MEDAKA_NO_RUN_CACHE=1 MEDAKA_PERFORMED_LOG="$r/$engine.log" run_t 600 "$MEDAKA_BIN" run --engine="$engine" "$r/src/main.mdk") > "$r/$engine.err" 2>&1 ;;
     esac || echo "$engine" >> "$r/stopped"
     [ -f "$r/$engine.log" ] || : > "$r/$engine.log"
-    # The lines outside `begin` and `end` are the compiler's own calls.
+    # The lines outside `begin` and `end` are the compiler's own calls.  Within them
+    # nothing is left out, so that a call no case makes is a difference.
     awk -F "$TAB" -v on="$([ "$engine" = built ] && echo 1 || echo 0)" '
       $1 == "begin" { on = 1; next }
       $1 == "end" { on = 0; next }
-      on && ($1 == "refused" || $2 == "readFile" || $2 == "readFileBytes" || $2 == "flushStdout")' \
+      on && $0 !~ /^log [0-9]+$/' \
       "$r/$engine.log" > "$r/$engine.run"
   done
-  # Asked: each call of `load` and `say`, by case and then sorted, since the model
-  # applies a function to its first argument before it evaluates the second and an
-  # engine evaluates the arguments of a call first. Made: each read but the ones with
-  # `refused` after them. Held: what the authority in force refused, which `load`
-  # asks for a second time.
-  by_case() { awk -F "$TAB" -v OFS="$TAB" '$3 ~ /^=case / { c = substr($3, 7) } { print c, $0 }' | LC_ALL=C sort; }
+  # Asked: every call but the second one `load` makes for a path the authority in
+  # force refused, with the case before it. Made: each read but the ones with
+  # `refused` after them. Held: those second calls.
+  by_case() { awk -F "$TAB" -v OFS="$TAB" '$3 ~ /^=case / { c = substr($3, 7) } { print c, $0 }'; }
   by_case < "$r/want" > "$r/model.asked"
   for engine in vm built; do
-    grep -v "^refused\|readFileBytes" "$r/$engine.run" | by_case > "$r/$engine.asked"
+    grep -v "^refused\|^call${TAB}readFileBytes${TAB}" "$r/$engine.run" | by_case > "$r/$engine.asked"
   done
   for engine in vm eval built; do
     awk -F "$TAB" '
@@ -483,7 +482,7 @@ while [ "$i" -lt "$k" ]; do
   for pair in "model.asked vm.asked" "model.asked built.asked" "built.run vm.run" "built.made eval.made"; do
     left="${pair% *}"; right="${pair#* }"
     if ! cmp -s "$r/$left" "$r/$right"; then
-      echo "formal_agreement: FAIL: requests, stream $i: \`$left\` and \`$right\` differ (asked: what the model's runs ask for, and every call an engine made, by case; run: an engine's calls in order; made: the reads it carried out). The first lines that do:"
+      echo "formal_agreement: FAIL: requests, stream $i: \`$left\` and \`$right\` differ (asked: what the model's runs ask for, and every call an engine made; run: with the refusals; made: the reads it carried out). The first lines that do:"
       diff "$r/$left" "$r/$right" | head -6
       fail=1
     fi
@@ -503,6 +502,10 @@ done
 echo "requests: $run_asked reads and writes asked for by $run_cases accepted cases on each engine against the model's runs; $run_held reads refused by the authority in force"
 if [ "$COUNT" -ge 200 ] && { [ $((run_cases * 5)) -lt "$COUNT" ] && [ "$run_cases" -lt $((RUN_CASES / 2)) ] || [ "$run_asked" -lt "$run_cases" ]; }; then
   echo "formal_agreement: FAIL: requests: too few cases or requests to show anything."
+  fail=1
+fi
+if [ "$COUNT" -ge 2000 ] && [ "$run_cases" -ge 500 ] && [ "$run_held" -eq 0 ]; then
+  echo "formal_agreement: FAIL: requests: the authority in force refused no read, so nothing shows that an engine is given any."
   fail=1
 fi
 
