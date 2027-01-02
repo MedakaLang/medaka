@@ -112,9 +112,10 @@ builtTokens = Ref []
 
 -- The options of a probe that runs on the host of the profile [name], whatever
 -- profile the package selects: the emitter child refuses what `medaka build
--- --target <name>` refuses.  A wasm probe is not held: under `wasmgc/node` a
--- library's `IO` names fewer labels than the externs it calls perform, so every
--- probe over `stdlib/benchmark.mdk` would be refused.
+-- --target <name>` refuses.  A wasm probe is not held to its host's row: a library
+-- writes labels `wasmgc/node` does not grant, `stdlib/benchmark.mdk` every one there
+-- is, and its tests run there all the same.  Its emitter refuses what the program it
+-- lowers calls and the host lacks (`entry_support.refuseUnservedProbe`).
 heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }

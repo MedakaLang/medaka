@@ -13,7 +13,7 @@
 
    Runs under `medaka test --native`: it spawns node. -}
 
-import string.{unwords, startsWith, lines}
+import string.{contains, unwords, startsWith, lines}
 import hex.{encodeString}
 import list.{indexed, replicate}
 import test.{
@@ -21,12 +21,14 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectFalse,
   expectTextContainsAll,
   fail,
+  labelFail,
   pass,
 }
 import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
-import compiler_cli_test_support.{expectNoSymbols, wasmBuildArgv}
+import compiler_cli_test_support.{expectNoSymbols, wasmBuildArgv, wasmEmitter}
 
 probes : Unit -> <IO, Exec, Env "MEDAKA_ROOT"> Expectation
 probes () =
@@ -437,20 +439,18 @@ startupAbort dir =
 test "wasm strict init: a failing initialiser aborts before main prints" =
   withScratchDir startupAbort
 
--- Each file call over a path of each kind, printed as the token its error starts
--- with.  The program makes the paths, and a call that would change one it needs is
+-- Each file call over a path of each kind, printed with the whole text of its error.
+-- The program makes the paths, and a call that would change one it needs is
 -- made on a path that refuses it.
 tokensProgram : String
 tokensProgram =
   r#"
 import list.{replicate}
-import string.{join, splitOnce, startsWith}
+import string.{join, startsWith}
 
 token : Result String a -> String
 token (Ok _) = "ok"
-token (Err e) = match splitOnce ":" e
-  Some (code, _) => code
-  None => e
+token (Err e) = e
 
 long : String
 long = join "" (replicate 256 "n")
@@ -539,18 +539,120 @@ tokensAgree dir =
             expectEqual (0, "") (code, err),
             expectTextContainsAll
               [
-                "ok\nreadFile nowhere/y: ENOENT\n",
-                "setFileMode link: ENOTSUP\n",
-                "setFileMode dang: ENOTSUP\n",
-                "removeDir full: ENOTEMPTY\n",
-                "readFile full: EISDIR\n",
-                "statFile file/x: ENOTDIR\n",
-                "readFile loop: ELOOP\n",
-                "makeDir nnnnnnnnn: ENAMETOOLONG\n",
+                "ok\nreadFile nowhere/y: ENOENT: nowhere/y: No such file or directory\n",
+                "setFileMode link: ENOTSUP: link: ",
+                "setFileMode dang: ENOTSUP: dang: ",
+                "removeDir full: ENOTEMPTY: full: Directory not empty\n",
+                "readFile full: EISDIR: full: Is a directory\n",
+                "statFile file/x: ENOTDIR: file/x: Not a directory\n",
+                "readFile loop: ELOOP: loop: Too many ",
+                "makeDir nnnnnnnnn: ENAMETOOLONG: nnnn",
               ]
               out,
             expectEqual onNative onWasm,
           ]
 
-test "every file call's error starts with native's token under node" =
+test "every file call's error is native's, text and all, under node" =
   withScratchDir tokensAgree
+
+-- A test whose helper calls what the host of `wasmgc/node` lacks.
+unservedSrc : String
+unservedSrc =
+  """
+  import test.{pass}
+
+  helper : Unit -> <Exec "true"> Unit
+  helper _ =
+    let _ = runCommand "true" []
+    ()
+
+  test "starts a program" =
+    let _ = helper ()
+    pass
+  """
+
+-- An impl that calls such a function, and a test that dispatches to another one.
+undispatchedSrc : String
+undispatchedSrc =
+  """
+  import net.{resolve}
+  import test.{expectEqual}
+
+  interface Named a where
+    named : a -> <Net> Int
+
+  data Near = Near
+
+  data Far = Far
+
+  impl Named Near where
+    named _ = 1
+
+  impl Named Far where
+    named _ = match resolve "localhost"
+      Ok _ => 2
+      Err _ => 3
+
+  test "calls nothing the host lacks" = expectEqual 1 (named Near)
+  """
+
+foreignSrc : String
+foreignSrc =
+  """
+  import test.{expectEqual}
+
+  extern labs : Int -> <FFI "c"> Int
+    bind c "labs"
+
+  test "calls C" = expectEqual 1 (labs 1)
+  """
+
+-- `medaka test --engines wasm` of a file of [source]: its exit code and its text.
+wasmTested : String ->
+  String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Result String (Int, String)
+wasmTested dir name source = do
+  let file = "\{dir}/\{name}"
+  () <- writeFile file source
+  (code, out, err) <- boundedVerbSeconds 240 "env" [
+    "MEDAKA_STRICT=1",
+    "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}",
+    medakaBin (),
+    "test",
+    "--engines",
+    "wasm",
+    file,
+  ]
+  Ok (code, out ++ err)
+
+wasmProbeRefusals : String -> <IO, Exec, FileRead, FileWrite> Expectation
+wasmProbeRefusals dir = match (
+  wasmTested dir "unserved_test.mdk" unservedSrc,
+  wasmTested dir "foreign_test.mdk" foreignSrc,
+  wasmTested dir "undispatched_test.mdk" undispatchedSrc,
+)
+  (Ok (unservedCode, unserved), Ok (foreignCode, foreign), Ok (code, out)) => expectAll
+    [
+      labelFail out (expectEqual 0 code),
+      expectEqual (1, 1) (unservedCode, foreignCode),
+      expectTextContainsAll
+        [
+          "\{dir}/unserved_test.mdk:4:0: the built-in `runCommand` is reached from a test, via `helper → runCommand`, and the target `wasmgc/node` does not provide it",
+          "leave `wasm` out of `--engines`, and the native engine runs the file's tests [T-TARGET-NOT-PROVIDED]",
+        ]
+        unserved,
+      expectTextContainsAll
+        [
+          "\{dir}/foreign_test.mdk:3:7: the extern `labs` is reached from a test, and has no binding for the host `js`",
+          "[T-TARGET-NO-BINDING]",
+        ]
+        foreign,
+      expectFalse (contains "E-PANIC" (unserved ++ foreign)),
+    ]
+  (Err e, _, _) => fail e
+  (_, Err e, _) => fail e
+  (_, _, Err e) => fail e
+
+test "a wasm test that reaches what the host lacks is refused by name, and no other test is" =
+  withScratchDir wasmProbeRefusals

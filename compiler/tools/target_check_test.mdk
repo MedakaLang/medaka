@@ -356,6 +356,32 @@ main = println (name (Srv "db.local"))
         ["the built-in `netResolve` is reached via `main → netResolve`"],
     ),
     (
+      "run refuses a user extern an unread top-level value names",
+      programCase
+        dir
+        [
+          (
+            "unread.mdk",
+            """
+extern jsNow : Int -> <FFI "js"> Int
+  bind js "jsNow"
+
+unread : Int -> <FFI "js"> Int
+unread = jsNow
+
+main = println "hi"
+""",
+          ),
+        ]
+        ["run"]
+        "unread.mdk"
+        1
+        [
+          "unread.mdk:1:7: the extern `jsNow` is reached from a top-level value",
+          "via `unread → jsNow`",
+        ],
+    ),
+    (
       "wasm refuses the unused impl it lowers",
       programCase
         dir
