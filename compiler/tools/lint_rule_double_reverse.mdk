@@ -54,8 +54,7 @@ rule =
 
 -- ── rule: double-reverse ──────────────────────────────────────────────────────
 -- `reverse (reverse x)` → `x` (`reverse` is an involution).  Both `reverse`
--- heads must be `list`'s: another `reverse` need not be an involution, and its fix is
--- withheld.
+-- heads must be `list`'s: another `reverse` need not be an involution.
 export
 hintRows : List HintRow
 hintRows = [

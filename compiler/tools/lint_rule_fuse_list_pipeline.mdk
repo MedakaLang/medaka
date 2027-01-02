@@ -57,9 +57,9 @@ rule =
 -- Each row has one receiver type the pattern can match without types: the
 -- `[]` of `xs == []` and the `somes` of `somes (map f xs)` pin a `List`, and
 -- `length`, `isEmpty`, `filter` and `count` are the prelude's `Foldable` and
--- `Filterable` methods, so a qualified `B.length` never matches.  `filterMap` takes any
--- `Filterable`, so the first row drops the `List`.  `Safe` rows
--- keep the value, the effects and their order.  `isEmpty (filter p xs)` is
+-- `Filterable` methods, so neither a qualified `B.length` nor a `length` the file
+-- imports from `bytes` matches.  `filterMap` takes any `Filterable`, so the first
+-- row drops the `List`.  `Safe` rows keep the value, the effects and their order.  `isEmpty (filter p xs)` is
 -- `Unsafe`: `filter` applies `p` to every element and `any` stops at the first
 -- hit, so a `p` that performs an effect or panics on a later element differs.
 -- `xs == []` is `Unsafe` for typing: `isEmpty` is `Foldable`-polymorphic, so an
@@ -168,7 +168,7 @@ hintRows = [
     rowMessage = "`head` over `reverse` reverses the whole list",
     rowFix = "use last (from list)",
     rowApplicability = Suggest,
-    rowConds = [],
+    rowConds = [HeadFrom "list" "head", HeadFrom "list" "reverse"],
   },
   HintRow {
     rowText = "map f (map g a) ==> map (g >> f) a",
