@@ -309,7 +309,7 @@ test "a name the library has under another spelling is answered with it and its 
   ]
   expectAll [
     expectEqual
-      ["isAlpha", "isAlphaAscii", "isUpper", "isUpperAscii", "isOdd"]
+      ["isAlpha", "isAlphaAscii", "isUpper", "isUpperAscii", "isOdd", "odd"]
       (hintableUnboundNames errs),
     expectEqual
       [

@@ -22,8 +22,8 @@ import frontend.visibility.{
   singleImportName, useBaseName, filterNsInSetFor, boundIn, Spelling(..),
   spBindsCtor
 }
-import frontend.resolve_error.{ResError(..), withResErrorLoc}
-import frontend.resolve_refs.{matchesExport}
+import frontend.resolve_error.{ErrorContext(..), ResError(..), withResErrorLoc}
+import frontend.resolve_refs.{matchesExport, withCallElsewhere}
 import frontend.resolve_suggest.{suggestExportName}
 import list.{last}
 
@@ -115,7 +115,10 @@ notExported exp n loc =
   if contains n (exp.unexportedNames ()) then
     UnexportedName n exp.modId loc
   else
-    PrivateNameAccess n exp.modId loc (suggestExportName exp n)
+    withCallElsewhere
+      exp.modId
+      n
+      (PrivateNameAccess n exp.modId loc (suggestExportName exp n))
 
 -- Like pubErr but carries the offending member's own source Loc (from a
 -- UseGroup member) so the diagnostic squiggles just that name, not the whole
