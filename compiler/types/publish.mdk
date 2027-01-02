@@ -16,9 +16,9 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   IfaceRef, Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..),
-  ppGoal, ppSchemeCon, vecOblTypes
+  ppGoal, ppSchemeIn, vecOblTypes
 }
-import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
+import types.type_spelling.{TypeScope, anyScope, labelIn, qualifyScheme}
 import types.effect_rows.{
   EffRow(..), Effvar(..), Atom(..), RowEntry, atomsUnion
 }
@@ -162,9 +162,15 @@ public export data PubScheme = PubScheme {
 -- spelling in it told apart by their modules.
 export
 ppPubScheme : PubScheme -> String
-ppPubScheme p =
-  let (context, scheme) = qualifyScheme anyScope p.psContext p.psScheme
-  ppSchemeCon context scheme
+ppPubScheme p = ppPubSchemeIn anyScope p
+
+-- [p] rendered for the reader of a module whose names [scope] knows.
+export
+ppPubSchemeIn : TypeScope -> PubScheme -> String
+ppPubSchemeIn scope p =
+  let seen = pubSchemeIn scope p
+  let (context, scheme) = qualifyScheme anyScope seen.psContext seen.psScheme
+  ppSchemeIn (labelIn scope) context scheme
 
 -- [p] as the reader of a module whose names [scope] knows sees it.
 export
@@ -176,8 +182,7 @@ pubSchemeIn scope p =
 -- The `name : type` lines of a module whose names [scope] knows.
 export
 schemeLines : TypeScope -> List (String, PubScheme) -> List String
-schemeLines scope =
-  map ((n, p) => "\{n} : \{ppPubScheme (pubSchemeIn scope p)}")
+schemeLines scope = map ((n, p) => "\{n} : \{ppPubSchemeIn scope p}")
 
 -- The schemes alone, for a reader that renders no context.
 export

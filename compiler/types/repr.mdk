@@ -13,7 +13,7 @@
 -- Effect domains and rows have their own owners. Import those representations
 -- directly from effect_domain/effect_rows rather than through this module.
 
-import types.effect_domain.{Param(..), orderKey}
+import types.effect_domain.{Param(..), orderKey, orderLabel}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
   authvarName, authDomainTop, authHasVars, authNorm, authIsTop, authHolds,
@@ -241,8 +241,12 @@ eachIndexPair onRows onAuthorities a b = go a b
 -- ── rendering ─────────────────────────────────────────────────────────────
 export
 ppScheme : Scheme -> String
-ppScheme (Forall _ _ _ residual force t) =
-  let ctx = Ref (namesWithBounds residual)
+ppScheme s = ppSchemeIn orderLabel [] s
+
+-- A scheme that states no class constraint, under the labels [labelOf] gives.
+ppPlainScheme : (Param -> Option String) -> Scheme -> String
+ppPlainScheme labelOf (Forall _ _ _ residual force t) =
+  let ctx = Ref (namesWithBounds labelOf residual)
   let cnt = Ref 0
   let body = ppBinding ctx cnt force t
   match openResiduals !ctx residual
@@ -298,12 +302,13 @@ binderBound r = match (authNorm r.arLower, authNorm r.arUpper)
 -- A naming context that knows the bound a named argument writes for each
 -- binder [residual] bounds, so the body's named argument prints it
 -- (`ppDomain`).
-namesWithBounds : List AuthResidual -> TypeNames
-namesWithBounds residual =
+namesWithBounds : (Param -> Option String) -> List AuthResidual -> TypeNames
+namesWithBounds labelOf residual =
   let bounds = filterMap binderBound residual
   let boundsOn cell =
     map snd (filterList (b => authvarId (fst b) == authvarId cell) bounds)
   { noTypeNames |
+    tnLabelOf = labelOf,
     tnBounds =
       IdMap.fromList
         (filterMap
@@ -373,9 +378,15 @@ ppEffectPrefix ctx cnt (labels, members) =
 -- `(Num a, Ord b) =>`).
 export
 ppSchemeCon : List VecObl -> Scheme -> String
-ppSchemeCon [] s = ppScheme s
-ppSchemeCon cons (Forall _ _ _ residual force t) =
-  let ctx = Ref (namesWithBounds residual)
+ppSchemeCon cons s = ppSchemeIn orderLabel cons s
+
+-- `ppSchemeCon` for a reader that writes a literal of a domain under the label
+-- [labelOf] gives it (`renderQualifierWith`).
+export
+ppSchemeIn : (Param -> Option String) -> List VecObl -> Scheme -> String
+ppSchemeIn labelOf [] s = ppPlainScheme labelOf s
+ppSchemeIn labelOf cons (Forall _ _ _ residual force t) =
+  let ctx = Ref (namesWithBounds labelOf residual)
   let cnt = Ref 0
   let body = ppBinding ctx cnt force t
   let classes = sortUniqS (renderConstraintCtx ctx cnt cons)
@@ -450,8 +461,13 @@ qualifiedLabel _ name = name
 
 export
 ppMono : Mono -> String
-ppMono t =
-  let ctx = Ref noTypeNames
+ppMono t = ppMonoIn orderLabel t
+
+-- `ppMono` under the labels [labelOf] gives, as `ppSchemeIn` is of a scheme.
+export
+ppMonoIn : (Param -> Option String) -> Mono -> String
+ppMonoIn labelOf t =
+  let ctx = Ref ({ noTypeNames | tnLabelOf = labelOf })
   let cnt = Ref 0
   ppGo ctx cnt 0 t
 
@@ -461,13 +477,15 @@ letters = "abcdefghijklmnopqrstuvwxyz"
 -- The names one rendering has given its variables: by variable, the names in use, and
 -- the number the next effect variable's name is tried at, below which every one is taken.
 -- [tnBounds] is the bound a scheme states for a binder, by the binder's variable, and
--- [tnBoundShown] those of them a named argument has printed.
+-- [tnBoundShown] those of them a named argument has printed.  [tnLabelOf] is the label a
+-- qualifier's literal of a domain is written under.
 export data TypeNames = TypeNames {
   tnById : Map Int String,
   tnTaken : Map String Unit,
   tnEffect : Int,
   tnBounds : Map Int Authority,
   tnBoundShown : Map Int Unit,
+  tnLabelOf : Param -> Option String,
 }
 
 export
@@ -478,6 +496,7 @@ noTypeNames = TypeNames {
   tnEffect = 1,
   tnBounds = IdMap.empty,
   tnBoundShown = IdMap.empty,
+  tnLabelOf = orderLabel,
 }
 
 -- The names [given] states, the first for a variable listed twice.
@@ -584,14 +603,10 @@ ppQual ctx cnt prec inner q
   | otherwise =
     wrapIf (prec > 2) "\{ppGo ctx cnt 3 inner} @\{ppQualTerm ctx cnt q}"
 
--- A qualifier's term as `@` reads it: a name or a string bare, a path or a
--- program name under its label, a set or a product's axes in parentheses.
+-- A qualifier's term as `@` reads it (`renderQualifierWith`).
 ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
-ppQualTerm ctx cnt q = match authNorm q
-  AConst (PSet _) => "(" ++ ppAuthority ctx cnt q ++ ")"
-  AConst (PProduct _) => "(" ++ ppAuthority ctx cnt q ++ ")"
-  AProduct _ => "(" ++ ppAuthority ctx cnt q ++ ")"
-  _ => renderQualifierWith (ppAuthvarName ctx cnt) q
+ppQualTerm ctx cnt q =
+  renderQualifierWith (!ctx).tnLabelOf (ppAuthvarName ctx cnt) q
 
 -- The authority term without a leading space, under the shared naming context.
 export

@@ -33,6 +33,8 @@ import types.tc_mono.{
 import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
 import support.diag_codes.{DiagCode(..), codeText}
 import support.stage_count.{noteTypeError}
+import types.effect_param_decode.{domainTop}
+import types.effect_rows.{EffLabel(..), labelKey}
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
@@ -44,6 +46,7 @@ import frontend.ast.{
   identOriginFold,
   identOriginOf,
   Loc(..),
+  NameRef(..),
   Ns(..),
   orElseLoc,
   TabKey(..),
@@ -838,8 +841,16 @@ typeScopeIn : GraphCtx -> String -> TypeScope
 typeScopeIn gctx mid = match gctx.markSetsRef.value
   None => anyScope
   Some marks =>
-    let meaning = marks.msNamespace mid NsType
-    typeScopeOf meaning
+    let meaning = marks.msNamespace mid
+    let spellings = marks.msSpellings mid
+    -- The labels are read on demand, and the scope holds the domains, not the drive.
+    let domains = gctx.effectDomainIndex.value
+    let labelled l = match meaning NsEffect l
+      Some (Global (Ident _ o n)) =>
+        let origin = identOriginFold OriginBuiltin OriginModule o
+        Some (l, domainTop (omLookup (labelKey (EffLabel n origin)) domains))
+      _ => None
+    typeScopeOf (meaning NsType) (_ => filterMap labelled (spellings NsEffect))
 
 -- [ts], the types of one message, as the module being checked reads them.
 export

@@ -146,6 +146,15 @@ test "a block opened another way is told where its lines go" = saysAt [
   ("f x = go x\n  where go n = n\n", "2:8", "on the line below it"),
 ]
 
+test "a definition with a body in braces is told to write `=`" = saysAt [
+  ("main() {\n  println 1\n}\n", "1:7", "write `main =`, with its lines"),
+  ("main() { println 1 }\nx = 1\n", "1:7", "write `main =`, with its lines"),
+  ("add(x, y) {\n  x + y\n}\n", "1:10", "write `=` in place of the `{`"),
+  ("f { x } = x\n", "1:2", "a record pattern names its constructor"),
+  ("f { x } y = x\n", "1:2", "a record pattern names its constructor"),
+  ("f { x }\n  | x = 1\n", "1:2", "a record pattern names its constructor"),
+]
+
 test "an ordinary mistake keeps the message of the token it is at" = saysAt [
   ("f x = [1, 2\n", "", "expected `]`"),
   ("f x = x +\n", "1:9", "expected an expression after the binary operator"),

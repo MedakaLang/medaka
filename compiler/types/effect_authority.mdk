@@ -11,7 +11,7 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
-  setCardCap, productNorm, renderAxisVal, domainKey, orderKey, orderLabel,
+  setCardCap, productNorm, renderAxisVal, domainKey, orderKey, primaryTexts,
   retagParam, joinsInAnyGrouping, patternKeepsSuffix, patternCloseParam
 }
 import support.util.{
@@ -955,27 +955,44 @@ renderAuthorityWith name a = match authNorm a
   AProduct axes => " " ++ renderTuple name axes
 
 -- A qualifier's term as `@` reads it back.  A qualifier names no label, and an
--- unlabelled literal is text, so a constant of a path or a program domain is
--- written under the built-in label of its order.  A term with a binder needs
--- none: the binder's domain is the term's.
+-- unlabelled literal is text, so a constant of another domain is written under the
+-- label [labelOf] gives its domain, `orderLabel` where the labels in scope are not
+-- known.  A term with a binder needs none: the binder's domain is the term's.  A set
+-- is written in parentheses, and so is a Product's tuple that no label reads from a
+-- string, as its axes.
 export
-renderQualifierWith : (Ref Authvar -> String) -> Authority -> String
-renderQualifierWith name a = match authNorm a
-  AConst p => labelledConst p
+renderQualifierWith : (Param -> Option String) ->
+  (Ref Authvar -> String) ->
+  Authority ->
+  String
+renderQualifierWith labelOf name a = match authNorm a
+  AConst p => match labelledTerms labelOf p
+    Some [only] => only
+    Some terms => joinedTerms terms
+    None => match p
+      PSet _ | PProduct _ => "(\{trimLeft (drender p)})"
+      _ => trimLeft (drender p)
   AJoin (ms@(_ :: _)) if allList isConst ms =>
-    "(" ++ joinWith " | " (map labelledOperand ms) ++ ")"
+    joinedTerms (flatMap (operandTerms labelOf) ms)
+  other@(AProduct _) => "(\{trimLeft (renderAuthorityWith name other)})"
   other => trimLeft (renderAuthorityWith name other)
 
-labelledOperand : Authority -> String
-labelledOperand (AConst p) = labelledConst p
-labelledOperand a = trimLeft (renderAuthorityWith (_ => "_") a)
+joinedTerms : List String -> String
+joinedTerms terms = "(\{joinWith " | " terms})"
 
-labelledConst : Param -> String
-labelledConst p =
-  let written = trimLeft (drender p)
-  match orderLabel p
-    Some l if written /= "" => "\{l} \{written}"
-    _ => written
+operandTerms : (Param -> Option String) -> Authority -> List String
+operandTerms labelOf (AConst p) =
+  optionOr [trimLeft (drender p)] (labelledTerms labelOf p)
+operandTerms _ a = [trimLeft (renderAuthorityWith (_ => "_") a)]
+
+-- The terms that write [p] under its label, a literal each.
+labelledTerms : (Param -> Option String) -> Param -> Option (List String)
+labelledTerms labelOf p = match (p, primaryTexts p)
+  (PProduct _, None) => None
+  (PProduct _, Some texts) =>
+    map (l => map (s => "\{l}\{drender (PPrefix (Some s))}") texts) (labelOf p)
+  _ if isSubTop p => None
+  _ => map (l => ["\{l}\{drender p}"]) (labelOf p)
 
 isConst : Authority -> Bool
 isConst (AConst _) = True

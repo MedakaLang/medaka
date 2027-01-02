@@ -20,7 +20,8 @@ import types.tc_diag_text.{
   authorityWholeLabelHelp, authorityWholeLabelMsg, argAtomsMsgFor,
   argOnlyEffVarMsg, collapsesEffvarsMsg, effectEscapeMsg, effectInclusionMsg,
   storedFunctionHelp, signatureRowHelp, unknownValueClause,
-  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin
+  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin,
+  orderRefusal
 }
 import types.tc_solve_check.{
   localAbsSlots, registerLocalAbs, settleScopeQualifiers
@@ -546,13 +547,18 @@ reportSummaryFailure outer group failure =
       else if failure.esfExact then
         reportIndexFailure mctx failure.esfContext.osCovering mctx.mcLoc lo hi
       else
+        -- The whole domain is named by what was read as it, where the two orders are
+        -- what the report is about.
+        let reached = match failure.esfForeign
+          Some foreign if isSome (orderRefusal foreign hi) => foreign
+          _ => lo
         reportAuthorityPast
           mctx
           mctx.mcLoc
           fn
           failure.esfLabel
           failure.esfResidualOf
-          lo
+          reached
           hi
           failure.esfWrittenUpper
     None =>

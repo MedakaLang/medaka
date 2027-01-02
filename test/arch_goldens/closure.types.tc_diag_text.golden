@@ -3,6 +3,7 @@ frontend.exhaust
 frontend.exhaust_search
 frontend.route
 support.diag_codes
+support.foreign_names
 support.name_index
 support.opcount
 support.ordmap

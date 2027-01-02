@@ -1385,7 +1385,9 @@ parameter (`T-EFFECT-PARAM`), and the terms of one qualifier,
 `@(FileRead "a/*" | FileRead "b/*")`, are of one domain. Two labels of one
 order name one authority, so `@FileWrite "cfg/*"` is `@FileRead "cfg/*"`, and
 an inferred type renders a path under `FileRead` and a program name under
-`Exec`. Axes need a binder to name their
+`Exec`, or under another label in scope of that domain where the module declares
+its own of that name. A Product's element narrowed on its primary axis alone is
+rendered under a label of its schema, `String @Web "a.com/*"`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has four sources: a

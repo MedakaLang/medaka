@@ -6,7 +6,7 @@
 
 import frontend.parse_hints.{matchContinuationHint}
 import frontend.parse_prescan.{letMutRemovedMsg}
-import frontend.parse_foreign.{recordNeedsCtorMsg}
+import frontend.parse_foreign.{recordNeedsCtorMsg, recordParamMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark, runPWith,
   contextTokens, contextOffsets, contextLineStarts, contextHasTab, contextP,
@@ -38,7 +38,7 @@ import frontend.parse_names.{
 }
 import frontend.parse_patterns.{
   lamParamPats, exprToParams, exprToPat, punLabel, stripLoc, stripLoc1,
-  isIntMinLit, asAtOrElse, noPatternHere, recordParamMsg, parseArmPat, parsePat,
+  isIntMinLit, asAtOrElse, noPatternHere, parseArmPat, parsePat,
   reservedKeywordMsg, parseParamPat
 }
 import frontend.parse_types.{annotTail, parseTy}
