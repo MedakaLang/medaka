@@ -7863,13 +7863,21 @@ static int mdk_confine_start_unruled(const char *path) {
  * process's profile, and what to say of it, into `why`.  The profile refuses
  * the file itself or the interpreter its first line names; where both are
  * ruled, or the system has a reason of its own, the answer is 0.  It may be asked
- * between fork and exec. */
-int mdk_start_refused(const char *file, char *why, size_t size) {
+ * between fork and exec.
+ *
+ * A program may start a file it may not read, through a link it may not read.
+ * So neither the file the link leads to is named nor the interpreter, whatever
+ * the program may read: `called` is the call's own text, or NULL where the
+ * message follows it. */
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size) {
   char path[PATH_MAX], named[PATH_MAX], head[256];
+  struct stat st;
   if (!mdk_confined || mdk_confine_starts.lost || !realpath(file, path)) return 0;
   int interpreter = 0;
   if (!mdk_confine_start_unruled(path)) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    /* To open a pipe or a device can wait, or act on it. */
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     ssize_t got = fd < 0 ? -1 : read(fd, head, sizeof head - 1);
     if (fd >= 0) close(fd);
     if (got < 3 || head[0] != '#' || head[1] != '!') return 0;
@@ -7880,11 +7888,11 @@ int mdk_start_refused(const char *file, char *why, size_t size) {
     interpreter = 1;
   }
   const char *policy = mdk_confine_starts.policy;
-  snprintf(why, size, "the kernel profile of %s%s%s does not let %s%s%s%s be started; "
+  snprintf(why, size, "the kernel profile of %s%s%s does not let %s%s be started; "
                       "see `medaka docs effects-9-kernel-backstop`",
            policy ? "`" : "", policy ? policy : "this program's own row", policy ? "`" : "",
-           interpreter ? named : path, interpreter ? ", the interpreter of " : "",
-           interpreter ? path : "", interpreter ? "," : "");
+           !interpreter ? "" : called ? "the interpreter of " : "its interpreter",
+           called ? called : interpreter ? "" : "it");
   return 1;
 }
 
@@ -7900,8 +7908,8 @@ static int mdk_scratch_file(const char *name) {
   return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
 }
 #else
-int mdk_start_refused(const char *file, char *why, size_t size) {
-  (void)file; (void)why; (void)size;
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size) {
+  (void)file; (void)called; (void)why; (void)size;
   return 0;
 }
 const char *medakaConfineTemp(void) { return ""; }
@@ -11526,7 +11534,8 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     char why[2 * PATH_MAX + 512];
     const char *msg = strerror(failure);
     write(STDERR_FILENO, msg, strlen(msg));
-    if (run && failure == EACCES && mdk_start_refused(run, why, sizeof why)) {
+    if (run && failure == EACCES
+        && mdk_start_refused(run, (const char *)prog_w + 24, why, sizeof why)) {
       write(STDERR_FILENO, ": ", 2);
       write(STDERR_FILENO, why, strlen(why));
     }

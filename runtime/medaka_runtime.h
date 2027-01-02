@@ -284,8 +284,9 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
 int mdk_program_file(const char *name, char *file);
 /* Whether a start of `file` that failed with EACCES was refused by the kernel
    profile this process has taken, and not by the system for a reason of its
-   own; then `why` says so, naming the file and the policy. */
-int mdk_start_refused(const char *file, char *why, size_t size);
+   own; then `why` says so of `called`, the program as the call named it, or
+   of "it" for NULL. */
+int mdk_start_refused(const char *file, const char *called, char *why, size_t size);
 
 struct mdk_args_scope {
   long long arguments;

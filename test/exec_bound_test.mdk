@@ -722,8 +722,10 @@ expectBuilt laidOut name flags set printed = match boundedVerb "uname" ["-s"]
           (inTree dir "env" (set ++ ["\{dir}/program"])))
   _ => pass
 
--- The tree of `profiled.mdk`: a script whose interpreter is outside the grants
--- and a file nobody may execute.
+-- The tree of `profiled.mdk`: a script whose interpreter is outside the grants,
+-- a file nobody may execute, and a pipe, which nobody writes to.  The pipe has a
+-- directory of its own: the kernel's rule for a file that is none is on its
+-- directory.
 profiledTree : String -> <Exec, FileWrite, FileLink> Result String Unit
 profiledTree dir = do
   layOut dir
@@ -734,33 +736,33 @@ profiledTree dir = do
     "\{dir}/bin/ruled"
     493
     "#!\{dir}/other/interpreter\necho bin/ruled\n"
+  match boundedVerb "mkfifo" ["-m", "755", "\{dir}/late/pipe"]
+    Ok (0, _, _) => Ok ()
+    _ => Err "could not make a pipe"
   writeFileMode "\{dir}/bin/plain" 420 "#!/bin/sh\n"
 
--- What it prints, the tree's directory written `DIR`, where a refusal is by the
--- profile of [holder].
+-- What it prints, where a refusal is by the profile of [holder].  Neither the
+-- interpreter nor the file a link leads to is named, since a program can start
+-- a file it may not read.
 profiled : String -> String
 profiled holder =
   let refusal =
     what =>
       "ermission denied: the kernel profile of \{holder} does not let \{what} be started; see `medaka docs effects-9-kernel-backstop`"
-  let interpreter = "DIR/other/interpreter, the interpreter of DIR/bin/ruled,"
   let failed = "could not start the program: running it failed:"
   unlines [
     "before: bin/tool",
     "no right to execute: exit 127: Permission denied",
-    "its interpreter: exit 127: P\{refusal interpreter}",
-    "its interpreter, by run: \{failed} ruled: p\{refusal interpreter}",
+    "its interpreter: exit 127: P\{refusal "the interpreter of ruled"}",
+    "its interpreter, by run: \{failed} ruled: p\{refusal "its interpreter"}",
+    "a pipe: exit 127: Permission denied",
     "put in the place of a program: done",
-    "that program: exit 127: P\{refusal "DIR/bin/tool"}",
-    "that program, by run: \{failed} tool: p\{refusal "DIR/bin/tool"}",
+    "that program: exit 127: P\{refusal "tool"}",
+    "that program, by run: \{failed} tool: p\{refusal "it"}",
   ]
 
 test "a start the kernel's profile refuses is reported as the profile's refusal, and no other is" =
-  let seen =
-    (dir, command, asked) =>
-      map
-        ((code, out) => (code, replaceAll dir "DIR" out))
-        (inTree dir command asked)
+  let seen = (dir, command, asked) => inTree dir command asked
   match boundedVerb "uname" ["-s"]
     Ok (0, "Linux\n", _) => expectEach [
       (
@@ -785,7 +787,7 @@ test "a start the kernel's profile refuses is reported as the profile's refusal,
               "\{dir}/policy.toml"
               (policyOf [
                 "Clock = true",
-                "Exec = [\"tool\", \"ruled\", \"plain\"]",
+                "Exec = [\"tool\", \"ruled\", \"plain\", \"./late/pipe\"]",
                 "FileRead = \"bin/*\"",
                 "FileWrite = \"bin/*\"",
               ])

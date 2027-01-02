@@ -119,12 +119,16 @@ exit code 127 and this on standard error, on one line, and `process.run` and
 
 ```text
 Permission denied: the kernel profile of `policy.toml` does not let
-/opt/app/bin/tool be started; see `medaka docs effects-9-kernel-backstop`
+./bin/tool be started; see `medaka docs effects-9-kernel-backstop`
 ```
 
 The usual causes are a script whose first line names an interpreter the policy
 does not grant, and a program that was replaced after the run started. In a
-built binary the message names the program's own row in place of a policy. A
+built binary the message names the program's own row in place of a policy. For
+a script it says "the interpreter of ./bin/tool" and not which, since a program
+can start a file it may not read: look at the script's first line. Where the
+profile lacks the loader of a compiled program, or the interpreter of a script
+that is itself an interpreter, the message is the plain `Permission denied`. A
 file the system itself would not start, such as one without the right to
 execute, keeps the plain `Permission denied`.
 

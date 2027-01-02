@@ -32,6 +32,7 @@ main =
   println "no right to execute: \{said (runCommand "plain" [])}"
   println "its interpreter: \{said (runCommand "ruled" [])}"
   println "its interpreter, by run: \{ran "ruled"}"
+  println "a pipe: \{said (runCommand "./late/pipe" [])}"
   println
     "put in the place of a program: \{match replaced ()
       Ok _ => "done"

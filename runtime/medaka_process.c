@@ -930,11 +930,11 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
         ? (MdkProcessError){4, pair[1], "interpreter missing"}
         : (MdkProcessError){pair[0] == 1 || pair[0] == 3 || pair[0] == 4 || pair[0] == 10 ? pair[0] : 11, pair[1], "child setup"};
       if (pair[0] == 4 && pair[1] == EACCES) {
-        enum { size = 2 * PATH_MAX + 512 };
+        enum { size = PATH_MAX + 512 };
         static const char head[] = "permission denied: ";
         char *why = GC_malloc_atomic(size);
         memcpy(why, head, sizeof head);
-        if (mdk_start_refused(p->image, why + sizeof head - 1, size - (sizeof head - 1))) {
+        if (mdk_start_refused(p->image, NULL, why + sizeof head - 1, size - (sizeof head - 1))) {
           p->failure.message = why;
           mdk_gc_wb_private(p);
         }
