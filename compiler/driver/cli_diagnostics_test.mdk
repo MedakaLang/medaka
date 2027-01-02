@@ -5297,3 +5297,57 @@ test "a cyclic alias in an instance's head is reported as one" = checks
   [
     "error: main.mdk:1:11: type alias `C` is recursive; a type alias cannot refer to itself, so declare a `data` type instead",
   ]
+
+-- ── authorities of two orders ─────────────────────────────────────────────
+
+test "a bound on a function with no signature says which value compares another way" =
+  let program =
+    bound =>
+      only
+        "sinkT : String @\{bound} -> String\nsinkT s = s\n\ng v = sinkT v\n\nt : String @FileRead \"a/x\"\nt = \"a/x\"\n\nmain = println (g t)\n"
+  advises
+    (program "\"a/*\"")
+    [
+      "error: main.mdk:9:16: `g` needs \"a/x\", which compares paths, to lie within \"a/*\", which compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileRead \"a/*\"`",
+    ]
+    []
+    (program "FileRead \"a/*\"")
+
+test "the label to name in a bound is one the program has" =
+  let program =
+    bound =>
+      only
+        "effect FileRead Prefix\n\nt : String @FileWrite \"a/x\"\nt = \"a/x\"\n\nu : String @\{bound}\nu = t\n\nmain = println u\n"
+  advises
+    (program "\"a/*\"")
+    [
+      "error: main.mdk:7:4: `u` reaches \"a/x\", which compares paths, where its declared bound \"a/*\" compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileWrite \"a/*\"`",
+    ]
+    []
+    (program "FileWrite \"a/*\"")
+
+test "`check --types` prints a text read under a label as a signature may write it" =
+  let web = "effect Web Product (Host : Prefix, Method : Set)\n"
+  let typed text = withScratchDir
+    (dir => match runVerb dir (only text) "main.mdk" ["check", "--types"]
+      Err e => fail (debug e)
+      Ok (_, out, diags) =>
+        expectEqual
+          ([], True)
+          (
+            diags,
+            all
+              (line => elem line (split "\n" out))
+              (split "\n" text |> filter (startsWith "k : ")),
+          ))
+  let signed ty = "\{web}k : \{ty}\nk = \"a/x\"\n\nmain = println 1\n"
+  expectEach [
+    ("one host", typed (signed "String @Web \"a/*\"")),
+    ("several", typed (signed "String @(Web \"a/*\" | Web \"b/*\")")),
+    ("the built-in label", typed (signed "String @FileRead \"a/*\"")),
+    (
+      "a label of the program's own in place of it",
+      typed ("effect FileRead Prefix\n" ++ signed "String @FileWrite \"a/*\""),
+    ),
+    ("text", typed (signed "String @\"a/*\"")),
+  ]

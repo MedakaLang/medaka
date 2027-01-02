@@ -214,23 +214,26 @@ wantAuthority mctx lower upper = wantAuthorityWith mctx False lower upper
 export
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantAuthorityWith mctx exact lower upper =
-  wantAuthorityFrom mctx None exact lower upper
+  wantAuthorityFrom mctx None None exact lower upper
 
 -- [origin]: the binding whose scheme carried this obligation as a residual,
--- when it is one re-emitted at a use of that binding.
+-- when it is one re-emitted at a use of that binding.  [reading]: the authority of the
+-- value, where [lower] is the top it is read as in another order.
 -- Against a Product tuple that holds variables the obligation is one per axis
 -- (`authSplit`), so a variable on an axis is solved from its own axis.
 export
 wantAuthorityFrom : ModuleCtx ->
   Option String ->
+  Option Authority ->
   Bool ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityFrom mctx origin exact lower upper =
+wantAuthorityFrom mctx origin reading exact lower upper =
   let demand = if exact then IndexMatch else Inclusion
   let want =
-    pair => wantAuthorityOne mctx None origin demand (fst pair) (snd pair)
+    pair =>
+      wantAuthorityOne mctx None origin reading demand (fst pair) (snd pair)
   fold
     (_ pair =>
       want pair
@@ -266,7 +269,8 @@ wantIndexHalf : ModuleCtx ->
 wantIndexHalf mctx label covering lower upper =
   let demand = if covering then IndexCover else IndexMatch
   fold
-    (_ pair => wantAuthorityOne mctx label None demand (fst pair) (snd pair))
+    (_ pair =>
+      wantAuthorityOne mctx label None None demand (fst pair) (snd pair))
     ()
     (authSplit lower upper)
 
@@ -290,16 +294,18 @@ isCovering _ = False
 wantAuthorityOne : ModuleCtx ->
   Option String ->
   Option String ->
+  Option Authority ->
   AuthorityDemand ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityOne mctx label origin demand lower upper
+wantAuthorityOne mctx label origin reading demand lower upper
   | EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries =
     EffectSolver.recordAuthorityAt
       mctx.mcCells.effectSummaries
       label
       origin
+      reading
       (isIndexHalf demand)
       (obligationSiteHere mctx (isCovering demand))
       (authNorm lower)

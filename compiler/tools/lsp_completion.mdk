@@ -26,7 +26,7 @@ import tools.lsp_positions.{lspPositionToOffset}
 import tools.name_places.{NamePlace(..)}
 import tools.receivers.{receivedValue}
 import tools.source_repair.{signaturesBut}
-import types.publish.{PubScheme, ScopeNames, ppPubScheme, pubSchemeIn}
+import types.publish.{PubScheme, ScopeNames, ppPubSchemeIn}
 import types.type_spelling.{TypeScope, anyScope}
 
 -- One name completion can offer: its spelling, the protocol's number for its kind, and
@@ -65,7 +65,7 @@ filterCompletions scope prefix = go omEmpty
     go _ [] = []
     go seen ((Offer n kind scheme) :: rest)
       | startsWith prefix n && not (omHasKey n seen) =
-        jCompletionItem n kind (map (ppPubScheme << pubSchemeIn scope) scheme)
+        jCompletionItem n kind (map (ppPubSchemeIn scope) scheme)
           :: go (omInsert n () seen) rest
       | otherwise = go seen rest
 
