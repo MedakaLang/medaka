@@ -1616,16 +1616,17 @@ link = "production"
 
 # The compiler set beside the Lean model on generated programs
 # (docs/design/EFFECTS-FORMALIZATION-DESIGN.md, stage 3). It needs both the
-# Lean toolchain and a built compiler, which no `gates` row and no pull-request
-# job has together: nightly.yml's `formal-agreement` job runs it, on 20,000
-# cases from seeds that differ each night. 29 s for 2,000 cases with four
+# Lean toolchain and a built compiler, which no `gates` row has together. The
+# `formal-agreement` job of ci.yml runs it on 2,000 cases for a pull request
+# that reaches the compiler or the model, and is no required check; that of
+# nightly.yml, on 20,000 from seeds that differ each night. 29 s for 2,000 cases with four
 # compiler runs in flight on the 12-core box.
 [[gate]]
 name = "formal_agreement"
 area = "soundness"
 shard = "other-job"
 project = "compiler"
-tiers = ["nightly/FORMAL_AGREEMENT_NIGHTLY=1"]
+tiers = ["merge", "nightly/FORMAL_AGREEMENT_NIGHTLY=1"]
 cost = "medium"
 kind = "exec"
 migration = "shell:external-harness"

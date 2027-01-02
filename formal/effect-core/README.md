@@ -278,8 +278,11 @@ So a hole refused for another reason than its issue's does not pass.
 ## Measuring the compiler
 
 `sh test/formal_agreement.sh` sets the compiler beside the model on generated programs. It
-needs `lake` and a built `./medaka`, and is run each night by the `formal-agreement` job of
-`.github/workflows/nightly.yml` on 20,000 cases.
+needs `lake` and a built `./medaka`. Two jobs named `formal-agreement` run it: that of
+`.github/workflows/ci.yml` on 2,000 cases from fixed seeds, for a pull request that reaches the
+compiler or the model, and that of `.github/workflows/nightly.yml` on 20,000 from new seeds each
+night. The first is not a required check: a red says that the two answer differently, and a
+reader says which is wrong.
 
 A case is a program of two to five units in the fragment the model covers, built from a
 seed (`EffectCore/Gen.lean`). A unit is a function, an interface with two impls, or a

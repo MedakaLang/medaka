@@ -3,7 +3,8 @@ description: >-
   Install elan at one pinned release, its tarball checked against a recorded
   sha256, then the Lean toolchain that formal/effect-core/lean-toolchain names,
   and put `lake` on PATH. For the jobs that build the Lean development under
-  formal/: ci.yml's `formal` and nightly.yml's `formal-agreement`. Local
+  formal/: ci.yml's `formal` and `formal-agreement`, and nightly.yml's
+  `formal-agreement`. Local
   composite action: the caller must already have checked out the repo. The elan
   release and its digest have this one definition.
 
