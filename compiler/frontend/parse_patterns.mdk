@@ -8,6 +8,7 @@ import frontend.parse_engine.{
   locOfSpan, withDepth
 }
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
+import frontend.parse_foreign.{recordParamMsg}
 import frontend.ast.{
   unplaced, holdsPlace, writtenLoc, placedPat, TyConOrigin(..), noBinderId,
   negateLiteral, Lit(..), Pat(..), RecPatField(..), FieldAssign(..),
@@ -270,11 +271,6 @@ export
 noPatternHere : String -> Token -> Parser a
 noPatternHere _ TLBrace = failP recordParamMsg
 noPatternHere expected _ = failP expected
-
-export
-recordParamMsg : String
-recordParamMsg =
-  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
 
 -- A match-arm pattern: alternatives `p | q | ...` joined by a bare `|`.  A `|`
 -- followed by something that is not a pattern ending the alternative (`=>`,

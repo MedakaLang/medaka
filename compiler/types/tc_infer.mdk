@@ -72,7 +72,7 @@ import types.tc_mono.{
   resultAfterArrows, atSlots, schemeMono, tconBuiltin, tupleMono, tyVarNames
 }
 import types.tc_application.{
-  doChainIsDeferred, plainParameters, callMeantHelp, inferCall,
+  doChainIsDeferred, plainParameters, callMeantHelp, argumentEnv, inferCall,
   isDoLoweredAndThenCalleeExpr, inferApp, noteDoStatement, inBodyOf
 }
 import types.tc_bodies.{ConstraintReg(..)}
@@ -173,7 +173,7 @@ infer env (EVar x) = inferVar env x
 -- A stamped reference threads its binding id to instantiateVarTrackedWithSubst so
 -- obligation lookup keys by (name, id).
 infer env (ERef x r) = inferRef env x r
-infer env (EApp f x) = inferAppExpr env f x
+infer env (EApp f x) = inferAppExpr env [] f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env None isFun pat e1 e2
 infer env (ELetGroup binds body) = inferLetGroup env None binds body
@@ -721,7 +721,11 @@ inferBinopE env ev op l r =
 inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferUnopE env ev op e =
   let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
-  let t = infer env e
+  -- The help for a call written `f!(x)` is for this operator alone.
+  let inner = match env.teDyn.dcForeignCall
+    None => env
+    Some _ => { env | teDyn = { env.teDyn | dcForeignCall = None } }
+  let t = infer inner e
   recordUnopSite env.teDyn.dcModule OperatorSite {
     opNode = ev,
     opSpelling = op,
@@ -910,40 +914,73 @@ inferBuiltAt env hd args expected =
   let built = match resultAfterArrows (listLen args) ft
     Some res if meetsBuilt res expected => Some res
     _ => None
-  snd (fold (builtArgument env built expected) (hd, ft) args)
+  builtArguments env built expected hd ft args
 
--- One more argument of an application read against [expected]: the
--- application so far and its type, before and after.  Only an argument stored
--- at a type parameter has a slot.  A lambda is read against its parameter's
--- type with the arguments before it applied, which may alone type its
--- parameter, and returns at what [expected] gives (`returningAtSlots`); any
--- other argument without a slot is read as `inferAppExpr` reads one.
+-- The type of the application once it has [args] as well, each read by
+-- `builtArgument`.
+builtArguments : TcEnv ->
+  Option Mono ->
+  Mono ->
+  Expr ->
+  Mono ->
+  List Expr ->
+  Mono
+builtArguments env built expected hd headTy args = go hd headTy args
+  where
+    go _ ft [] = ft
+    go appSoFar ft (x :: later) =
+      go
+        (EApp appSoFar x)
+        (builtArgument env built expected later appSoFar ft x)
+        later
+
+-- One more argument of an application read against [expected]: the type of the
+-- application with it, from the application so far and its type.  [later] are the
+-- arguments after it.  Only an argument stored at a type parameter has a slot.  A
+-- lambda is read against its parameter's type with the arguments before it applied,
+-- which may alone type its parameter, and returns at what [expected] gives
+-- (`returningAtSlots`); any other argument without a slot is read as `inferAppExpr`
+-- reads one.
 builtArgument : TcEnv ->
   Option Mono ->
   Mono ->
-  (Expr, Mono) ->
+  List Expr ->
   Expr ->
-  (Expr, Mono)
-builtArgument env built expected (appSoFar, ft) x =
+  Mono ->
+  Expr ->
+  Mono
+builtArgument env built expected later appSoFar ft x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
   let res = match (lamUnderLoc x, parameterSlot dom built expected)
     (Some (loc, pats, body), _) =>
       let want = returningAtSlots built expected dom
       let xt = inferLamChecked (envAtIfSome loc env) (Some want) pats body
       inferApp env (EApp appSoFar x) ft xt
-    (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
+    (None, Some slot) =>
+      inferCall
+        env
+        later
+        appSoFar
+        x
+        ft
+        (inferPart (argumentEnv env appSoFar x) x slot)
     (None, None) =>
       let declared = match built
         Some res => atSlots res expected dom
         None => dom
       inferCall
         env
+        later
         appSoFar
         x
         ft
-        (inferArgumentAt env (calleeName env appSoFar) x declared)
+        (inferArgumentAt
+          (argumentEnv env appSoFar x)
+          (calleeName env appSoFar)
+          x
+          declared)
   settleFieldReads env.teDyn.dcModule False
-  (EApp appSoFar x, res)
+  res
 
 -- The argument of a pipe into a function of type [ft], read as the one
 -- argument of that application is (`builtArgument`).
@@ -1048,8 +1085,9 @@ inferAppResultFirst env hd args expected =
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppArgsAgainst _env _ ft [] = ft
 inferAppArgsAgainst env appSoFar ft (x :: rest) =
-  let xt = argumentAgainst env x (funDomain env.teDyn.dcModule (normalize ft))
-  let res = inferCall env appSoFar x ft xt
+  let dom = funDomain env.teDyn.dcModule (normalize ft)
+  let xt = argumentAgainst (argumentEnv env appSoFar x) x dom
+  let res = inferCall env rest appSoFar x ft xt
   inferAppArgsAgainst env (EApp appSoFar x) res rest
 
 -- An argument read against its parameter's type [dom].
@@ -1059,10 +1097,11 @@ argumentAgainst env x dom = match lamUnderLoc x
     inferLamChecked (envAtIfSome loc env) (Some dom) pats body
   None => inferExpected env x dom
 
-inferAppExpr : TcEnv -> Expr -> Expr -> Mono
-inferAppExpr env f x = match lamUnderLoc x
+-- [later] are the arguments the application has after [x].
+inferAppExpr : TcEnv -> List Expr -> Expr -> Expr -> Mono
+inferAppExpr env later f x = match lamUnderLoc x
   Some (loc, pats, body) =>
-    let ft = infer env f
+    let ft = inferHead env (x :: later) f
     -- ft is `(lamType) -> result`; its FIRST domain is the lambda's expected
     -- type.  Peel that, then peel the lambda type itself for its per-param types.
     let lamExpected = funDomain env.teDyn.dcModule (normalize ft)
@@ -1071,13 +1110,18 @@ inferAppExpr env f x = match lamUnderLoc x
     settleFieldReads env.teDyn.dcModule False
     res
   None =>
-    let ft = infer env f
-    let xt = inferArgument env f x ft
-    let res = inferCall env f x ft xt
+    let ft = inferHead env (x :: later) f
+    let xt = inferArgument (argumentEnv env f x) f x ft
+    let res = inferCall env later f x ft xt
     -- An argument fixes what an earlier one left open: the receiver of a field
     -- read inside a lambda takes its type from the list the lambda is mapped over.
     settleFieldReads env.teDyn.dcModule False
     res
+
+-- What is applied to the arguments [later].
+inferHead : TcEnv -> List Expr -> Expr -> Mono
+inferHead env later (EApp f x) = inferAppExpr env later f x
+inferHead env _ f = infer env f
 
 -- like inferLam, but checked against the arrow [expected] it flows into, when
 -- one is known: each lambda param is unified with the corresponding expected
@@ -1404,7 +1448,13 @@ inferPinnedAt env e ty expected =
         None => ()
       let dom = funDomain mctx (normalize ft)
       let t =
-        inferCall env hd x ft (inferArgumentAt env (calleeName env hd) x dom)
+        inferCall
+          env
+          []
+          hd
+          x
+          ft
+          (inferArgumentAt (argumentEnv env hd x) (calleeName env hd) x dom)
       unifyIn env.teDyn t annot
       t
     _ => inferHeadAnnot env e ty

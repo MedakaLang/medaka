@@ -74,6 +74,7 @@ import string as S
 import string.{split, trimLeft}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), Behind(..), RowLeak, tcCode}
+import support.foreign_names.{lowerTypeHelp}
 import support.util.{
   anyList,
   contains,
@@ -85,7 +86,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
-  lookupAssoc,
   reverseL,
   setRefName,
   sortUniqS,
@@ -1024,25 +1024,9 @@ noMethodsHelp fname =
 -- The help of a constraint on a type variable that is spelled as a built-in
 -- type in lower case: `int` in a signature is any type.
 lowerTypeNote : List String -> String
-lowerTypeNote names = match findMap (n => lookupAssoc n lowerTypes) names
-  Some ty =>
-    "; a lowercase name in a type is a type variable, and the type is `\{ty}`"
+lowerTypeNote names = match findMap lowerTypeHelp names
+  Some help => "; \{help}"
   None => ""
-
-lowerTypes : List (String, String)
-lowerTypes = [
-  ("int", "Int"),
-  ("integer", "Int"),
-  ("float", "Float"),
-  ("double", "Float"),
-  ("string", "String"),
-  ("str", "String"),
-  ("bool", "Bool"),
-  ("boolean", "Bool"),
-  ("char", "Char"),
-  ("unit", "Unit"),
-  ("void", "Unit"),
-]
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"

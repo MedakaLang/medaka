@@ -5,8 +5,8 @@
 import string as S
 import char as Char
 import support.foreign_names.{
-  aliasTargets, callElsewhere, foreignTypeAliases, foreignValueAliases,
-  haskellValueAliases, libraryRenames
+  aliasTargets, callElsewhere, callFor, foreignTypeAliases, foreignValueAliases,
+  haskellValueAliases, libraryName
 }
 import frontend.ast.{
   Ident(..), Ns(..), identModule, Loc(..), qualifiedLocal, Decl(..)
@@ -339,7 +339,10 @@ unexportedBareErrors cur env scope n = match renamedIn env n
       ((owner, "") :: _, _) => [UnboundVariableIsField n owner cur]
       (_, Some (t, m)) => [AbstractCtorImport n t m cur]
       _ if hasType env n => [TypeAsValue n False cur]
-      _ => [nearName cur env scope n]
+      _ => match callFor n
+        Some call =>
+          [Within (CalledElsewhere call) (UnboundVariable n cur None)]
+        None => [nearName cur env scope n]
 
 -- The error for [n], a name that nothing known of accounts for, with the nearest name.
 -- A name spelled as a module's or a container's and its member (arrayGet) means
@@ -474,11 +477,17 @@ hintFromExports exports (Within NearOwnName (UnboundVariable n l s)) =
       UnboundVariable n l s
     hinted => hinted
 hintFromExports _ (Within NearOwnName err) = err
+hintFromExports exports (called@(Within (CalledElsewhere _) (err@(UnboundVariable _ _ _)))) =
+  match hintFromExports exports err
+    UnboundVariable _ _ _ => called
+    hinted => hinted
 hintFromExports exports (UnboundVariable n l s)
   | spellingNs n
     == NsCtor = match filter (m => moduleQualifier m == n) (map fst exports)
     [] => UnboundVariable n l s
     mods => UnboundQualifier n (sortUniqS mods) (UnboundVariable n l None)
+  -- A keyword of another language was meant as one, whatever module exports the word.
+  | isSome (lookupAssoc n foreignKeywordNotes) = UnboundVariable n l s
   | any (row => fst row == n) exports =
     UnboundVariableIsUnimportedModule
       n
@@ -633,20 +642,23 @@ renamedHint : List (String, List String) ->
   Option Loc ->
   Option ResError
 renamedHint exports n l = do
-  (sug, homes) <- lookupAssoc n libraryRenames
+  (sug, homes) <- libraryName n
   let exporters = sortUniqS (flatMap (matchesExport sug) exports)
-  match filter (m => contains m homes) exporters
+  match filter (isMeantIn homes) exporters
     [] => None
     mods => Some (UnboundVariableRenamed n sug mods l)
 
 -- The library's spelling of `n` and the imported modules that export it.
 renamedIn : Env -> String -> Option (String, List String)
 renamedIn env n = do
-  (sug, homes) <- lookupAssoc n libraryRenames
+  (sug, homes) <- libraryName n
   let exporters = dedup (modulesExportingName env sug)
-  match filter (m => contains m homes) exporters
+  match filter (isMeantIn homes) exporters
     [] => None
     mods => Some (sug, mods)
+
+isMeantIn : Option (List String) -> String -> Bool
+isMeantIn homes m = all (contains m) homes
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
 -- driver has nothing to look up and reads no module.  An alias-qualified value
@@ -658,7 +670,7 @@ hintableUnboundNames errs = dedup (flatMap hintableName errs)
 
 hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
-  [_] => match lookupAssoc n libraryRenames
+  [_] => match libraryName n
     Some (sug, _) => [n, sug]
     None => n :: (if startsUpper n then [] else memberGuesses n)
   _ => []
@@ -667,7 +679,7 @@ hintableName (Within (Receiver member _) err) =
     UnboundVariable n _ _ => [n] ++ toList (lookupAssoc n foreignTypeAliases)
     _ => toList (resErrorReceiver err) ++ hintableName err
   receivers ++ [member] ++ aliasTargets member
-hintableName (Within NearOwnName err) = hintableName err
+hintableName (Within (NearOwnName | CalledElsewhere _) err) = hintableName err
 hintableName (UnboundVariableExported n _ _) = [n]
 hintableName (UnknownType n _ _) = match qualifiedParts n
   Some (q, member) => [q, member]

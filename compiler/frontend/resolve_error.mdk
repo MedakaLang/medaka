@@ -45,6 +45,8 @@ public export data ErrorContext =
   | NearOwnName
   -- How what was written is called, where another module holds it.
   | CalledElsewhere String
+  -- A type and its constructor joined by `::`, which Medaka reads as a cons.
+  | ColonPath
 
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
 -- span of the offending node, paired with the current location as tracked

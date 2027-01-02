@@ -773,9 +773,9 @@ public export data ArgumentRead =
 --   dcBuilding — while reading an argument that builds a value against the type
 --     its parameter declares: the application's head, as `dcCallee` has it, and
 --     that type.
---   dcTupleCall — while applying a function to a tuple of as many elements as the
---     function takes arguments: the help and the edit for a call written `f(a, b)`,
---     which a mismatch there carries.
+--   dcForeignCall — while applying a function to the tuple of a call written
+--     `f(a, b)`, or reading the `!` of one written `f!(a)`: the help and the edit for
+--     it, which a mismatch there carries.
 --   dcBlame — while a pattern meets the type of what it matches: where the part of
 --     the pattern that a mismatch of two types comes from is written.
 --   dcPins — inside a method body: the variables the body must leave free, and where
@@ -800,7 +800,7 @@ public export data DynCtx = DynCtx {
   dcCallee : Option String,
   dcArgument : Option ArgumentRead,
   dcBuilding : Option (Option String, Mono),
-  dcTupleCall : Option (String, Option (Loc, String)),
+  dcForeignCall : Option (String, Option (Loc, String)),
   dcBlame : Option (Mono -> Mono -> Option Loc),
   dcPins : Option PinWatch,
   dcGroup : Option GroupCtx,
@@ -821,7 +821,7 @@ dynFor mctx = DynCtx {
   dcCallee = None,
   dcArgument = None,
   dcBuilding = None,
-  dcTupleCall = None,
+  dcForeignCall = None,
   dcBlame = None,
   dcPins = None,
   dcGroup = None,

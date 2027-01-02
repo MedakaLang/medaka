@@ -6,7 +6,7 @@ import support.diag_codes.{DiagCode(..)}
 import string as S
 import support.foreign_names.{
   foreignCtorAliases, foreignValueAliases, haskellCtorAliases,
-  haskellTypeAliases, haskellValueAliases, suggestionNote
+  haskellTypeAliases, haskellValueAliases, lowerTypeHelp, suggestionNote
 }
 import frontend.ast.{locLine, Loc(..), Ns(..)}
 import frontend.name_scope.{spellingNs}
@@ -137,6 +137,12 @@ resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice _ _ _ = ""
 
+-- [written]: the type [q] and its [member] as the program joins them.
+typeAsQualifierText : String -> String -> String -> Bool -> String
+typeAsQualifierText written q member inPattern =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  "\{what} `\{written}`: `\{q}` is a type, not a module; write `\{member}` alone"
+
 -- "`A` context" for one interface, "`A`, `B` context" for more.
 contextPhrase : List String -> String
 contextPhrase ifaces = "\{joinWith ", " (map (i => "`\{i}`") ifaces)} context"
@@ -243,6 +249,10 @@ foreignKeywordNotes = [
   ),
   ("self", "a method's value is a parameter of its own, as in `area s = ...`"),
   ("this", "a method's value is a parameter of its own, as in `area s = ...`"),
+  (
+    "await",
+    "a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`",
+  ),
   (
     "assert",
     "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`",
@@ -397,6 +407,8 @@ ppResError (UnboundVariable n _ s) = match s
     None => "unbound variable `\{n}`"
 ppResError (Within InLibrary e) =
   optionOrElse (_ => ppResError e) (libraryError e)
+ppResError (Within ColonPath (TypeAsQualifier q member inPattern _)) =
+  typeAsQualifierText "\{q}::\{member}" q member inPattern
 ppResError (Within _ e) = ppResError e
 ppResError (TypeAsValue n inPattern _) =
   let what = if inPattern then "unknown constructor" else "unbound variable"
@@ -428,8 +440,7 @@ ppResError (UnboundQualifiedElsewhere n a b _) =
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
 ppResError (TypeAsQualifier q member inPattern _) =
-  let what = if inPattern then "unknown constructor" else "unbound variable"
-  "\{what} `\{q}.\{member}`: `\{q}` is a type, not a module; write `\{member}` alone"
+  typeAsQualifierText "\{q}.\{member}" q member inPattern
 ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnboundQualifier _ _ e) = ppResError e
@@ -579,7 +590,11 @@ ppResError (UnboundAuthority n _) =
 ppResError (UnboundSuperVariable iface v params _) =
   "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
 ppResError (UnboundHeadVariable keyword name params v _) =
-  "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+  let remedy =
+    optionOr
+      "declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+      (lowerTypeHelp v)
+  "type variable `\{v}` is not a parameter of `\{name}`; \{remedy}"
 ppResError (UnboundHeadRow keyword name params v _) =
   "effect row variable `\{v}` is not a parameter of `\{name}`, so the row it ends would be read as closed; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ ["(\{v} : Effect)"])} = ...`, or write the row without it"
 ppResError (UnboundRequireVariable req iface v _) =

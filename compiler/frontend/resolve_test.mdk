@@ -4159,6 +4159,47 @@ test "a row variable a declaration's head does not bind is an error" =
     ),
   ]
 
+test "an unbound type variable spelled as another language's type is told the type" =
+  let told src = map snd (codedMessages src)
+  let unbound v owner =
+    "type variable `\{v}` is not a parameter of `\{owner}`; "
+  let isType = "a lowercase name in a type is a type variable, and the type is "
+  expectEach [
+    (
+      "a constructor's field",
+      expectEqual
+        ["\{unbound "f64" "Shape"}\{isType}`Float`"]
+        (told "data Shape = Circle f64\n"),
+    ),
+    (
+      "a field of a record, and a width the language has too",
+      expectEqual
+        [
+          "\{unbound "i32" "R"}\{isType}`Int`, or `I32` for exactly 32 bits",
+          "\{unbound "string" "R"}\{isType}`String`",
+        ]
+        (told "data R = R { a : i32, b : string }\n"),
+    ),
+    (
+      "an alias",
+      expectEqual
+        ["\{unbound "u8" "T"}\{isType}`U8`"]
+        (told "type T = List u8\n"),
+    ),
+    ("as written", expectEqual [] (told "data Shape = Circle Float\n")),
+    (
+      "a parameter of that name",
+      expectEqual [] (told "data P string = P string\n"),
+    ),
+    (
+      "a signature that means a variable",
+      expectEqual [] (told """
+        same : string -> string
+        same x = x
+        """),
+    ),
+  ]
+
 test "a type variable a declaration's head does not bind is an error" =
   let unbound =
     v name fix => (

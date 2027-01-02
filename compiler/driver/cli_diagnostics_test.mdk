@@ -4974,6 +4974,293 @@ test "a statement read as an argument inside brackets is told so" =
     ("followed", followed (statements "\n  say \"a\" n\n  say \"b\" n)")),
   ]
 
+-- ── calls and names written as another language writes them ───────────────
+
+test "a tuple with more arguments after it is no call written f(a, b)" = checks
+  (only
+    """
+      holds : String -> String -> Bool
+      holds a b = a == b
+
+      h : List (String, Int) -> Bool
+      h pairs = holds ("a", 1) pairs
+
+      main = println (h [])
+      """)
+  [
+    "error: main.mdk:5:16: type mismatch: String vs (String, a)",
+    "error: main.mdk:5:25: type mismatch: String vs List (String, Int)",
+  ]
+
+test "a tuple apart from a function that takes more is no call written f(a, b)" =
+  advises
+    (only
+      """
+      f : String -> Int -> Int -> Int
+      f _ b c = b + c
+
+      main = println (f ("a", 1) 2 3)
+      """)
+    ["error: main.mdk:4:18: type mismatch: String vs (String, a)"]
+    []
+    (only
+      """
+      f : (String, Int) -> Int -> Int -> Int
+      f _ b c = b + c
+
+      main = println (f ("a", 1) 2 3)
+      """)
+
+test "a macro call is told to drop the `!`, and a `Ref` read by mistake is not" =
+  let isMacro = "Medaka has no macros, and a `!` reads a `Ref`; write "
+  let isRef =
+    "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"
+  expectEach [
+    (
+      "a string",
+      advises
+        (only "main = println!(\"hi\")\n")
+        ["error: main.mdk:1:14: type mismatch: String vs Ref a"]
+        ["\{isMacro}`println \"hi\"`"]
+        (only "main = println \"hi\"\n"),
+    ),
+    (
+      "a format string and its values",
+      advises
+        (only """
+          x = 3
+          main = println!("x is {}", x)
+          """)
+        ["error: main.mdk:2:14: type mismatch: (String, Int) vs Ref a"]
+        [
+          "\{isMacro}one string with the values inside it, as in `println \"x is \\{x}\"`",
+        ]
+        (only """
+          x = 3
+          main = println "x is \\{x}"
+          """),
+    ),
+    (
+      "a `!` apart from the function",
+      advises
+        (only """
+          s = "a"
+          main = println !s
+          """)
+        ["error: main.mdk:2:15: type mismatch: String vs Ref a"]
+        [isRef]
+        (only """
+          s = Ref "a"
+          main = println !s
+          """),
+    ),
+    ("a `Ref` read", checks (only """
+      r = Ref 1
+      main = println(!r)
+      """) []),
+  ]
+
+test "a type's constructor written `T::C` is told to drop the type" = expectEach
+  [
+    (
+      "in a pattern and in a value",
+      advises
+        (only
+          """
+        data Shape = Circle Float | Square Float
+
+        area : Shape -> Float
+        area s = match s
+          Shape::Circle r => r
+          Shape::Square r => r
+
+        main = println (area (Shape::Circle 1.0))
+        """)
+        [
+          "error: main.mdk:5:2: unknown constructor `Shape::Circle`: `Shape` is a type, not a module; write `Circle` alone",
+          "error: main.mdk:6:2: unknown constructor `Shape::Square`: `Shape` is a type, not a module; write `Square` alone",
+          "error: main.mdk:8:22: unbound variable `Shape::Circle`: `Shape` is a type, not a module; write `Circle` alone",
+        ]
+        []
+        (only
+          """
+        data Shape = Circle Float | Square Float
+
+        area : Shape -> Float
+        area s = match s
+          Circle r => r
+          Square r => r
+
+        main = println (area (Circle 1.0))
+        """),
+    ),
+    (
+      "at the head of a list",
+      checks
+        (only """
+          data C = Red | Blue
+
+          cs = C::Red :: []
+
+          main = println 1
+          """)
+        [
+          "error: main.mdk:3:5: unbound variable `C::Red`: `C` is a type, not a module; write `Red` alone",
+        ],
+    ),
+    (
+      "a cons of two constructors",
+      checks
+        (only """
+          data C = Red | Blue
+
+          cs = Red::Blue::[]
+
+          main = println 1
+          """)
+        [],
+    ),
+  ]
+
+test "`await` is told that a call answers where it stands" = expectEach [
+  (
+    "with no import",
+    advises
+      (only
+        """
+        main = match await readFile "a"
+          Ok t => println t
+          Err _ => println "none"
+        """)
+      [
+        "error: main.mdk:1:13: unbound variable `await`: a call does its I/O where it stands and returns its result, so drop `await`; `import async.{await}` is for a started `Task`",
+      ]
+      []
+      (only
+        """
+        main = match readFile "a"
+          Ok t => println t
+          Err _ => println "none"
+        """),
+  ),
+  (
+    "where the module is imported",
+    checks (only """
+      import async
+
+      main = println (await 1)
+      """) [
+      "error: main.mdk:3:16: unbound variable `await`",
+    ],
+  ),
+]
+
+test "a name in snake case is found in camel case" = expectEach [
+  (
+    "a module's export",
+    advises
+      (only "main = println (to_upper \"a\")\n")
+      ["error: main.mdk:1:16: unbound variable `to_upper`"]
+      ["did you mean `toUpper`? add `import string.{toUpper}`"]
+      (only """
+        import string.{toUpper}
+
+        main = println (toUpper "a")
+        """),
+  ),
+  (
+    "under a qualifier",
+    advises
+      (only """
+        import string as S
+
+        main = println (S.to_upper "a")
+        """)
+      [
+        "error: main.mdk:3:16: unbound variable `S.to_upper`: module `string` has no export `to_upper`",
+      ]
+      ["did you mean `S.toUpper`?"]
+      (only """
+        import string as S
+
+        main = println (S.toUpper "a")
+        """),
+  ),
+  (
+    "the file's own",
+    advises
+      (only """
+        countAll xs = length xs
+
+        main = println (count_all [1])
+        """)
+      ["error: main.mdk:3:16: unbound variable `count_all`"]
+      ["did you mean `countAll`?"]
+      (only """
+        countAll xs = length xs
+
+        main = println (countAll [1])
+        """),
+  ),
+]
+
+test "a name for what the library does another way is told the call" = expectEach
+  [
+    (
+      "every pair",
+      advises
+        (only "main = println (length (cartesianProduct [1, 2] [3]))\n")
+        ["error: main.mdk:1:24: unbound variable `cartesianProduct`"]
+        ["`map2 (x y => (x, y)) xs ys` pairs each `x` with each `y`"]
+        (only "main = println (length (map2 (x y => (x, y)) [1, 2] [3]))\n"),
+    ),
+    (
+      "a field of a JSON value",
+      advises
+        (only
+          """
+          import json as Json
+
+          name j = Json.getString "name" j
+
+          main = println 1
+          """)
+        [
+          "error: main.mdk:3:9: unbound variable `Json.getString`: module `json` has no export `getString`",
+        ]
+        [
+          "`andThen (Json.get \"name\" j) Json.asString` of `import json` reads a `String` from a field",
+        ]
+        (only
+          """
+          import json
+
+          name j = andThen (Json.get "name" j) Json.asString
+
+          main = println 1
+          """),
+    ),
+  ]
+
+test "a number type of another language in a signature is told the type" =
+  advises
+    (only """
+      f : i32 -> i32
+      f x = x + 1
+
+      main = println (f 1)
+      """)
+    [
+      "error: main.mdk:2:6: the body of `f` requires `Num i32`, which its signature does not declare; a lowercase name in a type is a type variable, and the type is `Int`, or `I32` for exactly 32 bits",
+    ]
+    []
+    (only """
+      f : Int -> Int
+      f x = x + 1
+
+      main = println (f 1)
+      """)
+
 -- ── aliases in their own arguments ────────────────────────────────────────
 
 test "an alias in an argument of itself selects the instance of what it stands for" =
