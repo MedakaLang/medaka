@@ -6,7 +6,9 @@
 --
 -- Closure rule: this module may not import `tc_solve_check` or a module above it.
 
-import types.tc_solve.{goalIdsClaimed, improvementPool, uOblArgs}
+import types.tc_solve.{
+  givenReachable, goalIdsClaimed, improvementPool, uOblArgs, vectorReachable
+}
 import types.tc_diag_text.{sigVarGoalMsg, uncoveredGoalMsg, undecidedGoalMsg}
 import types.tc_goals.{OblProjection(..), Predicate(..), UObligation(..)}
 import types.tc_types.{ModuleCtx, siteFor}
@@ -22,18 +24,19 @@ import types.tc_boundary_goals.{
 import types.tc_state.{wAll, wPush, wRestore}
 import types.tc_goal_preds.{PredAt(..)}
 import types.tc_mono.{
-  headsUnifier, allConcreteHeads, containsI, monoUnboundIds, monoVarCells,
-  sigCellsOf, sigRigidBindings, substMono, tyvarId, isUnboundTvar
+  allConcreteHeads, containsI, monoUnboundIds, monoVarCells, sigCellsOf,
+  sigRigidBindings, substMono, tyvarId, isUnboundTvar
 }
 import types.tc_residual.{goalResiduals}
 import types.tc_env.{sameIfaceDecl}
 import types.tc_undetermined.{
-  reportUndeterminedNoImpl, undeterminedGoalExempt, withHoles
+  reportUndeterminedNoImpl, reportUnreachedGoal, undeterminedGoalExempt,
+  withHoles
 }
 import types.tc_vars.{freshVar, poisonVars}
 import types.tc_solve_givens.{
-  givensOnChain, givenAnswers, goalGivenAt, slotsGivenWithin, contextTypesAt,
-  hasIndexOutside, slotHasTypes, slotStates, predicateSlotKnownArgs
+  givenAnswers, goalGivenAt, slotsGivenWithin, contextTypesAt, hasIndexOutside,
+  slotHasTypes, slotStates, predicateSlotKnownArgs
 }
 import support.diag_codes.{DiagCode(..)}
 import types.evidence.{ScopeId(..)}
@@ -197,9 +200,10 @@ slotAt f slot = match slot.psArgs
 
 -- The module's held goals, judged again.  Every group has closed, so a variable that is
 -- still open is a live root's, one of [liveIds], which only the graph can bind, or is
--- never bound.  A goal over the latter has no answer: no instance unifies with it, or the
--- dictionary it leaves out is reported as an undetermined goal's is.  The goals left to
--- the graph are returned, in the order they were held.
+-- never bound.  A goal over the latter is refused when nothing in scope is one it could
+-- become, whether or not a scheme quantifies them.  One that could become something is
+-- refused too, unless a scheme leaves it to its uses.  The goals left to the graph are
+-- returned, in the order they were held.
 export
 settleWrittenGoals : ModuleCtx ->
   Map Int Unit ->
@@ -228,19 +232,29 @@ settleWrittenGoal mctx liveIds hw =
   if anyList (i => IdMap.has i liveIds) (flatMap monoUnboundIds args) then
     Some (ctx, o)
   else
-    let rows = goalRows mctx iface args
     if goalIsOpen ctx args then
-      if isEmptyL (goalCandidates mctx omEmpty args rows) then
-        reportUndeterminedNoImpl mctx (PredAt iface args o.loc)
-      else if mentionsDeclared ctx args
-        && not (undeterminedGoalExempt mctx iface args o.uoScope)
-        && isEmptyL (goalCandidates mctx ctx.wcRigid args rows)
-        && not (statedForSome mctx ctx iface args o.uoScope) then
-        reportNeedsSpecificType mctx ctx (PredAt iface args o.loc)
+      refuseOpenWrittenGoal mctx ctx (PredAt iface args o.loc) o.uoScope
     None
 
+refuseOpenWrittenGoal : ModuleCtx -> WrittenContext -> PredAt -> ScopeId -> Unit
+refuseOpenWrittenGoal mctx ctx (goal@(PredAt iface args _)) scope =
+  let rows = goalRows mctx iface args
+  let isReached = isNonEmptyL (goalCandidates mctx omEmpty args rows)
+  let isStated = statedForSome mctx ctx iface args scope
+  if not (isReached || isStated) then
+    reportUndeterminedNoImpl mctx goal
+  else if undeterminedGoalExempt mctx iface args scope then
+    ()
+  else if not isReached then
+    reportUnreachedGoal mctx ctx.wcRigid isStated goal
+  else if mentionsDeclared ctx args
+    && isEmptyL (goalCandidates mctx ctx.wcRigid args rows)
+    && not isStated then
+    reportNeedsSpecificType mctx ctx goal
+
 -- Whether a given states the goal for some value of the variables the caller does not
--- choose, so that the written context does declare it.
+-- choose, so that the written context does declare it.  [ctx]'s own predicates are asked
+-- beside those in scope: an annotation's context has left the scope with its boundary.
 statedForSome : ModuleCtx ->
   WrittenContext ->
   IfaceRef ->
@@ -251,14 +265,13 @@ statedForSome mctx ctx iface args scope =
   let states =
     slot =>
       sameIfaceDecl slot.psIface iface
-        && isSome
-          (headsUnifier
-            mctx.mcGraph
-            ctx.wcRigid
-            args
-            (predicateSlotKnownArgs slot.psArgs))
+        && vectorReachable
+          mctx
+          ctx.wcRigid
+          args
+          (predicateSlotKnownArgs slot.psArgs)
   anyList states ctx.wcGivens
-    || anyList (g => states g.geSlot) (givensOnChain mctx.mcGraph scope)
+    || givenReachable mctx ctx.wcRigid iface args scope
 
 -- The annotation's context over its declared variables as they are now, while they are
 -- still that many distinct variables.  A variable unified with another can have become

@@ -2802,6 +2802,23 @@ prepare = []
 link = "production"
 
 [[gate]]
+name = "binding_positions"
+area = "types"
+shard = "gates_1"
+project = "compiler"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "test/binding_positions_test.mdk"
+oracles = ["wasm_emit_modules_main"]
+sources = ["compiler/frontend/*", "compiler/types/*", "compiler/ir/*", "compiler/backend/*", "runtime/vm/*", "test/compiler_cli_test_support.mdk", "test/wasm/run.js"]
+corpus = []
+toolchain = ["clang", "node>=24"]
+prepare = []
+link = "production"
+
+[[gate]]
 name = "wasm_jsffi"
 area = "wasm"
 shard = "gates_1"

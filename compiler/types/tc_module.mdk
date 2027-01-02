@@ -52,7 +52,8 @@ import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
 import types.tc_solve_check.{
   checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
   funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
-  rejectUnsuppliedCalls, setModulePredicateSlots, settleScopeQualifiers
+  refuseUnusedGoals, rejectUnsuppliedCalls, setModulePredicateSlots,
+  settleScopeQualifiers
 }
 import types.tc_unify.{unify, unifyIn}
 import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
@@ -2761,6 +2762,7 @@ inferMembers outer sigs grouped xs0 = go xs0
           None => ()
       env.teDyn.dcModule.mcCells.currentFn := ""
       closeScope env.teDyn.dcModule ()
+      refuseUnusedGoals env.teDyn.dcModule
       -- A value signature constrains the returned value, not the cost of forcing
       -- its initializer. That cost travels on the binding and is checked at uses.
       match member.smForce

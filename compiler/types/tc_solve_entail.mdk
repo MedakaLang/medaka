@@ -1095,7 +1095,12 @@ rowsCouldAgree mctx goals row
   | not (anyList tyWritesRow (ieRowTys row)) = True
   | otherwise =
     let (ImplHeadVars _ _ heads) = implHeadScope mctx (ieRowTys row)
-    allList ((head, goal) => couldAgree head goal) (zip heads goals)
+    typesCouldAgree mctx goals heads
+
+-- The same of the types [heads] another predicate writes.
+export
+typesCouldAgree : ModuleCtx -> List Mono -> List Mono -> Bool
+typesCouldAgree mctx goals heads = allList ((head, goal) => couldAgree head goal) (zip heads goals)
   where
     couldAgree head0 goal0 = match (peelQual head0, peelQual goal0)
       (TApp h1 h2, TApp g1 g2) => couldAgree h1 g1 && couldAgree h2 g2

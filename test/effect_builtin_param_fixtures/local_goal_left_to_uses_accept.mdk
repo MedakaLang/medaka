@@ -37,4 +37,42 @@ stated _ =
   let h : K (List a) => a -> Int = x => m [x] [x]
   1
 
+-- No instance has the shape of the goal of `k`, and the context around it does.
+interface Pair a b where
+  pair : a -> b -> Int
+
+impl Pair Bool Char where
+  pair _ _ = 7
+
+byContext : Pair a (List Int) => a -> Int
+byContext x = k 1
+  where
+    k y = pair x [y + 1]
+
+deeper : Pair a (List Int) => a -> Int
+deeper x = k 1
+  where
+    k y = j y
+      where
+        j z = pair x [z]
+
+interface Run t where
+  run : Pair a (List Int) => t -> a -> Int
+  run _ x = k 1
+    where
+      k y = pair x [y]
+
+impl Run Int where
+  run _ x = k 1
+    where
+      k y = pair x [y, y]
+
+byAnnotation : Int -> Int
+byAnnotation n =
+  let f : Pair a (List Int) => a -> Int =
+    x =>
+      let k y = pair x [y]
+      k 1
+  n
+
 main = println (byInstance () + openRow ())
