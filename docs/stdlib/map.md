@@ -21,6 +21,9 @@ file that imports the type, as `import map.{Map}` does; the empty map is
 `Map.empty`. For keys that are `Hashable` but not `Ord`, or when order does
 not matter, see `hash_map`.
 
+The guide introduces
+[maps and sets](../guide/06-working-with-data.md#map-and-set).
+
 ## `Map`
 
 ```
@@ -35,7 +38,7 @@ functions, which keep the tree balanced.
 
 Instances: [`Index`](#index-map-k-v-k-v), [`Mappable`](#mappable-map-k), [`Filterable`](#filterable-map-k), [`Foldable`](#foldable-map-k), [`Eq`](#eq-map-k-v), [`Ord`](#ord-map-k-v), [`Hashable`](#hashable-map-k-v), [`Debug`](#debug-map-k-v), [`Display`](#display-map-k-v), [`Semigroup`](#semigroup-map-k-v), [`FromEntries`](#fromentries-map-k-v-k-v), [`Monoid`](#monoid-map-k-v)
 
-[Source of `Map`](../../stdlib/map.mdk#L56)
+[Source of `Map`](../../stdlib/map.mdk#L59)
 
 ## Construction
 
@@ -54,7 +57,7 @@ It needs no `Ord k`, where the prelude's `empty` at this type does.
 [(1, "a")]
 ```
 
-[Source of `empty`](../../stdlib/map.mdk#L143)
+[Source of `empty`](../../stdlib/map.mdk#L146)
 
 ### `singleton`
 
@@ -70,7 +73,7 @@ A map with one entry.
 1
 ```
 
-[Source of `singleton`](../../stdlib/map.mdk#L151)
+[Source of `singleton`](../../stdlib/map.mdk#L154)
 
 ### `fromList`
 
@@ -95,7 +98,7 @@ When a key appears more than once, the later pair wins. The
 2
 ```
 
-[Source of `fromList`](../../stdlib/map.mdk#L166)
+[Source of `fromList`](../../stdlib/map.mdk#L169)
 
 ### `fromListWith`
 
@@ -119,7 +122,7 @@ the last, each step storing `f new old` as `insertWith` does.
 ["yx"]
 ```
 
-[Source of `fromListWith`](../../stdlib/map.mdk#L182)
+[Source of `fromListWith`](../../stdlib/map.mdk#L185)
 
 ## Query
 
@@ -136,7 +139,7 @@ The number of entries, in `O(1)`.
 2
 ```
 
-[Source of `size`](../../stdlib/map.mdk#L383)
+[Source of `size`](../../stdlib/map.mdk#L386)
 
 ### `isEmpty`
 
@@ -151,7 +154,7 @@ Whether the map has no entries.
 True
 ```
 
-[Source of `isEmpty`](../../stdlib/map.mdk#L392)
+[Source of `isEmpty`](../../stdlib/map.mdk#L395)
 
 ### `get`
 
@@ -171,7 +174,7 @@ Some 20
 None
 ```
 
-[Source of `get`](../../stdlib/map.mdk#L403)
+[Source of `get`](../../stdlib/map.mdk#L406)
 
 ### `has`
 
@@ -191,7 +194,7 @@ True
 False
 ```
 
-[Source of `has`](../../stdlib/map.mdk#L427)
+[Source of `has`](../../stdlib/map.mdk#L430)
 
 ### `getOr`
 
@@ -211,7 +214,7 @@ The value at `k`, or `d` when the key is absent.
 0
 ```
 
-[Source of `getOr`](../../stdlib/map.mdk#L441)
+[Source of `getOr`](../../stdlib/map.mdk#L444)
 
 ## Insertion
 
@@ -231,7 +234,7 @@ The map with `v` stored at `k`, replacing any existing value.
 99
 ```
 
-[Source of `insert`](../../stdlib/map.mdk#L457)
+[Source of `insert`](../../stdlib/map.mdk#L460)
 
 ### `insertWith`
 
@@ -252,7 +255,7 @@ is absent, `v` is stored as it is.
 15
 ```
 
-[Source of `insertWith`](../../stdlib/map.mdk#L474)
+[Source of `insertWith`](../../stdlib/map.mdk#L477)
 
 ### `adjust`
 
@@ -272,7 +275,7 @@ Unchanged when `k` is absent.
 50
 ```
 
-[Source of `adjust`](../../stdlib/map.mdk#L490)
+[Source of `adjust`](../../stdlib/map.mdk#L493)
 
 ### `alter`
 
@@ -297,7 +300,7 @@ result of `Some v` stores `v` at `k` and a result of `None` leaves `k` out.
 [(2, 20)]
 ```
 
-[Source of `alter`](../../stdlib/map.mdk#L511)
+[Source of `alter`](../../stdlib/map.mdk#L514)
 
 ## Deletion
 
@@ -319,7 +322,7 @@ Unchanged when `k` is absent.
 False
 ```
 
-[Source of `delete`](../../stdlib/map.mdk#L533)
+[Source of `delete`](../../stdlib/map.mdk#L536)
 
 ## Minimum and maximum
 
@@ -340,7 +343,7 @@ empty.
 Some (1, "a", fromList [(2, "b")])
 ```
 
-[Source of `minView`](../../stdlib/map.mdk#L574)
+[Source of `minView`](../../stdlib/map.mdk#L577)
 
 ### `maxView`
 
@@ -359,7 +362,7 @@ empty.
 Some (2, "b", fromList [(1, "a")])
 ```
 
-[Source of `maxView`](../../stdlib/map.mdk#L588)
+[Source of `maxView`](../../stdlib/map.mdk#L591)
 
 ### `getMin`
 
@@ -376,7 +379,7 @@ The entry with the smallest key, or `None` when the map is empty.
 Some (1, 0)
 ```
 
-[Source of `getMin`](../../stdlib/map.mdk#L601)
+[Source of `getMin`](../../stdlib/map.mdk#L604)
 
 ### `getMax`
 
@@ -393,7 +396,7 @@ The entry with the largest key, or `None` when the map is empty.
 Some (3, 0)
 ```
 
-[Source of `getMax`](../../stdlib/map.mdk#L611)
+[Source of `getMax`](../../stdlib/map.mdk#L614)
 
 ### `deleteMin`
 
@@ -410,7 +413,7 @@ Unchanged when the map is empty.
 [2, 3]
 ```
 
-[Source of `deleteMin`](../../stdlib/map.mdk#L623)
+[Source of `deleteMin`](../../stdlib/map.mdk#L626)
 
 ### `deleteMax`
 
@@ -427,7 +430,7 @@ Unchanged when the map is empty.
 [1, 2]
 ```
 
-[Source of `deleteMax`](../../stdlib/map.mdk#L635)
+[Source of `deleteMax`](../../stdlib/map.mdk#L638)
 
 ## Folds and traversal
 
@@ -445,7 +448,7 @@ A right fold over the entries in ascending key order.
 [1, 2]
 ```
 
-[Source of `foldRightWithKey`](../../stdlib/map.mdk#L647)
+[Source of `foldRightWithKey`](../../stdlib/map.mdk#L650)
 
 ### `foldWithKey`
 
@@ -461,7 +464,7 @@ A left fold over the entries in ascending key order.
 30
 ```
 
-[Source of `foldWithKey`](../../stdlib/map.mdk#L657)
+[Source of `foldWithKey`](../../stdlib/map.mdk#L660)
 
 ### `entries`
 
@@ -477,7 +480,7 @@ The entries as pairs, in ascending key order.
 [(1, 10), (2, 20), (3, 30)]
 ```
 
-[Source of `entries`](../../stdlib/map.mdk#L666)
+[Source of `entries`](../../stdlib/map.mdk#L669)
 
 ### `entriesFrom`
 
@@ -512,7 +515,7 @@ of `entries`.
 [("a", 1), ("b", 2)]
 ```
 
-[Source of `entriesFrom`](../../stdlib/map.mdk#L695)
+[Source of `entriesFrom`](../../stdlib/map.mdk#L698)
 
 ### `toSeq`
 
@@ -530,7 +533,7 @@ The entries in ascending key order, produced on demand.
 [(1, "a"), (2, "b")]
 ```
 
-[Source of `toSeq`](../../stdlib/map.mdk#L727)
+[Source of `toSeq`](../../stdlib/map.mdk#L730)
 
 ### `toSeqFrom`
 
@@ -548,7 +551,7 @@ The entries whose key is at least `from`, in ascending key order.
 [(2, "b"), (3, "c")]
 ```
 
-[Source of `toSeqFrom`](../../stdlib/map.mdk#L735)
+[Source of `toSeqFrom`](../../stdlib/map.mdk#L738)
 
 ### `keys`
 
@@ -564,7 +567,7 @@ The keys, in ascending order.
 [1, 2, 3]
 ```
 
-[Source of `keys`](../../stdlib/map.mdk#L790)
+[Source of `keys`](../../stdlib/map.mdk#L793)
 
 ### `values`
 
@@ -580,7 +583,7 @@ The values, in ascending order of their keys.
 [10, 20, 30]
 ```
 
-[Source of `values`](../../stdlib/map.mdk#L802)
+[Source of `values`](../../stdlib/map.mdk#L805)
 
 ### `mapWithKey`
 
@@ -599,7 +602,7 @@ receives the key. The function runs once per entry, in ascending key order.
 [11, 22]
 ```
 
-[Source of `mapWithKey`](../../stdlib/map.mdk#L817)
+[Source of `mapWithKey`](../../stdlib/map.mdk#L820)
 
 ### `mapKeys`
 
@@ -622,7 +625,7 @@ stays. The function runs once per entry, in ascending key order.
 [(1, "b"), (2, "c")]
 ```
 
-[Source of `mapKeys`](../../stdlib/map.mdk#L839)
+[Source of `mapKeys`](../../stdlib/map.mdk#L842)
 
 ### `split`
 
@@ -644,7 +647,7 @@ The middle part is `None` when `k` is absent.
 (fromList [(1, "a"), (3, "c")], None, fromList [])
 ```
 
-[Source of `split`](../../stdlib/map.mdk#L923)
+[Source of `split`](../../stdlib/map.mdk#L926)
 
 ## Filtering
 
@@ -667,7 +670,7 @@ once per entry, in ascending key order.
 [2, 3]
 ```
 
-[Source of `filterWithKey`](../../stdlib/map.mdk#L944)
+[Source of `filterWithKey`](../../stdlib/map.mdk#L947)
 
 ### `partition`
 
@@ -687,7 +690,7 @@ ascending key order.
 (fromList [(2, 20), (3, 30)], fromList [(1, 10)])
 ```
 
-[Source of `partition`](../../stdlib/map.mdk#L960)
+[Source of `partition`](../../stdlib/map.mdk#L963)
 
 ### `partitionWithKey`
 
@@ -709,7 +712,7 @@ ascending key order.
 (fromList [(2, "b"), (3, "c")], fromList [(1, "a")])
 ```
 
-[Source of `partitionWithKey`](../../stdlib/map.mdk#L972)
+[Source of `partitionWithKey`](../../stdlib/map.mdk#L975)
 
 ### `restrictKeys`
 
@@ -730,7 +733,7 @@ entry is passed over.
 [(1, "a"), (3, "c")]
 ```
 
-[Source of `restrictKeys`](../../stdlib/map.mdk#L995)
+[Source of `restrictKeys`](../../stdlib/map.mdk#L998)
 
 ### `withoutKeys`
 
@@ -750,7 +753,7 @@ The entries whose key is not among `keys`.
 [(2, "b")]
 ```
 
-[Source of `withoutKeys`](../../stdlib/map.mdk#L1009)
+[Source of `withoutKeys`](../../stdlib/map.mdk#L1012)
 
 ## Neighbours
 
@@ -774,7 +777,7 @@ Some (1, "a")
 None
 ```
 
-[Source of `getBelow`](../../stdlib/map.mdk#L1023)
+[Source of `getBelow`](../../stdlib/map.mdk#L1026)
 
 ### `getAtMost`
 
@@ -795,7 +798,7 @@ Some (3, "c")
 Some (3, "c")
 ```
 
-[Source of `getAtMost`](../../stdlib/map.mdk#L1039)
+[Source of `getAtMost`](../../stdlib/map.mdk#L1042)
 
 ### `getAtLeast`
 
@@ -816,7 +819,7 @@ Some (3, "c")
 Some (5, "e")
 ```
 
-[Source of `getAtLeast`](../../stdlib/map.mdk#L1056)
+[Source of `getAtLeast`](../../stdlib/map.mdk#L1059)
 
 ### `getAbove`
 
@@ -838,7 +841,7 @@ Some (5, "e")
 None
 ```
 
-[Source of `getAbove`](../../stdlib/map.mdk#L1074)
+[Source of `getAbove`](../../stdlib/map.mdk#L1077)
 
 ## Combining
 
@@ -860,7 +863,7 @@ The entries of both maps. On a shared key, the first map's value wins.
 1
 ```
 
-[Source of `union`](../../stdlib/map.mdk#L1094)
+[Source of `union`](../../stdlib/map.mdk#L1097)
 
 ### `unions`
 
@@ -879,7 +882,7 @@ earliest map's value wins, so `unions [a, b]` is `union a b`.
 [(1, "a"), (2, "b")]
 ```
 
-[Source of `unions`](../../stdlib/map.mdk#L1130)
+[Source of `unions`](../../stdlib/map.mdk#L1133)
 
 ### `unionWith`
 
@@ -899,7 +902,7 @@ The entries of both maps. On a shared key, the value is `f left right`.
 3
 ```
 
-[Source of `unionWith`](../../stdlib/map.mdk#L1156)
+[Source of `unionWith`](../../stdlib/map.mdk#L1159)
 
 ### `difference`
 
@@ -917,7 +920,7 @@ The entries of the first map whose keys are absent from the second.
 [1, 3]
 ```
 
-[Source of `difference`](../../stdlib/map.mdk#L1195)
+[Source of `difference`](../../stdlib/map.mdk#L1198)
 
 ### `intersectionWith`
 
@@ -937,7 +940,7 @@ The keys present in both maps, each with the value `f left right`.
 [(2, 22)]
 ```
 
-[Source of `intersectionWith`](../../stdlib/map.mdk#L1210)
+[Source of `intersectionWith`](../../stdlib/map.mdk#L1213)
 
 ### `intersection`
 
@@ -955,7 +958,7 @@ The keys present in both maps, each with the first map's value.
 [(2, 20)]
 ```
 
-[Source of `intersection`](../../stdlib/map.mdk#L1232)
+[Source of `intersection`](../../stdlib/map.mdk#L1235)
 
 ## Grouping
 
@@ -979,7 +982,7 @@ fromList [(0, 1), (1, 3)]
 fromList []
 ```
 
-[Source of `countOn`](../../stdlib/map.mdk#L1387)
+[Source of `countOn`](../../stdlib/map.mdk#L1390)
 
 ### `groupOn`
 
@@ -1001,7 +1004,7 @@ fromList [(0, [2, 4]), (1, [1, 3, 5])]
 fromList []
 ```
 
-[Source of `groupOn`](../../stdlib/map.mdk#L1416)
+[Source of `groupOn`](../../stdlib/map.mdk#L1419)
 
 ## Invariants
 
@@ -1020,7 +1023,7 @@ Every map built with this module's functions is well formed. This is a
 debugging aid and the basis of the module's property tests. It costs
 `O(n log n)`.
 
-[Source of `wellFormed`](../../stdlib/map.mdk#L1429)
+[Source of `wellFormed`](../../stdlib/map.mdk#L1432)
 
 ## Instances
 
@@ -1038,7 +1041,7 @@ Panics with an index error when the key is absent; `get` is the
 `Option`-returning form. The `Index` interface takes the map first, so
 this is `index m k` where `get` is `get k m`.
 
-[Source of `Index (Map k v) k v`](../../stdlib/map.mdk#L416)
+[Source of `Index (Map k v) k v`](../../stdlib/map.mdk#L419)
 
 ### `Mappable (Map k)`
 
@@ -1056,7 +1059,7 @@ runs once per entry, in ascending key order.
 [10, 20]
 ```
 
-[Source of `Mappable (Map k)`](../../stdlib/map.mdk#L1243)
+[Source of `Mappable (Map k)`](../../stdlib/map.mdk#L1246)
 
 ### `Filterable (Map k)`
 
@@ -1070,7 +1073,7 @@ Types: [`Filterable`](core.md#filterable)
 entries that survive. The function runs once per entry, in ascending key
 order. `filterWithKey` is the form that also sees the key.
 
-[Source of `Filterable (Map k)`](../../stdlib/map.mdk#L1255)
+[Source of `Filterable (Map k)`](../../stdlib/map.mdk#L1258)
 
 ### `Foldable (Map k)`
 
@@ -1098,7 +1101,7 @@ True
 30
 ```
 
-[Source of `Foldable (Map k)`](../../stdlib/map.mdk#L1305)
+[Source of `Foldable (Map k)`](../../stdlib/map.mdk#L1308)
 
 ### `Eq (Map k v)`
 
@@ -1116,7 +1119,7 @@ regardless of how they were built.
 True
 ```
 
-[Source of `Eq (Map k v)`](../../stdlib/map.mdk#L1321)
+[Source of `Eq (Map k v)`](../../stdlib/map.mdk#L1324)
 
 ### `Ord (Map k v)`
 
@@ -1133,7 +1136,7 @@ Maps compare lexicographically by their ascending `(key, value)` pairs.
 Lt
 ```
 
-[Source of `Ord (Map k v)`](../../stdlib/map.mdk#L1328)
+[Source of `Ord (Map k v)`](../../stdlib/map.mdk#L1331)
 
 ### `Hashable (Map k v)`
 
@@ -1145,7 +1148,7 @@ Types: [`Hashable`](core.md#hashable)
 
 Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally.
 
-[Source of `Hashable (Map k v)`](../../stdlib/map.mdk#L1332)
+[Source of `Hashable (Map k v)`](../../stdlib/map.mdk#L1335)
 
 ### `Debug (Map k v)`
 
@@ -1162,7 +1165,7 @@ Types: [`Debug`](core.md#debug)
 "fromList [(1, 10), (2, 20)]"
 ```
 
-[Source of `Debug (Map k v)`](../../stdlib/map.mdk#L1339)
+[Source of `Debug (Map k v)`](../../stdlib/map.mdk#L1342)
 
 ### `Display (Map k v)`
 
@@ -1181,7 +1184,7 @@ Types: [`Display`](core.md#display)
 "Map {}"
 ```
 
-[Source of `Display (Map k v)`](../../stdlib/map.mdk#L1354)
+[Source of `Display (Map k v)`](../../stdlib/map.mdk#L1357)
 
 ### `Semigroup (Map k v)`
 
@@ -1193,7 +1196,7 @@ Types: [`Semigroup`](core.md#semigroup), [`Ord`](core.md#ord)
 
 `++` on maps is `union`: the left map wins on shared keys.
 
-[Source of `Semigroup (Map k v)`](../../stdlib/map.mdk#L1360)
+[Source of `Semigroup (Map k v)`](../../stdlib/map.mdk#L1363)
 
 ### `FromEntries (Map k v) (k, v)`
 
@@ -1205,7 +1208,7 @@ Types: [`FromEntries`](core.md#fromentries), [`Ord`](core.md#ord)
 
 The `Map { k => v, ... }` literal builds its map through this instance.
 
-[Source of `FromEntries (Map k v) (k, v)`](../../stdlib/map.mdk#L1364)
+[Source of `FromEntries (Map k v) (k, v)`](../../stdlib/map.mdk#L1367)
 
 ### `Monoid (Map k v)`
 
@@ -1222,5 +1225,5 @@ The map with no entries.
 True
 ```
 
-[Source of `Monoid (Map k v)`](../../stdlib/map.mdk#L1374)
+[Source of `Monoid (Map k v)`](../../stdlib/map.mdk#L1377)
 

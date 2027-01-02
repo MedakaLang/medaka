@@ -97,7 +97,9 @@ isName s = match toList (stringToChars s)
 -- A heading that names an entry, a line of a signature block, and a line of prose.
 data Part = Heading String | Code String | Prose String
 
--- The lines of an example, which is a block with a language, are no part.
+-- The lines of an example, which is a block with a language, are no part, nor is the
+-- line of an interface's implementors: the generator writes it, and it links types of
+-- other modules to their pages.
 pageParts : String -> List Part
 pageParts page = outside (lines page)
   where
@@ -107,7 +109,8 @@ pageParts page = outside (lines page)
       Some _ => skipped rest
       None => match headingSpan l
         Some span => Heading span :: outside rest
-        None if startsWith "#" l => outside rest
+        None if startsWith "#" l || startsWith "Implemented by: " l =>
+          outside rest
         None => Prose l :: outside rest
     inside _ [] = []
     inside part (l :: rest)

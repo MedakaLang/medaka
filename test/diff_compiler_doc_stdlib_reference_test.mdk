@@ -46,9 +46,9 @@ fileEntries scratch ns = map (n => (n, fileRow scratch n)) ns
 mdName : String -> String
 mdName id = id ++ ".md"
 
--- One expected file per module, plus the index and the inventory.
+-- One expected file per module, plus the index, the names page and the inventory.
 namesOf : List String -> List String
-namesOf ids = map mdName ids ++ ["index.md", "inventory.json"]
+namesOf ids = map mdName ids ++ ["index.md", "all-names.md", "inventory.json"]
 
 dropMdk : String -> String
 dropMdk s = optionOr s (stripSuffix ".mdk" s)

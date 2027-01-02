@@ -93,6 +93,10 @@ agentsTemplate name =
   medaka docs remove duplicates      # a search
   ```
 
+  `medaka docs R-UNBOUND` explains an error code, the part in brackets in a message.
+  `medaka mcp` is an MCP server with tools to check and test code, find or rename a name,
+  and explain which `impl` a call uses. Register it with your client as the command `medaka mcp`.
+
   ## What trips people up
 
   - Arguments follow the function with spaces: `max 3 4`. `max(3, 4)` passes one

@@ -303,5 +303,5 @@ The Unicode scalar values, U+0000 to U+10FFFF.
 1114111
 ```
 
-[Source of `Bounded Char`](../../stdlib/core.mdk#L1148)
+[Source of `Bounded Char`](../../stdlib/core.mdk#L1151)
 

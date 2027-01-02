@@ -461,6 +461,14 @@ jobs:
       - name: Assemble the deployable site (playground/site/, incl. the rendered guide)
         run: bash playground/build_site.sh --preview
 
+      # Every program with an "Open in Playground" button, compiled and run by the
+      # same compiler the page loads. About three minutes; the site is already built.
+      - name: Every Open in Playground program runs
+        run: >-
+          node playground/guide_wasm_differential.mjs --run-only
+          --guide playground/site/guide --guide playground/site/advanced
+          --guide playground/site/stdlib
+
       # S4 (#2442, epic #2036 visitor-wait-time arm) — F6's analyze() latency
       # ceiling (test/gates.toml `wasm/diff_visitor_analyze_latency`, nightly
       # tier: this shared box's own noise rules out a PR-blocking wall-clock

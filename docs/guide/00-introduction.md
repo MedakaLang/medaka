@@ -60,8 +60,8 @@ Reading it top to bottom: `Expense` is a type with three constructors. `cost` is
 function written as three clauses, one per constructor. `main` builds a list, sends it
 through `map` and `sum` with the pipe operator, and prints two lines using string
 interpolation. Each of those gets a chapter. The expense tracker comes back throughout
-the guide as its running example, and by chapter 8 it reads its data from a file and
-parses it.
+the guide as its running example: chapter 7 reads the log from a file, and chapter 8
+parses its lines.
 
 ## What you get
 

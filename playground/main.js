@@ -22,7 +22,7 @@
 import {
   createEditor, getValue, setValue, setDiagnostics as setSquiggles, selectRange, dismissTooltips,
 } from './editor.js';
-import { problemList, problemCount } from './diagnostics_map.js';
+import { problemList, problemCount, explanationUrl } from './diagnostics_map.js';
 import { hover as compileHover, complete as compileComplete } from './compile.mjs';
 import { createAnimationController } from './animation_controller.mjs';
 import { createCanvasRenderer } from './canvas_renderer.mjs';
@@ -90,9 +90,34 @@ function exampleFromHash() {
   return m && Object.hasOwn(EXAMPLES, m[1]) ? m[1] : null;
 }
 
-const startExample = exampleFromHash() || 'effects';
+// ── The visitor's program, kept for the tab ──────────────────────────────────
+// A program that is not one of the examples is kept, with the hash it was typed
+// under, and comes back when the page is opened without a link, reloaded, or
+// returned to. Following a `#code=` or `#example=` link shows what the link names.
+const DRAFT_KEY = 'medaka.playground.program';
+
+function readDraft() {
+  try {
+    const draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY));
+    return typeof draft?.source === 'string' ? draft : null;
+  } catch { return null; }  // storage may be refused
+}
+
+function keepDraft(source) {
+  try {
+    if (Object.values(EXAMPLES).includes(source)) window.sessionStorage.removeItem(DRAFT_KEY);
+    else window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ source, hash: window.location.hash }));
+  } catch { /* nothing is kept */ }
+}
+
+const startExample = exampleFromHash();
 const sharedProgram = programFromHash();
-const initialProgram = sharedProgram || EXAMPLES[startExample];
+const linked = sharedProgram ?? (startExample && EXAMPLES[startExample]);
+const arrival = performance.getEntriesByType('navigation')[0]?.type;
+const returning = arrival === 'reload' || arrival === 'back_forward';
+const draft = readDraft();
+const restored = draft && (linked === null || (returning && draft.hash === window.location.hash));
+const initialProgram = restored ? draft.source : linked ?? EXAMPLES.effects;
 
 // ── Language-service (hover + completion) — runs on the MAIN THREAD ───────────
 // Unlike analyze (in the language worker), hover/completion run here: a full
@@ -181,10 +206,10 @@ function flushConsole() {
   consoleFlushScheduled = false;
   if (consoleQueue.length === 0) return;
   const frag = document.createDocumentFragment();
-  for (const [cls, text] of consoleQueue) {
+  for (const [cls, ...parts] of consoleQueue) {
     const span = document.createElement('span');
     span.className = cls;
-    span.textContent = text;
+    span.append(...parts);
     frag.appendChild(span);
   }
   consoleQueue = [];
@@ -224,14 +249,14 @@ function clearConsole() {
   consolePane.innerHTML = '';
 }
 
-function appendConsole(cls, text) {
+function appendConsole(cls, text, ...after) {
   // Colour alone would not tell stderr from stdout, so each stretch of it starts
   // with its name.
   if (cls === 'con-stderr' && lastConsoleClass !== cls) {
     text = text.replace(/^\n*/, '$&stderr: ');
   }
   lastConsoleClass = cls;
-  consoleQueue.push([cls, text]);
+  consoleQueue.push([cls, text, ...after]);
   if (!consoleFlushScheduled) {
     consoleFlushScheduled = true;
     requestAnimationFrame(flushConsole);
@@ -245,13 +270,25 @@ function setStatus(msg, cls) {
 }
 
 // ── Problems ─────────────────────────────────────────────────────────────────
+// A link to the code's entry in the error reference.
+function explanationLink(url, code, text) {
+  const link = document.createElement('a');
+  link.className = 'code-link';
+  link.href = url;
+  link.textContent = text;
+  if (text === code) link.setAttribute('aria-label', 'About ' + code);
+  return link;
+}
+
 // Three places show the compiler's findings: the editor marks them, the list under
 // it names them with a button that goes to each, and the console prints them after
 // a Run.  The list also reaches a screen reader, through #announcer.
 function printProblems(problems) {
   for (const p of problems) {
     const place = p.line === null ? '' : ' ' + p.line + ':' + p.column;
-    appendConsole('con-problem', '[' + p.severity + ']' + place + '  ' + p.message);
+    const url = explanationUrl(p.code);
+    const code = !p.code ? [] : url ? [' [', explanationLink(url, p.code, p.code), ']'] : [' [' + p.code + ']'];
+    appendConsole('con-problem', '[' + p.severity + ']' + place + '  ' + p.message, ...code);
     if (p.help) appendConsole('con-help', 'help: ' + p.help);
   }
 }
@@ -276,6 +313,8 @@ function listProblems(problems) {
       help.textContent = 'help: ' + p.help;
       item.append(help);
     }
+    const url = explanationUrl(p.code);
+    if (url) item.append(explanationLink(url, p.code, 'About ' + p.code));
     return item;
   }));
 }
@@ -418,6 +457,8 @@ async function initLanguageService() {
 }
 
 function onEditorChange() {
+  keepDraft(getValue(view));
+  showPicked();
   clearTimeout(problemsTimer);
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(scheduleAnalyze, ANALYZE_DEBOUNCE_MS);
@@ -577,8 +618,11 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 
 }
 window.addEventListener('blur', releasePointer);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releasePointer(); });
-window.addEventListener('pagehide', () => {
-  stopProgram(); compileDispatcher.dispose(); animationController.dispose(); observer.disconnect();
+window.addEventListener('pagehide', (event) => {
+  stopProgram();
+  // A page the browser keeps for Back is shown again as it is, and must still run.
+  if (event.persisted) return;
+  compileDispatcher.dispose(); animationController.dispose(); observer.disconnect();
 });
 function endRun() {
   setAvailable(stopBtn, false);
@@ -667,13 +711,18 @@ document.querySelector('.skip-link').addEventListener('click', (e) => {
 for (const id of Object.keys(ANIMATION_EXAMPLES)) {
   exampleSelect.append(new Option(id, id));
 }
-if (sharedProgram) {
-  const shared = new Option('shared program', '');
-  shared.hidden = true;
-  exampleSelect.prepend(shared);
+// The picker names the example in the editor. Any other text has an entry of its
+// own, so that choosing an example, the one it was made from too, loads it.
+const otherProgram = new Option('', '');
+otherProgram.hidden = true;
+exampleSelect.prepend(otherProgram);
+function showPicked() {
+  const source = getValue(view);
+  const id = Object.keys(EXAMPLES).find((k) => EXAMPLES[k] === source);
+  otherProgram.textContent = source === sharedProgram ? 'shared program' : 'your program';
+  exampleSelect.value = id ?? '';
 }
-let pickedExample = sharedProgram ? '' : startExample;
-exampleSelect.value = pickedExample;
+showPicked();
 
 exampleSelect.addEventListener('change', () => {
   const src = EXAMPLES[exampleSelect.value];
@@ -682,13 +731,13 @@ exampleSelect.addEventListener('change', () => {
   // the visitor's own is never replaced without a question.
   const own = current.trim() !== '' && !Object.values(EXAMPLES).includes(current);
   if (own && !window.confirm('Replace the program in the editor with the example "' + exampleSelect.value + '"?')) {
-    exampleSelect.value = pickedExample;
+    showPicked();
     return;
   }
-  pickedExample = exampleSelect.value;
+  const picked = exampleSelect.value;
   stopProgram(); // its output would land under the new example
   setValue(view, src);
-  window.history.replaceState(null, '', '#example=' + encodeURIComponent(pickedExample));
+  window.history.replaceState(null, '', '#example=' + encodeURIComponent(picked));
   clearConsole();
   setStatus('');
   scheduleAnalyze();
@@ -706,6 +755,12 @@ shareBtn.addEventListener('click', async () => {
     setStatus('not copied; the link is in the address bar');
   }
 });
+
+// A shared program is what its link was for, and on a phone the introduction
+// fills the first screen. The focus stays where it was, and the jump is not animated.
+if (sharedProgram !== null && !returning) {
+  document.querySelector('.b-toolbar').scrollIntoView({ block: 'start', behavior: 'instant' });
+}
 
 // ── Boot the live language service (only if the engine can run) ───────────────
 if (gcOk) initLanguageService();

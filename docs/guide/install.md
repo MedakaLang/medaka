@@ -88,4 +88,29 @@ Neovim, Helix and Zed can highlight Medaka with the grammar in `tree-sitter-meda
 each. Any editor that speaks the Language Server Protocol can start `medaka lsp`, which
 talks over standard input and output.
 
+## Coding agents
+
+`medaka new` writes an `AGENTS.md` into the project. It lists the commands, says how to look
+things up with `medaka docs`, and covers the syntax that newcomers most often get wrong.
+
+`medaka mcp` is a server with tools for finding every use of a name, renaming across a
+project and asking for the type of an expression. To add it to Claude Code or Codex:
+
+```
+claude mcp add medaka -- medaka mcp
+codex mcp add medaka -- medaka mcp
+```
+
+Run the first command in your project, or add `--scope user` after `add` to have the server
+in every project. In any other client, register the command `medaka` with the argument `mcp`; it talks over
+standard input and output.
+
+Claude Code can also start the language server, which reports errors in a file after each
+edit:
+
+```
+claude plugin marketplace add MedakaLang/medaka
+claude plugin install medaka-lsp@medaka
+```
+
 Next, [Quick Start](01-quick-start.md) writes a first program.

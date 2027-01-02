@@ -20,10 +20,17 @@ One centered column (`min(1040px, 100%)`), top to bottom:
   (`⌘⏎`/`Ctrl+Enter`);
 - the CodeMirror editor, and a line saying how the keyboard works in it;
 - the live problems, when there are any: each is a button that goes to its place, with
-  the compiler's `help:` line under it;
+  the compiler's `help:` line and a link to its code in `/reference/errors` under it
+  (`diagnostics_map.js` lists the codes with no entry there; lines count from 1 and
+  columns from 0, as `medaka check` prints them);
 - the console (`#console`): stdout, stderr (each stretch starts with `stderr: `), the
   problems a Run found, and the measured compile and run time;
 - the footer: the version and the commit the page was built from.
+
+A program that is not one of the examples is kept in `sessionStorage` and comes back
+after Back, a reload or a link to the page. A `#code=` or `#example=` link that is
+followed shows what it names; the picker reads "your program" over edited text, so
+every example can be chosen again. A `#code=` link opens scrolled to the toolbar.
 
 The page fills the viewport when it fits and scrolls when it does not: the editor and
 the console have minimum heights and never grow with their content.

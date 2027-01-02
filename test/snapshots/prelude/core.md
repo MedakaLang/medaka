@@ -1,5 +1,5 @@
 # META
-source_lines=2778
+source_lines=2775
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -13,7 +13,10 @@ diagnostics=TYPES
    `Index`, `Slice`, `FromEntries`) with instances for the built-in types;
    and the standalone helpers for booleans, options, results, and functions.
    The container-specific operations live in their own modules (`list`,
-   `array`, `map`, and so on). -}
+   `array`, `map`, and so on).
+
+   The guide's [interfaces chapter](../guide/05-interfaces.md) explains what an
+   interface is and what `impl` and `=>` mean. -}
 
 -- Loaded as the implicit prelude (stdlib/runtime.mdk + stdlib/core.mdk, read
 -- from MEDAKA_ROOT at startup).  Interfaces appear in dependency order, each
@@ -1327,10 +1330,7 @@ unless b m = if b then pure () else m
 
    The method names differ from `map` and `andThen` so that each block form
    picks one family: a `defer` block desugars to `deferThen` and `deferPure`
-   the way a `do` block desugars to `andThen` and `pure`.
-
-   On an `async.Async`, a `deferMap` is a step of its own, and another task may
-   run before it. -}
+   the way a `do` block desugars to `andThen` and `pure`. -}
 export interface DeferredMappable (f : Effect -> Type -> Type) where
   deferMap : (a -> <e> b) -> f e a -> f e b
 
@@ -1345,10 +1345,7 @@ export interface DeferredApplicative (f : Effect -> Type -> Type) requires Defer
 {- | Deferred containers that can be sequenced.
 
    `deferThen ma f` records `f` to run on the value of `ma`. A `defer` block
-   desugars to it.
-
-   On an `async.Async`, each `deferThen` is a step of its own, and another task
-   may run between `ma` and `f`. -}
+   desugars to it. -}
 export interface DeferredThenable (f : Effect -> Type -> Type) requires DeferredApplicative f where
   deferThen : f e a -> (a -> <e> f e b) -> f e b
 

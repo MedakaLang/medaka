@@ -19,6 +19,9 @@ The generic container operations (`map`, `filter`, `fold`, `length`, `elem`,
 `Traversable` interfaces) are defined in the prelude and work on lists
 without an import. This module holds what is specific to lists.
 
+To choose between a list and an array, see the guide's section on
+[lists, arrays and vectors](../guide/06-working-with-data.md#list-array-and-vector).
+
 ## Construction
 
 ### `singleton`
@@ -35,7 +38,7 @@ A list holding one element.
 [5]
 ```
 
-[Source of `singleton`](../../stdlib/list.mdk#L30)
+[Source of `singleton`](../../stdlib/list.mdk#L33)
 
 ### `range`
 
@@ -53,7 +56,7 @@ Empty when `lo >= hi`. `[lo..hi]` is the literal form.
 [2, 3, 4]
 ```
 
-[Source of `range`](../../stdlib/list.mdk#L40)
+[Source of `range`](../../stdlib/list.mdk#L43)
 
 ### `rangeStep`
 
@@ -75,7 +78,7 @@ from `hi`.
 [5, 3, 1]
 ```
 
-[Source of `rangeStep`](../../stdlib/list.mdk#L61)
+[Source of `rangeStep`](../../stdlib/list.mdk#L64)
 
 ### `replicate`
 
@@ -94,7 +97,7 @@ Empty when `n <= 0`. Safe for large `n`: the call depth grows with
 [0, 0, 0]
 ```
 
-[Source of `replicate`](../../stdlib/list.mdk#L85)
+[Source of `replicate`](../../stdlib/list.mdk#L88)
 
 ### `iterate`
 
@@ -113,7 +116,7 @@ Empty when `n <= 0`.
 [1, 2, 4, 8]
 ```
 
-[Source of `iterate`](../../stdlib/list.mdk#L112)
+[Source of `iterate`](../../stdlib/list.mdk#L115)
 
 ### `unfold`
 
@@ -134,7 +137,7 @@ emit and the seed to continue from, or `None` to stop.
 [1, 2, 3, 4, 5]
 ```
 
-[Source of `unfold`](../../stdlib/list.mdk#L130)
+[Source of `unfold`](../../stdlib/list.mdk#L133)
 
 ## Accessing elements
 
@@ -155,7 +158,7 @@ Some 1
 None
 ```
 
-[Source of `head`](../../stdlib/list.mdk#L149)
+[Source of `head`](../../stdlib/list.mdk#L152)
 
 ### `tail`
 
@@ -174,7 +177,7 @@ Some [2, 3]
 Some []
 ```
 
-[Source of `tail`](../../stdlib/list.mdk#L160)
+[Source of `tail`](../../stdlib/list.mdk#L163)
 
 ### `uncons`
 
@@ -191,7 +194,7 @@ The first element and the rest, or `None` when the list is empty.
 Some (1, [2, 3])
 ```
 
-[Source of `uncons`](../../stdlib/list.mdk#L172)
+[Source of `uncons`](../../stdlib/list.mdk#L175)
 
 ### `last`
 
@@ -208,7 +211,7 @@ The last element, or `None` when the list is empty.
 Some 3
 ```
 
-[Source of `last`](../../stdlib/list.mdk#L186)
+[Source of `last`](../../stdlib/list.mdk#L189)
 
 ### `init`
 
@@ -227,7 +230,7 @@ Some [1, 2]
 Some []
 ```
 
-[Source of `init`](../../stdlib/list.mdk#L201)
+[Source of `init`](../../stdlib/list.mdk#L204)
 
 ### `unsnoc`
 
@@ -247,7 +250,7 @@ Some ([1, 2], 3)
 Some ([], 1)
 ```
 
-[Source of `unsnoc`](../../stdlib/list.mdk#L217)
+[Source of `unsnoc`](../../stdlib/list.mdk#L220)
 
 ### `get`
 
@@ -270,7 +273,7 @@ Some "b"
 None
 ```
 
-[Source of `get`](../../stdlib/list.mdk#L262)
+[Source of `get`](../../stdlib/list.mdk#L265)
 
 ## Transformation
 
@@ -290,7 +293,7 @@ Safe on long lists.
 [3, 2, 1]
 ```
 
-[Source of `reverse`](../../stdlib/list.mdk#L279)
+[Source of `reverse`](../../stdlib/list.mdk#L282)
 
 ### `intersperse`
 
@@ -306,7 +309,7 @@ The list with `sep` placed between each pair of adjacent elements.
 [1, 0, 2, 0, 3]
 ```
 
-[Source of `intersperse`](../../stdlib/list.mdk#L287)
+[Source of `intersperse`](../../stdlib/list.mdk#L290)
 
 ### `intercalate`
 
@@ -322,7 +325,7 @@ The inner lists joined into one, with `sep` between each pair.
 [1, 0, 2, 3, 0, 4]
 ```
 
-[Source of `intercalate`](../../stdlib/list.mdk#L297)
+[Source of `intercalate`](../../stdlib/list.mdk#L300)
 
 ### `transpose`
 
@@ -342,7 +345,7 @@ columns beyond its end.
 [[1, 3, 4], [2, 5], [6]]
 ```
 
-[Source of `transpose`](../../stdlib/list.mdk#L310)
+[Source of `transpose`](../../stdlib/list.mdk#L313)
 
 ### `subsequences`
 
@@ -360,7 +363,7 @@ A list of `n` elements has `2^n` subsequences.
 [[], [1], [2], [1, 2], [3], [1, 3], [2, 3], [1, 2, 3]]
 ```
 
-[Source of `subsequences`](../../stdlib/list.mdk#L324)
+[Source of `subsequences`](../../stdlib/list.mdk#L327)
 
 ### `permutations`
 
@@ -379,7 +382,7 @@ lexicographic order of the original positions.
 [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
 ```
 
-[Source of `permutations`](../../stdlib/list.mdk#L336)
+[Source of `permutations`](../../stdlib/list.mdk#L339)
 
 ### `combinations`
 
@@ -401,7 +404,7 @@ A list of `n` elements has `n` choose `k` combinations.
 [[]]
 ```
 
-[Source of `combinations`](../../stdlib/list.mdk#L357)
+[Source of `combinations`](../../stdlib/list.mdk#L360)
 
 ## Folds and scans
 
@@ -421,7 +424,7 @@ The result is one element longer than the input.
 [0, 1, 3, 6]
 ```
 
-[Source of `scan`](../../stdlib/list.mdk#L389)
+[Source of `scan`](../../stdlib/list.mdk#L392)
 
 ### `scanRight`
 
@@ -437,7 +440,7 @@ Every intermediate value of a right fold, ending with the seed.
 [6, 5, 3, 0]
 ```
 
-[Source of `scanRight`](../../stdlib/list.mdk#L398)
+[Source of `scanRight`](../../stdlib/list.mdk#L401)
 
 ### `reduce`
 
@@ -457,7 +460,7 @@ A left fold that uses the first element as the seed.
 Some 10
 ```
 
-[Source of `reduce`](../../stdlib/list.mdk#L413)
+[Source of `reduce`](../../stdlib/list.mdk#L416)
 
 ### `maximumBy`
 
@@ -479,7 +482,7 @@ form that uses the `Ord` instance.
 Some 47
 ```
 
-[Source of `maximumBy`](../../stdlib/list.mdk#L434)
+[Source of `maximumBy`](../../stdlib/list.mdk#L437)
 
 ### `minimumBy`
 
@@ -501,7 +504,7 @@ form that uses the `Ord` instance.
 Some 23
 ```
 
-[Source of `minimumBy`](../../stdlib/list.mdk#L453)
+[Source of `minimumBy`](../../stdlib/list.mdk#L456)
 
 ### `maximumOn`
 
@@ -522,7 +525,7 @@ When several elements have the same largest key, the first one wins, as in
 Some "ccc"
 ```
 
-[Source of `maximumOn`](../../stdlib/list.mdk#L471)
+[Source of `maximumOn`](../../stdlib/list.mdk#L474)
 
 ### `minimumOn`
 
@@ -543,7 +546,7 @@ When several elements have the same smallest key, the first one wins, as in
 Some "a"
 ```
 
-[Source of `minimumOn`](../../stdlib/list.mdk#L487)
+[Source of `minimumOn`](../../stdlib/list.mdk#L490)
 
 ## Search
 
@@ -563,7 +566,7 @@ The index of the first element satisfying `p`, or `None`.
 Some 2
 ```
 
-[Source of `findIndex`](../../stdlib/list.mdk#L502)
+[Source of `findIndex`](../../stdlib/list.mdk#L505)
 
 ### `findIndices`
 
@@ -579,7 +582,7 @@ The indices of every element satisfying `p`.
 [1, 3]
 ```
 
-[Source of `findIndices`](../../stdlib/list.mdk#L515)
+[Source of `findIndices`](../../stdlib/list.mdk#L518)
 
 ### `findLast`
 
@@ -601,7 +604,7 @@ Some 2
 None
 ```
 
-[Source of `findLast`](../../stdlib/list.mdk#L532)
+[Source of `findLast`](../../stdlib/list.mdk#L535)
 
 ### `elemIndex`
 
@@ -619,7 +622,7 @@ The index of the first element equal to `x`, or `None`.
 Some 2
 ```
 
-[Source of `elemIndex`](../../stdlib/list.mdk#L540)
+[Source of `elemIndex`](../../stdlib/list.mdk#L543)
 
 ### `elemIndices`
 
@@ -637,7 +640,7 @@ The indices of every element equal to `x`.
 [1, 3]
 ```
 
-[Source of `elemIndices`](../../stdlib/list.mdk#L548)
+[Source of `elemIndices`](../../stdlib/list.mdk#L551)
 
 ### `lookup`
 
@@ -660,7 +663,7 @@ Some "b"
 None
 ```
 
-[Source of `lookup`](../../stdlib/list.mdk#L564)
+[Source of `lookup`](../../stdlib/list.mdk#L567)
 
 ### `findMap`
 
@@ -681,7 +684,7 @@ Stops at the first hit, so `f` is not applied to the remaining elements.
 Some 30
 ```
 
-[Source of `findMap`](../../stdlib/list.mdk#L578)
+[Source of `findMap`](../../stdlib/list.mdk#L581)
 
 ## Indexed
 
@@ -700,7 +703,7 @@ from `0`.
 [0, 2, 6]
 ```
 
-[Source of `mapWithIndex`](../../stdlib/list.mdk#L595)
+[Source of `mapWithIndex`](../../stdlib/list.mdk#L598)
 
 ### `indexed`
 
@@ -716,7 +719,7 @@ Each element paired with its index, counting from `0`.
 [(0, "a"), (1, "b"), (2, "c")]
 ```
 
-[Source of `indexed`](../../stdlib/list.mdk#L609)
+[Source of `indexed`](../../stdlib/list.mdk#L612)
 
 ### `mapAccum`
 
@@ -735,7 +738,7 @@ mapped element. The result is the final state and the mapped list.
 (6, [0, 1, 3])
 ```
 
-[Source of `mapAccum`](../../stdlib/list.mdk#L620)
+[Source of `mapAccum`](../../stdlib/list.mdk#L623)
 
 ### `mapAccumRight`
 
@@ -753,7 +756,7 @@ The mapped list keeps the input's order.
 (6, [5, 3, 0])
 ```
 
-[Source of `mapAccumRight`](../../stdlib/list.mdk#L640)
+[Source of `mapAccumRight`](../../stdlib/list.mdk#L643)
 
 ## Positional edits
 
@@ -775,7 +778,7 @@ appends.
 [1, 9, 2, 3]
 ```
 
-[Source of `insertAt`](../../stdlib/list.mdk#L663)
+[Source of `insertAt`](../../stdlib/list.mdk#L666)
 
 ### `updateAt`
 
@@ -793,7 +796,7 @@ Unchanged when `i` is out of range.
 [1, 9, 3]
 ```
 
-[Source of `updateAt`](../../stdlib/list.mdk#L681)
+[Source of `updateAt`](../../stdlib/list.mdk#L684)
 
 ### `adjustAt`
 
@@ -811,7 +814,7 @@ Unchanged when `i` is out of range, and then `f` is not called.
 [1, 20, 3]
 ```
 
-[Source of `adjustAt`](../../stdlib/list.mdk#L698)
+[Source of `adjustAt`](../../stdlib/list.mdk#L701)
 
 ### `removeAt`
 
@@ -829,7 +832,7 @@ Unchanged when `i` is out of range.
 [1, 3]
 ```
 
-[Source of `removeAt`](../../stdlib/list.mdk#L717)
+[Source of `removeAt`](../../stdlib/list.mdk#L720)
 
 ## Sublists
 
@@ -847,7 +850,7 @@ The first `n` elements, or the whole list when it has fewer.
 [1, 2]
 ```
 
-[Source of `take`](../../stdlib/list.mdk#L734)
+[Source of `take`](../../stdlib/list.mdk#L737)
 
 ### `drop`
 
@@ -863,7 +866,7 @@ Everything after the first `n` elements.
 [3, 4]
 ```
 
-[Source of `drop`](../../stdlib/list.mdk#L745)
+[Source of `drop`](../../stdlib/list.mdk#L748)
 
 ### `takeWhile`
 
@@ -879,7 +882,7 @@ The longest prefix whose elements all satisfy `p`.
 [1, 2]
 ```
 
-[Source of `takeWhile`](../../stdlib/list.mdk#L756)
+[Source of `takeWhile`](../../stdlib/list.mdk#L759)
 
 ### `dropWhile`
 
@@ -895,7 +898,7 @@ The list without its longest prefix of elements satisfying `p`.
 [3, 1]
 ```
 
-[Source of `dropWhile`](../../stdlib/list.mdk#L774)
+[Source of `dropWhile`](../../stdlib/list.mdk#L777)
 
 ### `span`
 
@@ -913,7 +916,7 @@ Equivalent to `(takeWhile p xs, dropWhile p xs)` in one pass.
 ([1, 2], [3, 1])
 ```
 
-[Source of `span`](../../stdlib/list.mdk#L794)
+[Source of `span`](../../stdlib/list.mdk#L797)
 
 ### `break`
 
@@ -932,7 +935,7 @@ The same as `span` with the predicate negated.
 ([1, 2], [3, 1])
 ```
 
-[Source of `break`](../../stdlib/list.mdk#L817)
+[Source of `break`](../../stdlib/list.mdk#L820)
 
 ### `splitAt`
 
@@ -950,7 +953,7 @@ Equivalent to `(take n xs, drop n xs)` in one pass.
 ([1, 2], [3, 4])
 ```
 
-[Source of `splitAt`](../../stdlib/list.mdk#L834)
+[Source of `splitAt`](../../stdlib/list.mdk#L837)
 
 ### `sliceClamped`
 
@@ -969,7 +972,7 @@ rather than a panic. `xs.[lo..hi]` is the panicking form.
 [20, 30]
 ```
 
-[Source of `sliceClamped`](../../stdlib/list.mdk#L848)
+[Source of `sliceClamped`](../../stdlib/list.mdk#L851)
 
 ### `chunks`
 
@@ -988,7 +991,7 @@ The last group holds whatever remains, so it may be shorter. Empty when
 [[1, 2], [3, 4], [5]]
 ```
 
-[Source of `chunks`](../../stdlib/list.mdk#L862)
+[Source of `chunks`](../../stdlib/list.mdk#L865)
 
 ### `takeEnd`
 
@@ -1006,7 +1009,7 @@ Empty when `n <= 0`.
 [3, 4]
 ```
 
-[Source of `takeEnd`](../../stdlib/list.mdk#L878)
+[Source of `takeEnd`](../../stdlib/list.mdk#L881)
 
 ### `dropEnd`
 
@@ -1024,7 +1027,7 @@ Empty when `n` is at least the length, and the whole list when `n <= 0`.
 [1, 2]
 ```
 
-[Source of `dropEnd`](../../stdlib/list.mdk#L895)
+[Source of `dropEnd`](../../stdlib/list.mdk#L898)
 
 ### `windows`
 
@@ -1044,7 +1047,7 @@ Empty when the list has fewer than `n` elements or when `n <= 0`.
 []
 ```
 
-[Source of `windows`](../../stdlib/list.mdk#L914)
+[Source of `windows`](../../stdlib/list.mdk#L917)
 
 ### `dropWhileEnd`
 
@@ -1060,7 +1063,7 @@ The list without its longest suffix of elements satisfying `p`.
 [1, 2]
 ```
 
-[Source of `dropWhileEnd`](../../stdlib/list.mdk#L936)
+[Source of `dropWhileEnd`](../../stdlib/list.mdk#L939)
 
 ### `takeWhileEnd`
 
@@ -1076,7 +1079,7 @@ The longest suffix whose elements all satisfy `p`.
 [2, 3]
 ```
 
-[Source of `takeWhileEnd`](../../stdlib/list.mdk#L949)
+[Source of `takeWhileEnd`](../../stdlib/list.mdk#L952)
 
 ### `split`
 
@@ -1100,7 +1103,7 @@ list form of `string.split`; `splitAt` is the positional split.
 [[], [1]]
 ```
 
-[Source of `split`](../../stdlib/list.mdk#L968)
+[Source of `split`](../../stdlib/list.mdk#L971)
 
 ## Sublist predicates
 
@@ -1125,7 +1128,7 @@ True
 False
 ```
 
-[Source of `startsWith`](../../stdlib/list.mdk#L1005)
+[Source of `startsWith`](../../stdlib/list.mdk#L1008)
 
 ### `endsWith`
 
@@ -1145,7 +1148,7 @@ True
 False
 ```
 
-[Source of `endsWith`](../../stdlib/list.mdk#L1020)
+[Source of `endsWith`](../../stdlib/list.mdk#L1023)
 
 ### `stripPrefix`
 
@@ -1169,7 +1172,7 @@ Some [3]
 None
 ```
 
-[Source of `stripPrefix`](../../stdlib/list.mdk#L1034)
+[Source of `stripPrefix`](../../stdlib/list.mdk#L1037)
 
 ### `stripSuffix`
 
@@ -1192,7 +1195,7 @@ Some [1]
 None
 ```
 
-[Source of `stripSuffix`](../../stdlib/list.mdk#L1056)
+[Source of `stripSuffix`](../../stdlib/list.mdk#L1059)
 
 ### `containsSub`
 
@@ -1214,7 +1217,7 @@ True
 False
 ```
 
-[Source of `containsSub`](../../stdlib/list.mdk#L1073)
+[Source of `containsSub`](../../stdlib/list.mdk#L1076)
 
 ## Sorting
 
@@ -1237,7 +1240,7 @@ order. It costs `O(n log n)`.
 [3, 2, 1]
 ```
 
-[Source of `sortBy`](../../stdlib/list.mdk#L1092)
+[Source of `sortBy`](../../stdlib/list.mdk#L1095)
 
 ### `sort`
 
@@ -1257,7 +1260,7 @@ The sort is stable.
 [1, 1, 2, 3]
 ```
 
-[Source of `sort`](../../stdlib/list.mdk#L1311)
+[Source of `sort`](../../stdlib/list.mdk#L1314)
 
 ### `isSortedBy`
 
@@ -1280,7 +1283,7 @@ False
 True
 ```
 
-[Source of `isSortedBy`](../../stdlib/list.mdk#L1326)
+[Source of `isSortedBy`](../../stdlib/list.mdk#L1329)
 
 ### `isSorted`
 
@@ -1302,7 +1305,7 @@ True
 False
 ```
 
-[Source of `isSorted`](../../stdlib/list.mdk#L1366)
+[Source of `isSorted`](../../stdlib/list.mdk#L1369)
 
 ### `Down`
 
@@ -1325,7 +1328,7 @@ True
 
 Instances: `Eq`, `Debug`, `Ord`
 
-[Source of `Down`](../../stdlib/list.mdk#L1382)
+[Source of `Down`](../../stdlib/list.mdk#L1385)
 
 ### `sortOn`
 
@@ -1348,7 +1351,7 @@ stable. Wrap a key in `Down` to sort that part descending.
 [("a", 2), ("c", 2), ("b", 1)]
 ```
 
-[Source of `sortOn`](../../stdlib/list.mdk#L1396)
+[Source of `sortOn`](../../stdlib/list.mdk#L1399)
 
 ### `unique`
 
@@ -1369,7 +1372,7 @@ It costs `O(n log n)`. An element type without `Ord` takes `uniqueBy (==)`.
 [3, 1, 2]
 ```
 
-[Source of `unique`](../../stdlib/list.mdk#L1409)
+[Source of `unique`](../../stdlib/list.mdk#L1412)
 
 ### `uniqueOn`
 
@@ -1390,7 +1393,7 @@ The kept elements stay in their original order. It costs `O(n log n)`, and
 ["a", "bb", "eee"]
 ```
 
-[Source of `uniqueOn`](../../stdlib/list.mdk#L1425)
+[Source of `uniqueOn`](../../stdlib/list.mdk#L1428)
 
 ### `uniqueBy`
 
@@ -1410,7 +1413,7 @@ cost `O(n log n)` when the elements, or a key of them, have an order.
 [1, 2, 3]
 ```
 
-[Source of `uniqueBy`](../../stdlib/list.mdk#L1457)
+[Source of `uniqueBy`](../../stdlib/list.mdk#L1460)
 
 ### `deleteBy`
 
@@ -1428,7 +1431,7 @@ Unchanged when nothing matches.
 [1, 3, 2]
 ```
 
-[Source of `deleteBy`](../../stdlib/list.mdk#L1472)
+[Source of `deleteBy`](../../stdlib/list.mdk#L1475)
 
 ### `delete`
 
@@ -1448,7 +1451,7 @@ Unchanged when `x` is absent. `filter (/= x)` removes every occurrence.
 [1, 3, 2]
 ```
 
-[Source of `delete`](../../stdlib/list.mdk#L1487)
+[Source of `delete`](../../stdlib/list.mdk#L1490)
 
 ## Grouping
 
@@ -1462,12 +1465,15 @@ groupBy same _
 The list split into runs of adjacent elements that `same` considers
 equivalent.
 
+To collect the elements that share a key, wherever they are in the list, use
+[`map.groupOn`](map.md#groupon).
+
 ```medaka
 > groupBy (x y => x == y) [1, 1, 2, 3, 3, 3]
 [[1, 1], [2], [3, 3, 3]]
 ```
 
-[Source of `groupBy`](../../stdlib/list.mdk#L1506)
+[Source of `groupBy`](../../stdlib/list.mdk#L1512)
 
 ### `group`
 
@@ -1485,7 +1491,7 @@ The list split into runs of adjacent equal elements.
 [[1, 1], [2], [3, 3]]
 ```
 
-[Source of `group`](../../stdlib/list.mdk#L1517)
+[Source of `group`](../../stdlib/list.mdk#L1523)
 
 ### `partition`
 
@@ -1503,7 +1509,7 @@ Both parts keep the input's order.
 ([3, 4], [1, 2])
 ```
 
-[Source of `partition`](../../stdlib/list.mdk#L1527)
+[Source of `partition`](../../stdlib/list.mdk#L1533)
 
 ### `somes`
 
@@ -1520,7 +1526,7 @@ The values inside the `Some`s, with the `None`s dropped.
 [1, 3]
 ```
 
-[Source of `somes`](../../stdlib/list.mdk#L1545)
+[Source of `somes`](../../stdlib/list.mdk#L1551)
 
 ### `oks`
 
@@ -1537,7 +1543,7 @@ The values inside the `Ok`s, with the `Err`s dropped.
 [1, 3]
 ```
 
-[Source of `oks`](../../stdlib/list.mdk#L1558)
+[Source of `oks`](../../stdlib/list.mdk#L1564)
 
 ### `errs`
 
@@ -1554,7 +1560,7 @@ The values inside the `Err`s, with the `Ok`s dropped.
 ["boom"]
 ```
 
-[Source of `errs`](../../stdlib/list.mdk#L1568)
+[Source of `errs`](../../stdlib/list.mdk#L1574)
 
 ### `partitionResults`
 
@@ -1572,7 +1578,7 @@ The `Err` values and the `Ok` values, as two lists.
 (["boom"], [1, 3])
 ```
 
-[Source of `partitionResults`](../../stdlib/list.mdk#L1578)
+[Source of `partitionResults`](../../stdlib/list.mdk#L1584)
 
 ### `tally`
 
@@ -1594,7 +1600,7 @@ suits few distinct elements; for many, count into a `map.Map` or
 [(1, 3), (2, 2), (3, 1)]
 ```
 
-[Source of `tally`](../../stdlib/list.mdk#L1597)
+[Source of `tally`](../../stdlib/list.mdk#L1603)
 
 ## Zipping
 
@@ -1614,7 +1620,7 @@ one are dropped; `zipExact` refuses lists of different lengths instead.
 [(1, 10), (2, 20)]
 ```
 
-[Source of `zip`](../../stdlib/list.mdk#L1617)
+[Source of `zip`](../../stdlib/list.mdk#L1623)
 
 ### `zipLongest`
 
@@ -1636,7 +1642,7 @@ first list, and `b` if it is the second.
 [(1, "a"), (0, "b")]
 ```
 
-[Source of `zipLongest`](../../stdlib/list.mdk#L1636)
+[Source of `zipLongest`](../../stdlib/list.mdk#L1642)
 
 ### `zip3`
 
@@ -1653,7 +1659,7 @@ The result is as long as the shortest input.
 [(1, 3, 5), (2, 4, 6)]
 ```
 
-[Source of `zip3`](../../stdlib/list.mdk#L1653)
+[Source of `zip3`](../../stdlib/list.mdk#L1659)
 
 ### `zipWith`
 
@@ -1672,7 +1678,7 @@ of different lengths instead. `zip` is `zipWith` with a pairing function.
 [11, 22, 33]
 ```
 
-[Source of `zipWith`](../../stdlib/list.mdk#L1670)
+[Source of `zipWith`](../../stdlib/list.mdk#L1676)
 
 ### `zipExact`
 
@@ -1693,7 +1699,7 @@ Some [(1, "a"), (2, "b")]
 None
 ```
 
-[Source of `zipExact`](../../stdlib/list.mdk#L1686)
+[Source of `zipExact`](../../stdlib/list.mdk#L1692)
 
 ### `zipWithExact`
 
@@ -1717,7 +1723,7 @@ Some [11, 22]
 None
 ```
 
-[Source of `zipWithExact`](../../stdlib/list.mdk#L1700)
+[Source of `zipWithExact`](../../stdlib/list.mdk#L1706)
 
 ### `zip4`
 
@@ -1734,7 +1740,7 @@ The result is as long as the shortest input.
 [(1, 3, 5, 7), (2, 4, 6, 8)]
 ```
 
-[Source of `zip4`](../../stdlib/list.mdk#L1711)
+[Source of `zip4`](../../stdlib/list.mdk#L1717)
 
 ### `zipWith3`
 
@@ -1752,7 +1758,7 @@ The result is as long as the shortest input.
 [111, 222]
 ```
 
-[Source of `zipWith3`](../../stdlib/list.mdk#L1728)
+[Source of `zipWith3`](../../stdlib/list.mdk#L1734)
 
 ### `unzip`
 
@@ -1767,7 +1773,7 @@ A list of pairs separated into a pair of lists. The inverse of `zip`.
 ([1, 3], [2, 4])
 ```
 
-[Source of `unzip`](../../stdlib/list.mdk#L1742)
+[Source of `unzip`](../../stdlib/list.mdk#L1748)
 
 ### `unzip3`
 
@@ -1782,7 +1788,7 @@ A list of triples separated into three lists. The inverse of `zip3`.
 ([1, 4], [2, 5], [3, 6])
 ```
 
-[Source of `unzip3`](../../stdlib/list.mdk#L1754)
+[Source of `unzip3`](../../stdlib/list.mdk#L1760)
 
 ## Re-exports
 
@@ -1799,7 +1805,9 @@ Types: [`Option`](core.md#option)
 The prelude's own, exported here as well so that `List.filter` and
 `List.filterMap` can be written after `import list`.
 
-[Source of `Filterable`](../../stdlib/list.mdk#L19)
+Implemented by: `Array`, `List`, [`Map`](map.md#map-1)
+
+[Source of `Filterable`](../../stdlib/list.mdk#L22)
 
 ### `filter`
 
@@ -1812,7 +1820,7 @@ Types: [`Filterable`](#filterable)
 The prelude's own, exported here as well so that `List.filter` and
 `List.filterMap` can be written after `import list`.
 
-[Source of `filter`](../../stdlib/list.mdk#L19)
+[Source of `filter`](../../stdlib/list.mdk#L22)
 
 ### `filterMap`
 
@@ -1825,7 +1833,7 @@ Types: [`Filterable`](#filterable), [`Option`](core.md#option)
 The prelude's own, exported here as well so that `List.filter` and
 `List.filterMap` can be written after `import list`.
 
-[Source of `filterMap`](../../stdlib/list.mdk#L19)
+[Source of `filterMap`](../../stdlib/list.mdk#L22)
 
 ## Instances
 
@@ -1843,7 +1851,7 @@ Lists compare lexicographically: element by element, with a proper
 prefix sorting before any list that extends it (`[1] < [1, 2]`,
 `[] < [0]`).
 
-[Source of `Ord (List a)`](../../stdlib/core.mdk#L308)
+[Source of `Ord (List a)`](../../stdlib/core.mdk#L311)
 
 ### `Index (List a) Int a`
 
@@ -1859,7 +1867,7 @@ Panics with an index error when `i` is out of range; `list.get` is the
 `Option`-returning form. Lists are immutable, so there is no `IndexMut`
 instance.
 
-[Source of `Index (List a) Int a`](../../stdlib/core.mdk#L1664)
+[Source of `Index (List a) Int a`](../../stdlib/core.mdk#L1661)
 
 ### `Slice (List a)`
 
@@ -1879,7 +1887,7 @@ Panics with a slice error when the range runs outside the list;
 [20, 30]
 ```
 
-[Source of `Slice (List a)`](../../stdlib/core.mdk#L1738)
+[Source of `Slice (List a)`](../../stdlib/core.mdk#L1735)
 
 ### `Filterable List`
 
@@ -1896,7 +1904,7 @@ Types: [`Filterable`](#filterable)
 [3, 4]
 ```
 
-[Source of `Filterable List`](../../stdlib/core.mdk#L2039)
+[Source of `Filterable List`](../../stdlib/core.mdk#L2036)
 
 ### `Arbitrary (List a)`
 
@@ -1908,5 +1916,5 @@ Types: [`Arbitrary`](core.md#arbitrary)
 
 A random list of up to ten elements drawn from the element's instance.
 
-[Source of `Arbitrary (List a)`](../../stdlib/core.mdk#L2435)
+[Source of `Arbitrary (List a)`](../../stdlib/core.mdk#L2432)
 

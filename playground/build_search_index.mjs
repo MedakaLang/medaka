@@ -18,7 +18,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 
 import { decodeEntities } from './render_docs.mjs';
 import { ANSWERS } from './search_answers.mjs';
-import { phraseKey, prepare, wordsOf } from './search_rank.mjs';
+import { messageWords, phraseKey, prepare, wordsOf } from './search_rank.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_LINE = 150;
@@ -61,7 +61,33 @@ const oneLine = (signature) => cut(signature.replace(/\s*--.*$/gm, '').replace(/
 const constructors = (e) => (e.kind !== 'type' || !e.signature.startsWith('data') ? []
   : [...e.signature.matchAll(/(?:^|\n)\s*[=|] ([A-Z]\w*)/g)].map((m) => m[1]).filter((c) => c !== e.name));
 
+// The wording of each diagnostic code, read from the compiler's expected output, so
+// that a pasted message finds its code. Up to three wordings a code, each cut at the
+// advice that follows a `;`.
+export function messages(root = REPO_ROOT) {
+  const found = new Map();   // code → Set of wordings
+  const add = (code, message) => {
+    const words = messageWords(message.split('\n')[0].split(';')[0]).join(' ');
+    if (!found.has(code)) found.set(code, new Set());
+    if (words.includes(' ') && found.get(code).size < 3) found.get(code).add(words);
+  };
+  for (const dir of ['check_json_fixtures', 'target_fixtures']) {
+    const at = join(root, 'test', dir);
+    for (const file of readdirSync(at).filter((f) => f.endsWith('.golden')).sort()) {
+      const text = readFileSync(join(at, file), 'utf8');
+      for (const line of text.split('\n')) {
+        const plain = line.match(/^(?:error|warning): \S+?:\d+:\d+: (.*) \[([A-Z]-[A-Z0-9-]+)\]$/);
+        if (plain) add(plain[2], plain[1]);
+        if (!line.startsWith('{"files"')) continue;
+        for (const f of JSON.parse(line).files) for (const d of f.diagnostics) add(d.code, d.message);
+      }
+    }
+  }
+  return new Map([...found].map(([code, set]) => [code, [...set].join('|')]));
+}
+
 export function buildIndex(site, inventory, answerRows = ANSWERS) {
+  const said = messages();
   const html = (path) => readFileSync(join(site, `${path}.html`), 'utf8');
   const hiddenPage = (text) => /<meta name="robots" content="noindex">/.test(text);
 
@@ -88,7 +114,8 @@ export function buildIndex(site, inventory, answerRows = ANSWERS) {
     if (!existsSync(join(site, section))) continue;
     for (const file of readdirSync(join(site, section)).filter((f) => f.endsWith('.html')).sort()) {
       const name = file.replace(/\.html$/, '');
-      if (section === 'stdlib' && (name === 'index' || moduleNames.includes(name))) continue;
+      // The names page repeats the names and modules that are entries already.
+      if (section === 'stdlib' && (name === 'index' || name === 'all-names' || moduleNames.includes(name))) continue;
       const path = `${section}/${name}`;
       const text = html(path);
       if (hiddenPage(text)) continue;
@@ -99,7 +126,8 @@ export function buildIndex(site, inventory, answerRows = ANSWERS) {
       // The codes and rules of a reference page are entries of their own kind.
       const split = own && own !== 'syntax' ? pages.push([path, read[0].title, kind(own), level]) - 1 : at;
       read.forEach((s, i) => sections.push([i > 0 && /^[\w.]+(?:-[\w.]+)+$/.test(s.title) ? split : at,
-        s.title, i === 0 ? '' : s.id, s.line, otherWords(s.text, `${s.title} ${s.line}`)]));
+        s.title, i === 0 ? '' : s.id, s.line, otherWords(s.text, `${s.title} ${s.line}`),
+        ...(own === 'error code' && said.get(s.title) ? [said.get(s.title)] : [])]));
     }
   }
 

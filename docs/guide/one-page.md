@@ -219,7 +219,8 @@ These do:
 
 - `list`: `sort reverse take drop zip head last unique`, and
   `sortOn : Ord b => (a -> <e> b) -> List a -> <e> List a`
-- `string`: `split join trim lines words contains startsWith endsWith replaceAll toUpper length`
+- `string`: `split join trim splitLines words contains startsWith endsWith replaceAll toUpper
+  length padLeft padRight`
 - `int`, `float`: `Int.parse`, `Float.parse` (each returns an `Option`)
 - `map`: `get insert entries fromList groupOn`
 - `io`: `eprintln`
@@ -229,6 +230,11 @@ These do:
   `String -> <FileRead> Result IoError (List String)`. The error type of all four is
   `IoError`, which you import from `io_error`. The error from `readFile` and `writeFile`
   is a `String`.
+- `time.date_time`: `parseRfc3339 now`
+- `async`: `concurrentAtMost timeout sleep liftIO`. Write the steps in a `defer` block,
+  which ends in `deferPure x`; `do` and `pure` do not work here. Lengths of time come from
+  `time.duration`, as in `sleep (millis 10)`. Type a helper as
+  `job : Int -> Async <Clock | e> String`: the `| e` lets `main` print as well.
 
 A file `shapes.mdk` is the module `shapes`. Other files can import the definitions it marks
 `export`, and a type with its constructors if it is a `public export data`.
@@ -373,8 +379,9 @@ exit 1
 
 ## Where to look things up
 
-- Library functions: the [library index](../stdlib/index.md) lists every name with its
-  type. The prelude is the [`core`](../stdlib/core.md) page.
+- Library functions: [names by module](../stdlib/all-names.md) lists every name with
+  its type. The names you can use with no import are on the
+  [`core`](../stdlib/core.md) and [`runtime`](../stdlib/runtime.md) pages.
 - Syntax: the [syntax reference](../spec/SYNTAX.md) has an example of each construct.
 - Common tasks: the table at the end of
   [Working with Data](06-working-with-data.md#how-do-i), and

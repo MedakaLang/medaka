@@ -14,6 +14,9 @@ and the standalone helpers for booleans, options, results, and functions.
 The container-specific operations live in their own modules (`list`,
 `array`, `map`, and so on).
 
+The guide's [interfaces chapter](../guide/05-interfaces.md) explains what an
+interface is and what `impl` and `=>` mean.
+
 ## Data types
 
 ### `Ordering`
@@ -29,7 +32,7 @@ The result of a three-way comparison, produced by `compare`.
 
 Instances: `Debug`, `Eq`, `Ord`, `Display`, `Hashable`, [`Bounded`](#bounded-ordering)
 
-[Source of `Ordering`](../../stdlib/core.mdk#L24)
+[Source of `Ordering`](../../stdlib/core.mdk#L27)
 
 ### `Option`
 
@@ -50,7 +53,7 @@ False
 
 Instances: `Eq`, [`Ord`](#ord-option-a), [`Semigroup`](#semigroup-option-a), `Monoid`, `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-option-a)
 
-[Source of `Option`](../../stdlib/core.mdk#L32)
+[Source of `Option`](../../stdlib/core.mdk#L35)
 
 ### `Result`
 
@@ -74,7 +77,7 @@ False
 
 Instances: `Eq`, [`Ord`](#ord-result-e-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Bimappable`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-result-e-a)
 
-[Source of `Result`](../../stdlib/core.mdk#L43)
+[Source of `Result`](../../stdlib/core.mdk#L46)
 
 ## Sockets
 
@@ -91,7 +94,7 @@ Only the runtime's externs produce one, so the index is what the extern
 that opened the socket was granted. The `net` module calls it a
 connection.
 
-[Source of `Socket`](../../stdlib/core.mdk#L53)
+[Source of `Socket`](../../stdlib/core.mdk#L56)
 
 ### `ListenSocket`
 
@@ -104,7 +107,7 @@ to. A socket it accepts carries the same authority.
 
 The `net` module calls it a listener.
 
-[Source of `ListenSocket`](../../stdlib/core.mdk#L59)
+[Source of `ListenSocket`](../../stdlib/core.mdk#L62)
 
 ## Equality and ordering
 
@@ -121,7 +124,9 @@ Equality.
 the primitive types is built in and does not go through this interface;
 the instances here are what let generic `Eq a =>` code work.
 
-[Source of `Eq`](../../stdlib/core.mdk#L68)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, [`Arch`](env.md#arch), [`ArgSpec`](args.md#argspec), [`Args`](args.md#args-1), [`Arity`](args.md#arity), `Array`, `Bool`, [`Bytes`](bytes.md#bytes-1), [`ChannelClosed`](async.channel.md#channelclosed), `Char`, [`Color`](term.style.md#color), [`Components`](time.date_time.md#components), [`ControlFlow`](core.md#controlflow), [`Date`](time.date.md#date), [`DateTime`](time.date_time.md#datetime), [`Deadline`](async.deadline.md#deadline), [`DecodeError`](json.decoder.md#decodeerror), [`DecodeProblem`](json.decoder.md#decodeproblem), [`Deque`](deque.md#deque-1), [`Down`](list.md#down), [`DrainResult`](process_async.md#drainresult), [`Duration`](time.duration.md#duration), [`Edit`](diff.md#edit), [`ExitStatus`](process.md#exitstatus), [`Expectation`](test.md#expectation), [`Family`](net.ip_addr.md#family), [`FileKind`](fs.md#filekind), [`FileStat`](fs.md#filestat), [`FlagSpec`](args.md#flagspec), `Float`, [`Generator`](random.generator.md#generator), [`Group`](regex.md#group), [`GroupChoice`](process.md#groupchoice), [`HashMap`](hash_map.md#hashmap), [`HashSet`](hash_set.md#hashset), [`Heap`](heap.md#heap-1), `I32`, `I64`, [`Instant`](time.instant.md#instant), `Int`, [`IoError`](io_error.md#ioerror), [`IpAddr`](net.ip_addr.md#ipaddr), [`IpPrefix`](net.ip_prefix.md#ipprefix), [`Json`](json.md#json-1), [`KeyedHeap`](keyed_heap.md#keyedheap), [`Kind`](io_error.md#kind), [`Level`](log.md#level), `List`, [`Map`](map.md#map-1), [`Match`](regex.md#match), [`Measurement`](benchmark.md#measurement), [`Member`](json.encoder.md#member), [`NonEmpty`](non_empty.md#nonempty), [`Offset`](time.offset.md#offset), [`Option`](core.md#option), [`Options`](benchmark.md#options), [`Ordering`](core.md#ordering), [`Os`](env.md#os), [`Outcome`](args.md#outcome), [`OutputStream`](process.md#outputstream), [`ParseError`](parser.md#parseerror), [`PathSegment`](json.decoder.md#pathsegment), [`PercentError`](percent.md#percenterror), [`PipeChoice`](process.md#pipechoice), [`ProcessError`](process.md#processerror), [`ProcessOperation`](process.md#processoperation), [`ProcessSignal`](process.md#processsignal), [`RField`](core.md#rfield), [`ReadResult`](process_async.md#readresult), [`Record`](log.md#record), [`RegexError`](regex.md#regexerror), [`Rep`](core.md#rep), [`Result`](core.md#result), [`RunEnd`](process.md#runend), [`RunOptions`](process.md#runoptions), [`RunResult`](process.md#runresult), [`Set`](set.md#set-1), [`Signal`](signal.md#signal-1), [`Size`](term.md#size), [`SocketAddr`](net.socket_addr.md#socketaddr), [`SpawnOptions`](process.md#spawnoptions), [`StopResult`](process_async.md#stopresult), `String`, [`Style`](term.style.md#style), [`TimeOfDay`](time.time_of_day.md#timeofday), [`Toml`](toml.md#toml-1), [`TomlValue`](toml.md#tomlvalue), [`Trailing`](args.md#trailing), `U16`, `U32`, `U64`, `U8`, `Unit`, [`Unknown`](args.md#unknown), [`Validation`](validation.md#validation-1), [`Vector`](vector.md#vector-1), [`Visibility`](args.md#visibility), [`WaitResult`](process_async.md#waitresult), [`Weekday`](time.date.md#weekday), [`WorkDir`](process.md#workdir), [`WriteResult`](process_async.md#writeresult)
+
+[Source of `Eq`](../../stdlib/core.mdk#L71)
 
 ### `neq`
 
@@ -134,7 +139,7 @@ Types: [`Eq`](#eq)
 
 The negation of `eq`.
 
-[Source of `neq`](../../stdlib/core.mdk#L72)
+[Source of `neq`](../../stdlib/core.mdk#L75)
 
 ### `Semigroup`
 
@@ -148,7 +153,9 @@ Types with an associative combining operation.
 `append` backs the `++` operator. It must be associative:
 `append a (append b c)` equals `append (append a b) c`.
 
-[Source of `Semigroup`](../../stdlib/core.mdk#L128)
+Implemented by: `Array`, [`Bytes`](bytes.md#bytes-1), [`Deque`](deque.md#deque-1), [`Duration`](time.duration.md#duration), [`Heap`](heap.md#heap-1), `List`, [`Map`](map.md#map-1), [`NonEmpty`](non_empty.md#nonempty), [`Option`](core.md#option), [`Seq`](seq.md#seq-1), [`Set`](set.md#set-1), `String`, [`Style`](term.style.md#style), [`Validation`](validation.md#validation-1)
+
+[Source of `Semigroup`](../../stdlib/core.mdk#L131)
 
 ### `Monoid`
 
@@ -162,7 +169,9 @@ A `Semigroup` with an identity element.
 `empty` must be a left and right identity for `append`:
 `append empty x` and `append x empty` both equal `x`.
 
-[Source of `Monoid`](../../stdlib/core.mdk#L141)
+Implemented by: `Array`, [`Bytes`](bytes.md#bytes-1), [`Deque`](deque.md#deque-1), [`Duration`](time.duration.md#duration), [`Heap`](heap.md#heap-1), `List`, [`Map`](map.md#map-1), [`Option`](core.md#option), [`Seq`](seq.md#seq-1), [`Set`](set.md#set-1), `String`, [`Style`](term.style.md#style)
+
+[Source of `Monoid`](../../stdlib/core.mdk#L144)
 
 ### `Ord`
 
@@ -185,7 +194,9 @@ Types with a total order.
 helpers `lt`, `gt`, `lte`, `gte`, `min`, and `max` default to definitions
 in terms of `compare`, and an instance may override them.
 
-[Source of `Ord`](../../stdlib/core.mdk#L155)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, `Array`, [`Bytes`](bytes.md#bytes-1), `Char`, [`ControlFlow`](core.md#controlflow), [`Date`](time.date.md#date), [`DateTime`](time.date_time.md#datetime), [`Deadline`](async.deadline.md#deadline), [`Down`](list.md#down), [`Duration`](time.duration.md#duration), [`Family`](net.ip_addr.md#family), `Float`, `I32`, `I64`, [`Instant`](time.instant.md#instant), `Int`, [`IpAddr`](net.ip_addr.md#ipaddr), [`IpPrefix`](net.ip_prefix.md#ipprefix), [`Level`](log.md#level), `List`, [`Map`](map.md#map-1), [`Offset`](time.offset.md#offset), [`Option`](core.md#option), [`Ordering`](core.md#ordering), [`Result`](core.md#result), [`Set`](set.md#set-1), [`Signal`](signal.md#signal-1), [`SocketAddr`](net.socket_addr.md#socketaddr), `String`, [`TimeOfDay`](time.time_of_day.md#timeofday), `U16`, `U32`, `U64`, `U8`, [`Vector`](vector.md#vector-1), [`Weekday`](time.date.md#weekday)
+
+[Source of `Ord`](../../stdlib/core.mdk#L158)
 
 ### `clamp`
 
@@ -207,7 +218,7 @@ Requires `lo <= hi`; otherwise the result is `lo`.
 10
 ```
 
-[Source of `clamp`](../../stdlib/core.mdk#L190)
+[Source of `clamp`](../../stdlib/core.mdk#L193)
 
 ## Rendering
 
@@ -226,7 +237,9 @@ and tuples use their literal syntax. `medaka test` compares a doctest's
 result against its expected text with `debug`. `Display` is the
 user-facing counterpart, which leaves strings unquoted.
 
-[Source of `Debug`](../../stdlib/core.mdk#L339)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, [`Arch`](env.md#arch), [`ArgSpec`](args.md#argspec), [`Args`](args.md#args-1), [`Arity`](args.md#arity), `Array`, `Bool`, [`Bytes`](bytes.md#bytes-1), [`ChannelClosed`](async.channel.md#channelclosed), `Char`, [`Color`](term.style.md#color), [`Components`](time.date_time.md#components), [`ControlFlow`](core.md#controlflow), [`Date`](time.date.md#date), [`DateTime`](time.date_time.md#datetime), [`Deadline`](async.deadline.md#deadline), [`DecodeError`](json.decoder.md#decodeerror), [`DecodeProblem`](json.decoder.md#decodeproblem), [`Deque`](deque.md#deque-1), [`Down`](list.md#down), [`DrainResult`](process_async.md#drainresult), [`Duration`](time.duration.md#duration), [`Edit`](diff.md#edit), [`ExitStatus`](process.md#exitstatus), [`Expectation`](test.md#expectation), [`Family`](net.ip_addr.md#family), [`FileKind`](fs.md#filekind), [`FileStat`](fs.md#filestat), [`FlagSpec`](args.md#flagspec), `Float`, [`Generator`](random.generator.md#generator), [`Group`](regex.md#group), [`GroupChoice`](process.md#groupchoice), [`HashMap`](hash_map.md#hashmap), [`HashSet`](hash_set.md#hashset), [`Heap`](heap.md#heap-1), `I32`, `I64`, [`Instant`](time.instant.md#instant), `Int`, [`IoError`](io_error.md#ioerror), [`IpAddr`](net.ip_addr.md#ipaddr), [`IpPrefix`](net.ip_prefix.md#ipprefix), [`Json`](json.md#json-1), [`KeyedHeap`](keyed_heap.md#keyedheap), [`Kind`](io_error.md#kind), [`LaunchProgress`](process.md#launchprogress), [`Level`](log.md#level), `List`, [`Map`](map.md#map-1), [`Match`](regex.md#match), [`Measurement`](benchmark.md#measurement), [`Member`](json.encoder.md#member), [`MutBytes`](mut_bytes.md#mutbytes), [`NonEmpty`](non_empty.md#nonempty), [`Offset`](time.offset.md#offset), [`Option`](core.md#option), [`Options`](benchmark.md#options), [`Ordering`](core.md#ordering), [`Os`](env.md#os), [`Outcome`](args.md#outcome), [`OutputStream`](process.md#outputstream), [`ParseError`](parser.md#parseerror), [`PathSegment`](json.decoder.md#pathsegment), [`PercentError`](percent.md#percenterror), [`PipeChoice`](process.md#pipechoice), [`ProcessError`](process.md#processerror), [`ProcessOperation`](process.md#processoperation), [`ProcessSignal`](process.md#processsignal), [`RField`](core.md#rfield), [`ReadResult`](process_async.md#readresult), [`Record`](log.md#record), [`Regex`](regex.md#regex-1), [`RegexError`](regex.md#regexerror), [`Rep`](core.md#rep), [`Result`](core.md#result), [`RunEnd`](process.md#runend), [`RunOptions`](process.md#runoptions), [`RunResult`](process.md#runresult), [`Set`](set.md#set-1), [`Signal`](signal.md#signal-1), [`Size`](term.md#size), [`SocketAddr`](net.socket_addr.md#socketaddr), [`SpawnOptions`](process.md#spawnoptions), [`StartError`](process.md#starterror), [`StopResult`](process_async.md#stopresult), `String`, [`Style`](term.style.md#style), [`TimeOfDay`](time.time_of_day.md#timeofday), [`Toml`](toml.md#toml-1), [`TomlValue`](toml.md#tomlvalue), [`Trailing`](args.md#trailing), `U16`, `U32`, `U64`, `U8`, `Unit`, [`Unknown`](args.md#unknown), [`Validation`](validation.md#validation-1), [`Vector`](vector.md#vector-1), [`Visibility`](args.md#visibility), [`WaitResult`](process_async.md#waitresult), [`Weekday`](time.date.md#weekday), [`WorkDir`](process.md#workdir), [`WriteResult`](process_async.md#writeresult)
+
+[Source of `Debug`](../../stdlib/core.mdk#L342)
 
 ### `Display`
 
@@ -243,7 +256,9 @@ as they are, not quoted. For every other type it matches `debug`, and
 nested strings stay unquoted. `deriving (Display)` works like
 `deriving (Debug)`.
 
-[Source of `Display`](../../stdlib/core.mdk#L588)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, `Array`, `Bool`, `Char`, [`Date`](time.date.md#date), [`DateTime`](time.date_time.md#datetime), [`DecodeError`](json.decoder.md#decodeerror), [`Deque`](deque.md#deque-1), [`Duration`](time.duration.md#duration), `Float`, [`HashMap`](hash_map.md#hashmap), [`HashSet`](hash_set.md#hashset), [`Heap`](heap.md#heap-1), `I32`, `I64`, `Int`, [`IoError`](io_error.md#ioerror), [`IpAddr`](net.ip_addr.md#ipaddr), [`IpPrefix`](net.ip_prefix.md#ipprefix), [`Json`](json.md#json-1), [`KeyedHeap`](keyed_heap.md#keyedheap), [`Level`](log.md#level), `List`, [`Map`](map.md#map-1), [`Measurement`](benchmark.md#measurement), [`NonEmpty`](non_empty.md#nonempty), [`Offset`](time.offset.md#offset), [`Option`](core.md#option), [`Ordering`](core.md#ordering), [`ParseError`](parser.md#parseerror), [`ProcessError`](process.md#processerror), [`RegexError`](regex.md#regexerror), [`Result`](core.md#result), [`Set`](set.md#set-1), [`SocketAddr`](net.socket_addr.md#socketaddr), [`StartError`](process.md#starterror), `String`, [`TimeOfDay`](time.time_of_day.md#timeofday), [`Toml`](toml.md#toml-1), [`TomlValue`](toml.md#tomlvalue), `U16`, `U32`, `U64`, `U8`, `Unit`, [`Validation`](validation.md#validation-1), [`Vector`](vector.md#vector-1)
+
+[Source of `Display`](../../stdlib/core.mdk#L591)
 
 ### `derivedDisplayWrap`
 
@@ -255,7 +270,7 @@ derivedDisplayWrap s
 Parenthesizes a rendered field unless it is a single token. Exported for
 the code the compiler generates for `deriving (Display)`.
 
-[Source of `derivedDisplayWrap`](../../stdlib/core.mdk#L697)
+[Source of `derivedDisplayWrap`](../../stdlib/core.mdk#L700)
 
 ### `derivedDebugWrap`
 
@@ -268,7 +283,7 @@ Parenthesizes a rendered `Debug` field unless it is a single token, skipping
 string and char literals when it looks for the first top-level space.
 Exported for the code the compiler generates for `deriving (Debug)`.
 
-[Source of `derivedDebugWrap`](../../stdlib/core.mdk#L712)
+[Source of `derivedDebugWrap`](../../stdlib/core.mdk#L715)
 
 ## Hashing
 
@@ -287,7 +302,9 @@ unique, and may be negative. The compound instances (`Option`, `Result`,
 over the fields, so an array hashes the same as the list of its
 elements.
 
-[Source of `Hashable`](../../stdlib/core.mdk#L839)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, `Array`, `Bool`, [`Bytes`](bytes.md#bytes-1), `Char`, [`ControlFlow`](core.md#controlflow), `Float`, `I32`, `I64`, `Int`, [`IpAddr`](net.ip_addr.md#ipaddr), [`IpPrefix`](net.ip_prefix.md#ipprefix), `List`, [`Map`](map.md#map-1), [`Option`](core.md#option), [`Ordering`](core.md#ordering), [`Result`](core.md#result), [`Set`](set.md#set-1), [`SocketAddr`](net.socket_addr.md#socketaddr), `String`, `U16`, `U32`, `U64`, `U8`, `Unit`, [`Vector`](vector.md#vector-1)
+
+[Source of `Hashable`](../../stdlib/core.mdk#L842)
 
 ### `derivedHashStep`
 
@@ -299,7 +316,7 @@ derivedHashStep acc h
 One step of the hash fold, `acc * 33 + h`. Exported for the code the
 compiler generates for `deriving (Hashable)`.
 
-[Source of `derivedHashStep`](../../stdlib/core.mdk#L886)
+[Source of `derivedHashStep`](../../stdlib/core.mdk#L889)
 
 ## Output
 
@@ -325,7 +342,7 @@ main =
   println "\{6 * 7} items"
 ```
 
-[Source of `println`](../../stdlib/core.mdk#L948)
+[Source of `println`](../../stdlib/core.mdk#L951)
 
 ### `print`
 
@@ -338,7 +355,7 @@ Types: [`Display`](#display)
 
 Writes a value to standard output with no trailing newline. See `println`.
 
-[Source of `print`](../../stdlib/core.mdk#L953)
+[Source of `print`](../../stdlib/core.mdk#L956)
 
 ## Numbers
 
@@ -371,7 +388,9 @@ and `rem`. `div` truncates for `Int` and is true division for `Float`.
 1.5
 ```
 
-[Source of `Num`](../../stdlib/core.mdk#L970)
+Implemented by: `Float`, `I32`, `I64`, `Int`, `U16`, `U32`, `U64`, `U8`
+
+[Source of `Num`](../../stdlib/core.mdk#L973)
 
 ### `isEven`
 
@@ -389,7 +408,7 @@ True
 False
 ```
 
-[Source of `isEven`](../../stdlib/core.mdk#L1054)
+[Source of `isEven`](../../stdlib/core.mdk#L1057)
 
 ### `isOdd`
 
@@ -405,7 +424,7 @@ Whether `n` is not divisible by two.
 True
 ```
 
-[Source of `isOdd`](../../stdlib/core.mdk#L1062)
+[Source of `isOdd`](../../stdlib/core.mdk#L1065)
 
 ### `checkedAdd`
 
@@ -431,7 +450,7 @@ None
 None
 ```
 
-[Source of `checkedAdd`](../../stdlib/core.mdk#L1081)
+[Source of `checkedAdd`](../../stdlib/core.mdk#L1084)
 
 ### `checkedSub`
 
@@ -454,7 +473,7 @@ None
 None
 ```
 
-[Source of `checkedSub`](../../stdlib/core.mdk#L1098)
+[Source of `checkedSub`](../../stdlib/core.mdk#L1101)
 
 ### `checkedMul`
 
@@ -479,7 +498,7 @@ None
 Some (-4611686018427387903)
 ```
 
-[Source of `checkedMul`](../../stdlib/core.mdk#L1117)
+[Source of `checkedMul`](../../stdlib/core.mdk#L1120)
 
 ### `Bounded`
 
@@ -491,7 +510,9 @@ interface Bounded a
 
 Types with a smallest and a largest value.
 
-[Source of `Bounded`](../../stdlib/core.mdk#L1132)
+Implemented by: `Bool`, `Char`, `I32`, `I64`, `Int`, [`Ordering`](core.md#ordering), `U16`, `U32`, `U64`, `U8`
+
+[Source of `Bounded`](../../stdlib/core.mdk#L1135)
 
 ## Mapping and sequencing
 
@@ -507,7 +528,9 @@ Containers whose elements can be transformed in place.
 `map` must preserve the container's shape: `map identity` is the identity,
 and `map (g << f)` equals `map g << map f`.
 
-[Source of `Mappable`](../../stdlib/core.mdk#L1181)
+Implemented by: `Array`, [`BResult`](byte_parser.md#bresult), [`Deque`](deque.md#deque-1), [`KeyedHeap`](keyed_heap.md#keyedheap), `List`, [`Map`](map.md#map-1), [`NonEmpty`](non_empty.md#nonempty), [`Option`](core.md#option), [`Result`](core.md#result), [`Validation`](validation.md#validation-1)
+
+[Source of `Mappable`](../../stdlib/core.mdk#L1184)
 
 ### `mapConst`
 
@@ -527,7 +550,7 @@ Equivalent to `map (const b)`.
 Some 9
 ```
 
-[Source of `mapConst`](../../stdlib/core.mdk#L1204)
+[Source of `mapConst`](../../stdlib/core.mdk#L1207)
 
 ### `Applicative`
 
@@ -543,7 +566,9 @@ wrapped argument.
 `pure` wraps a value. `ap` applies a function inside one container to a
 value inside another. The instances follow the usual applicative laws.
 
-[Source of `Applicative`](../../stdlib/core.mdk#L1213)
+Implemented by: `List`, [`Option`](core.md#option), [`Result`](core.md#result), [`Validation`](validation.md#validation-1)
+
+[Source of `Applicative`](../../stdlib/core.mdk#L1216)
 
 ### `map2`
 
@@ -566,7 +591,7 @@ Some 7
 [11, 21, 12, 22]
 ```
 
-[Source of `map2`](../../stdlib/core.mdk#L1246)
+[Source of `map2`](../../stdlib/core.mdk#L1249)
 
 ### `map3`
 
@@ -585,7 +610,7 @@ Combines three wrapped values with a three-argument function. See
 Some 6
 ```
 
-[Source of `map3`](../../stdlib/core.mdk#L1258)
+[Source of `map3`](../../stdlib/core.mdk#L1261)
 
 ### `Thenable`
 
@@ -601,7 +626,9 @@ result of the last.
 notation desugars to. For `Option` and `Result`, a `None` or `Err` stops
 the sequence.
 
-[Source of `Thenable`](../../stdlib/core.mdk#L1271)
+Implemented by: `List`, [`Option`](core.md#option), [`Result`](core.md#result)
+
+[Source of `Thenable`](../../stdlib/core.mdk#L1274)
 
 ### `flatMap`
 
@@ -619,7 +646,7 @@ Types: [`Thenable`](#thenable)
 [1, 10, 2, 20]
 ```
 
-[Source of `flatMap`](../../stdlib/core.mdk#L1278)
+[Source of `flatMap`](../../stdlib/core.mdk#L1281)
 
 ### `flat`
 
@@ -637,7 +664,7 @@ Removes one level of nesting: `Some (Some 1)` becomes `Some 1`.
 [1, 2, 3]
 ```
 
-[Source of `flat`](../../stdlib/core.mdk#L1286)
+[Source of `flat`](../../stdlib/core.mdk#L1289)
 
 ### `when`
 
@@ -657,7 +684,7 @@ checkName strict name = do
   Ok name
 ```
 
-[Source of `when`](../../stdlib/core.mdk#L1298)
+[Source of `when`](../../stdlib/core.mdk#L1301)
 
 ### `unless`
 
@@ -670,7 +697,7 @@ Types: [`Thenable`](#thenable)
 
 Runs an action only when the condition does not hold.
 
-[Source of `unless`](../../stdlib/core.mdk#L1303)
+[Source of `unless`](../../stdlib/core.mdk#L1306)
 
 ### `DeferredMappable`
 
@@ -692,8 +719,7 @@ The method names differ from `map` and `andThen` so that each block form
 picks one family: a `defer` block desugars to `deferThen` and `deferPure`
 the way a `do` block desugars to `andThen` and `pure`.
 
-On an `async.Async`, a `deferMap` is a step of its own, and another task may
-run before it.
+Implemented by: [`Async`](async.md#async-1), [`ByteParserE`](byte_parser.md#byteparsere), [`DecoderE`](json.decoder.md#decodere), [`ParserE`](parser.md#parsere)
 
 [Source of `DeferredMappable`](../../stdlib/core.mdk#L1329)
 
@@ -710,6 +736,8 @@ Deferred containers with a pure injection and application.
 `deferPure` wraps a value and records no effect. `deferAp` applies a
 deferred function to a deferred argument.
 
+Implemented by: [`Async`](async.md#async-1), [`ByteParserE`](byte_parser.md#byteparsere), [`DecoderE`](json.decoder.md#decodere), [`ParserE`](parser.md#parsere)
+
 [Source of `DeferredApplicative`](../../stdlib/core.mdk#L1336)
 
 ### `DeferredThenable`
@@ -724,10 +752,9 @@ Deferred containers that can be sequenced.
 `deferThen ma f` records `f` to run on the value of `ma`. A `defer` block
 desugars to it.
 
-On an `async.Async`, each `deferThen` is a step of its own, and another task
-may run between `ma` and `f`.
+Implemented by: [`Async`](async.md#async-1), [`ByteParserE`](byte_parser.md#byteparsere), [`DecoderE`](json.decoder.md#decodere), [`ParserE`](parser.md#parsere)
 
-[Source of `DeferredThenable`](../../stdlib/core.mdk#L1347)
+[Source of `DeferredThenable`](../../stdlib/core.mdk#L1344)
 
 ### `deferFlatMap`
 
@@ -740,7 +767,7 @@ Types: [`DeferredThenable`](#deferredthenable)
 
 `deferThen` with arguments flipped.
 
-[Source of `deferFlatMap`](../../stdlib/core.mdk#L1351)
+[Source of `deferFlatMap`](../../stdlib/core.mdk#L1348)
 
 ### `deferWhen`
 
@@ -755,7 +782,7 @@ Types: [`DeferredApplicative`](#deferredapplicative)
 holds. `when` itself does not apply, since its type cannot describe an
 `Effect`-indexed container.
 
-[Source of `deferWhen`](../../stdlib/core.mdk#L1358)
+[Source of `deferWhen`](../../stdlib/core.mdk#L1355)
 
 ### `deferUnless`
 
@@ -768,7 +795,7 @@ Types: [`DeferredApplicative`](#deferredapplicative)
 
 `unless` for the deferred family: the opposite of `deferWhen`.
 
-[Source of `deferUnless`](../../stdlib/core.mdk#L1363)
+[Source of `deferUnless`](../../stdlib/core.mdk#L1360)
 
 ### `foldThen`
 
@@ -786,7 +813,7 @@ A left fold whose step is an action, run in order over the list.
 Some 6
 ```
 
-[Source of `foldThen`](../../stdlib/core.mdk#L1371)
+[Source of `foldThen`](../../stdlib/core.mdk#L1368)
 
 ### `repeatThen`
 
@@ -806,7 +833,7 @@ Runs an action `n` times and collects the results in order.
 Some [7, 7, 7]
 ```
 
-[Source of `repeatThen`](../../stdlib/core.mdk#L1382)
+[Source of `repeatThen`](../../stdlib/core.mdk#L1379)
 
 ### `filterThen`
 
@@ -824,7 +851,7 @@ Keeps the elements for which an action returns `True`, in order.
 Some [2, 3]
 ```
 
-[Source of `filterThen`](../../stdlib/core.mdk#L1392)
+[Source of `filterThen`](../../stdlib/core.mdk#L1389)
 
 ### `forEach`
 
@@ -842,7 +869,7 @@ Runs an action for each element in order, discarding the results.
 Some ()
 ```
 
-[Source of `forEach`](../../stdlib/core.mdk#L1405)
+[Source of `forEach`](../../stdlib/core.mdk#L1402)
 
 ### `each`
 
@@ -862,7 +889,7 @@ Calls a function on each element in order, for its effect.
 ()
 ```
 
-[Source of `each`](../../stdlib/core.mdk#L1416)
+[Source of `each`](../../stdlib/core.mdk#L1413)
 
 ### `runEach`
 
@@ -879,7 +906,7 @@ Runs each action in the list in order, discarding the results.
 Some ()
 ```
 
-[Source of `runEach`](../../stdlib/core.mdk#L1424)
+[Source of `runEach`](../../stdlib/core.mdk#L1421)
 
 ### `Alternative`
 
@@ -911,7 +938,9 @@ Some 2
 [1, 2, 3]
 ```
 
-[Source of `Alternative`](../../stdlib/core.mdk#L1468)
+Implemented by: `List`, [`Option`](core.md#option)
+
+[Source of `Alternative`](../../stdlib/core.mdk#L1465)
 
 ### `guard`
 
@@ -933,7 +962,7 @@ Some ()
 None
 ```
 
-[Source of `guard`](../../stdlib/core.mdk#L1501)
+[Source of `guard`](../../stdlib/core.mdk#L1498)
 
 ### `Bimappable`
 
@@ -958,7 +987,9 @@ Ok 10
 Err 6
 ```
 
-[Source of `Bimappable`](../../stdlib/core.mdk#L1517)
+Implemented by: `(a, b)`, [`Result`](core.md#result)
+
+[Source of `Bimappable`](../../stdlib/core.mdk#L1514)
 
 ## Containers
 
@@ -980,7 +1011,7 @@ onward, `Break` ends the fold with its payload as the final result.
 
 Instances: `Eq`, `Ord`, `Debug`, `Hashable`
 
-[Source of `ControlFlow`](../../stdlib/core.mdk#L1551)
+[Source of `ControlFlow`](../../stdlib/core.mdk#L1548)
 
 ### `Foldable`
 
@@ -1018,7 +1049,9 @@ leaving the remaining elements unvisited.
 3
 ```
 
-[Source of `Foldable`](../../stdlib/core.mdk#L1574)
+Implemented by: `Array`, [`Deque`](deque.md#deque-1), [`HashMap`](hash_map.md#hashmap), [`HashSet`](hash_set.md#hashset), [`Heap`](heap.md#heap-1), [`KeyedHeap`](keyed_heap.md#keyedheap), `List`, [`Map`](map.md#map-1), [`NonEmpty`](non_empty.md#nonempty), [`Option`](core.md#option), [`Result`](core.md#result), [`Seq`](seq.md#seq-1), [`Set`](set.md#set-1), [`Validation`](validation.md#validation-1), [`Vector`](vector.md#vector-1)
+
+[Source of `Foldable`](../../stdlib/core.mdk#L1571)
 
 ### `Filterable`
 
@@ -1037,7 +1070,9 @@ element. `filter` keeps the elements satisfying a predicate, and defaults
 to a definition in terms of `filterMap`. Not every `Mappable` container
 is `Filterable`: a fixed-shape container cannot shrink.
 
-[Source of `Filterable`](../../stdlib/core.mdk#L1601)
+Implemented by: `Array`, `List`, [`Map`](map.md#map-1)
+
+[Source of `Filterable`](../../stdlib/core.mdk#L1598)
 
 ### `FromEntries`
 
@@ -1054,7 +1089,9 @@ result type pinned to the named container. `c` is the container and `e`
 its entry type: `(k, v)` for a map, the element for a set. Each container
 module defines its own instance.
 
-[Source of `FromEntries`](../../stdlib/core.mdk#L1613)
+Implemented by: [`Map`](map.md#map-1), [`Set`](set.md#set-1)
+
+[Source of `FromEntries`](../../stdlib/core.mdk#L1610)
 
 ### `Index`
 
@@ -1068,7 +1105,9 @@ Containers that can be read at a key.
 `index c k` is the value at `k`; the `c[k]` syntax dispatches here. An
 instance panics with an index error when `k` is out of range or absent.
 
-[Source of `Index`](../../stdlib/core.mdk#L1620)
+Implemented by: `Array`, [`Bytes`](bytes.md#bytes-1), [`HashMap`](hash_map.md#hashmap), `List`, [`Map`](map.md#map-1), [`MutBytes`](mut_bytes.md#mutbytes), `String`, [`Vector`](vector.md#vector-1)
+
+[Source of `Index`](../../stdlib/core.mdk#L1617)
 
 ### `IndexMut`
 
@@ -1082,7 +1121,9 @@ Containers that can be written at a key.
 `setIndex c k v` writes `v` at `k` and returns the container, mutated in
 place where the container is mutable.
 
-[Source of `IndexMut`](../../stdlib/core.mdk#L1627)
+Implemented by: `Array`, [`Vector`](vector.md#vector-1)
+
+[Source of `IndexMut`](../../stdlib/core.mdk#L1624)
 
 ### `Slice`
 
@@ -1096,7 +1137,9 @@ Containers that can be sliced by a half-open index range.
 `slice c lo hi` is the sub-container over indices `[lo, hi)`. The
 `c.[lo..hi]` and `c.[lo..=hi]` syntax dispatches here.
 
-[Source of `Slice`](../../stdlib/core.mdk#L1696)
+Implemented by: `Array`, [`Bytes`](bytes.md#bytes-1), `List`, `String`
+
+[Source of `Slice`](../../stdlib/core.mdk#L1693)
 
 ### `sliceInclusiveEnd`
 
@@ -1108,7 +1151,7 @@ sliceInclusiveEnd hi
 The exclusive end of an inclusive slice `a.[lo..=hi]`. Exported for the
 code the compiler generates for that slice.
 
-[Source of `sliceInclusiveEnd`](../../stdlib/core.mdk#L1771)
+[Source of `sliceInclusiveEnd`](../../stdlib/core.mdk#L1768)
 
 ### `Traversable`
 
@@ -1135,7 +1178,9 @@ Some [1, 2, 3]
 Err 99
 ```
 
-[Source of `Traversable`](../../stdlib/core.mdk#L1857)
+Implemented by: `Array`, `List`, [`NonEmpty`](non_empty.md#nonempty), [`Option`](core.md#option), [`Result`](core.md#result), [`Validation`](validation.md#validation-1)
+
+[Source of `Traversable`](../../stdlib/core.mdk#L1854)
 
 ## Folding
 
@@ -1155,7 +1200,7 @@ Whether at least one element satisfies `f`.
 True
 ```
 
-[Source of `any`](../../stdlib/core.mdk#L1937)
+[Source of `any`](../../stdlib/core.mdk#L1934)
 
 ### `all`
 
@@ -1177,7 +1222,7 @@ True
 True
 ```
 
-[Source of `all`](../../stdlib/core.mdk#L1952)
+[Source of `all`](../../stdlib/core.mdk#L1949)
 
 ### `find`
 
@@ -1195,7 +1240,7 @@ The first element satisfying `f`, or `None`.
 Some 2
 ```
 
-[Source of `find`](../../stdlib/core.mdk#L1960)
+[Source of `find`](../../stdlib/core.mdk#L1957)
 
 ### `count`
 
@@ -1213,7 +1258,7 @@ The number of elements satisfying `f`.
 2
 ```
 
-[Source of `count`](../../stdlib/core.mdk#L1968)
+[Source of `count`](../../stdlib/core.mdk#L1965)
 
 ### `sum`
 
@@ -1231,7 +1276,7 @@ The sum of the elements. `0` for an empty container.
 6
 ```
 
-[Source of `sum`](../../stdlib/core.mdk#L1980)
+[Source of `sum`](../../stdlib/core.mdk#L1977)
 
 ### `product`
 
@@ -1249,7 +1294,7 @@ The product of the elements. `1` for an empty container.
 24
 ```
 
-[Source of `product`](../../stdlib/core.mdk#L1988)
+[Source of `product`](../../stdlib/core.mdk#L1985)
 
 ### `elem`
 
@@ -1267,7 +1312,7 @@ Whether the value occurs in the container.
 True
 ```
 
-[Source of `elem`](../../stdlib/core.mdk#L1996)
+[Source of `elem`](../../stdlib/core.mdk#L1993)
 
 ### `notElem`
 
@@ -1285,7 +1330,7 @@ Whether the value does not occur in the container.
 ["red", "fox"]
 ```
 
-[Source of `notElem`](../../stdlib/core.mdk#L2004)
+[Source of `notElem`](../../stdlib/core.mdk#L2001)
 
 ### `maximum`
 
@@ -1303,7 +1348,7 @@ The largest element, or `None` when the container is empty.
 Some 3
 ```
 
-[Source of `maximum`](../../stdlib/core.mdk#L2012)
+[Source of `maximum`](../../stdlib/core.mdk#L2009)
 
 ### `minimum`
 
@@ -1321,7 +1366,7 @@ The smallest element, or `None` when the container is empty.
 Some 1
 ```
 
-[Source of `minimum`](../../stdlib/core.mdk#L2026)
+[Source of `minimum`](../../stdlib/core.mdk#L2023)
 
 ## Booleans
 
@@ -1341,7 +1386,7 @@ size n
   | otherwise = "large"
 ```
 
-[Source of `otherwise`](../../stdlib/core.mdk#L2058)
+[Source of `otherwise`](../../stdlib/core.mdk#L2055)
 
 ### `not`
 
@@ -1351,7 +1396,7 @@ not : Bool -> Bool
 
 Logical negation.
 
-[Source of `not`](../../stdlib/core.mdk#L2063)
+[Source of `not`](../../stdlib/core.mdk#L2060)
 
 ### `and`
 
@@ -1364,7 +1409,7 @@ Logical and, with both arguments evaluated.
 The `&&` operator evaluates its right operand only when the left is
 `True`.
 
-[Source of `and`](../../stdlib/core.mdk#L2072)
+[Source of `and`](../../stdlib/core.mdk#L2069)
 
 ### `or`
 
@@ -1377,7 +1422,7 @@ Logical or, with both arguments evaluated.
 The `||` operator evaluates its right operand only when the left is
 `False`.
 
-[Source of `or`](../../stdlib/core.mdk#L2081)
+[Source of `or`](../../stdlib/core.mdk#L2078)
 
 ### `xor`
 
@@ -1388,7 +1433,7 @@ xor a b
 
 Exclusive or.
 
-[Source of `xor`](../../stdlib/core.mdk#L2087)
+[Source of `xor`](../../stdlib/core.mdk#L2084)
 
 ## Options
 
@@ -1402,7 +1447,7 @@ Types: [`Option`](#option)
 
 Whether the value is `Some`.
 
-[Source of `isSome`](../../stdlib/core.mdk#L2094)
+[Source of `isSome`](../../stdlib/core.mdk#L2091)
 
 ### `isNone`
 
@@ -1414,7 +1459,7 @@ Types: [`Option`](#option)
 
 Whether the value is `None`.
 
-[Source of `isNone`](../../stdlib/core.mdk#L2100)
+[Source of `isNone`](../../stdlib/core.mdk#L2097)
 
 ### `optionOr`
 
@@ -1434,7 +1479,7 @@ The value inside a `Some`, or the default for `None`.
 0
 ```
 
-[Source of `optionOr`](../../stdlib/core.mdk#L2111)
+[Source of `optionOr`](../../stdlib/core.mdk#L2108)
 
 ### `optionOrElse`
 
@@ -1457,7 +1502,7 @@ effectful.
 0
 ```
 
-[Source of `optionOrElse`](../../stdlib/core.mdk#L2125)
+[Source of `optionOrElse`](../../stdlib/core.mdk#L2122)
 
 ### `optionOrPanic`
 
@@ -1479,7 +1524,7 @@ is no form without `context`. `optionOr` recovers with a default instead.
 42
 ```
 
-[Source of `optionOrPanic`](../../stdlib/core.mdk#L2138)
+[Source of `optionOrPanic`](../../stdlib/core.mdk#L2135)
 
 ### `option`
 
@@ -1500,7 +1545,7 @@ Applies `f` to the value inside a `Some`, or returns the default for
 0
 ```
 
-[Source of `option`](../../stdlib/core.mdk#L2150)
+[Source of `option`](../../stdlib/core.mdk#L2147)
 
 ### `okOr`
 
@@ -1520,7 +1565,7 @@ Ok 1
 Err "missing"
 ```
 
-[Source of `okOr`](../../stdlib/core.mdk#L2161)
+[Source of `okOr`](../../stdlib/core.mdk#L2158)
 
 ### `toOption`
 
@@ -1539,7 +1584,7 @@ Some 1
 None
 ```
 
-[Source of `toOption`](../../stdlib/core.mdk#L2172)
+[Source of `toOption`](../../stdlib/core.mdk#L2169)
 
 ## Results
 
@@ -1553,7 +1598,7 @@ Types: [`Result`](#result)
 
 Whether the result is `Ok`.
 
-[Source of `isOk`](../../stdlib/core.mdk#L2180)
+[Source of `isOk`](../../stdlib/core.mdk#L2177)
 
 ### `isErr`
 
@@ -1565,7 +1610,7 @@ Types: [`Result`](#result)
 
 Whether the result is `Err`.
 
-[Source of `isErr`](../../stdlib/core.mdk#L2186)
+[Source of `isErr`](../../stdlib/core.mdk#L2183)
 
 ### `resultOr`
 
@@ -1585,7 +1630,7 @@ The value inside an `Ok`, or the default for `Err`.
 0
 ```
 
-[Source of `resultOr`](../../stdlib/core.mdk#L2197)
+[Source of `resultOr`](../../stdlib/core.mdk#L2194)
 
 ### `resultOrElse`
 
@@ -1608,7 +1653,7 @@ The fallback runs only for an `Err`.
 4
 ```
 
-[Source of `resultOrElse`](../../stdlib/core.mdk#L2211)
+[Source of `resultOrElse`](../../stdlib/core.mdk#L2208)
 
 ### `resultOrPanic`
 
@@ -1631,7 +1676,7 @@ recovers with a default instead.
 42
 ```
 
-[Source of `resultOrPanic`](../../stdlib/core.mdk#L2225)
+[Source of `resultOrPanic`](../../stdlib/core.mdk#L2222)
 
 ### `bestEffort`
 
@@ -1651,7 +1696,7 @@ the call site why. There is no form without it, and no `Option` twin.
 ()
 ```
 
-[Source of `bestEffort`](../../stdlib/core.mdk#L2237)
+[Source of `bestEffort`](../../stdlib/core.mdk#L2234)
 
 ### `result`
 
@@ -1672,7 +1717,7 @@ Applies `onErr` to the error of an `Err`, or `onOk` to the value of an
 7
 ```
 
-[Source of `result`](../../stdlib/core.mdk#L2248)
+[Source of `result`](../../stdlib/core.mdk#L2245)
 
 ### `mapErr`
 
@@ -1692,7 +1737,7 @@ Applies `f` to the error of an `Err`, leaving an `Ok` unchanged.
 Err "failed: boom"
 ```
 
-[Source of `mapErr`](../../stdlib/core.mdk#L2259)
+[Source of `mapErr`](../../stdlib/core.mdk#L2256)
 
 ## Functions
 
@@ -1710,7 +1755,7 @@ Its argument, unchanged.
 [1, 3]
 ```
 
-[Source of `identity`](../../stdlib/core.mdk#L2270)
+[Source of `identity`](../../stdlib/core.mdk#L2267)
 
 ### `fst`
 
@@ -1725,7 +1770,7 @@ The first component of a pair.
 1
 ```
 
-[Source of `fst`](../../stdlib/core.mdk#L2278)
+[Source of `fst`](../../stdlib/core.mdk#L2275)
 
 ### `snd`
 
@@ -1740,7 +1785,7 @@ The second component of a pair.
 True
 ```
 
-[Source of `snd`](../../stdlib/core.mdk#L2286)
+[Source of `snd`](../../stdlib/core.mdk#L2283)
 
 ### `const`
 
@@ -1756,7 +1801,7 @@ A function that ignores its argument and returns `x`.
 [0, 0, 0]
 ```
 
-[Source of `const`](../../stdlib/core.mdk#L2294)
+[Source of `const`](../../stdlib/core.mdk#L2291)
 
 ### `flip`
 
@@ -1772,7 +1817,7 @@ flip f b a
 9
 ```
 
-[Source of `flip`](../../stdlib/core.mdk#L2302)
+[Source of `flip`](../../stdlib/core.mdk#L2299)
 
 ### `on`
 
@@ -1790,7 +1835,7 @@ Applies `f` to the results of `g` on each argument.
 Lt
 ```
 
-[Source of `on`](../../stdlib/core.mdk#L2312)
+[Source of `on`](../../stdlib/core.mdk#L2309)
 
 ### `curry`
 
@@ -1807,7 +1852,7 @@ A function on a pair as a function of two arguments. The inverse of
 1
 ```
 
-[Source of `curry`](../../stdlib/core.mdk#L2321)
+[Source of `curry`](../../stdlib/core.mdk#L2318)
 
 ### `uncurry`
 
@@ -1824,7 +1869,7 @@ A function of two arguments as a function on a pair. The inverse of
 7
 ```
 
-[Source of `uncurry`](../../stdlib/core.mdk#L2330)
+[Source of `uncurry`](../../stdlib/core.mdk#L2327)
 
 ### `discard`
 
@@ -1844,7 +1889,7 @@ Use it to run a computation for its effect or structure alone.
 Some ()
 ```
 
-[Source of `discard`](../../stdlib/core.mdk#L2340)
+[Source of `discard`](../../stdlib/core.mdk#L2337)
 
 ### `compose`
 
@@ -1861,7 +1906,7 @@ Right-to-left composition: `compose g f` applies `f`, then `g`. The
 11
 ```
 
-[Source of `compose`](../../stdlib/core.mdk#L2349)
+[Source of `compose`](../../stdlib/core.mdk#L2346)
 
 ### `pipe`
 
@@ -1878,7 +1923,7 @@ operator.
 12
 ```
 
-[Source of `pipe`](../../stdlib/core.mdk#L2358)
+[Source of `pipe`](../../stdlib/core.mdk#L2355)
 
 ### `apply`
 
@@ -1889,7 +1934,7 @@ apply f a
 
 Function application as a function: `apply f x` is `f x`.
 
-[Source of `apply`](../../stdlib/core.mdk#L2363)
+[Source of `apply`](../../stdlib/core.mdk#L2360)
 
 ## Property testing
 
@@ -1921,7 +1966,9 @@ A failing example is shrunk with its instance's `shrink` when it was
 drawn through one, and by the test runner otherwise. An instance's draws
 come from the property's seed and leave the program's own draws alone.
 
-[Source of `Arbitrary`](../../stdlib/core.mdk#L2388)
+Implemented by: `(a, b)`, `(a, b, c)`, `(a, b, c, d)`, `(a, b, c, d, e)`, `Array`, `Bool`, `Char`, `Float`, `Int`, `List`, [`Option`](core.md#option), [`Result`](core.md#result), `String`
+
+[Source of `Arbitrary`](../../stdlib/core.mdk#L2385)
 
 ### `arbitraryString`
 
@@ -1931,7 +1978,7 @@ arbitraryString : Unit -> <Rand> String
 
 A random string of up to ten printable ASCII characters.
 
-[Source of `arbitraryString`](../../stdlib/core.mdk#L2409)
+[Source of `arbitraryString`](../../stdlib/core.mdk#L2406)
 
 ### `arbitraryList`
 
@@ -1942,7 +1989,7 @@ arbitraryList gen maxLen
 
 A random list of up to `maxLen` elements, each drawn with `gen`.
 
-[Source of `arbitraryList`](../../stdlib/core.mdk#L2422)
+[Source of `arbitraryList`](../../stdlib/core.mdk#L2419)
 
 ## Generic representation
 
@@ -1971,7 +2018,7 @@ that derives `Generic`.
 
 Instances: `Eq`, `Debug`
 
-[Source of `Rep`](../../stdlib/core.mdk#L2513)
+[Source of `Rep`](../../stdlib/core.mdk#L2510)
 
 ### `RField`
 
@@ -1986,7 +2033,7 @@ A named field inside an `RRecord`.
 
 Instances: `Eq`, `Debug`
 
-[Source of `RField`](../../stdlib/core.mdk#L2525)
+[Source of `RField`](../../stdlib/core.mdk#L2522)
 
 ### `Generic`
 
@@ -2003,7 +2050,9 @@ Types with a structural representation.
 `toRep` is generated by `deriving (Generic)`. `fromRep` is not yet
 implemented and panics when called.
 
-[Source of `Generic`](../../stdlib/core.mdk#L2534)
+Implemented by: `Bool`, `Char`, `Float`, `Int`, `String`, `Unit`
+
+[Source of `Generic`](../../stdlib/core.mdk#L2531)
 
 ## Processes
 
@@ -2019,7 +2068,7 @@ it runs.
 Only the runtime produces one, through `process.start` and its siblings.
 The `process` module holds the operations on it.
 
-[Source of `Process`](../../stdlib/core.mdk#L2749)
+[Source of `Process`](../../stdlib/core.mdk#L2746)
 
 ### `LaunchTicket`
 
@@ -2033,7 +2082,7 @@ still being started, or still being cleaned up after a failed start.
 `process.submit` answers one, and `process.checkStart` and
 `process.abortStart` settle it.
 
-[Source of `LaunchTicket`](../../stdlib/core.mdk#L2756)
+[Source of `LaunchTicket`](../../stdlib/core.mdk#L2753)
 
 ## File reads
 
@@ -2049,7 +2098,7 @@ the authority of the path it reads. `a` is what it reads, a `String` or a
 
 Only the runtime produces one, through the read-start primitives.
 
-[Source of `FileReadJob`](../../stdlib/core.mdk#L2765)
+[Source of `FileReadJob`](../../stdlib/core.mdk#L2762)
 
 ## Bytecode
 
@@ -2062,7 +2111,7 @@ extern data VmProgram
 A bytecode program the runtime has loaded. The compiler's own tools use
 it; nothing in the standard library produces one.
 
-[Source of `VmProgram`](../../stdlib/core.mdk#L2772)
+[Source of `VmProgram`](../../stdlib/core.mdk#L2769)
 
 ### `VmSession`
 
@@ -2072,7 +2121,7 @@ extern data VmSession
 
 A compiler-owned session whose compiled inputs can share values.
 
-[Source of `VmSession`](../../stdlib/core.mdk#L2775)
+[Source of `VmSession`](../../stdlib/core.mdk#L2772)
 
 ### `VmValue`
 
@@ -2082,7 +2131,7 @@ extern data VmValue
 
 A value retained from one checked bytecode input.
 
-[Source of `VmValue`](../../stdlib/core.mdk#L2778)
+[Source of `VmValue`](../../stdlib/core.mdk#L2775)
 
 ## Instances
 
@@ -2104,7 +2153,7 @@ Types: [`Ord`](#ord), [`Option`](#option)
 
 `None` sorts before every `Some`; two `Some`s compare by their contents.
 
-[Source of `Ord (Option a)`](../../stdlib/core.mdk#L317)
+[Source of `Ord (Option a)`](../../stdlib/core.mdk#L320)
 
 ### `Ord (Result e a)`
 
@@ -2116,7 +2165,7 @@ Types: [`Ord`](#ord), [`Result`](#result)
 
 `Err` sorts before `Ok`; like constructors compare by their payloads.
 
-[Source of `Ord (Result e a)`](../../stdlib/core.mdk#L324)
+[Source of `Ord (Result e a)`](../../stdlib/core.mdk#L327)
 
 ### `Semigroup (Option a)`
 
@@ -2128,7 +2177,7 @@ Types: [`Semigroup`](#semigroup), [`Option`](#option)
 
 Lifts `append` over `Some`; `None` is the identity on either side.
 
-[Source of `Semigroup (Option a)`](../../stdlib/core.mdk#L550)
+[Source of `Semigroup (Option a)`](../../stdlib/core.mdk#L553)
 
 ### `Bounded Bool`
 
@@ -2147,7 +2196,7 @@ False
 True
 ```
 
-[Source of `Bounded Bool`](../../stdlib/core.mdk#L1161)
+[Source of `Bounded Bool`](../../stdlib/core.mdk#L1164)
 
 ### `Bounded Ordering`
 
@@ -2166,7 +2215,7 @@ Lt
 Gt
 ```
 
-[Source of `Bounded Ordering`](../../stdlib/core.mdk#L1171)
+[Source of `Bounded Ordering`](../../stdlib/core.mdk#L1174)
 
 ### `Bimappable __tuple2__`
 
@@ -2185,7 +2234,7 @@ Pairs map each field independently.
 (4, 4)
 ```
 
-[Source of `Bimappable __tuple2__`](../../stdlib/core.mdk#L1534)
+[Source of `Bimappable __tuple2__`](../../stdlib/core.mdk#L1531)
 
 ### `Arbitrary (Option a)`
 
@@ -2197,7 +2246,7 @@ Types: [`Arbitrary`](#arbitrary), [`Option`](#option)
 
 Half the draws are `None`. A `Some` shrinks to `None`.
 
-[Source of `Arbitrary (Option a)`](../../stdlib/core.mdk#L2439)
+[Source of `Arbitrary (Option a)`](../../stdlib/core.mdk#L2436)
 
 ### `Arbitrary (Result e a)`
 
@@ -2209,7 +2258,7 @@ Types: [`Arbitrary`](#arbitrary), [`Result`](#result)
 
 Half the draws are `Err`.
 
-[Source of `Arbitrary (Result e a)`](../../stdlib/core.mdk#L2445)
+[Source of `Arbitrary (Result e a)`](../../stdlib/core.mdk#L2442)
 
 ### `Arbitrary (a, b)`
 
@@ -2222,5 +2271,5 @@ Types: [`Arbitrary`](#arbitrary)
 Components are drawn left to right. Shrinks one component at a time,
 leftmost first.
 
-[Source of `Arbitrary (a, b)`](../../stdlib/core.mdk#L2453)
+[Source of `Arbitrary (a, b)`](../../stdlib/core.mdk#L2450)
 

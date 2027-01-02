@@ -1,5 +1,5 @@
 # META
-source_lines=1941
+source_lines=1947
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on lists: sorting, searching, splitting, grouping and zipping.
@@ -12,7 +12,10 @@ stages=DESUGAR,MARK
    The generic container operations (`map`, `filter`, `fold`, `length`, `elem`,
    `sum`, `maximum`, `any`, `all`, and the rest of the `Foldable` and
    `Traversable` interfaces) are defined in the prelude and work on lists
-   without an import. This module holds what is specific to lists. -}
+   without an import. This module holds what is specific to lists.
+
+   To choose between a list and an array, see the guide's section on
+   [lists, arrays and vectors](../guide/06-working-with-data.md#list-array-and-vector). -}
 
 import core.{Ordering(..), Ord, Debug, Option, Result}
 
@@ -1504,6 +1507,9 @@ delete x xs = deleteBy (==) x xs
 
 {- | The list split into runs of adjacent elements that `same` considers
    equivalent.
+
+   To collect the elements that share a key, wherever they are in the list, use
+   [`map.groupOn`](map.md#groupon).
 
    > groupBy (x y => x == y) [1, 1, 2, 3, 3, 3]
    [[1, 1], [2], [3, 3, 3]] -}
