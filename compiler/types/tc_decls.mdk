@@ -49,8 +49,8 @@ import types.tc_class_env.{
 import types.tc_decl_envs.{
   ClassEnv(..), AliasTable, OverlayHit(..), AliasDecl(..), BuiltinClass(..),
   BuiltinClasses(..), DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..),
-  DeclEnvs(..), DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
-  SigVars(..), DeclEnvModule(..), RecordInfo(..)
+  DeclEnvs(..), DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityIndex,
+  PolarityTable, SigVars(..), DeclEnvModule(..), RecordInfo(..)
 }
 import types.tc_method_env.{methodEnvGo, methodSlotKey}
 import types.tc_decls_types.{
@@ -90,7 +90,7 @@ import types.tc_vars.{
   freshEffMap, freshEffvar, freshTvMap, refusedTvMap, freshVar, freshVars
 }
 import support.diag_codes.{DiagCode(..)}
-import types.invocation_basis.{setPolarityTable}
+import types.invocation_basis.{indexPolarities, setPolarityTable}
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
   plainBinder, unboundAuthvar
@@ -457,10 +457,10 @@ declEnvRowAtomsEntries gctx polarities cur m
   where
     entriesOf ds =
       if anyList hasEffectParam ds then
-        let before = optionOr [] (map fst (omLookup m.demId polarities))
+        let before = optionOr omEmpty (map snd (omLookup m.demId polarities))
         declEnvRowAtomEntries
           gctx
-          (declEnvPolarityEntriesFix before m.demDecls ++ before)
+          (indexPolarities (declEnvPolarityEntriesFix before m.demDecls) before)
           ds
       else
         []
@@ -485,7 +485,7 @@ isEffectKind _ = False
 -- alias has no per-run row either.  Adding one here would publish a
 -- cross-module entry with no single-file counterpart.
 declEnvRowAtomEntries : GraphCtx ->
-  List (TabKey, List Polarity) ->
+  PolarityIndex ->
   List Decl ->
   List (TabKey, List (Option (List Atom)))
 declEnvRowAtomEntries gctx tab ds0 = go ds0
@@ -1603,7 +1603,7 @@ registerVariants o env name params anns written binders =
     name
     (inferParamRowAtoms
       env.teDyn.dcModule.mcGraph
-      env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
+      env.teDyn.dcModule.mcCells.dataParamPolarityIdxRef.value
       params
       anns
       variants)
@@ -1718,7 +1718,7 @@ recordParamRowAtoms mctx o name atomss =
 -- `Demand e` performs `e`.  A declaration that writes no constructor (an `extern data`)
 -- says nothing of its values, so it guarantees nothing and may perform every parameter.
 inferParamRowAtoms : GraphCtx ->
-  List (TabKey, List Polarity) ->
+  PolarityIndex ->
   List String ->
   List (Option KindAnn) ->
   List Variant ->

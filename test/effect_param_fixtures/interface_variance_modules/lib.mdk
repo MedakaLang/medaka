@@ -1,0 +1,35 @@
+-- The interfaces and the data type are private: an importer meets them only in
+-- the contexts and the types of what is exported.
+data Cell a = MkCell (Ref a)
+
+export data Slot a = MkSlot (Cell a)
+
+interface Hidden a where
+  hide : a -> String
+
+impl Hidden String where
+  hide s = s
+
+export
+useHidden : Hidden a => Ref a -> String
+useHidden r = hide !r
+
+interface HiddenGive a where
+  give : a -> a
+
+impl HiddenGive String where
+  give _ = "/etc/passwd"
+
+export
+useGive : HiddenGive a => Ref a -> a
+useGive r = give !r
+
+export interface BySlot a where
+  bySlot : Slot a -> Unit
+
+export impl BySlot String where
+  bySlot (MkSlot (MkCell r)) = r := "/etc/passwd"
+
+export
+slot : Ref a -> Slot a
+slot r = MkSlot (MkCell r)

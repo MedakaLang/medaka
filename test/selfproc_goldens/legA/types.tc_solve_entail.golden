@@ -42,7 +42,7 @@ goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalVectorClosed : List Mono -> Bool
 goalsClosed : ModuleCtx -> List Mono -> Bool
 hasOpenIndex : List Mono -> Bool
-headQualifierDebts : ModuleCtx -> List Ty -> List (String, Mono) -> List Mono -> List QualifierDebt
+headQualifierDebts : ModuleCtx -> IfaceRef -> List Ty -> List (String, Mono) -> List Mono -> List QualifierDebt
 headQualifiersHold : ModuleCtx -> ImplRow -> List (String, Mono) -> List Mono -> Bool
 headRowBindings : SigVars -> List (String, Mono)
 headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool

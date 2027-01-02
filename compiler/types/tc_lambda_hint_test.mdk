@@ -71,10 +71,21 @@ test "an effect leak at a use of the parameter says why" = hinted
     ++ [
       "o1 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
       "o1 ps = each (p =>",
-      "  println \"reading \\{p}\"",
+      "  println (debug (p < \"b\"))",
       "  println (debug (readFile p))) ps",
     ])
   [(9, True)]
+
+test "a use through an interface that only takes the parameter in leaves its bound" =
+  hinted
+    (bounded
+      ++ [
+        "o2 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
+        "o2 ps = each (p =>",
+        "  println \"reading \\{p}\"",
+        "  println (debug (readFile p))) ps",
+      ])
+    []
 
 test "an authority refusal at a use of the parameter says why" = hinted
   (bounded

@@ -1,0 +1,23 @@
+-- EFFECTS §6.9: the same with a superinterface whose method gives the parameter back.
+interface Tag a where
+  tag : a -> a
+
+interface Shown a requires Tag a where
+  shown : a -> String
+
+impl Tag String where
+  tag _ = "B"
+
+impl Shown String where
+  shown s = s
+
+name : Ref (String @Env "A")
+name = Ref "A"
+
+use : Shown a => Ref a -> a
+use r = tag !r
+
+go : Unit -> <Env "A"> Option String
+go _ = getEnv (use name)
+
+main = println (optionOr "unset" (go ()))

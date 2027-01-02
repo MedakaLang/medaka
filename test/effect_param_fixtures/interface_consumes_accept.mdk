@@ -1,0 +1,90 @@
+-- An instance at `String` serves a goal at `String @FileRead "cfg/*"` where the
+-- interface only takes its parameter in, and the cell keeps its bound.
+cell = Ref []
+
+cfg : String @FileRead "cfg/*"
+cfg = "cfg/a"
+
+store p = cell := p :: !cell
+
+show : Unit -> <Stdout> Unit
+show _ = each (s => println s) !cell
+
+held : Ref (String @FileRead "cfg/*")
+held = Ref "cfg/b"
+
+-- Through a superinterface, a list and a data type that takes its parameter in.
+data Sink a = MkSink (a -> Unit)
+
+interface Same a where
+  same : a -> a -> Bool
+
+interface Keyed a requires Same a where
+  key : List a -> Int
+  drain : (Sink a -> Unit) -> Unit
+
+impl Same String where
+  same x y = x == y
+
+impl Keyed String where
+  key xs = length xs
+  drain k = k (MkSink (_ => ()))
+
+keyed : Keyed a => Ref a -> Int
+keyed r = if same !r !r then key [!r] else 0
+
+atKeyed : Unit -> Int
+atKeyed _ = keyed held
+
+-- Through an instance's `requires`, at the head's variable.
+interface Shown a where
+  shown : a -> String
+
+impl Shown String where
+  shown s = s
+
+impl Shown (List a) requires Shown a where
+  shown xs = "\{length (map shown xs)}"
+
+many : Ref (List (String @FileRead "cfg/*"))
+many = Ref ["cfg/a", "cfg/b"]
+
+showing : Shown a => Ref a -> String
+showing r = shown !r
+
+atList : Unit -> String
+atList _ = showing many
+
+-- Each parameter by itself: the first is taken in, the second is given back.
+interface Conv a b where
+  conv : a -> b -> b
+
+impl Conv String Int where
+  conv _ n = n
+
+converting : Conv a b => Ref a -> b -> b
+converting r n = conv !r n
+
+atFirst : Unit -> Int
+atFirst _ = converting held 3
+
+-- An interface that only gives its parameter out, at a function that takes the
+-- bounded text in.
+interface Make a where
+  make : Unit -> a
+
+impl Make (String -> Unit) where
+  make _ = (_ => ())
+
+made : Ref (String @FileRead "cfg/*" -> Unit)
+made = Ref (_ => ())
+
+fill : Make a => Ref a -> Unit
+fill r = r := make ()
+
+atFunction : Unit -> Unit
+atFunction _ = fill made
+
+main =
+  store cfg
+  show ()
