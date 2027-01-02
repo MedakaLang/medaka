@@ -1,2 +1,2 @@
-import helper.{who}
+import src.helper.{who}
 main = println who

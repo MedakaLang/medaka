@@ -11,7 +11,7 @@
 
 import list.{filter}
 import path.{basename}
-import probe_support.{
+import test.probe_support.{
   Case(..), Mode(..), Probe(..), ensureDir, expectSignatures, gradeAll,
   oracleLine, requireTools, runStraceIn, withBuiltProbe
 }

@@ -12,7 +12,7 @@
    here. The two target rows pin refusals: `medaka run` and the wasm target
    call no foreign code. -}
 
-import probe_support.{
+import test.probe_support.{
   Case(..), Mode(..), buildProgram, gradeAll, gradeLines, okStdout, projectDir,
   requireTools, withBuilt
 }
