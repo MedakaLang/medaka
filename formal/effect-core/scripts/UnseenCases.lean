@@ -39,8 +39,10 @@ def dir (d : String) : ATm := .lit [.dir d.toList]
 
 structure Case where
   shape : String
-  /-- The directory of the signature's pattern. -/
-  under : String
+  /-- The directory of the signature's pattern, where it is `d/*`. -/
+  under : String := ""
+  /-- The signature's pattern. -/
+  sig : Pat := .dir under.toList
   text : String
   /-- The types of the parameters, and their names. -/
   takes : String
@@ -98,19 +100,80 @@ def twices : List Case :=
       { shape := "twice", under := d, text := s!"{v}/* then {w}/*", takes := s!"{at_ v} -> {at_ w}",
         args := "dir other", body := "dir ++ other", term := ATm.cat [] (dir v) (dir w) }
 
+/-- A path pattern as a signature writes it. -/
+def spelled : Pat → String
+  | .dir d => String.ofList d ++ "/*"
+  | .stem d st => String.ofList d ++ "/" ++ String.ofList st ++ "*"
+  | .exact s | .pre s | .file s => String.ofList s
+
+def stem (d st : String) : Pat := .stem d.toList st.toList
+def file (s : String) : Pat := .file s.toList
+def under (d : String) : Pat := .dir d.toList
+
+def values : List Pat :=
+  [stem "a" "a", stem "." "a", stem ".." "a", stem "a" ".", stem "a/.." "a", stem "" "a",
+   file "a", file "a/a", file "a/", file "./a", file "a//a/.", file "..", file "a/..", file ".", file "/",
+   file "/a", file "../a", file "..a"]
+
+def bounds : List Pat :=
+  [stem "a" "a", stem "." "a", stem "." ".", stem ".." "a", stem "" "a", stem "a/.." "a", under "a", under ".",
+   under "..", under "a/..", under "",
+   file "a", file "a/a", file "./a/", file "..", file "a/..", file "/a", file "."]
+
+def typed (shape : String) (b : Pat) (text takes args body : String) (term : ATm) : Case :=
+  { shape, sig := b, text, takes, args, body, term }
+
+/-- Texts seen whole, and texts a name follows, under stems and exact paths. -/
+def bounded (n : Nat) : List Case :=
+  bounds.flatMap fun b => (texts n).flatMap fun t =>
+    [typed "seen" b t "Unit" "_" s!"\"{t}\"" (lit t),
+     typed "lead at" b t "String" "n" s!"\"{t}\" ++ n" (ATm.cat [] (lit t) ATm.top)]
+
+/-- A value at a stem or an exact path: as it is, before a text, before a text and a
+    name, and after a text. -/
+def valued (n : Nat) : List Case :=
+  values.flatMap fun v => bounds.flatMap fun b =>
+    let ty := s!"String @FileRead \"{spelled v}\""
+    let q : ATm := .lit [v]
+    typed "value" b (spelled v) ty "v" "v" q ::
+    (texts n).flatMap fun t =>
+      [typed "value then" b s!"{spelled v} ++ {t}" ty "v" s!"v ++ \"{t}\"" (ATm.cat [] q (lit t)),
+       typed "value then name" b s!"{spelled v} ++ {t} ++" s!"{ty} -> String" "v n" s!"v ++ (\"{t}\" ++ n)"
+         (ATm.cat [] q (ATm.cat [] (lit t) ATm.top)),
+       typed "text then value" b s!"{t} ++ {spelled v}" ty "v" s!"\"{t}\" ++ v" (ATm.cat [] (lit t) q)]
+
+/-- Appends grouped to the left: a value at a pattern, then a text, then a name or a
+    text.  The compiler reads a run of appends as one, and the model is asked about the
+    run grouped to the right, as `Solve.regroup` gives it a program's. -/
+def grouped (n : Nat) : List Case :=
+  (texts n).flatMap fun t =>
+    (bounds.flatMap fun b =>
+      [stem "a" "a", under "a", under ".", under "", under "a/..", file "a", file "a/", file "/"].flatMap fun v =>
+        let ty := s!"String @FileRead \"{spelled v}\""
+        let run (q : ATm) : ATm := ATm.cat [] (.lit [v]) (ATm.cat [] (lit t) q)
+        [typed "(value, text), name" b s!"({spelled v} ++ {t}) ++" s!"{ty} -> String" "v n" s!"(v ++ \"{t}\") ++ n" (run ATm.top)] ++
+        (if t.length < n then ["a", "/a", ".", "./a", "..", "/"] else []).flatMap fun u =>
+          typed "(value, text), text" b s!"({spelled v} ++ {t}) ++ {u}" ty "v" s!"(v ++ \"{t}\") ++ \"{u}\"" (run (lit u)) ::
+          -- The compiler keeps a `..` it sees after an unseen name, which the model forgets.
+          if u == ".." then [] else
+          [typed "((value, text), name), text" b s!"(({spelled v} ++ {t}) ++) ++ {u}" s!"{ty} -> String" "v n"
+             s!"((v ++ \"{t}\") ++ n) ++ \"{u}\"" (run (ATm.cat [] ATm.top (lit u)))]) ++
+    (if Path.hasDots (Path.comps t.toList) then [] else bounds).map fun b =>
+      typed "(text, name), text" b s!"(a/ ++) ++ {t}" "String" "n" s!"(\"a/\" ++ n) ++ \"{t}\"" (ATm.cat [] (lit "a/") (ATm.cat [] ATm.top (lit t)))
+
 def main (args : List String) : IO Unit := do
   match args with
   | [out, n] =>
     let n := n.toNat!
     let cases := leads n ++ tails (n - 1) ++ belows (n - 1) ++ fronts (n - 1) ++ pasts (n - 1) ++
-      inners (n - 1) ++ twices
+      inners (n - 1) ++ twices ++ bounded (n - 1) ++ valued (n - 3) ++ grouped (n - 2)
     let mut src := #[]
     let mut tsv := #[]
     for (c, i) in cases.zipIdx do
-      let ok := ATm.le [] c.term (dir c.under)
-      tsv := tsv.push s!"{3 * i + 1}\t{if ok then 1 else 0}\t{c.shape}\t{c.under}/*\t={c.text}"
+      let ok := ATm.le [] c.term (.lit [c.sig])
+      tsv := tsv.push s!"{3 * i + 1}\t{if ok then 1 else 0}\t{c.shape}\t{spelled c.sig}\t={c.text}"
       src := src.push
-        s!"u{i} : {c.takes} -> <FileRead \"{c.under}/*\"> Result String String\nu{i} {c.args} = readFile ({c.body})\n"
+        s!"u{i} : {c.takes} -> <FileRead \"{spelled c.sig}\"> Result String String\nu{i} {c.args} = readFile ({c.body})\n"
     IO.FS.writeFile (out ++ "/unseen.mdk") ("\n".intercalate src.toList ++ "\nmain = println 1\n")
     IO.FS.writeFile (out ++ "/unseen.tsv") ("\n".intercalate tsv.toList ++ "\n")
   | _ => throw (IO.userError "usage: UnseenCases <directory> <length>")

@@ -15,7 +15,8 @@
   goes to the checker, which alone says whether the function is accepted: a solution
   larger than it had to be, or a `let` past `dup`'s limits, can only lose an
   acceptance.  That term is the function's body up to the copies `dup` makes, which
-  are of values and so change no run.  `Gen.judge` runs each driver on these terms
+  are of values, and the grouping of a run of appends (`regroup`): neither changes a
+  run.  `Gen.judge` runs each driver on these terms
   as well as on the bodies printed, and `test/formal_agreement.sh` fails on a
   difference, and on a driver whose run leaves its row though the model accepts it
   and every function it can reach.
@@ -133,6 +134,28 @@ def dup : Tm → Tm
   | .ite c a b => .ite (dup c) (dup a) (dup b)
   | .read a => .read (dup a)
   | .print a => .print (dup a)
+  | t => t
+
+-- A run of appends.
+
+/-- `a ++ b` with a run of appends in `a` grouped to the right. -/
+def append : Tm → Tm → Tm
+  | .cat a b, c => .cat a (append b c)
+  | a, b => .cat a b
+
+/-- The term with each run of appends grouped to the right: `(a ++ b) ++ c` is
+    `a ++ (b ++ c)`.  The compiler reads a run as one however it is grouped, and the
+    checker each append by itself, from the authority of its two sides: it knows
+    that `dir ++ ("/" ++ name)` goes on past a `/`, and not that `(dir ++ "/") ++ name`
+    does. -/
+def regroup : Tm → Tm
+  | .lam t b => .lam t (regroup b)
+  | .app f a => .app (regroup f) (regroup a)
+  | .letE a b => .letE (regroup a) (regroup b)
+  | .cat a b => append (regroup a) (regroup b)
+  | .ite c a b => .ite (regroup c) (regroup a) (regroup b)
+  | .read a => .read (regroup a)
+  | .print a => .print (regroup a)
   | t => t
 
 -- A local function nothing uses.
@@ -339,7 +362,7 @@ def Sol.tm (s : Sol) : Tm → Tm
 def text : Pat → Str
   | .exact s => s
   | .pre s => s
-  | .dir _ => []
+  | .dir _ | .stem _ _ | .file _ => []
 
 /-- The longest text that begins both. -/
 def common : Str → Str → Str
@@ -400,7 +423,7 @@ def iterate (B : List Auth) (cs : List C) (wide : Bool) : Nat → Sol → Sol
     past the join (`widen`). -/
 def solve (S : List FunDef) (fd : FunDef) : FunDef :=
   let act : M Tm := do
-    let (b, tb, rb) ← gen S [fd.param] (dup fd.body)
+    let (b, tb, rb) ← gen S [fd.param] (dup (regroup fd.body))
     within true tb fd.res
     emit (.r rb fd.row)
     return b

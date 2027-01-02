@@ -154,13 +154,10 @@ theorem meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
         cases h
         exact ⟨fun v hv => sub_sound P hδ η hs v hv, fun v hv => hv⟩
       · split at h
-        · cases h
-          exact ⟨fun v hv => by
-                   obtain ⟨s, hs, hd⟩ := hv
-                   exact ⟨s, hs, (ATm.inter_sound hd).1⟩,
-                 fun v hv => by
-                   obtain ⟨s, hs, hd⟩ := hv
-                   exact ⟨s, hs, (ATm.inter_sound hd).2⟩⟩
+        · rename_i hs
+          cases h
+          simp only [Bool.and_eq_true] at hs
+          exact ⟨fun v hv => sub_sound P hδ η hs.1 v hv, fun v hv => sub_sound P hδ η hs.2 v hv⟩
         · cases h
 
 theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)

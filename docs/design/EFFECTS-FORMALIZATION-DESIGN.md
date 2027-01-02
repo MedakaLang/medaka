@@ -504,9 +504,27 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      holds `a`, and one followed by `./x` may close a `..`. A `..` the checker sees
      after a pattern of the text order is the whole domain too, which the model had
      missed: of 20,000 generated programs one changes its verdict, to the compiler's. The
-     README lists where the model still differs: how appends are grouped, a lengthened
-     name, which the runtime holds more tightly than the model, and two spellings of an
-     exact path.
+     README lists where the model still differs.
+   - Stems and exact paths are in (`EffectCore/Stem.lean`). A signature of the model
+     writes `d/st*` and an exact path, which holds every spelling of it, beside `d/*`,
+     and a value typed at any of the three keeps what the compiler keeps of it when
+     text is appended. One lemma carries the rules: what follows a text lengthens one
+     component of it or none, and leaves those before that one as they are. The
+     compiler and the model agree on 50,197 appends under such signatures. Four rules of
+     the model changed before it did.
+   - The generator writes paths: in one program in two the label is `FileRead` and the
+     signatures write the three patterns. In the first 48,000 programs the compiler
+     accepted three the model refused, none with a run that leaves its row, and each
+     changed the model or its judge. The compiler reads a run of appends as one
+     (`Solve.regroup`). The solver and the checker counted an authority's patterns
+     differently at the limit of `ATm.cat`, which now leaves out a pattern another one
+     covers. And an `if` between two functions that take callbacks of different effects
+     takes a callback within both their rows, for which the model had no type (`Ty.near`).
+     Then 48,000 from fresh seeds (4000000 to 6015999, 16,000 from each million), half of
+     each order: both accept 17,998,
+     both refuse 27,427, 16,330 have a run that leaves its row, and the compiler accepts
+     none of those and none the model refuses. Of the 24,000 with paths both accept 8,623,
+     and 8,216 have such a run.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used, and on 2,000 from fixed
    seeds for a pull request that reaches the compiler or the model (no required check).

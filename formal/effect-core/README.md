@@ -33,6 +33,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | File | Holds |
 |---|---|
 | `EffectCore/Path.lean` | A text read as a path: its components, whether the checker takes it to be within `d/*`, what the pattern and the runtime admit of it by its text, the place it names |
+| `EffectCore/Stem.lean` | Paths spelled in a directory by a name that begins with a stem, the spellings of one path, and what appending does to a path's components |
 | `EffectCore/Basic.lean` | Patterns of the text order and of the path order, authorities, authority terms, their order under bounds, the rule for `++`, what an exact path stands for where a pattern is asked |
 | `EffectCore/Syntax.lean` | Rows, types, explicit terms, top-level functions, the run with its trace |
 | `EffectCore/Typing.lean` | The typing rules, the checker `infer`, and `infer_sound` |
@@ -213,19 +214,35 @@ which are about the language with frames. That language has no interfaces, no da
 and no use of a generic function at a type, so for programs that use those the model says
 nothing of where a path leads.
 
-What a path pattern holds to the checker, each rule proved for `Path.led`:
+A signature on a file label writes three patterns. `d/*` is `Pat.dir` and is read as above.
+`d/st*` is `Pat.stem`: a path spelled under `d` whose next component begins with `st`
+(`Path.ledStem`). An exact path is `Pat.file`, and holds every spelling of it: `a`, `./a` and
+`a/` are one path (`Path.same`). A text the checker sees in a body stays a text
+(`Pat.exact`, and `Pat.pre` for one it sees the beginning of), whatever the label.
+
+What a path pattern holds to the checker, each rule proved for these meanings:
 
 - An exact text is within `d/*` when `Path.within` says so, and a pattern `d'/*` when
   the components of `d'` begin with those of `d` and no `..` follows them (`Path.under`,
   `Path.under_admits`).
 - A text pattern is within `d/*` when the directory it is spelled in is: `data/x*` is
   within `data/*`, and `data/..*` is not, since what follows may close the `..`.
-- A text within `d/*`, followed by a text that the checker sees to begin with `/`, is
-  within `d/*`. Followed by any other text it is within the pattern of the directory that
-  holds `d`, because the value may be the directory's own name, which the next characters
-  lengthen (`Pat.lengthened`).
-- A `..` the checker sees in a text appended to a pattern gives the whole domain, as does a
-  `.` at the front of a text appended to a value typed at `d/*`, which may end in `/.`.
+- The same is within `d/st*` when its next component after those of `d` begins with `st`
+  and no `..` is at that component or after it (`Path.withinStem`, `Path.underStem`), and a
+  stem in the same directory when `st` begins it. An exact path holds its other spellings
+  and nothing else.
+- A text within `d/*` or `d/st*`, followed by a text that the checker sees to begin with `/`,
+  is within the same pattern, and an exact path followed by one it sees whole is an exact
+  path, a `..` in it included. Followed by any other text, a text within `d/*` is within
+  `d*`, in the directory that holds `d`, because the value may be the directory's own name,
+  which the next characters lengthen (`Pat.lengthened`). An exact path `d` followed by such a
+  text is within `d*` as well, and a text within `d/st*` stays within it.
+  One lemma carries these: what follows a text lengthens one component of it or none, and
+  leaves those before that one as they are (`Path.lex_lengthen`).
+- Any other `..` the checker sees in a text appended to a pattern gives the whole domain. So
+  does a `.` at the front of a text appended to a value typed at a path pattern, which may
+  end in `/.`, and so does lengthening a directory whose path has a `..` after a name or
+  ends in one.
 - Where a pattern is asked, an exact text stands for the pattern of everything beneath
   it, spelled from the text as written, a `..` included (`Pat.close`, `Pat.close_sound`).
   The empty text stands for the whole domain. This is the rule for an exact path at a
@@ -235,8 +252,9 @@ What a path pattern holds to the checker, each rule proved for `Path.led`:
 What the run does is in `EffectCore/Frames/Refusal.lean`. A request is carried out where
 every frame in force holds its path (`Frames.Ev.granted`). A frame's element holds a path
 by its text in the working directory (`Pat.holds`): a directory's pattern by
-`Path.admitsAt`, and one with a stem, which `"data/x" ++ name` begins, where the next name
-begins with the stem and no `..` removes it (`Path.stemAt`).
+`Path.admitsAt`, one with a stem, which a signature writes and `"data/x" ++ name` begins,
+where the next name begins with the stem and no `..` removes it (`Path.stemAt`), and an exact
+path where the absolute names are the same.
 
 - `Frames.granted_in_call`: what is carried out while a call runs, at any depth, names a
   place the file elements of the call's row lead to (`Pat.leads`): the one an exact path
@@ -245,8 +263,9 @@ begins with the stem and no `..` removes it (`Path.stemAt`).
   whole program, which runs with the row of `main` in force. Neither asks that the program
   checks: a wrong rule in the checker cannot widen what the run carries out.
 - `Frames.seen_granted`: in a program that checks, a path that is not empty and holds no
-  `..` is refused by no frame. One frame is left out, a pattern whose stem is `.` alone
-  (`cfg/.*`), within which a text can be spelled through the directory itself (`cfg/./x`).
+  `..` is refused by no frame. One frame is left out, that of a text the checker sees to
+  begin with a lone `.` in a directory (`"cfg/." ++ name`), within which a text can be
+  spelled through the directory itself (`cfg/./x`).
 
 These say what the run does where no component is a link.
 
@@ -277,32 +296,29 @@ name can climb out of the working directory and come back in.
   lead spells its own stem, so of a pattern with a stem the measurement shows that a `..`
   is refused and not that the next name is compared. And no frame is an exact path.
 - The compiler again, for paths it does not see whole: `scripts/UnseenCases.lean` writes
-  5,863 functions that read a text before, between or after a name and a directory typed at
-  a pattern. The script fails where the compiler and `ATm.cat` answer differently. Each
-  case is grouped in the source as the model is asked it.
+  50,197 functions. Each reads a text before, between or after a name and a value typed at a
+  directory, a stem or an exact path, under a row that writes one of the three. The script
+  fails where the compiler and `ATm.cat` answer differently, and where a shape of 300 cases
+  or more has fewer than 50 on either side. Most cases are grouped in the source as the
+  model is asked them; 27,018 are grouped to the left in the source and asked grouped to the
+  right.
+- The compiler on generated programs: one program in two has its patterns in the path order
+  (below).
 
 Not in the model yet:
 
 - How appends are grouped. The compiler reads a run of appends as one, however it is
-  grouped, and the model reads each append by itself. So `(dir ++ "/") ++ name`, which is
-  how `dir ++ "/" ++ name` is read, is the directory above to the model and within `dir`'s
-  pattern to the compiler. And `"a/" ++ (name ++ "/../x")` is within `a/*` to the model,
+  grouped, and the model's checker reads each append by itself. So `(dir ++ "/") ++ name`
+  is a lengthened `dir` to the checker, and `dir ++ ("/" ++ name)`, the same text, is
+  within its pattern, as both are to the compiler. Where the two are compared, the run is
+  grouped to the right before the checker is asked (`Solve.regroup`; the script fails if
+  that changes a run), and the appends above are asked so.
+- A `..` after an unseen name. `"a/" ++ (name ++ "/../x")` is within `a/*` to the model,
   which forgets the text after an unseen name, and the whole domain to the compiler. The
   run refuses such a path where it leads out.
-- What a value typed at `d/*` becomes when its last name is lengthened. To the compiler it
-  is `d*`, a stem, and the frame of the read holds it to that, so `dir ++ name` with
-  `"/../b"` for the name is refused. The model gives the directory above, so it carries
-  out some reads the runtime refuses. A `d` that ends in `/` or in `/.` is the whole domain
-  to the model, and `d*` to the compiler as any other.
-- Two spellings of an exact path. The model compares them as texts when it checks, and the
-  compiler as paths: under `<FileRead "ab">` the compiler accepts `"./ab"` and the model
-  does not, and a value typed at `"ab/a"` and followed by `".."` is within `ab/*` to the
-  model and not to the compiler.
 - What a program does after a refusal. A read of the model gives the empty text whether
   it is carried out or not.
 - A pattern-ranging binder, and so the checker's use of `Pat.close`.
-- A pattern with a stem (`d/s*`) as a path pattern of its own. Of the checker's rules the
-  model has the one that puts it within a directory's pattern; two stems compare as texts.
 - The file system. `Path.beneath` is the place where no component is a link. For a
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
@@ -310,9 +326,9 @@ Not in the model yet:
   refuses every text, which `Path.admitsAt` does not either. The measured shapes of
   such a pattern have the directory there and read a lead that spells the pattern's
   directory, where the two agree.
-- Generated programs: the generator writes no path pattern, and its programs use a
-  label of the text order, so of paths the comparison says only what the three
-  measurements above say.
+- Where a generated program's requests lead. The model's judge of a run holds a request to
+  the spelling its row names, as the checker does, and the runs are the model's: no
+  generated program is run by an engine.
 
 ## The hole corpus
 
@@ -366,11 +382,15 @@ that is a text at a written authority is read under that authority, so a qualifi
 lies shows as a run that leaves its row. A result of a data type is taken apart and what
 it held is applied or read in its turn, so an authority or a row written as an argument
 of a data type is one a run is held to.
-`EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
-as a user label of the `Prefix` domain, where a pattern compares text as it does in the
-model.
+`EffectCore/Surface.lean` writes the program as Medaka source.
 
-
+The patterns of a case are of one order (`Surface.Order`), by its seed. In an even one the
+model's file label is written as a user label of the `Prefix` domain, `Store`, where a
+pattern compares text. In an odd one it is `FileRead`, and a signature writes `d/*`,
+`d/st*` and exact paths: a pattern inferred for a body is written as the directory or the
+stem a text begun so is spelled by (`Pat.begun`). Everything else is made in the same way in
+both. `load` is an ordinary function with the row `<FileRead path>` that returns the empty
+text, so no program reads a file.
 One case in two declares one or two data types before its units (`dataCount`), each with
 one constructor of one field: a thunk, a value, a text of an authority, a reader, a
 consumer, an action, a function that takes a callback, a step, or another data type. Its
@@ -382,7 +402,7 @@ One relay in two has its signature changed, mostly at a row of the type argument
 there a row may also gain a label (`add-stdout`): that lies where the data type takes
 values of the parameter in, and says less than it could where it gives them out. The
 name of such a change ends in `.arg` in the table of verdicts. The model judges a case
-with each data type replaced by its field (`Case.elab`). A seed with no data type has
+with each data type replaced by its field (`Case.elab`). An even seed with no data type has
 the functions and the signatures it had before the generator made data types. Its
 drivers may differ: the second driver now passes the other of two texts, a driver reads
 a text it is returned, and its callbacks run a function they are handed.
@@ -432,8 +452,11 @@ signature, fewer than 1 in 4 has an interface, fewer than 1 in 20 a function und
 context or fewer than 1 in 25 one that names the method of its context, fewer than 1 in 4
 a data type that a function of the case uses or fewer than 1 in 5 one that a signature
 names, fewer than 1 in 8 a driver that takes a result of a data type apart and applies
-or reads what it held (all read from
-`units.tsv`, which the generator writes beside its verdicts), fewer than 1 in 100 a
+or reads what it held, fewer than 1 in 3 is of the path order or fewer than 1 in 3 of those
+writes a stem or an exact path in a signature (all read from
+`units.tsv`, which the generator writes beside its verdicts), both accept fewer than 1 in 5
+of those of the path order or fewer than 1 in 10 of them has a run that leaves its row by a
+read, fewer than 1 in 100 a
 signature changed at a row in a type argument of a data type, more than 1 in 200 is
 refused for a reason outside the effect rules, the
 compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
@@ -449,7 +472,8 @@ function (`accepts`) is whether the checker accepts its body with the types infe
 finds for it (`Solve.solve`). Before that, a local `let` of a lambda, of a function's name
 or of a variable is written once for each use (`Solve.dup`), up to 64 uses and 5,000 nodes
 of copies; past those limits the `let` keeps one type, and the model may refuse what the
-compiler accepts. The script fails on a driver whose run leaves its row though the model
+compiler accepts. A run of appends is grouped to the right (`Solve.regroup`), which is how
+the compiler reads it. The script fails on a driver whose run leaves its row though the model
 accepts the driver and every function it can reach, and on a driver that runs otherwise on
 the terms the checker was given than on the bodies printed.
 
@@ -465,8 +489,8 @@ it is not. The summary line counts the cases of each kind.
 
 The script then asks the compiler about instances. `scripts/ServesCases.lean` writes an
 interface, an impl at a head over `String`, and a use of it at the same type over
-`String @Store "a/*"`, for 2,016 cases: each of 96 method types, at seven heads, with the method
-the interface's own, its superinterface's, or that of an interface its method has a context
+`String @Store "a/*"`, a pattern of the text order, for 2,016 cases: each of 96 method
+types, at seven heads, with the method the interface's own, its superinterface's, or that of an interface its method has a context
 over. Each case is checked in one module and with the interface, the impl and the data types
 imported. `medaka check` must accept the uses `serves` says the instance serves, 579 of them,
 and refuse the others.

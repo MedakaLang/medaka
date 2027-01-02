@@ -81,63 +81,48 @@ theorem led_noDots_admits {d t : Str} (h : led d t = true) (ht : hasDots (comps 
     exact ht.2
   exact admits_iff.mpr ⟨h1, h2, rest, hr, stays_noDots hd 0⟩
 
-/-- Characters that hold no `/`, in front of a text, lengthen its first piece. -/
-theorem pieces_lengthen {st : Str} (hs : '/' ∉ st) (y : Str) :
-    ∃ p ps, pieces y = p :: ps ∧ pieces (st ++ y) = (st ++ p) :: ps := by
-  induction st with
-  | nil =>
-    cases hp : pieces y with
-    | nil => exact absurd hp (pieces_ne_nil y)
-    | cons p ps => exact ⟨p, ps, rfl, by simpa using hp⟩
-  | cons c cs ih =>
-    simp only [List.mem_cons, not_or] at hs
-    obtain ⟨p, ps, h1, h2⟩ := ih hs.2
-    have hc : ¬ c = '/' := fun e => hs.1 e.symm
-    exact ⟨p, ps, h1, by simp [pieces, hc, h2]⟩
-
-/-- A text with no `..` that begins with `s` is one the pattern `s*` admits,
-    where the name `s` begins is not `.` alone. -/
-theorem prefix_noDots_stemAt (cwd : List Str) {s t : Str} (hp : s <+: t)
-    (hn : (split s).2 ≠ []) (h1 : (split s).2 ≠ ['.'])
-    (ht : hasDots (comps t) = false) : stemAt cwd (split s).1 (split s).2 t = true := by
-  have hs : s ≠ [] := by
-    intro e
-    subst e
-    exact hn (by simp [split])
-  obtain ⟨y, rfl⟩ := hp
-  have hst := split_noSlash s
-  -- the text's components are the directory's and then a name that begins with the stem
-  obtain ⟨p, ps, _, hl⟩ := pieces_lengthen hst y
-  have hc : comps ((split s).2 ++ y) =
-      ((split s).2 ++ p) :: ps.filter (fun q => q != [] && q != ['.']) := by
-    have hne : (split s).2 ++ p ≠ [] := by simp [hn]
-    have hnd : (split s).2 ++ p ≠ ['.'] := by
-      intro e
-      cases hq : (split s).2 with
-      | nil => exact hn hq
-      | cons a as =>
-        rw [hq] at e h1
-        simp only [List.cons_append, List.cons.injEq, List.append_eq_nil_iff] at e
-        exact h1 (by rw [e.1, e.2.1])
-    simp [comps, hl, hne, hnd]
-  have hcomps := comps_split s y
-  have habs : isAbs (s ++ y) = dirAbs (split s).1 :=
-    (led_iff.mp (led_split hs (List.prefix_append s y))).2.1
-  rw [hcomps, hasDots_append, Bool.or_eq_false_iff] at ht
-  have hnames : namesAt cwd (s ++ y) =
-      textAt cwd (dirAbs (split s).1) (comps (split s).1) ++ comps ((split s).2 ++ y) := by
-    simp only [namesAt, textAt]
-    rw [habs, hcomps, over_append (stays_noDots ht.2 0)]
-  have hr := ht.2
-  rw [hc] at hr
-  simp only [hasDots, List.any_cons, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hr
-  have hrest := stays_noDots (cs := ps.filter (fun q => q != [] && q != ['.']))
-    (by simpa [hasDots] using hr.2) 0
+/-- A text with no `..` that is spelled under a directory by a name that begins with
+    a stem is one the runtime admits for the two. -/
+theorem ledStem_noDots_stemAt (cwd : List Str) {d st t : Str} (h : ledStem d st t)
+    (ht : hasDots (comps t) = false) : stemAt cwd d st t = true := by
+  obtain ⟨h1, h2, c, rest, hr, hc⟩ := h
+  have hl : lex (dirAbs d) (comps t) = comps t := by
+    have := lex_append (stays_noDots ht 0) (dirAbs d) []
+    simpa [lex, dropDots] using this
+  have ht' := ht
+  rw [← hl, hr, hasDots_append, Bool.or_eq_false_iff] at ht'
+  have hr2 := ht'.2
+  simp only [hasDots, List.any_cons, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hr2
+  have hrest := stays_noDots (cs := rest) (by simpa [hasDots] using hr2.2) 0
+  have hnames : namesAt cwd t = textAt cwd (dirAbs d) (comps d) ++ c :: rest := by
+    simp only [namesAt, textAt, h2]
+    cases hb : dirAbs d with
+    | false =>
+      rw [hb] at hr
+      have hr' : comps t = comps d ++ c :: rest := hr
+      rw [hr', over_append (stays_noDots ht'.2 0)]
+    | true =>
+      rw [hb] at hr
+      simpa [over_nil, lex] using hr
   simp only [stemAt, hnames, Bool.and_eq_true]
-  refine ⟨⟨by simp [hs], List.isPrefixOf_iff_prefix.mpr (List.prefix_append _ _)⟩, ?_⟩
-  rw [List.drop_left, hc]
+  refine ⟨⟨by simp [h1], List.isPrefixOf_iff_prefix.mpr (List.prefix_append _ _)⟩, ?_⟩
+  rw [List.drop_left]
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq]
-  exact ⟨⟨List.isPrefixOf_iff_prefix.mpr (List.prefix_append _ _), hr.1⟩, hrest⟩
+  exact ⟨⟨List.isPrefixOf_iff_prefix.mpr hc, hr2.1⟩, hrest⟩
+
+/-- Two spellings of one path have the same absolute names. -/
+theorem same_namesAt (cwd : List Str) {s t : Str} (h : same s t = true) :
+    namesAt cwd t = namesAt cwd s := by
+  obtain ⟨_, _, h3, h4⟩ := same_iff.mp h
+  simp only [namesAt, textAt, h3]
+  cases hb : isAbs s with
+  | false =>
+    rw [hb] at h4
+    have h4' : comps t = comps s := h4
+    rw [h4']
+  | true =>
+    rw [hb] at h4
+    simpa [over_nil, lex] using h4
 
 end Path
 
@@ -145,8 +130,9 @@ end Path
     pattern of a file label is of the path order to the runtime, so one that is
     written as a text is read as the directory and the stem it spells. -/
 def Pat.holds (cwd : List Str) : Pat → Str → Bool
-  | .exact s, t => s != [] && t != [] && Path.namesAt cwd t == Path.namesAt cwd s
+  | .exact s, t | .file s, t => s != [] && t != [] && Path.namesAt cwd t == Path.namesAt cwd s
   | .dir d, t => Path.admitsAt cwd d t
+  | .stem d st, t => Path.stemAt cwd d st t
   | .pre s, t =>
     if s = [] then true
     else if (Path.split s).2 = [] then Path.admitsAt cwd (Path.split s).1 t
@@ -158,9 +144,10 @@ def Auth.holds (cwd : List Str) (a : Auth) (t : Str) : Bool := a.any (fun p => p
     beneath a pattern's directory, or what is beneath it by a name that begins with the
     pattern's stem.  The whole domain leads anywhere. -/
 def Pat.leads (cwd : List Str) : Pat → Str → Prop
-  | .exact s, t =>
+  | .exact s, t | .file s, t =>
     Path.place cwd (Path.isAbs t) (Path.comps t) = Path.place cwd (Path.isAbs s) (Path.comps s)
   | .dir d, t => Path.beneath cwd d t
+  | .stem d st, t => Path.beneathStem cwd d st t
   | .pre s, t => s = [] ∨
       ((Path.split s).2 = [] ∧ Path.beneath cwd (Path.split s).1 t) ∨
       Path.beneathStem cwd (Path.split s).1 (Path.split s).2 t
@@ -171,7 +158,8 @@ def Auth.leads (cwd : List Str) (a : Auth) (t : Str) : Prop := ∃ p, p ∈ a �
 theorem Pat.holds_leads {cwd : List Str} (hc : Path.hasDots cwd = false) {p : Pat} {t : Str}
     (h : p.holds cwd t = true) : p.leads cwd t := by
   cases p with
-  | exact s =>
+  | stem d st => exact Path.stemAt_beneathStem hc h
+  | exact s | file s =>
     simp only [Pat.holds, Bool.and_eq_true, beq_iff_eq] at h
     simp only [Pat.leads]
     rw [← Path.place_textAt hc, ← Path.place_textAt hc]
@@ -242,6 +230,10 @@ theorem Pat.den_holds (cwd : List Str) {p : Pat} {t : Str} (h : p.den t) (ht : t
     subst h
     simp [Pat.holds, ht]
   | dir d => exact Path.admits_admitsAt cwd (Path.led_noDots_admits h hn)
+  | stem d st => exact Path.ledStem_noDots_stemAt cwd h hn
+  | file s =>
+    have hs' := (Path.same_iff.mp h).1
+    simp [Pat.holds, ht, hs', Path.same_namesAt cwd h]
   | pre s =>
     simp only [Pat.dotStem, beq_eq_false_iff_ne, ne_eq] at hs
     simp only [Pat.holds]
@@ -251,7 +243,7 @@ theorem Pat.den_holds (cwd : List Str) {p : Pat} {t : Str} (h : p.den t) (ht : t
       split
       · exact Path.admits_admitsAt cwd (Path.led_noDots_admits (Path.led_split hne h) hn)
       · rename_i hst
-        exact Path.prefix_noDots_stemAt cwd h hst hs hn
+        exact Path.ledStem_noDots_stemAt cwd (Path.split_ledStem hst hs (Or.inr hn) h) hn
 
 namespace Frames
 

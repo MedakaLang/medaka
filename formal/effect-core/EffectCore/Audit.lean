@@ -44,6 +44,8 @@ elab "#standard_axioms " ids:ident+ : command => do
   EffectCore.Path.admits_append
   EffectCore.Pat.covers_sound
   EffectCore.Pat.close_sound
+  EffectCore.Pat.cat_sound
+  EffectCore.Path.lex_lengthen
   EffectCore.Pat.seen_beneath
   EffectCore.Frames.program_sound
   EffectCore.Frames.call_frames_in_force
