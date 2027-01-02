@@ -293,7 +293,7 @@ Not in the model yet:
   is `d*`, a stem, and the frame of the read holds it to that, so `dir ++ name` with
   `"/../b"` for the name is refused. The model gives the directory above, so it carries
   out some reads the runtime refuses. A `d` that ends in `/` or in `/.` is the whole domain
-  to the model, and the directory above to the compiler.
+  to the model, and `d*` to the compiler as any other.
 - Two spellings of an exact path. The model compares them as texts when it checks, and the
   compiler as paths: under `<FileRead "ab">` the compiler accepts `"./ab"` and the model
   does not, and a value typed at `"ab/a"` and followed by `".."` is within `ab/*` to the
