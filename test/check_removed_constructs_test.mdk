@@ -12,8 +12,7 @@
    fixture deleted or a diagnostic lost.
 
    A construct with a diagnostic of its own is read off that diagnostic. Those
-   without one (let-else, `@Name`, and `default impl`, which the parser answers as it
-   does a default export) are read off the source lines of a file whose
+   without one (let-else and `@Name`) are read off the source lines of a file whose
    parse already failed with the general code, so they label a failure and never
    make one: the same text in a comment or in a file that parses is not a finding.
 
@@ -22,7 +21,7 @@
 
    `medaka lint --json` reads the files, `filesPerRun` in one process: it parses each
    alone and reports what the parser said, where `medaka check` would also load and
-   type-check all that the file imports. It refuses a whole run for one project whose
+   type-check all that the file imports. It leaves out the files of a project whose
    `medaka.toml` is not valid, so a file its report lacks is given to `medaka check
    --json` by itself. `MEDAKA_TEST_JOBS` processes run at a time. -}
 
@@ -85,8 +84,6 @@ sourceConstruct source =
   let ls = lines source
   if any holdsLetElse ls then
     Some "let_else"
-  else if any opensDefaultImpl ls then
-    Some "default_impl"
   else
     findMap
       (line => if holdsNameHint line then Some "at_name_hint" else None)
@@ -96,11 +93,6 @@ sourceConstruct source =
 holdsLetElse : String -> Bool
 holdsLetElse line = match words line
   "let" :: rest => elem "else" rest && not (elem "then" rest)
-  _ => False
-
-opensDefaultImpl : String -> Bool
-opensDefaultImpl line = match words line
-  "default" :: "impl" :: _ => True
   _ => False
 
 -- ` @Name` after another word, before any comment.  `x@pat` and an attribute that
@@ -130,10 +122,6 @@ test "a removed construct is read off its diagnostic, or off a failed parse's so
     (
       "let-else",
       holds (Some "let_else") general "  let Some x = o else 0\n",
-    ),
-    (
-      "default impl",
-      holds (Some "default_impl") general "default impl Eq Int where\n",
     ),
     (
       "an if on a let's line",
@@ -170,8 +158,7 @@ test "a removed construct is read off its diagnostic, or off a failed parse's so
 
 -- # Reading the files
 
--- The files one process parses. Every file of a run with an invalid `medaka.toml`
--- is read again by itself, so a larger run is not a faster scan.
+-- The files one process parses.
 filesPerRun : Int
 filesPerRun = 64
 

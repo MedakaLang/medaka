@@ -191,13 +191,20 @@ headWordKind toks head pos = match peekTok toks head
   TType => typeKind toks head pos
   TFunction if isNameTok (peekTok toks (head + 1)) =>
     Some (functionWord "function")
-  TDefault if pos > head && not (isUpperName (peekTok toks (head + 1))) =>
+  TDefault if pos > head && not (followsDefault (peekTok toks (head + 1))) =>
     Some
       (said
         "Medaka has no default export; write `export` on the line above the definition")
   TIdent word if pos > head && not (between toks head pos TEqual) =>
     foreignWordKind word (peekTok toks (head + 1)) (peekTok toks (head + 2))
   _ => None
+
+-- A token after `default` that the grammar has its own answer for: an interface, or
+-- the removed `default impl`.  A capitalised name is a mistyped interface.
+followsDefault : Token -> Bool
+followsDefault TInterface = True
+followsDefault TImpl = True
+followsDefault t = isUpperName t
 
 functionWord : String -> ParseDiagnosticKind
 functionWord word = said "Medaka has no `\{word}`; write `f x = ...`"

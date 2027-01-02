@@ -43,6 +43,16 @@ test "a declaration that opens with another language's word is told Medaka's" = 
     ("module Main where\n", "1:0", "delete this line"),
     ("x = 1\nmodule Main where\n", "2:0", "delete this line"),
     ("export default f\n", "1:7", "no default export"),
+    (
+      "default impl Eq T where\n  eq a b = True\n",
+      "1:8",
+      "`default impl` has been removed",
+    ),
+    (
+      "export default impl Eq T where\n  eq a b = True\n",
+      "1:15",
+      "`default impl` has been removed",
+    ),
   ]
 
 test "an import written for another language is told Medaka's form" = saysAt [
