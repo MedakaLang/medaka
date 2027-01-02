@@ -1,3 +1,4 @@
+argumentSlotsIn : ModuleCtx -> List (String, List Kind) -> (List Kind -> List Ty -> List a) -> EffParamTy -> List a
 atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
 atomNaming : String -> EffAtomTy -> List String
 authSlotNamesIn : ModuleCtx -> List (String, List Kind) -> (List Kind -> List Ty -> List a) -> Ty -> List a

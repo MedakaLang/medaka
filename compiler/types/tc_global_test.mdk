@@ -24,9 +24,9 @@ import types.tc_decl_envs.{ClassEnv, ImplEnv, Kind(..)}
 import types.tc_state.{probeGraphCtx, wPushAll}
 import types.tc_env.{tabNameIndex, tyTabKey}
 import types.tc_test_support_test.{
-  codesOf, declsOf, envsOf, envsOfModules, fresh, ifaceOf, inRootScope, intM,
-  messagesOf, boolM, moduleDecls, moduleOrdinal, oblOver, scopedWith,
-  envWithData
+  codesOf, declsOf, envsOf, envsOfModules, envsOfModulesFrom, fresh, ifaceOf,
+  inRootScope, intM, messagesOf, boolM, moduleDecls, moduleOrdinal, oblOver,
+  scopedWith, envWithData
 }
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEqual}
@@ -249,6 +249,47 @@ test "a module's coherence is checked against its own impls, not another module'
   let (_, ie) = envsOf m (moduleDecls sameHead)
   checkCoherence m ie (moduleOrdinal + 1)
   expectEqual [] (codesOf m)
+
+-- The messages of a module [id] beside the prelude, both holding an interface and an
+-- impl of it, the module [own] as well.
+besidePrelude : String -> String -> List String
+besidePrelude id own =
+  let m = inRootScope (fresh ())
+  let (_, ie) = envsOfModulesFrom 0 m [
+    ("core", moduleDecls sameIface),
+    (id, moduleDecls (sameIface ++ own)),
+  ]
+  checkCoherence m ie moduleOrdinal
+  messagesOf m
+
+sameIface : String
+sameIface =
+  """
+interface Sz a where
+  sz : a -> Int
+
+impl Sz Int where
+  sz n = n
+"""
+
+test "the prelude as a module of the graph is checked against itself alone, any other module against the prelude too" =
+  let twice =
+    """
+    impl Sz Char where
+      sz _ = 1
+    """ ++ """
+        impl Sz Char where
+          sz _ = 2
+        """
+  expectAll [
+    expectEqual [] (besidePrelude "core" ""),
+    expectEqual 1 (length (besidePrelude "core" twice)),
+    expectEqual
+      [
+        "overlapping impls of Sz: Int and the prelude's Int can match the same type; the prelude's impl cannot be replaced, so wrap the type in a newtype and implement Sz for that",
+      ]
+      (besidePrelude "user" ""),
+  ]
 
 -- Whether a coherence judgement found a hard conflict (two impls of one head) and a soft
 -- one (two incomparable overlapping heads).

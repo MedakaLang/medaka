@@ -201,14 +201,13 @@ driveMulti report run =
   currentEvalFile := run.target.path
   let examples =
     filterExamplesByName run.options.filter (targetExamples run.target.source)
-  let held = heldByGroup run.options run.target
   let gated = prepareMulti MultiRequest {
     prelude = run.prelude,
     target = run.target,
     treeUse = treeUseOf run.options.engines run.target,
     examples = examples,
     stdlibTrees = FromShippedFiles,
-    held = held,
+    held = _ => heldByGroup run.options run.target,
   }
   match gated
     Err err =>
@@ -555,7 +554,7 @@ reportMulti run =
     treeUse = treeUseOf run.options.engines run.target,
     examples = examples,
     stdlibTrees = FromSource,
-    held = False,
+    held = _ => False,
   }
   map
     ((prepared, judged) =>

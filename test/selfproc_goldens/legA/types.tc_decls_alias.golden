@@ -1,27 +1,17 @@
-aliasExpansion : String -> List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> Ty
-aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, EffLabel)
-atomUnplaced : EffAtomTy -> Bool
-atomsAt : List (String, EffLabel) -> List (String, Ty) -> EffAtomTy -> List EffAtomTy
-authorityKindLabel : (String, Kind) -> List (String, EffLabel)
-authorityTermsAt : List (String, EffLabel) -> List (String, Ty) -> EffParamTy -> List EffParamTy
+aliasExpansion : List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> Ty
+aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, (EffLabel, Bool))
+argumentAt : List (String, (EffLabel, Bool)) -> List (String, Ty) -> String -> Option EffParamTy
+argumentsAt : List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> (Ty, Bool)
+atomAt : List (String, (EffLabel, Bool)) -> List (String, Ty) -> EffAtomTy -> EffAtomTy
+authorityKindLabel : (String, Kind) -> List (String, (EffLabel, Bool))
 expandAliasHeadTy : ModuleCtx -> Ty -> Ty
-expandAliasHeadTyAt : (TabKey -> List String -> List (String, EffLabel)) -> AliasTable -> Ty -> Ty
+expandAliasHeadTyAt : (TabKey -> List String -> List (String, (EffLabel, Bool))) -> AliasTable -> Ty -> Ty
 expandAliasHeadTyWith : AliasTable -> Ty -> Ty
-isLiteralTerm : EffParamTy -> Bool
-labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
-labelledTermsAt : List (String, EffLabel) -> List (String, Ty) -> EffParamTy -> List EffParamTy
-parameterLabel : List (String, EffLabel) -> EffParamTy -> Option EffLabel
-qualifierTermsAt : List (String, EffLabel) -> List (String, Ty) -> List EffParamTy -> List EffParamTy
-refuseUnplacedParams : ModuleCtx -> Ty -> Unit
-renameAuthorityNames : List (String, String) -> Ty -> Ty
 signatureSpine : ModuleCtx -> Ty -> Ty
 signatureSpineIn : ModuleCtx -> AliasTable -> Ty -> Ty
 signatureSpineWith : (Ty -> Ty) -> Ty -> Ty
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
-substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
-substRowTailsAt : List (String, EffLabel) -> List (String, Ty) -> Ty -> (Ty, Bool)
+substRowTailsAt : List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> (Ty, Bool)
 substTyVars : List (String, Ty) -> Ty -> Ty
-unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
-unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
-unplacedName : Option Loc -> String -> List (String, Option Loc)
-unplacedTerm : Option Loc -> EffParamTy -> List (String, Option Loc)
+termAt : List (String, (EffLabel, Bool)) -> List (String, Ty) -> EffParamTy -> EffParamTy
+typeArgumentAt : List (String, (EffLabel, Bool)) -> (String, Ty) -> Ty

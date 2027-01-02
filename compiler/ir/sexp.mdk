@@ -191,6 +191,8 @@ effParamTree (EPSet xs) = tagged "set" (map quoted xs)
 effParamTree (EPProduct axes) =
   tagged "product" (map (ax => tagged (fst ax) [effParamTree (snd ax)]) axes)
 effParamTree (EPIn l _ s) = tagged "in" [quoted l, quoted s]
+effParamTree (EPArg l _ pattern arg) =
+  tagged "arg" [quoted (l ++ patternMark pattern), tyTree arg]
 
 guardTree : Guard -> Tree
 guardTree (GBool e) = tagged "GBool" [exprTree e]

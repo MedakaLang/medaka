@@ -65,8 +65,8 @@ inexactText canon = isSome (stringIndexOf "\u{FFFD}" canon)
 -- pattern holds the text an admitted path begins with and, when its stem is
 -- empty, its directory, which it also admits.  An exact element holds its
 -- canonical form and that form taken as an entry's, which `resolveElement`
--- takes only when asked, and last the place `readForms` gives it.  A part
--- that does not resolve is absent.
+-- takes only when asked, and last the place a bound gives it (`formOf`,
+-- compiler/eval/confine.mdk).  A part that does not resolve is absent.
 public export data ElementForm =
   | AdmitsAll
   | PatternForm (Option String) (Option String)

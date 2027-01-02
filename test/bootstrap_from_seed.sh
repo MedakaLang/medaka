@@ -25,6 +25,10 @@
 #
 # Usage:  sh test/bootstrap_from_seed.sh [out-path] [tolerant]
 #         SEED_TOLERANT=1 sh test/bootstrap_from_seed.sh   (cold-start build leg)
+#         BOOTSTRAP_ENTRY=<x>.mdk sh test/bootstrap_from_seed.sh <out-path>
+#           The seed's emitter compiles that program, a file of compiler/, to out-path
+#           in place of the build driver; it is no re-emission of the seed, so step 3
+#           is not taken.
 # Exit:   0 iff seed_emitter builds, (strict) emitter2 == seed, and medaka_emitter builds;
 #         2 if clang/libgc absent (opt-in skip); 1 on any divergence or build failure.
 #
@@ -33,7 +37,7 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SEED_GZ="$ROOT/compiler/seed/emitter.ll.gz"
-DRIVER="$ROOT/compiler/entries/llvm_emit_modules_main.mdk"
+DRIVER="${BOOTSTRAP_ENTRY:-$ROOT/compiler/entries/llvm_emit_modules_main.mdk}"
 RT="$ROOT/runtime/medaka_rt.c"
 PROCESS_RT="$ROOT/runtime/medaka_process.c"
 STDIO_RT="$ROOT/runtime/medaka_stdio.c"
@@ -109,7 +113,11 @@ SEED="$WORK/seed.ll"
 if ! gunzip -c "$SEED_GZ" > "$SEED" 2>"$WORK/gz.err"; then
   echo "FAIL (gunzip seed): $(cat "$WORK/gz.err")"; exit 1
 fi
-abi_matches "$SEED" || exit 1
+if ! abi_matches "$SEED"; then
+  echo "  The seed is of the ABI version before. If this tree raises the version, run"
+  echo "  sh test/refresh_seed.sh --raise-abi, which makes a seed of the new one."
+  exit 1
+fi
 
 # The seed is compiled while libgc is found, which on a checkout without a built
 # prefix means built: the compile needs no header of it, and the two are the
@@ -164,7 +172,9 @@ trim_unit "$EMITTER2"
 abi_matches "$EMITTER2" || exit 1
 
 # ---- STEP 3: C3a — seed reproduces from current sources --------------------
-if cmp -s "$SEED" "$EMITTER2"; then
+if [ -n "${BOOTSTRAP_ENTRY:-}" ]; then
+  :
+elif cmp -s "$SEED" "$EMITTER2"; then
   echo "C3a PASS: seed == native re-emission from current sources, byte-for-byte"
 else
   if [ "$SEED_TOLERANT" = "1" ]; then

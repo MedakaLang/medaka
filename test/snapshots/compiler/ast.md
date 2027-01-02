@@ -1,5 +1,5 @@
 # META
-source_lines=2790
+source_lines=2837
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -420,6 +420,12 @@ public export data EffParamTy =
   -- the label says which. The identity is the label's, acquired by resolve as
   -- an atom's is.
   | EPIn String TyConOrigin String
+  -- The argument an alias's `Authority L` parameter was given, where the alias's
+  -- right-hand side names the parameter: the type argument as written, read as a
+  -- slot of the label reads it, one of patterns alone for `Authority L*`.  Only
+  -- the expansion of an alias writes one (`aliasExpansion`,
+  -- compiler/types/tc_decls_alias.mdk).
+  | EPArg String TyConOrigin Bool Ty
 
 export
 effAtomBare : String -> EffAtomTy
@@ -810,7 +816,10 @@ effAtomAt l p loc = EffAtomTy {
 -- key and the diagnostics all spell a parameter the way the parser reads it.
 export
 effAtomSurface : (String -> String) -> EffAtomTy -> String
-effAtomSurface esc a = a.eatLabel ++ effParamSurface esc a.eatParam
+effAtomSurface esc a =
+  join
+    ", "
+    (map (p => a.eatLabel ++ effParamSurface esc p) (writtenTerms [a.eatParam]))
 
 -- A named argument's written domain as it follows the argument's type,
 -- ` @Store` (or ` @Store*` for a pattern-ranging binder), or nothing when the
@@ -832,13 +841,31 @@ authTermSurface esc p =
 -- A written authority term, one or a join: `"config/*"`, `("a/*" | p)`.
 export
 authTermsSurface : (String -> String) -> List EffParamTy -> String
-authTermsSurface esc [p] = match p
-  -- A product's axes are space-separated, so as one term they are
-  -- parenthesised to read back as one argument.
-  EPProduct _ => "(" ++ authTermSurface esc p ++ ")"
-  _ => authTermSurface esc p
-authTermsSurface esc ps =
-  "(" ++ join " | " (map (authTermSurface esc) ps) ++ ")"
+authTermsSurface esc terms = match writtenTerms terms
+  [p] => match p
+    -- A product's axes are space-separated, so as one term they are
+    -- parenthesised to read back as one argument.
+    EPProduct _ => "(" ++ authTermSurface esc p ++ ")"
+    _ => authTermSurface esc p
+  ps => "(" ++ join " | " (map (authTermSurface esc) ps) ++ ")"
+
+-- [terms] as a program writes them, an alias's argument as its own terms.
+export
+writtenTerms : List EffParamTy -> List EffParamTy
+writtenTerms terms =
+  flatMap
+    (p => match p
+      EPArg _ _ _ arg => argumentTerms arg
+      _ => [p])
+    terms
+
+-- The terms of an authority argument.  A type that is none is a kind error where
+-- the argument is read, and prints as a blank.
+argumentTerms : Ty -> List EffParamTy
+argumentTerms (TyAuth terms _) = writtenTerms terms
+argumentTerms (TyVar n) = [EPName n]
+argumentTerms (TyRow [] names _) = map EPName names
+argumentTerms _ = [EPName "_"]
 
 -- A constructor's existential binders as written, space-separated:
 -- `(p : Authority FileRead) (q : Authority Env)`.
@@ -865,12 +892,14 @@ effParamSurface _ (EPProduct []) = ""
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
 effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
+effParamSurface esc (p@(EPArg _ _ _ _)) = " " ++ authTermsSurface esc [p]
 
 effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
 effAxisSurface esc (EPSet xs) = effSetSurface esc xs
 effAxisSurface _ (EPName n) = n
 effAxisSurface _ EPTop = "*"
+effAxisSurface esc (p@(EPArg _ _ _ _)) = authTermsSurface esc [p]
 effAxisSurface _ _ = ""
 
 effSetSurface : (String -> String) -> List String -> String
@@ -995,7 +1024,23 @@ export
 qualifierSource : (String -> String) -> List EffParamTy -> String
 -- `@` takes a name, a string or a parenthesised term.
 qualifierSource esc [EPSet xs] = "@(" ++ authTermsSurface esc [EPSet xs] ++ ")"
-qualifierSource esc ps = "@" ++ authTermsSurface esc ps
+qualifierSource esc ps = "@" ++ authTermsSurface esc (labelledTerms ps)
+
+-- A qualifier's terms with each literal under the label its alias's argument is
+-- read in, which the qualifier itself does not say.
+labelledTerms : List EffParamTy -> List EffParamTy
+labelledTerms ps = match flatMap argumentLabel ps
+  [] => ps
+  (l, o) :: _ =>
+    map
+      (p => match p
+        EPLit s => EPIn l o s
+        _ => p)
+      (writtenTerms ps)
+
+argumentLabel : EffParamTy -> List (String, TyConOrigin)
+argumentLabel (EPArg l o _ _) = [(l, o)]
+argumentLabel _ = []
 
 -- The names an atom's written parameter refers to: the parameter itself, or
 -- the axes of a product.
@@ -1003,9 +1048,11 @@ export
 effParamNames : EffParamTy -> List String
 effParamNames (EPName n) = [n]
 effParamNames (EPProduct axes) = flatMap (a => effParamNames (snd a)) axes
+effParamNames (p@(EPArg _ _ _ _)) = authTermNames (writtenTerms [p])
 effParamNames (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
 
--- The names a written authority term refers to.
+-- The names a written authority term refers to.  Those of an alias's argument are
+-- read in the argument's own slot, and are none of the term's.
 export
 authTermNames : List EffParamTy -> List String
 authTermNames ps =
@@ -2885,7 +2932,7 @@ unopMethod _ = None
 (DFunDef false "tyConIdsConflict" (PWild PWild) (EVar "False"))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
-(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
+(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String"))) (variant "EPArg" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "Bool") (TyCon "Ty")))) ())
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3088,7 +3135,7 @@ unopMethod _ = None
 (DTypeSig true "effAtomAt" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyFun (TyCon "Loc") (TyCon "EffAtomTy")))))
 (DFunDef false "effAtomAt" ((PVar "l") (PVar "p") (PVar "loc")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "p")) (fa "eatLoc" (EApp (EVar "Some") (EVar "loc"))) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "effAtomSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffAtomTy") (TyCon "String"))))
-(DFunDef false "effAtomSurface" ((PVar "esc") (PVar "a")) (EBinOp "++" (EFieldAccess (EVar "a") "eatLabel") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EFieldAccess (EVar "a") "eatParam"))))
+(DFunDef false "effAtomSurface" ((PVar "esc") (PVar "a")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EFieldAccess (EVar "a") "eatLabel") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))))) (EApp (EVar "writtenTerms") (EListLit (EFieldAccess (EVar "a") "eatParam"))))))
 (DTypeSig true "binderDomainSurface" (TyFun (TyApp (TyCon "Option") (TyCon "EffAtomTy")) (TyCon "String")))
 (DFunDef false "binderDomainSurface" ((PCon "Some" (PVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " @")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "eatLabel"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "patternMark") (EFieldAccess (EVar "a") "eatPattern")))) (ELit (LString ""))))
 (DFunDef false "binderDomainSurface" ((PCon "None")) (ELit (LString "")))
@@ -3096,8 +3143,14 @@ unopMethod _ = None
 (DFunDef false "authTermSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "authTermSurface" ((PVar "esc") (PVar "p")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "authTermsSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
-(DFunDef false "authTermsSurface" ((PVar "esc") (PList (PVar "p"))) (EMatch (EVar "p") (arm (PCon "EPProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p")))))
-(DFunDef false "authTermsSurface" ((PVar "esc") (PVar "ps")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "join") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EApp (EVar "authTermSurface") (EVar "esc"))) (EVar "ps")))) (ELit (LString ")"))))
+(DFunDef false "authTermsSurface" ((PVar "esc") (PVar "terms")) (EMatch (EApp (EVar "writtenTerms") (EVar "terms")) (arm (PList (PVar "p")) () (EMatch (EVar "p") (arm (PCon "EPProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))))) (arm (PVar "ps") () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "join") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EApp (EVar "authTermSurface") (EVar "esc"))) (EVar "ps")))) (ELit (LString ")"))))))
+(DTypeSig true "writtenTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "writtenTerms" ((PVar "terms")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPArg" PWild PWild PWild (PVar "arg")) () (EApp (EVar "argumentTerms") (EVar "arg"))) (arm PWild () (EListLit (EVar "p")))))) (EVar "terms")))
+(DTypeSig false "argumentTerms" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "argumentTerms" ((PCon "TyAuth" (PVar "terms") PWild)) (EApp (EVar "writtenTerms") (EVar "terms")))
+(DFunDef false "argumentTerms" ((PCon "TyVar" (PVar "n"))) (EListLit (EApp (EVar "EPName") (EVar "n"))))
+(DFunDef false "argumentTerms" ((PCon "TyRow" (PList) (PVar "names") PWild)) (EApp (EApp (EVar "map") (EVar "EPName")) (EVar "names")))
+(DFunDef false "argumentTerms" (PWild) (EListLit (EApp (EVar "EPName") (ELit (LString "_")))))
 (DTypeSig true "ctorBindersSurface" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyCon "String")))
 (DFunDef false "ctorBindersSurface" ((PVar "binders")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "b")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EApp (EVar "snd") (EVar "b"))))) (ELit (LString ")"))))) (EVar "binders"))))
 (DTypeSig true "ctorBindersSource" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyCon "String")))
@@ -3111,11 +3164,13 @@ unopMethod _ = None
 (DFunDef false "effParamSurface" (PWild (PCon "EPProduct" (PList))) (ELit (LString "")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
+(DFunDef false "effParamSurface" ((PVar "esc") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EVar "p")))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPName" (PVar "n"))) (EVar "n"))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
+(DFunDef false "effAxisSurface" ((PVar "esc") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EVar "p"))))
 (DFunDef false "effAxisSurface" (PWild PWild) (ELit (LString "")))
 (DTypeSig false "effSetSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "effSetSurface" ((PVar "esc") (PVar "xs")) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "esc")) (EVar "xs")))) (ELit (LString "}"))))
@@ -3139,10 +3194,16 @@ unopMethod _ = None
 (DFunDef false "kindAnnSource" ((PCon "KindArrow" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnArg") (EVar "a")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "b")))) (ELit (LString ""))))
 (DTypeSig true "qualifierSource" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
 (DFunDef false "qualifierSource" ((PVar "esc") (PList (PCon "EPSet" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString "@(")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (ELit (LString ")"))))
-(DFunDef false "qualifierSource" ((PVar "esc") (PVar "ps")) (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EVar "ps"))))
+(DFunDef false "qualifierSource" ((PVar "esc") (PVar "ps")) (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EApp (EVar "labelledTerms") (EVar "ps")))))
+(DTypeSig false "labelledTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "labelledTerms" ((PVar "ps")) (EMatch (EApp (EApp (EVar "flatMap") (EVar "argumentLabel")) (EVar "ps")) (arm (PList) () (EVar "ps")) (arm (PCons (PTuple (PVar "l") (PVar "o")) PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPLit" (PVar "s")) () (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s"))) (arm PWild () (EVar "p"))))) (EApp (EVar "writtenTerms") (EVar "ps"))))))
+(DTypeSig false "argumentLabel" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))
+(DFunDef false "argumentLabel" ((PCon "EPArg" (PVar "l") (PVar "o") PWild PWild)) (EListLit (ETuple (EVar "l") (EVar "o"))))
+(DFunDef false "argumentLabel" (PWild) (EListLit))
 (DTypeSig true "effParamNames" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "effParamNames" ((PCon "EPName" (PVar "n"))) (EListLit (EVar "n")))
 (DFunDef false "effParamNames" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "effParamNames") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "effParamNames" ((PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EVar "authTermNames") (EApp (EVar "writtenTerms") (EListLit (EVar "p")))))
 (DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
 (DTypeSig true "authTermNames" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "authTermNames" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPName" (PVar "n")) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (EVar "ps")))
@@ -3657,7 +3718,7 @@ unopMethod _ = None
 (DFunDef false "tyConIdsConflict" (PWild PWild) (EVar "False"))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
-(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
+(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String"))) (variant "EPArg" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "Bool") (TyCon "Ty")))) ())
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3860,7 +3921,7 @@ unopMethod _ = None
 (DTypeSig true "effAtomAt" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyFun (TyCon "Loc") (TyCon "EffAtomTy")))))
 (DFunDef false "effAtomAt" ((PVar "l") (PVar "p") (PVar "loc")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "p")) (fa "eatLoc" (EApp (EVar "Some") (EVar "loc"))) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "effAtomSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffAtomTy") (TyCon "String"))))
-(DFunDef false "effAtomSurface" ((PVar "esc") (PVar "a")) (EBinOp "++" (EFieldAccess (EVar "a") "eatLabel") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EFieldAccess (EVar "a") "eatParam"))))
+(DFunDef false "effAtomSurface" ((PVar "esc") (PVar "a")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EFieldAccess (EVar "a") "eatLabel") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))))) (EApp (EVar "writtenTerms") (EListLit (EFieldAccess (EVar "a") "eatParam"))))))
 (DTypeSig true "binderDomainSurface" (TyFun (TyApp (TyCon "Option") (TyCon "EffAtomTy")) (TyCon "String")))
 (DFunDef false "binderDomainSurface" ((PCon "Some" (PVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " @")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "eatLabel"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "patternMark") (EFieldAccess (EVar "a") "eatPattern")))) (ELit (LString ""))))
 (DFunDef false "binderDomainSurface" ((PCon "None")) (ELit (LString "")))
@@ -3868,8 +3929,14 @@ unopMethod _ = None
 (DFunDef false "authTermSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "authTermSurface" ((PVar "esc") (PVar "p")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "authTermsSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
-(DFunDef false "authTermsSurface" ((PVar "esc") (PList (PVar "p"))) (EMatch (EVar "p") (arm (PCon "EPProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p")))))
-(DFunDef false "authTermsSurface" ((PVar "esc") (PVar "ps")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "join") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "authTermSurface") (EVar "esc"))) (EVar "ps")))) (ELit (LString ")"))))
+(DFunDef false "authTermsSurface" ((PVar "esc") (PVar "terms")) (EMatch (EApp (EVar "writtenTerms") (EVar "terms")) (arm (PList (PVar "p")) () (EMatch (EVar "p") (arm (PCon "EPProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "authTermSurface") (EVar "esc")) (EVar "p"))))) (arm (PVar "ps") () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "join") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "authTermSurface") (EVar "esc"))) (EVar "ps")))) (ELit (LString ")"))))))
+(DTypeSig true "writtenTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "writtenTerms" ((PVar "terms")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPArg" PWild PWild PWild (PVar "arg")) () (EApp (EVar "argumentTerms") (EVar "arg"))) (arm PWild () (EListLit (EVar "p")))))) (EVar "terms")))
+(DTypeSig false "argumentTerms" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "argumentTerms" ((PCon "TyAuth" (PVar "terms") PWild)) (EApp (EVar "writtenTerms") (EVar "terms")))
+(DFunDef false "argumentTerms" ((PCon "TyVar" (PVar "n"))) (EListLit (EApp (EVar "EPName") (EVar "n"))))
+(DFunDef false "argumentTerms" ((PCon "TyRow" (PList) (PVar "names") PWild)) (EApp (EApp (EMethodRef "map") (EVar "EPName")) (EVar "names")))
+(DFunDef false "argumentTerms" (PWild) (EListLit (EApp (EVar "EPName") (ELit (LString "_")))))
 (DTypeSig true "ctorBindersSurface" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyCon "String")))
 (DFunDef false "ctorBindersSurface" ((PVar "binders")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "b")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EApp (EVar "snd") (EVar "b"))))) (ELit (LString ")"))))) (EVar "binders"))))
 (DTypeSig true "ctorBindersSource" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyCon "String")))
@@ -3883,11 +3950,13 @@ unopMethod _ = None
 (DFunDef false "effParamSurface" (PWild (PCon "EPProduct" (PList))) (ELit (LString "")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
+(DFunDef false "effParamSurface" ((PVar "esc") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EVar "p")))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPName" (PVar "n"))) (EVar "n"))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
+(DFunDef false "effAxisSurface" ((PVar "esc") (PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EVar "p"))))
 (DFunDef false "effAxisSurface" (PWild PWild) (ELit (LString "")))
 (DTypeSig false "effSetSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "effSetSurface" ((PVar "esc") (PVar "xs")) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "esc")) (EVar "xs")))) (ELit (LString "}"))))
@@ -3911,10 +3980,16 @@ unopMethod _ = None
 (DFunDef false "kindAnnSource" ((PCon "KindArrow" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnArg") (EVar "a")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "b")))) (ELit (LString ""))))
 (DTypeSig true "qualifierSource" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
 (DFunDef false "qualifierSource" ((PVar "esc") (PList (PCon "EPSet" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString "@(")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (ELit (LString ")"))))
-(DFunDef false "qualifierSource" ((PVar "esc") (PVar "ps")) (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EVar "ps"))))
+(DFunDef false "qualifierSource" ((PVar "esc") (PVar "ps")) (EBinOp "++" (ELit (LString "@")) (EApp (EApp (EVar "authTermsSurface") (EVar "esc")) (EApp (EVar "labelledTerms") (EVar "ps")))))
+(DTypeSig false "labelledTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "labelledTerms" ((PVar "ps")) (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "argumentLabel")) (EVar "ps")) (arm (PList) () (EVar "ps")) (arm (PCons (PTuple (PVar "l") (PVar "o")) PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPLit" (PVar "s")) () (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s"))) (arm PWild () (EVar "p"))))) (EApp (EVar "writtenTerms") (EVar "ps"))))))
+(DTypeSig false "argumentLabel" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))
+(DFunDef false "argumentLabel" ((PCon "EPArg" (PVar "l") (PVar "o") PWild PWild)) (EListLit (ETuple (EVar "l") (EVar "o"))))
+(DFunDef false "argumentLabel" (PWild) (EListLit))
 (DTypeSig true "effParamNames" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "effParamNames" ((PCon "EPName" (PVar "n"))) (EListLit (EVar "n")))
 (DFunDef false "effParamNames" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "effParamNames") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "effParamNames" ((PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EVar "authTermNames") (EApp (EVar "writtenTerms") (EListLit (EVar "p")))))
 (DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
 (DTypeSig true "authTermNames" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "authTermNames" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPName" (PVar "n")) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (EVar "ps")))

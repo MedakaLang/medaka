@@ -1,9 +1,9 @@
 # META
-source_lines=381
+source_lines=389
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
-import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..), writtenTerms}
 import types.effect_domain.{
   Param(..), canonParam, orderKey, subTopOf, productPrimaryLift, productOver
 }
@@ -57,10 +57,11 @@ writtenParam top _ = top
 -- An axis as the schema check reads it: a named argument stands for any
 -- value of its axis, and its binder is checked where it is bound.
 checkedAxis : List (String, Param) -> (String, EffParamTy) -> (String, Param)
-checkedAxis schema (name, EPName _) = match lookupAssoc name schema
-  Some top => (name, subTopOf top)
-  None => (name, PUnit)
-checkedAxis _ a = writtenAxis a
+checkedAxis schema (name, term) =
+  if standsForAuthority term then
+    (name, option PUnit subTopOf (lookupAssoc name schema))
+  else
+    writtenAxis (name, term)
 
 export
 writtenAxis : (String, EffParamTy) -> (String, Param)
@@ -169,6 +170,9 @@ effectParamProblems : EffLabel -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]
 effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
+-- An alias's argument is an element of its parameter's domain, and is judged there
+-- (`authArgOf`).
+effectParamProblems _ _ (EPArg _ _ _ _) = []
 effectParamProblems l (PPrefix None) (EPLit pat) =
   prefixLiteralProblems (effLabelName l) pat
 effectParamProblems l (PPath None) (EPLit pat) =
@@ -314,6 +318,7 @@ export
 namesNoArgument : EffParamTy -> Bool
 namesNoArgument (EPName _) = False
 namesNoArgument (EPProduct axes) = not (axisNamesArgument axes)
+namesNoArgument (p@(EPArg _ _ _ _)) = allList namesNoArgument (writtenTerms [p])
 namesNoArgument (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = True
 
 export
@@ -374,18 +379,21 @@ isEPProduct : EffParamTy -> Bool
 isEPProduct (EPProduct _) = True
 isEPProduct _ = False
 
+-- Whether a term stands for an authority bound elsewhere, a name or an alias's
+-- argument, and is no element written in place.
 export
-isEPName : EffParamTy -> Bool
-isEPName (EPName _) = True
-isEPName _ = False
+standsForAuthority : EffParamTy -> Bool
+standsForAuthority (EPName _ | EPArg _ _ _ _) = True
+standsForAuthority (EPTop | EPLit _ | EPSet _ | EPProduct _ | EPIn _ _ _) =
+  False
 
 -- A written product one of whose axes names an argument.
 export
 axisNamesArgument : List (String, EffParamTy) -> Bool
-axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
+axisNamesArgument axes = anyList (a => standsForAuthority (snd a)) axes
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "writtenTerms" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "orderKey" false) (mem "subTopOf" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhraseIn" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
@@ -413,8 +421,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "productOver") (EVar "schema")) (EApp (EApp (EVar "map") (EVar "writtenAxis")) (EVar "axes"))))
 (DFunDef false "writtenParam" ((PVar "top") PWild) (EVar "top"))
 (DTypeSig false "checkedAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PCon "EPName" PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
-(DFunDef false "checkedAxis" (PWild (PVar "a")) (EApp (EVar "writtenAxis") (EVar "a")))
+(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PVar "term"))) (EIf (EApp (EVar "standsForAuthority") (EVar "term")) (ETuple (EVar "name") (EApp (EApp (EApp (EVar "option") (EVar "PUnit")) (EVar "subTopOf")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "schema")))) (EApp (EVar "writtenAxis") (ETuple (EVar "name") (EVar "term")))))
 (DTypeSig true "writtenAxis" (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param"))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPSet" (PVar "xs")))) (ETuple (EVar "name") (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs"))))))
@@ -452,6 +459,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPName" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPName" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
+(DFunDef false "effectParamProblems" (PWild PWild (PCon "EPArg" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
@@ -492,6 +500,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DTypeSig true "namesNoArgument" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "namesNoArgument" ((PCon "EPName" PWild)) (EVar "False"))
 (DFunDef false "namesNoArgument" ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "not") (EApp (EVar "axisNamesArgument") (EVar "axes"))))
+(DFunDef false "namesNoArgument" ((PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EVar "allList") (EVar "namesNoArgument")) (EApp (EVar "writtenTerms") (EListLit (EVar "p")))))
 (DFunDef false "namesNoArgument" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
 (DTypeSig true "wrongShape" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Bool"))))
 (DFunDef false "wrongShape" ((PCon "PProduct" PWild) (PVar "lit")) (EApp (EVar "isEPSet") (EVar "lit")))
@@ -515,14 +524,14 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DTypeSig true "isEPProduct" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "isEPProduct" ((PCon "EPProduct" PWild)) (EVar "True"))
 (DFunDef false "isEPProduct" (PWild) (EVar "False"))
-(DTypeSig true "isEPName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isEPName" ((PCon "EPName" PWild)) (EVar "True"))
-(DFunDef false "isEPName" (PWild) (EVar "False"))
+(DTypeSig true "standsForAuthority" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "standsForAuthority" ((POr (PCon "EPName" PWild) (PCon "EPArg" PWild PWild PWild PWild))) (EVar "True"))
+(DFunDef false "standsForAuthority" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPProduct" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "False"))
 (DTypeSig true "axisNamesArgument" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Bool")))
-(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEPName") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "standsForAuthority") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "writtenTerms" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "orderKey" false) (mem "subTopOf" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhraseIn" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
@@ -550,8 +559,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "productOver") (EVar "schema")) (EApp (EApp (EMethodRef "map") (EVar "writtenAxis")) (EVar "axes"))))
 (DFunDef false "writtenParam" ((PVar "top") PWild) (EVar "top"))
 (DTypeSig false "checkedAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PCon "EPName" PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
-(DFunDef false "checkedAxis" (PWild (PVar "a")) (EApp (EVar "writtenAxis") (EVar "a")))
+(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PVar "term"))) (EIf (EApp (EVar "standsForAuthority") (EVar "term")) (ETuple (EVar "name") (EApp (EApp (EApp (EVar "option") (EVar "PUnit")) (EVar "subTopOf")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "schema")))) (EApp (EVar "writtenAxis") (ETuple (EVar "name") (EVar "term")))))
 (DTypeSig true "writtenAxis" (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param"))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPSet" (PVar "xs")))) (ETuple (EVar "name") (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs"))))))
@@ -589,6 +597,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPName" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPName" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
+(DFunDef false "effectParamProblems" (PWild PWild (PCon "EPArg" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
@@ -629,6 +638,7 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DTypeSig true "namesNoArgument" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "namesNoArgument" ((PCon "EPName" PWild)) (EVar "False"))
 (DFunDef false "namesNoArgument" ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "not") (EApp (EVar "axisNamesArgument") (EVar "axes"))))
+(DFunDef false "namesNoArgument" ((PAs "p" (PCon "EPArg" PWild PWild PWild PWild))) (EApp (EApp (EVar "allList") (EVar "namesNoArgument")) (EApp (EVar "writtenTerms") (EListLit (EVar "p")))))
 (DFunDef false "namesNoArgument" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
 (DTypeSig true "wrongShape" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Bool"))))
 (DFunDef false "wrongShape" ((PCon "PProduct" PWild) (PVar "lit")) (EApp (EVar "isEPSet") (EVar "lit")))
@@ -652,8 +662,8 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DTypeSig true "isEPProduct" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "isEPProduct" ((PCon "EPProduct" PWild)) (EVar "True"))
 (DFunDef false "isEPProduct" (PWild) (EVar "False"))
-(DTypeSig true "isEPName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isEPName" ((PCon "EPName" PWild)) (EVar "True"))
-(DFunDef false "isEPName" (PWild) (EVar "False"))
+(DTypeSig true "standsForAuthority" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "standsForAuthority" ((POr (PCon "EPName" PWild) (PCon "EPArg" PWild PWild PWild PWild))) (EVar "True"))
+(DFunDef false "standsForAuthority" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPProduct" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "False"))
 (DTypeSig true "axisNamesArgument" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Bool")))
-(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "isEPName") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "axisNamesArgument" ((PVar "axes")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "standsForAuthority") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))

@@ -1,0 +1,12 @@
+-- A field's alias carries a type's authority parameter where its argument is that
+-- parameter alone.  Joined with a literal, a value within the literal inhabits the
+-- field at every index.
+type Path (p : Authority FileRead) = String @p
+
+public export data Whole (p : Authority FileRead) = Whole (Path p)
+
+public export data Half (p : Authority FileRead) = Half (Path ("a/*" | p))
+
+public export data Lit (p : Authority FileRead) = Lit (Path "a/*")
+
+main = println 1

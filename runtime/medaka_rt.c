@@ -6231,7 +6231,8 @@ static char *mdk_form_text(int present, const char *text) {
   return copy;
 }
 
-static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
+static void mdk_fixed_leave(struct mdk_fixed_element *fixed, int kind);
+static struct mdk_fixed_element *mdk_fix_elements(int kind, long long grant) {
   long long count = 0, i = 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
   struct mdk_fixed_element *fixed = mdk_alloc_private((long long)((size_t)(count + 1) * sizeof(*fixed)));
@@ -6259,6 +6260,7 @@ static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
     mdk_gc_wb_private(fixed);
   }
   fixed[count].kind = -1;
+  mdk_fixed_leave(fixed, kind);
   return fixed;
 }
 
@@ -6453,12 +6455,15 @@ static struct mdk_fixed_element *mdk_fix_hosts(long long grant) {
 enum mdk_form_class { MDK_FORMS_FILES, MDK_FORMS_PROGRAMS, MDK_FORMS_HOSTS };
 
 /* The forms last taken for a few grants, and the count of host operations when
- * each was taken. */
+ * each was taken.  A file's forms are taken inside the bounds of their kind in
+ * force (mdk_fixed_leave): `within` is the forms of the innermost of those, which
+ * stand for the ones around it too, and `kind` is the kind where there is one. */
 #define MDK_TAKEN_FORMS 8
 static struct {
   long long grant, operations;
   enum mdk_form_class taken_as;
-  struct mdk_fixed_element *forms;
+  int kind;
+  struct mdk_fixed_element *within, *forms;
 } mdk_taken_forms[MDK_TAKEN_FORMS];
 static int mdk_taken_next;
 static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -6474,21 +6479,27 @@ static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
   enum mdk_form_class taken_as = kind == MDK_BOUND_EXEC ? MDK_FORMS_PROGRAMS
                                : kind == MDK_BOUND_NET ? MDK_FORMS_HOSTS : MDK_FORMS_FILES;
   long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
-  struct mdk_fixed_element *forms = 0;
+  struct mdk_fixed_element *forms = 0, *within = 0;
+  if (taken_as == MDK_FORMS_FILES)
+    for (struct mdk_file_bound *b = mdk_file_bounds; b && !within; b = b->parent)
+      if (b->kind == kind) within = b->fixed;
   pthread_mutex_lock(&mdk_taken_lock);
   for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
     if (mdk_taken_forms[i].forms && mdk_taken_forms[i].taken_as == taken_as &&
+        mdk_taken_forms[i].within == within && (!within || mdk_taken_forms[i].kind == kind) &&
         (mdk_taken_forms[i].operations == now || taken_as == MDK_FORMS_HOSTS) &&
         mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
       forms = mdk_taken_forms[i].forms;
   pthread_mutex_unlock(&mdk_taken_lock);
   if (forms) return forms;
   forms = taken_as == MDK_FORMS_PROGRAMS ? mdk_fix_programs(grant)
-        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(grant);
+        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(kind, grant);
   pthread_mutex_lock(&mdk_taken_lock);
   mdk_taken_forms[mdk_taken_next].grant = grant;
   mdk_taken_forms[mdk_taken_next].operations = now;
   mdk_taken_forms[mdk_taken_next].taken_as = taken_as;
+  mdk_taken_forms[mdk_taken_next].kind = kind;
+  mdk_taken_forms[mdk_taken_next].within = within;
   mdk_taken_forms[mdk_taken_next].forms = forms;
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
@@ -7730,14 +7741,23 @@ static int mdk_file_bounded(long long grant, int kind) {
  * The refusal is the outermost one and has one text, whether or not the path
  * has a canonical form: that, and which of the inner authorities refuse, say
  * what stands at a place no outer authority may admit. */
+static long long mdk_confine_form(long long path, long long grant, const char *canon,
+                                  int entry, int write);
 static long long mdk_confine_canonical(long long path, long long grant, int entry, int write) {
   if (!mdk_file_bounded(grant, write)) return 0;
   char canon[PATH_MAX];
-  int ok = mdk_canon_path((const char *)path + 24, entry, canon), refused = 0;
+  int formed = mdk_canon_path((const char *)path + 24, entry, canon);
+  return mdk_confine_form(path, grant, formed ? canon : 0, entry, write);
+}
+
+/* mdk_confine_canonical for a path whose canonical form is read already, 0 when
+ * it has none. */
+static long long mdk_confine_form(long long path, long long grant, const char *canon,
+                                  int entry, int write) {
+  int refused = grant != mdk_nil() && (!canon || !mdk_grant_admits(grant, canon, entry));
   long long refusing = grant;
-  if (grant != mdk_nil()) refused = !ok || !mdk_grant_admits(grant, canon, entry);
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent) {
-    if (b->kind != write || (ok && mdk_file_bound_admits(b, canon, entry))) continue;
+    if (b->kind != write || (canon && mdk_file_bound_admits(b, canon, entry))) continue;
     refused = 1;
     refusing = b->grant;
   }
@@ -8082,7 +8102,7 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
   int present = place->name[0] == '\0'
                     ? fstat(place->dir, &there) == 0
                     : fstatat(place->dir, place->name, &there, AT_SYMLINK_NOFOLLOW) == 0;
-  int absent = !present && errno == ENOENT;
+  int unseen = present ? 0 : errno;
   /* What the element led to is no link, so a link at its place was put there
    * since the element was fixed. */
   if (!entry && present && S_ISLNK(there.st_mode)) {
@@ -8098,7 +8118,14 @@ static enum mdk_walk mdk_exact_place(const struct mdk_fixed_element *e, const ch
     if (same_entry) return MDK_WALK_OK;
   } else if (present) {
     if (mdk_leads_to(text, &there)) return MDK_WALK_OK;
-  } else if (absent) {
+  } else if (unseen != ENOENT) {
+    /* The name cannot be looked at, in a directory that may not be searched:
+     * the system's reason, by the rule of a place that cannot be walked to. */
+    mdk_place_drop(place);
+    if (!mdk_names_now(text, canon, 0)) return MDK_WALK_STRAYED;
+    errno = unseen;
+    return MDK_WALK_FAILED;
+  } else {
     /* Nothing is at the place yet.  The text names it when it is the same
      * name in the same directory; any other text is a link with no target. */
     if (same_entry) return MDK_WALK_OK;
@@ -8322,6 +8349,66 @@ static void mdk_bound_said(const struct mdk_file_bound *b, const char *text, int
   }
 }
 
+/* Whether a walk that failed for the reason `error` stopped at a name the
+ * system stops at too, so that the path, resolved by the system, goes no
+ * further than the walk did.  Any other reason is the walk's own (the
+ * directories or the descriptors it may hold), and the system could go on
+ * from there, out of the bound. */
+static int mdk_walk_stopped(int error) {
+  return error == ENOENT || error == ENOTDIR || error == ELOOP || error == EACCES;
+}
+
+/* Whether a bound of `kind` in force refuses the path `text`, or cannot tell. */
+static int mdk_bounds_refuse(int kind, const char *text, int entry) {
+  struct mdk_authority_said said;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent) {
+    if (b->kind != kind) continue;
+    mdk_bound_said(b, text, entry, 0, kind, &said);
+    if (said.any) continue;
+    if (said.best == MDK_WALK_OK) mdk_place_drop(&said.place);
+    if (said.best == MDK_WALK_OUTSIDE || said.best == MDK_WALK_STRAYED
+        || (said.best == MDK_WALK_FAILED && !mdk_walk_stopped(said.error)))
+      return 1;
+  }
+  return 0;
+}
+
+/* Takes from the elements of a bound being entered the forms read on a way the
+ * bounds around it refuse.  The canonical form passes over that way: a link
+ * that leaves the bound around it and comes back has one or none by what
+ * stands outside.  An element with no such form names no place.  The bounds
+ * judge the element's text by their own walk, as they judge a call's path, so
+ * a link on their own spelling leads where they were fixed.  An element that
+ * is its own canonical form has no link on its way, and is not walked. */
+static void mdk_fixed_leave(struct mdk_fixed_element *fixed, int kind) {
+  int within = 0;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b && !within; b = b->parent)
+    within = b->kind == kind;
+  if (!within) return;
+  for (struct mdk_fixed_element *f = fixed; f->kind >= 0; f++) {
+    if (f->kind == 0 || (f->written && mdk_text_special(f->written))) continue;
+    const char *led = f->kind == 2 ? f->followed : f->dir;
+    if (f->written && led && strcmp(f->written, led) == 0) continue;
+    char text[PATH_MAX + NAME_MAX + 3];
+    int stemmed = f->kind == 1 && f->stem[0] != '\0';
+    /* A stem is judged as a name it begins: `.` and `..` are none. */
+    if (f->written)
+      snprintf(text, sizeof text, stemmed ? "%s/%s%s" : "%s", f->written, stemmed ? f->stem : "",
+               stemmed && f->stem[strspn(f->stem, ".")] == '\0' ? "x" : "");
+    int leaves = !f->written || mdk_bounds_refuse(kind, text, stemmed);
+    if (f->kind == 1 && leaves) f->named = f->dir = 0;
+    /* An exact element taken as an entry has a way of its own, its last name
+     * not followed. */
+    if (f->kind == 2 && f->named
+        && (f->followed && strcmp(f->named, f->followed) == 0
+                ? leaves
+                : !f->written || (strcmp(f->named, f->written) != 0
+                                  && mdk_bounds_refuse(kind, text, 1))))
+      f->named = 0;
+    if (leaves) f->followed = f->pointed = 0;
+  }
+}
+
 /* What the grant made at the call says, its elements read now.  An exact
  * element that is the path's own text checks nothing: the path is what it
  * names, whatever that leads to. */
@@ -8362,7 +8449,7 @@ enum mdk_judged {
   MDK_JUDGED_PLAIN,    /* nothing holds the call to a place: it is made by its name */
   MDK_JUDGED_PLACED,   /* every authority admits the call, at the place given */
   MDK_JUDGED_REFUSED,
-  MDK_JUDGED_FAILED,   /* the system's reason is in errno */
+  MDK_JUDGED_FAILED,   /* the system's reason is in errno, and no line is in the log */
   MDK_JUDGED_CANONICAL /* a path mdk_text_special names: mdk_confine_canonical judges it */
 };
 
@@ -8444,8 +8531,6 @@ static enum mdk_judged mdk_judge_text(long long path, const char *p, long long g
   }
   if (failed) {
     mdk_place_drop(&held);
-    /* The call is not made, which is what the log's line says. */
-    mdk_performed_line("refused\n", 8);
     errno = failed;
     return MDK_JUDGED_FAILED;
   }
@@ -9115,6 +9200,14 @@ struct mdk_taken_place {
   struct mdk_place place;
 };
 
+/* The log's line for a call that is not made because its walk failed; errno is
+ * kept. */
+static void mdk_walk_unmade(void) {
+  int kept = errno;
+  mdk_performed_line("refused\n", 8);
+  errno = kept;
+}
+
 /* Judges the call, as one on an entry when `entry`, and keeps its place.  0,
  * or -1 with `*refused` the refusal when an authority does not admit the
  * path, and errno the reason otherwise.  The path's length is not asked
@@ -9126,6 +9219,7 @@ static int mdk_place_take_unmeasured(long long path, long long grant, int entry,
     *refused = mdk_confine_canonical(path, grant, entry, writing);
     if (*refused) taken->how = MDK_JUDGED_REFUSED;
   }
+  if (taken->how == MDK_JUDGED_FAILED) mdk_walk_unmade();
   return taken->how == MDK_JUDGED_REFUSED || taken->how == MDK_JUDGED_FAILED ? -1 : 0;
 }
 
@@ -9435,7 +9529,8 @@ static int mdk_entry_take(long long path, long long grant, int writing,
   case MDK_JUDGED_CANONICAL:
     *refused = mdk_confine_canonical(path, grant, 1, writing);
     return *refused ? -1 : mdk_entry_hold(path, grant, writing, at, refused);
-  default: return -1;
+  case MDK_JUDGED_FAILED: mdk_walk_unmade(); return -1;
+  case MDK_JUDGED_REFUSED: return -1;
   }
   at->placed = 1;
   if (mdk_place_unread(path, &place)) return -1;
@@ -15275,15 +15370,43 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
   return 1;
 }
 
+/* Judges the name of an open stream: 0, or the error value.  Its file is held,
+ * so nothing is opened by the name, and a name that is not there (a log
+ * renamed while it is read) ends no stream: such a name and one
+ * mdk_text_special names are judged by the canonical form.  The walk is asked
+ * first, since that form passes over a way out of the bound and back, and where
+ * it admits the name that is the answer, as it is for an open.  A path that is
+ * its own canonical form has no link and so no such way. */
+static long long mdk_stream_name_judged(long long path, long long grant, int writing) {
+  if (!mdk_file_bounded(grant, writing)) return 0;
+  const char *p = (const char *)path + 24;
+  char canon[PATH_MAX], cwd[PATH_MAX], text[PATH_MAX];
+  long long refused = 0;
+  int formed = mdk_canon_path(p, 0, canon);
+  if (!(formed && getcwd(cwd, sizeof cwd) && mdk_path_text(cwd, p, text)
+        && strcmp(text, canon) == 0)) {
+    struct mdk_place place;
+    enum mdk_judged how = mdk_judge(path, grant, 0, writing, &place, &refused);
+    if (how == MDK_JUDGED_PLACED) {
+      mdk_place_drop(&place);
+      return 0;
+    }
+    if (how == MDK_JUDGED_FAILED && !mdk_walk_stopped(errno)) {
+      mdk_walk_unmade();
+      return mdk_file_error(errno);
+    }
+  }
+  if (!refused) refused = mdk_confine_form(path, grant, formed ? canon : 0, 0, writing);
+  return refused ? mdk_file_error_message(MDK_NOT_CAPABLE, refused) : 0;
+}
+
 /* Check the current authority on every operation. The supplied spelling must
  * match the original one so a caller cannot relabel an open descriptor. */
 static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
                                        long long grant, int writing) {
   if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
-  /* An open stream keeps the canonical check: its file is already held, and
-   * what is judged is the path it had when it was opened. */
-  long long refused = mdk_confine_canonical(path, grant, 0, writing);
-  if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
+  long long refused = mdk_stream_name_judged(path, grant, writing);
+  if (refused) return refused;
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
     /* The refusal names the path the stream was opened by: where that led
      * is outside the bound now in force, and is not told. */

@@ -18,9 +18,10 @@ atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
 authArgBindersIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, Param)
+authArgIn : GraphCtx -> SigVars -> EffLabel -> Ty -> Authority
 authArgOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> Ty -> Authority
 authBinderDomain : SigVars -> String -> Option Param
-authTermOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> EffParamTy -> Authority
+authorityAt : GraphCtx -> SigVars -> Param -> EffParamTy -> Option Authority
 authorityBinderBound : List (String, Ty) -> List String -> String -> Bool
 authorityNamesWritten : GraphCtx -> Ty -> List (String, Option Loc)
 authorityParamNames : List String -> List (Option KindAnn) -> List String
@@ -115,9 +116,13 @@ qualifierLiteralProblems : ModuleCtx -> (String -> Option Param) -> List EffPara
 qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyByAll : SigVars -> List String -> Mono -> Mono
-qualifyByTerms : ModuleCtx -> SigVars -> List EffParamTy -> Option Loc -> Mono -> Mono
+qualifyByTerms : ModuleCtx -> SigVars -> List (String, Mono) -> List EffParamTy -> Option Loc -> Mono -> Mono
+readAliasArguments : ModuleCtx -> SigVars -> List (String, Mono) -> AliasOccurrence -> Unit
 readForReports : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
 recFieldMono : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> (String, Mono)
+refuseArguments : ModuleCtx -> SigVars -> List (String, Mono) -> List EffParamTy -> Unit
+refuseAuthArg : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> Ty -> Unit
+refuseAuthName : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> String -> Unit
 refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseBoundOffText : ModuleCtx -> Ty -> List EffParamTy -> Option Loc -> Mono -> Unit
 refuseContextRows : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Unit
@@ -166,7 +171,7 @@ writesIo : EffAtomTy -> Bool
 writesParam : EffAtomTy -> Bool
 writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
 writtenAtomsOf : Ty -> List EffAtomTy
-writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
+writtenAxisTerm : GraphCtx -> SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
 writtenBinderBounds : GraphCtx -> Ty -> List String -> List (String, (Param, Authority))
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param

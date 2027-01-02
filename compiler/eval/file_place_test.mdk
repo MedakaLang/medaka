@@ -1,7 +1,9 @@
 -- Sibling tests for the place a file call names (file_place.mdk).
 
 import test.{expectAll, expectEqual}
-import eval.file_place.{heldElement, Held(..)}
+import eval.file_place.{
+  heldElement, judge, Authority(..), Held(..), Judged(..), Leaf(..), Said(..)
+}
 import string.{repeat}
 
 -- The runtime gives an authority's element of PATH_MAX bytes no text
@@ -24,3 +26,21 @@ test "an element too long to be a path names no place" =
       HeldExact (Some text) _ _ _ => text
       _ => "no place"
   expectAll [expectEqual "no place" named, expectEqual "/w/cfg/a.t" short]
+
+-- The host gives a name that is not UTF-8 with U+FFFD in it.  The canonical
+-- path of an element read through a link may be such a text, and the path that
+-- spells it names the entry beside.
+test "a canonical path that holds U+FFFD is compared only when it is the element's own text" =
+  let asked written =
+    let element =
+      HeldPattern (Some written) (Some "/no-such-dir/b\u{FFFD}") "" None
+    match (judge "/no-such-dir/b\u{FFFD}/f" Followed False [
+      Authority ["l/*"] [element] False,
+    ])
+      Refused _ Inexact => "cannot be compared"
+      HostFailed token _ => token
+      _ => "judged"
+  expectAll [
+    expectEqual "cannot be compared" (asked "/no-such-dir/l"),
+    expectEqual "ENOENT" (asked "/no-such-dir/b\u{FFFD}"),
+  ]

@@ -1,0 +1,55 @@
+-- The bound of each argument `alias_authority_argument_accept.mdk` gives an
+-- alias is held, in the impl's body and where the method is called.
+type Reads (p : Authority FileRead) = String @p
+type Under (p : Authority FileRead*) a = <FileRead p> a
+type Later (p : Authority FileRead) = (n : Int) -> String @p
+type Loader (d : Authority FileRead) = (d : String) -> <FileRead d> String
+type Both (p : Authority FileRead*) = Under p (Reads p)
+type Held (p : Authority FileRead*) = Box p
+
+data Box (q : Authority FileRead) = Box (String @q)
+
+interface Conf a where
+  whole : a -> Unit -> Reads *
+  same : a -> (d : String @FileRead) -> Reads d
+  load : a -> Unit -> Under "cfg/*" String
+  held : a -> Unit -> Held "cfg/*"
+  later : a -> (d : String @FileRead) -> Later d
+  loader : a -> Loader "cfg/*"
+  both : a -> Unit -> Both "cfg/*"
+  nothing : a -> Unit -> Under q String
+  other : a -> (d : String @FileRead) -> (e : String @FileRead) -> Loader e
+
+interface Show2 a where
+  show2 : a -> <FileRead "cfg/*"> String
+
+rd : (x : String) -> <FileRead x> String
+rd x = match readFile x
+  Ok s => s
+  Err _ => ""
+
+impl Show2 (Held q) where
+  show2 (Box p) = rd p
+
+data C = C
+
+impl Conf C where
+  whole _ _ = "etc/whole"
+  same _ d = "etc/same"
+  load _ _ = rd "etc/load"
+  held _ _ = Box "etc/held"
+  later _ d _ = "etc/later"
+  loader _ d = rd "etc/loader"
+  both _ _ =
+    let _ = rd "etc/both"
+    "cfg/both"
+  nothing _ _ = rd "etc/nothing"
+  other _ d _ _ = rd d
+
+viaWhole : C -> <FileRead "cfg/*"> String
+viaWhole c = rd (whole c ())
+
+viaLoader : C -> <FileRead "cfg/*"> String
+viaLoader c = loader c "etc/given"
+
+main = println 1

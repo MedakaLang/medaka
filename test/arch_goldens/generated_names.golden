@@ -76,7 +76,6 @@ backend.wasm_helper_demand intOpName "add" spellable	1
 backend.wasm_helper_demand intOpName "div" spellable	1
 backend.wasm_helper_demand intOpName "mul" spellable	1
 backend.wasm_helper_demand intOpName "sub" spellable	1
-backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
 backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
 backend.wasm_symbol_names wasmName "f.init." unspellable	1
 backend.wasm_symbol_names wasmName "f.js.import." unspellable	1

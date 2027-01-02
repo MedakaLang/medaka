@@ -1,0 +1,33 @@
+-- A path that holds U+FFFD names the entry of that name, and no entry whose
+-- name is not UTF-8 and is listed so. run.sh installs lossy/<FE>/ok.txt,
+-- lossy/w/g -> ../<FE> and a directory lossy/in/<U+FFFD>, and runs this from
+-- the directory above.
+import fs.{errCode}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = errCode e
+
+under : String -> <FileRead "lossy/*"> List String
+under name = [
+  said (listDir "lossy/\{name}"),
+  said (readFile "lossy/\{name}/ok.txt"),
+  said (listDir "lossy/in/\{name}"),
+]
+
+exact : Unit -> <FileRead "lossy/\u{FFFD}"> String
+exact () = said (listDir "lossy/\u{FFFD}")
+
+written : String -> <FileWrite "lossy/*"> List String
+written name = [
+  said (removeFile "lossy/\{name}"),
+  said (makeDir "lossy/\{name}"),
+  said (writeFile "lossy/\{name}/ok.txt" "beside"),
+]
+
+main : <FileRead, FileWrite, Stdout> Unit
+main =
+  println "listed: \{debug (under "\u{FFFD}")}"
+  println "named: \{exact ()}"
+  println "written: \{debug (written "\u{FFFD}")}"
+  println "and there: \{debug (under "\u{FFFD}")}, \{exact ()}"

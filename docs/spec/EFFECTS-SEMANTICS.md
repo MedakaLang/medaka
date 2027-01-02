@@ -250,6 +250,10 @@ label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
 for a literal `*`. A value can still hold one, since a file name can: the element
 derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
 accepted back as a policy, so a policy may name it, with the same exact meaning. A
+name that ends in `*` is the exception. No element spells it alone, so the element
+derived from `readFile "d/a*"` is the pattern, and a manifest, a policy and a built
+binary's profile all read it as one: every name in `d/` that begins with `a`. That
+is wider than what the call reads, and never narrower. A
 `Set` member is a name, where `*` is an ordinary character.
 
 **A file path is confined by the place it names, at the call.** The order above
@@ -354,7 +358,10 @@ directory the walk holds, with no link followed. One that acts on an entry
 makes its call on that name in that directory. One that asks what a file is,
 or sets its mode or its time, takes the file at that name with no link
 followed and acts on what it took. A name that changes after the check does
-not move the call. §7 ("Check, then use") says where this stops.
+not move the call. Each read and write of an open stream judges the stream's
+name again. The file is open, so a name that is no longer there ends no stream.
+One whose way leads out of an authority does, even when it comes back in, and so
+does one that has become a link to nothing. §7 ("Check, then use") says where this stops.
 
 **The canonical form** is what an element is taken as, what a program started
 under `Exec` is judged by (below), and what judges a path whose text lies under
@@ -661,7 +668,11 @@ within what its manifest named when the program started. An implementation may
 enter a bound with forms it took for an earlier bound of the same elements when
 the program has performed no host operation since. An element that has no
 canonical form when it is taken admits nothing, but for a read at the place a
-link with no target pointed at (above). Entering a bound that is
+link with no target pointed at (above). An element entered inside another bound
+of its kind is judged by that bound first, by its text and by walking, as a
+call's path is. One the enclosing bound refuses, because a link on its way leads
+out of it, has no canonical form here, even when the way comes back in: where
+it leads rests on what stands outside. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
 follow:
@@ -1453,15 +1464,12 @@ in its parameter's place, wherever a type is written, an interface method's
 type and an impl's head included. The argument of an `Authority L` parameter
 is read in `L` wherever the right-hand side names the parameter, in a row, an
 index or a qualifier: over `type Reads (p : Authority FileRead) = String @p`,
-`Reads "cfg/*"` is `String @FileRead "cfg/*"`. An interface method's type, an
-impl's head and a `requires` are read with the alias already expanded, and
-there three uses that a function's signature admits are refused: a qualifier
-alias given anything but literals (a named argument, `*`, a set or axes), a
-join of names as an argument, and any argument of a pattern parameter
-(`Authority L*`). None is accepted with another meaning, in an impl's head, a
-`requires` and a method's own context as in its type: a parameter the
-expansion cannot place is refused, and is never read as an argument the
-signature names or as an authority its caller chooses.
+`Reads "cfg/*"` is `String @FileRead "cfg/*"`. The argument is judged once, as
+the parameter's own slot, `Authority L` or `Authority L*`, judges it, and the
+same in an interface method's type, an impl's head, a `requires` and a context
+as in a function's signature. So is the argument of a parameter that the
+right-hand side never names. A parameter is never read as an argument that the
+signature names, whatever the two are called.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
@@ -1672,6 +1680,18 @@ alike. A method's binder keeps its bound in every impl and default body and
 at every use. Where nothing declares the variable the bound is an obligation
 and no assumption: an annotation's binder is a variable inference solves, and
 so is the binder of a signed binding the value restriction keeps at one type.
+
+**A local function is held to the type it is written under.** In
+`let g : T = x => e`, and in a member of a local group written so, a binder of `T`
+and a row variable of its result stand for what the caller of `g` chooses, as a
+signature's do. When the scope of `g` closes, a relation that bounds such a binder
+from below (`"out" ⊑ r`), a binder inferred as its label's whole domain, and a
+label performed inside such a row variable are refused at `g`. A relation that
+bounds the binder from above stays a residual and is asked at each use, and a row
+variable that meets one of the enclosing declaration's is that declaration's. The calls `g` makes to itself share one
+instance of its type, so a local function that calls itself with another value of a
+binder its type names is refused, and is written at the top level. An annotation on
+any other expression is a use, whose rows and authorities are chosen there (§5.1).
 A binder that writes its domain (`@Store*`) cannot also write a bound, since a
 type takes one `@`, and such a binder's bound, where one is inferred, stays in
 the context.

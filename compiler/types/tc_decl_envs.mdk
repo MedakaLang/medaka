@@ -428,14 +428,29 @@ public export data SigVars = SigVars {
   svAlias : Option AliasUse,
 }
 
--- An alias where it is used: its name and identity, the place, the label of each of its `Authority`
+-- The label of each `Authority` parameter of an alias, and whether the parameter
+-- ranges over patterns alone (`Authority L*`).
+export type AuthorityParams = List (String, (EffLabel, Bool))
+
+-- An alias occurrence that takes arguments and that an impl's head, a `requires` or an
+-- interface method's type writes, as written.  Those are read expanded, so what is
+-- wrong with an argument is judged on this, where it is given
+-- (`checkAliasOccurrences`).
+public export data AliasOccurrence = AliasOccurrence {
+  aoWritten : Ty,
+  -- whether it is a head's or a predicate's whole argument, where a row it leads with is
+  -- refused once its alias is expanded (`refuseHeadRow`)
+  aoWhole : Bool,
+}
+
+-- An alias where it is used: its name and identity, the place, its `Authority`
 -- parameters, the type each parameter is given, and the alias whose right-hand side the
 -- use is in.  Reports read it, and whether one is made; no judgment does.
 public export data AliasUse = AliasUse {
   auName : String,
   auKey : TabKey,
   auLoc : Option Loc,
-  auLabels : List (String, EffLabel),
+  auAuthorities : AuthorityParams,
   auGiven : List (String, Ty),
   auWithin : Option AliasUse,
 }

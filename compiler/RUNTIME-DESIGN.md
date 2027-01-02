@@ -648,6 +648,17 @@ program symbols make the compatibility check bidirectional: new code rejects an
 old runtime, and the runtime rejects code emitted with an older closure layout.
 A separate versioned symbol protects split prelude objects.
 
+**When the version is raised.** Raise `abiVersion` when an object compiled before the
+change would link with the runtime, or with an object compiled after it, and go wrong:
+another layout of a value or a closure, another calling convention or argument placement,
+a runtime function that takes or gives something else under the same name. A new runtime
+function, or a changed body, needs no raise. To raise it, change the number in
+`compiler/backend/runtime_layout.mdk`, together with the C and the emitter code that need
+it, and run `sh test/refresh_seed.sh --raise-abi`: it prints `runtime/medaka_abi.h` and
+makes the seed of the new version, which `make medaka` cannot do, since the emitter it
+starts from prints IR of the version before. Commit the header and the seed with the
+change.
+
 ### 8.6 The shared contract + the WasmGC encoding (reconciliation)
 
 §8.0–8.5 are the **native (LLVM + Boehm) physical encoding**. WasmGC — the wedge

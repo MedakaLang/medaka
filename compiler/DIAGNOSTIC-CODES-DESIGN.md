@@ -318,6 +318,7 @@ itself; that test fails until it has one.
 | `T-VARIANT-UPDATE-BASE` | live | a variant update `Con { v \| .. }` on a type with more than one constructor whose base `v` is not a name an as-pattern bound over a pattern of `Con` |
 | `T-WRITTEN-KIND-MISMATCH` | live | a written type applied to the wrong number of arguments, or whose kind is not the one its position takes |
 | `W-AUTHORITY-WHOLE-LABEL` | live | a text authority not known where it is used reaches a path or program label, which reads it as the whole label, or a text no pattern holds where a path is compared (a `..`) is passed where a pattern is taken; in a binding with no signature or in a test or property body |
+| `W-BINDING-NOT-SUPPLIED` | live | `medaka build --target wasmgc/edge`: the program reaches an extern with a `bind js` clause, and the loader the build writes passes the host no bindings, so the call fails when it runs (`unsuppliedBindings`, `compiler/tools/target_check.mdk`). Located at `main`. A warning, so the exit status is unchanged |
 | `W-FFI-LIB-DIR-UNUSED` | live | `medaka build`: a dependency's `[foreign-libraries]` line gives a directory the root manifest does not replace; the directory is not searched, and the note names the root line that would search it (`compiler/driver/link_libraries.mdk`). A warning, so the exit status is unchanged |
 | `W-GUARD-INEXHAUSTIVE` | live | guards may not be exhaustive (exhaust) |
 | `W-INCOMPARABLE-IMPLS` | live | **`⊑`-incomparable impls** (warning) |

@@ -11,10 +11,7 @@
 
 import string.{contains}
 import support.util.{escStr, escOneHex2}
-import types.target_profile.{TargetProfile, profileName}
-
-edgeProfileName : String
-edgeProfileName = "wasmgc/edge"
+import types.target_profile.{TargetProfile, profileName, writesLoader}
 
 -- A JS string literal for the wasm file name, relative to the loader.  The name is
 -- percent-encoded first because a module specifier and `new URL` both read it as a
@@ -57,9 +54,9 @@ isEdgeLoader : String -> Bool
 isEdgeLoader text = contains hostImport text
 
 -- The part of the loader both forms share: the profile and the two exports.
-loaderBody : String
-loaderBody =
-  "\{hostImport}const profile = \"\{edgeProfileName}\";\n"
+loaderBody : TargetProfile -> String
+loaderBody p =
+  "\{hostImport}const profile = \"\{profileName p}\";\n"
     ++ "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"
     ++ "export default {\n"
     ++ "  async fetch(request) {\n"
@@ -74,16 +71,16 @@ loaderBody =
 export
 edgeLoader : TargetProfile -> String -> Option String
 edgeLoader p wasmFile
-  | profileName p == edgeProfileName =
+  | writesLoader p =
     Some
-      "import source wasmModule from \{wasmPathLiteral wasmFile};\n\{loaderBody}"
+      "import source wasmModule from \{wasmPathLiteral wasmFile};\n\{loaderBody p}"
   | otherwise = None
 
 -- The read-and-compile twin, for runtimes that cannot parse `import source`.
 export
 edgeBytesLoader : TargetProfile -> String -> Option String
 edgeBytesLoader p wasmFile
-  | profileName p == edgeProfileName =
+  | writesLoader p =
     Some
-      "import { readFile } from \"node:fs/promises\";\nconst wasmModule = await WebAssembly.compile(await readFile(new URL(\{wasmPathLiteral wasmFile}, import.meta.url)));\n\{loaderBody}"
+      "import { readFile } from \"node:fs/promises\";\nconst wasmModule = await WebAssembly.compile(await readFile(new URL(\{wasmPathLiteral wasmFile}, import.meta.url)));\n\{loaderBody p}"
   | otherwise = None
