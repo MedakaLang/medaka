@@ -1,0 +1,14 @@
+-- A row compares a text label as text, and the pattern `*` holds a text with dots.
+effect Store Prefix
+
+load : (path : String) -> <Store path> String
+load _ = ""
+
+row : Unit -> <Store "cfg/*"> String
+row _ = load "cfg/../etc/pw"
+
+star : String @Store "*" -> String
+star x = x
+
+held : Unit -> String
+held _ = star "cfg/../etc/pw"

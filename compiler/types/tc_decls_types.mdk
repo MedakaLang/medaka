@@ -157,6 +157,7 @@ import support.util.{
   filterList,
   isEmptyL,
   isNonEmptyL,
+  joinWith,
   listLen,
   lookupAssoc,
   reverseL,
@@ -180,6 +181,7 @@ import types.effect_param_decode.{
   standsForHostLabel,
   effectParamProblems,
   repeatedNames,
+  setOfPatternsHelp,
   writtenAxis,
   wildcardProblems,
   writtenParam,
@@ -1201,7 +1203,7 @@ checkWrittenElementCap mctx (a :: rest) =
   let others = filterList (b => not (onLabel b)) rest
   let top = dtopFor mctx.mcGraph l
   match writtenSetProblem (flatMap (writtenElement top) (a :: same))
-    Some why => pushEffectParamError mctx a.eatLoc l why
+    Some why => pushEffectParamError mctx a.eatLoc l why ""
     None => ()
   checkWrittenElementCap mctx others
 
@@ -1222,18 +1224,30 @@ writtenElement top a = match a.eatParam
 -- The rule is `effectParamProblems`; this reports each problem at the atom.
 checkOneEffectParam : ModuleCtx -> EffLabel -> Param -> EffParamTy -> Unit
 checkOneEffectParam mctx l top p =
-  fold
-    (_ why => pushEffectParamError mctx None l why)
-    ()
+  let name = effLabelName l
+  let help =
+    setOfPatternsHelp
+      top
+      p
+      (element => "\{name} \{element}")
+      (atoms => "<\{joinWith ", " atoms}>")
+  each
+    (why => pushEffectParamError mctx None l why help)
     (effectParamProblems l top p ++ wildcardProblems top p)
 
-pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> Unit
-pushEffectParamError mctx loc label why =
+-- [repair] is the help where the label is the language's own or an ordinary one.
+pushEffectParamError : ModuleCtx ->
+  Option Loc ->
+  EffLabel ->
+  String ->
+  String ->
+  Unit
+pushEffectParamError mctx loc label why repair =
   let help =
     if standsForHostLabel label then
       hostLabelHiddenHelp (effLabelName label)
     else
-      ""
+      repair
   pushTypeErrorHelpOncePerSite
     mctx
     TEffectParam
@@ -2732,6 +2746,11 @@ refuseAuthName mctx etbl tvs l pat n = match lookupAssoc n etbl.svAuths
   else
     nameNotAuthorityMsg n)
 
+-- Several elements in one index slot, or the one.
+joinedIndex : List String -> String
+joinedIndex [element] = element
+joinedIndex elements = "(\{joinWith " | " elements})"
+
 refuseAuthArg : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
@@ -2745,7 +2764,10 @@ refuseAuthArg mctx etbl tvs l pat (TyAuth ps loc) =
   let top = dtopFor mctx.mcGraph l
   let lits = filterList (p => not (standsForAuthority p)) ps
   let problems = writtenTermProblems l top lits
-  fold (_ why => pushEffectParamError mctx loc l why) () problems
+  let help = match lits
+    [lit] => setOfPatternsHelp top lit identity joinedIndex
+    _ => ""
+  each (why => pushEffectParamError mctx loc l why help) problems
   if pat && isEmptyL problems then
     fold
       (_ lit =>

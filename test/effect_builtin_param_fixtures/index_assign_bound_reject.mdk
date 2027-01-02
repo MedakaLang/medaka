@@ -1,0 +1,44 @@
+-- What does not fit the type the container stores is refused at the value.
+import vector.{Vector}
+
+type Cfg = String @FileRead "cfg/*"
+
+type Loud = String -> <Stdout> Unit
+
+reads : String -> <FileRead> Unit
+reads s =
+  let _ = readFile s
+  ()
+
+outside : Array Cfg -> Unit
+outside a =
+  a[0] := "etc/b"
+  ()
+
+unknown : Array Cfg -> String -> Unit
+unknown a s =
+  a[0] := s
+  ()
+
+louder : Array Loud -> Unit
+louder a =
+  a[0] := reads
+  ()
+
+inVector : Vector Cfg -> Vector Cfg
+inVector v = v[0] := "etc/b"
+
+index : Array (Socket "localhost") -> Socket "127.0.0.1" -> Unit
+index a s =
+  a[0] := s
+  ()
+
+climbs : Array (String @"cfg/*") -> Unit
+climbs a =
+  a[0] := "cfg/../etc/b"
+  ()
+
+inferredCell : Array Cfg -> String -> Array Cfg
+inferredCell a s =
+  let put = v => a[0] := v
+  put s

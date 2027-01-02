@@ -10,7 +10,8 @@ import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
   pastRootHelp, orderRefusal, orderRefusalMsg, namePatternRefusal,
   namePatternRefusalMsg, refusalSubject, authorityTermTextIn, pathRefusalText,
-  residualFailureMsg, residualOrderMsg, starSpelling
+  residualFailureMsg, residualOrderMsg, starBoundMsg, starSpelling,
+  plainPartMsg, textBoundRefusalText
 }
 import types.tc_types.{ModuleCtx}
 import types.tc_diag.{pushTypeErrorAt, pushTypeErrorBehind, typeScopeHere}
@@ -22,7 +23,7 @@ import types.tc_decl_envs.{Kind(..)}
 import types.tc_mono.{tyAppSpine}
 import types.tc_env.{domainHasPatterns, tyTabKey}
 import support.diag_codes.{DiagCode(..)}
-import types.effect_domain.{Param, PathRefusal(..), orderKey}
+import types.effect_domain.{Param, PathRefusal(..), isStarPattern, orderKey}
 import types.effect_authority.{
   Authority(..), Authvar(..), authConsts, authDomainTop, authHasVars, authIsTop,
   authOrder, authvarDomain, authvarId, authvarIsPattern, authvarBound,
@@ -65,6 +66,17 @@ reportAuthorityFailure mctx loc origin lower upper =
     lower
     upper
     (Some upper)
+
+-- A part of a type with no bound, in the binding [name], where the other type's part has
+-- the bound [upper].
+export
+reportPlainPart : ModuleCtx -> Option Loc -> String -> Authority -> Unit
+reportPlainPart mctx loc name upper =
+  pushTypeErrorAt
+    mctx
+    TAuthority
+    loc
+    (plainPartMsg name (ppAuthority (Ref noTypeNames) (Ref 0) upper))
 
 -- Both halves of one index equality render the same message (the two terms
 -- in one order), so the second is the same (code, span, message) and is
@@ -114,7 +126,7 @@ reportAuthorityPast mctx loc name label origin lower upper written =
       let message = match (orderRefusal lower upper, authConsts upper)
         (Some p, Some (bound :: _)) =>
           residualOrderMsg callee hi (labelHere mctx p) bound p
-        _ => residualFailureMsg callee lo hi
+        _ => residualFailureMsg callee lo hi (refusalClause lower upper written)
       pushTypeErrorAt mctx TAuthority loc message
     None if pastPatternBinder mctx upper =>
       pushTypeErrorBehind
@@ -154,10 +166,27 @@ pastRoots lower upper =
 -- what the program wrote: as a path, `"https://a.com/*"` has one slash.
 boundAsWritten : Authority -> Option Authority -> Authority
 boundAsWritten upper (Some bound)
-  | authOrder upper == Some "path"
-    && authOrder bound == Some ""
-    && not (authHasVars bound) = bound
+  | isTextReadAsPath upper bound && not (authHasVars bound) = bound
 boundAsWritten upper _ = upper
+
+isTextReadAsPath : Authority -> Authority -> Bool
+isTextReadAsPath upper bound =
+  authOrder upper == Some "path" && authOrder bound == Some ""
+
+-- Why [lower] is not within the bound [upper], recorded as [written], when the two print
+-- as if it were.
+refusalReason : Authority -> Authority -> Option Authority -> Option String
+refusalReason lower upper written =
+  let reasonText =
+    if option False (isTextReadAsPath upper) written then
+      textBoundRefusalText
+    else
+      pathRefusalText
+  map reasonText (authorityPathRefusal lower upper)
+
+refusalClause : Authority -> Authority -> Option Authority -> String
+refusalClause lower upper written =
+  option "" (why => "; \{why}") (refusalReason lower upper written)
 
 -- What keeps a value within the pattern-ranging binder it was read through.
 -- A path's may be a directory spelled with no `/` at its end, so only a text
@@ -171,7 +200,7 @@ patternExtendAdvice upper =
   else if order == "program" then
     "use the named argument as it is, since a text appended to it may leave a program's name or a directory"
   else
-    "build the value by appending to the named argument, `root ++ suffix`"
+    "build the value by appending to the named argument a text that holds no `..`, `root ++ suffix`, since a path may be made of it"
 
 -- A bound over binders the caller chooses says what a body may do with
 -- them.  A `*` is offered only where it would help: the body extends a
@@ -195,14 +224,17 @@ boundFailureMsg mctx name label lower lo hi upper written =
     "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
-  else if solvedUpper mctx written then match authorityPathRefusal lower upper
-    Some why =>
+  else if solvedUpper mctx written then match (
+    authorityPathRefusal lower upper,
+    refusalReason lower upper written,
+  )
+    (Some why, Some reason) =>
       let remedy = match why
         ClimbsOut => "write the path without the `..`"
         FinalDots _ => "end the path with a `/`"
         NoSeparator => "begin what is appended to the directory with a `/`"
-      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
-    None =>
+      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{reason}, so \{remedy}"
+    _ =>
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
   else match (
     orderRefusal lower upper,
@@ -213,11 +245,13 @@ boundFailureMsg mctx name label lower lo hi upper written =
       orderRefusalMsg name hi (labelHere mctx p) bound p
     (_, _, Some p) => namePatternRefusalMsg name hi p
     _ =>
-      let why = match authorityPathRefusal lower upper
-        Some refusal => "; \{pathRefusalText refusal}"
-        None => ""
-      if indexFixedUpper mctx written
-        && not (signatureWritesIndex mctx name) then
+      let why = refusalClause lower upper written
+      let isInferredIndex =
+        indexFixedUpper mctx written && not (signatureWritesIndex mctx name)
+      if authIsTop lower
+        && anyList isStarPattern (optionOr [] (authConsts upper)) then
+        starBoundMsg name hi (indexFixedUpper mctx written)
+      else if isInferredIndex then
         "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
       else match boundedBinderIn mctx lower
         Some (binder, bound) =>

@@ -1,0 +1,13 @@
+-- An index that is no pattern is refused where a pattern is equated with it, and the row
+-- is judged at the index written.
+import net.*
+
+data B (p : Authority Net) = B
+
+k : (h : String @Net*) -> B h -> <Net h> Unit
+k h _ =
+  let _ = connect (h ++ ".test") 1
+  ()
+
+once : B "localhost" -> <Net "localhost"> Unit
+once b = k "localhost" b

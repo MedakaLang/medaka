@@ -74,6 +74,7 @@ obligationSiteHere mctx covering = ObligationSite {
   osBody = mctx.mcJudged,
   osFn = mctx.mcCells.currentFn.value,
   osCovering = covering,
+  osPlainPart = False,
 }
 
 export

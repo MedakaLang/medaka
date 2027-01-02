@@ -207,6 +207,22 @@ effectParamProblems l _ (EPProduct _) =
 effectParamProblems l _ (EPIn other _ _) =
   ["label `\{effLabelName l}` takes no literal under another label, `\{other}`"]
 
+-- The help for a set written where a label's elements are patterns: the elements
+-- themselves, each as [spelled] writes it, together as [joined] writes them.  A set is
+-- how a policy file and a Set label write several.
+export
+setOfPatternsHelp : Param ->
+  EffParamTy ->
+  (String -> String) ->
+  (List String -> String) ->
+  String
+setOfPatternsHelp (PPrefix None | PPath None | PProgram None) (EPSet (elements@(_ :: _))) spelled joined =
+  let lead = match elements
+    [_] => "write the element alone"
+    _ => "write one element each"
+  "\{lead}: `\{joined (map (escStr >> spelled) elements)}`"
+setOfPatternsHelp _ _ _ _ = ""
+
 -- A written parameter as an element of [label]'s declared domain, or the
 -- first problem that keeps it from being one (`effectParamMsg`'s wording).
 -- Never the domain's top for a malformed parameter: a consumer reading an

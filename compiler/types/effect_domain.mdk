@@ -733,6 +733,14 @@ isSubTop (PProduct ax) = allList (a => isSubTop (snd a)) ax
 isSubTop PUnit = True
 isSubTop _ = False
 
+-- Whether [p] is the pattern `*`.  It holds every text but the empty one, which is the
+-- domain's top (`canonParam`), so it lies below the top in every order.
+export
+isStarPattern : Param -> Bool
+isStarPattern (PPrefix (Some "*") | PPath (Some "*") | PProgram (Some "*")) =
+  True
+isStarPattern _ = False
+
 export
 setCardCap : Int
 setCardCap = 16

@@ -1183,11 +1183,11 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         0
         ""
         [
-          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink: the authority it gives is the whole label",
+          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` there may lead anywhere: the authority it gives is the whole label",
           "help: write the text without the `..`",
-          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since a last component `.` there is no name that begins with `.`",
           "help: end the text with a `/`",
-          "text_dots_pattern_whole_label.mdk:17:23: in `dotAfterDots`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "text_dots_pattern_whole_label.mdk:17:23: in `dotAfterDots`, no pattern holds this text where a path is compared, since a last component `.` there is no name that begins with `.`",
         ],
     ),
     (
@@ -1211,7 +1211,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     (
       "the refusal's help says where the text is and what to write",
       expectCheckReject (fixture "text_dots_pattern_whole_label_reject.mdk") [
-        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink; if this row comes from there, write the text without the `..`",
+        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` there may lead anywhere; if this row comes from there, write the text without the `..`",
       ],
     ),
     (
@@ -1228,7 +1228,7 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         (fixture "text_bound_printed_as_written_reject.mdk")
         [
           "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
-          "a `..` after a named directory is not resolved",
+          "the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere",
         ],
     ),
     (
@@ -1352,7 +1352,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckRejectLine (fixture "order_text_index_popped_reject.mdk") [
         "order_text_index_popped_reject.mdk:11:7:",
         "`d` reaches \"a/../x\" where its declared bound admits only \"a/*\"",
-        "a `..` after a named directory is not resolved",
+        "the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere",
       ],
     ),
     (
@@ -2120,3 +2120,86 @@ test "a refusal of a map literal's entry names the entry" = expectCheckReject
   [
     "map_entry_function_bound_reject.mdk:16:27: a function's bound cannot change inside a container or a function's parameter",
   ]
+
+test "a goal of a local function that no use could answer is refused where the method is written" = expectCheckReject
+  (fixture "local_goal_no_use_answers_reject.mdk")
+  [
+    "local_goal_no_use_answers_reject.mdk:19:15: `impl K (Unit -> String)` is the instance for `K (a -> <Store \"cfg/a\" | e> String)`, and an instance holds only at the effect rows its head writes",
+    "local_goal_no_use_answers_reject.mdk:24:15: `impl K (Unit -> String)` is the instance for",
+    "local_goal_no_use_answers_reject.mdk:29:15: no impl of K for List _",
+    "local_goal_no_use_answers_reject.mdk:35:10: `impl K (Unit -> String)` is the instance for",
+  ]
+
+test "a goal of a local function that a use could answer is left to the uses" =
+  expectVerbExitStartsWith
+    "run"
+    [fixture "local_goal_left_to_uses_accept.mdk"]
+    0
+    "3\n"
+
+-- Why a text bound refuses a text with a `..`.
+textDots : String
+textDots =
+  "; the bound compares text, but a value it holds may be used where a path is taken, and a `..` there may lead anywhere"
+
+test "a `..` in a text bound is refused with the reason, and a row of the label takes it" = expectAll
+  [
+    expectCheckAccept (fixture "text_bound_dots_accept.mdk"),
+    expectCheckReject (fixture "text_bound_dots_reject.mdk") [
+      "text_bound_dots_reject.mdk:8:19: `argument` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:11:11: `result` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:17:9: `residual` needs \"cfg/../etc/pw\" to lie within \"cfg/*\" here, but this use does not satisfy it; pass values whose authorities do\{textDots}",
+      "text_bound_dots_reject.mdk:23:21: `plain` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:29:12: `net` reaches \"https://a.com/../b\" where its declared bound admits only \"https://a.com/*\"; stay within the bound, or widen it\{textDots}",
+      "text_bound_dots_reject.mdk:35:14: `file` reaches \"cfg/../etc/pw\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it; a `..` after a named directory is not resolved, because the directory can be a symlink",
+    ],
+  ]
+
+test "a text of no known authority at the pattern `*` is refused with what to write" =
+  let whole name =
+    "`\{name}` reaches the whole domain where its declared bound is \"*\", which holds every text but the empty one; leave the bound out, since a plain `String` is a value of any authority"
+  expectCheckReject (fixture "star_bound_reject.mdk") [
+    "star_bound_reject.mdk:8:10: \{whole "store"}",
+    "star_bound_reject.mdk:11:8: \{whole "net"}",
+    "star_bound_reject.mdk:14:9: \{whole "path"}",
+    "star_bound_reject.mdk:17:12: \{whole "program"}",
+    "star_bound_reject.mdk:20:12: performs <Store> where only <Store \"*\"> is allowed",
+    "; `Store \"*\"` holds every text but the empty one, so write `Store` with no parameter for a value of no known authority",
+    "star_bound_reject.mdk:23:10: \{whole "empty"}",
+  ]
+
+test "a value assigned through an index meets the type the container stores its elements at" =
+  expectCheckAccept (fixture "index_assign_bound_accept.mdk")
+
+test "a value outside the type a container stores its elements at is refused where it is written" = expectAll
+  [
+    expectCheckReject (fixture "index_assign_bound_reject.mdk") [
+      "index_assign_bound_reject.mdk:15:10: `outside` reaches \"etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:20:10: `unknown` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:25:10: performs <FileRead> where only <Stdout> is allowed",
+      "index_assign_bound_reject.mdk:29:21: `inVector` reaches \"etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:33:10: authority index mismatch: \"127.0.0.1\" vs \"localhost\"",
+      "index_assign_bound_reject.mdk:38:10: `climbs` reaches \"cfg/../etc/b\" where its declared bound admits only \"cfg/*\"",
+      "index_assign_bound_reject.mdk:44:2: `put` needs the whole domain to lie within \"cfg/*\" here",
+    ],
+    expectRefusedWithout "no impl of" (fixture "index_assign_bound_reject.mdk"),
+  ]
+
+test "a callee's own authority is solved from a type stored in place, and its argument is held to it" = expectAll
+  [
+    expectCheckAccept (fixture "row_variable_solved_accept.mdk"),
+    expectCheckReject (fixture "row_variable_solved_reject.mdk") [
+      "row_variable_solved_reject.mdk:9:12: `other` reaches \"etc/x\" where its declared bound admits only \"cfg/a\"",
+      "row_variable_solved_reject.mdk:12:16: `unknown` reaches the whole domain where its declared bound admits only \"cfg/a\"",
+      "row_variable_solved_reject.mdk:15:10: effect row mismatch inside a non-covariant type argument: <FileRead \"cfg/a\"> vs <FileRead>",
+      "row_variable_solved_reject.mdk:18:13: effect row mismatch inside a non-covariant type argument: <FileRead \"cfg/*\"> vs <FileRead \"cfg/a\">",
+      "row_variable_solved_reject.mdk:21:15: `caller` reaches the whole domain where its declared bound admits only \"cfg/a\"",
+    ],
+  ]
+
+test "an index refused as no pattern is refused once" = expectAll [
+  expectCheckReject (fixture "refused_equation_once_reject.mdk") [
+    "refused_equation_once_reject.mdk:13:23: a pattern-ranging `Authority L*` index is equated with \"localhost\", which is not a pattern",
+  ],
+  expectRefusedWithout "localhost*" (fixture "refused_equation_once_reject.mdk"),
+]

@@ -733,6 +733,7 @@ quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
         |> quantifyCarriedIndices mctx goals
 
 -- The live goals posed since [marks].
+export
 liveGoalsSince : ModuleCtx -> GoalMarks -> List UObligation
 liveGoalsSince mctx marks =
   wLive mctx mctx.mcCells.implObls marks.gmObls

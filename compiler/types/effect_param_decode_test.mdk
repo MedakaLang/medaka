@@ -2,10 +2,11 @@ import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{Param(..), drender}
 import types.effect_param_decode.{
   decodeWrittenParam, dtopIn, writtenParam, writtenAxis, effectParamProblems,
-  wildcardProblems, effectParamMsg, atomicLabelParamText, repeatedNames,
-  atomOfLabel
+  wildcardProblems, effectParamMsg, setOfPatternsHelp, atomicLabelParamText,
+  repeatedNames, atomOfLabel
 }
 import types.effect_rows.{EffLabel(..), builtinLabel, renderAtom}
+import string.{join}
 import test.{expectEqual, expectEach, expectErrContains}
 
 schema : List (String, Param)
@@ -20,6 +21,26 @@ domains = [
   ("Http", PProduct schema),
   ("plugin::Local", PSet None),
 ]
+
+test "a set where a label's elements are patterns is written out one each" = expectEach
+  [
+    (
+      "two elements",
+      expectEqual
+        "write one element each: `<Exec \"a\", Exec \"b\">`"
+        (setOfPatternsHelp
+          (PProgram None)
+          (EPSet ["a", "b"])
+          (e => "Exec \{e}")
+          (es => "<" ++ join ", " es ++ ">")),
+    ),
+    (
+      "a Set label takes the set",
+      expectEqual
+        ""
+        (setOfPatternsHelp (PSet None) (EPSet ["A"]) identity (join ", ")),
+    ),
+  ]
 
 test "empty and malformed parameters retain label-specific diagnostics" = expectEach
   [

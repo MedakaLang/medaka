@@ -1,0 +1,14 @@
+-- A callee's own authority is solved from the type its result is stored at.
+type Reader = Unit -> <FileRead "cfg/a"> Result String String
+
+mkR : (p : String) ->
+  (Unit -> <FileRead p> Result String String, Ref (Unit -> <FileRead p> Result String String))
+mkR p = (_ => readFile p, Ref (_ => readFile p))
+
+pair : (Reader, Ref Reader)
+pair = mkR "cfg/a"
+
+main =
+  let (direct, cell) = pair
+  println (direct ())
+  println ((!cell) ())

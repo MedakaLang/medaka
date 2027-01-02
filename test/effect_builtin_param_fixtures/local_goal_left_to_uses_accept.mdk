@@ -1,0 +1,40 @@
+-- A local function's goal that a use could answer stays with the uses.
+interface K a where
+  m : a -> a -> Int
+
+impl K Int where
+  m x y = x + y
+
+impl K (Option a) requires K a where
+  m _ _ = 1
+
+impl K (a -> <Stdout> Unit) where
+  m _ _ = 2
+
+shout : String -> <Stdout> Unit
+shout s = println s
+
+byGiven : K (List a) => a -> Int
+byGiven x =
+  let h = u => m [u] [u]
+  h x
+
+byInstance : Unit -> Int
+byInstance _ =
+  let h = u => m (Some u) None
+  let unused = x => x + 1
+  h 1
+
+openRow : Unit -> Int
+openRow _ =
+  let h = f => m (x => f x) (x => f x)
+  let g = f => m (x => println (f x)) (x => println (f x))
+  h shout
+
+-- What an annotation states is asked of its uses, and here there are none.
+stated : Unit -> Int
+stated _ =
+  let h : K (List a) => a -> Int = x => m [x] [x]
+  1
+
+main = println (byInstance () + openRow ())

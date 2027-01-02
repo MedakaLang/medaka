@@ -293,7 +293,7 @@ test "An instance serves a narrower authority where its interface only takes the
     (
       "the same helper unsigned keeps the bound of the key it stored",
       expectCheckReject (fixture "unsigned_helper_keeps_bound_reject.mdk") [
-        "unsigned_helper_keeps_bound_reject.mdk:16:30: `main` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "unsigned_helper_keeps_bound_reject.mdk:16:30: `main` has a part read as a plain `String` where the type here bounds it by \"cfg/*\"",
       ],
     ),
     (
@@ -412,9 +412,9 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "a use of a group member whose goal is on its partner's variable is held to the instance it reaches",
       expectCheckReject (fixture "group_partner_goal_reject.mdk") [
-        "group_partner_goal_reject.mdk:21:39: performs <Stdout> where only <> is allowed",
-        "group_partner_goal_reject.mdk:27:40: performs <Stdout> where only <> is allowed",
-        "group_partner_goal_reject.mdk:37:44: performs <Stdout> where only <> is allowed",
+        "group_partner_goal_reject.mdk:21:43: performs <Stdout> where only <> is allowed",
+        "group_partner_goal_reject.mdk:27:44: performs <Stdout> where only <> is allowed",
+        "group_partner_goal_reject.mdk:37:48: performs <Stdout> where only <> is allowed",
         "group_partner_goal_reject.mdk:58:11: `impl Conv a b b` is the instance for `Conv c (Char, List String) (Char, List (String @FileRead \"a/*\"))`",
       ],
     ),
@@ -437,10 +437,10 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a goal a boundary settles is held to the instance it was given",
       expectCheckReject (fixture "group_settled_goal_reject.mdk") [
         "group_settled_goal_reject.mdk:39:36: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
-        "group_settled_goal_reject.mdk:57:28: performs <Stdout> where only <> is allowed",
+        "group_settled_goal_reject.mdk:57:35: performs <Stdout> where only <> is allowed",
         "group_settled_goal_reject.mdk:60:24: no impl of Cv for (Bool, List String) (Bool, List (String @FileRead \"a/*\"))",
         "group_settled_goal_reject.mdk:64:23: performs <Stdout> where only <> is allowed",
-        "group_settled_goal_reject.mdk:71:26: performs <Stdout> where only <> is allowed",
+        "group_settled_goal_reject.mdk:71:33: performs <Stdout> where only <> is allowed",
       ],
     ),
     (
@@ -466,7 +466,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
     (
       "that instance where the goal then has two rows",
       expectCheckReject (fixture "open_goal_declared_variable_reject.mdk") [
-        "open_goal_declared_variable_reject.mdk:27:25: performs <Stdout> where only <> is allowed",
+        "open_goal_declared_variable_reject.mdk:27:29: performs <Stdout> where only <> is allowed",
       ],
     ),
   ]

@@ -83,7 +83,7 @@ import types.tc_solve_givens.{
 }
 import frontend.route.{instanceRoute}
 import support.diag_codes.{DiagCode(..)}
-import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
+import types.effect_rows.{EffRow(..), Effvar(..), atomKey, effvarId, rowFlat}
 import types.effect_authority.{
   Authority,
   authDomainTop,
@@ -1084,6 +1084,33 @@ headRowTakes gctx headIds headRow goalRow =
         && isEmptyL (atomsEscape gctx gAtoms hAtoms)
         && listLen hTails == listLen gTails
         && allList (t => anyList (u => effvarId t == effvarId u) gTails) hTails
+
+-- Whether some instantiation of the variables in [goals] could give them the rows the
+-- head of [row] writes.  A row still open can gain what the head has beyond it and
+-- loses nothing it holds, so only a member the head lacks settles the answer, or one a
+-- closed row of the goal lacks.
+export
+rowsCouldAgree : ModuleCtx -> List Mono -> ImplRow -> Bool
+rowsCouldAgree mctx goals row
+  | not (anyList tyWritesRow (ieRowTys row)) = True
+  | otherwise =
+    let (ImplHeadVars _ _ heads) = implHeadScope mctx (ieRowTys row)
+    allList ((head, goal) => couldAgree head goal) (zip heads goals)
+  where
+    couldAgree head0 goal0 = match (peelQual head0, peelQual goal0)
+      (TApp h1 h2, TApp g1 g2) => couldAgree h1 g1 && couldAgree h2 g2
+      (TFun h1 hr h2, TFun g1 gr g2) =>
+        couldAgree h1 g1 && couldHold hr gr && couldAgree h2 g2
+      (TEff hr, TEff gr) => couldHold hr gr
+      _ => True
+    couldHold headRow goalRow =
+      let (hAtoms, hTails) = rowFlat headRow
+      let (gAtoms, gTails) = rowFlat goalRow
+      let lacks atoms atom =
+        isNonEmptyL (atomsEscape mctx.mcGraph [atom] atoms)
+          && not (anyList (other => atomKey other == atomKey atom) atoms)
+      (isNonEmptyL hTails || not (anyList (lacks hAtoms) gAtoms))
+        && (isNonEmptyL gTails || not (anyList (lacks gAtoms) hAtoms))
 
 -- The report for a selected instance whose head writes another row than the
 -- goal has, at the use that selected it.
